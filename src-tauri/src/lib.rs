@@ -3,6 +3,7 @@
 //! This crate is deliberately thin: it owns window setup, app data paths, and the
 //! typed IPC boundary. Simulation lives in `sim-core`; persistence lives in `db`.
 
+pub mod career_dto;
 pub mod commands;
 pub mod game_dto;
 pub mod state;
@@ -21,15 +22,34 @@ use crate::state::AppState;
 
 /// Commands exposed to the frontend and their exported types.
 pub fn specta_builder() -> Builder<tauri::Wry> {
-    Builder::<tauri::Wry>::new().commands(collect_commands![
-        commands::get_app_status,
-        commands::new_game,
-        commands::load_game,
-        commands::save_game,
-        commands::advance_day,
-        commands::get_inbox,
-        commands::get_league_table,
-    ])
+    Builder::<tauri::Wry>::new()
+        // Money and date ids stay well below Number.MAX_SAFE_INTEGER. Casting
+        // them keeps the frontend ergonomic instead of forcing BigInt maths in
+        // every table cell.
+        .dangerously_cast_bigints_to_number()
+        .commands(collect_commands![
+            commands::get_app_status,
+            commands::new_game,
+            commands::load_game,
+            commands::save_game,
+            commands::advance_day,
+            commands::get_inbox,
+            commands::get_league_table,
+            commands::get_squad,
+            commands::get_player,
+            commands::get_all_players,
+            commands::get_tactics,
+            commands::set_tactics,
+            commands::toggle_starter,
+            commands::auto_pick_lineup,
+            commands::get_leagues,
+            commands::get_fixtures,
+            commands::get_match_report,
+            commands::get_club,
+            commands::mark_inbox_read,
+            commands::mark_all_inbox_read,
+            commands::update_player,
+        ])
 }
 
 /// Location of the generated frontend bindings inside the monorepo.
@@ -58,7 +78,8 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
 
-            let game = Game::new(NewGameConfig::default())?;
+            let game =
+                Game::new_with_free_agents(NewGameConfig::default(), commands::UI_FREE_AGENTS)?;
             let database = Database::open(data_dir.join("openfootie.sqlite3"))?;
             app.manage(Mutex::new(AppState::new(game, database)));
 
@@ -114,6 +135,20 @@ mod tests {
             "advanceDay",
             "getInbox",
             "getLeagueTable",
+            "getSquad",
+            "getPlayer",
+            "getAllPlayers",
+            "getTactics",
+            "setTactics",
+            "toggleStarter",
+            "autoPickLineup",
+            "getLeagues",
+            "getFixtures",
+            "getMatchReport",
+            "getClub",
+            "markInboxRead",
+            "markAllInboxRead",
+            "updatePlayer",
         ] {
             assert!(
                 bindings.contains(command),

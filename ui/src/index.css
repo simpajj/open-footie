@@ -1,16 +1,25 @@
 @import "tailwindcss";
 
 @theme {
-  --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, monospace;
-  --color-pitch-950: #050907;
-  --color-pitch-900: #08110d;
-  --color-pitch-850: #0b1511;
-  --color-pitch-800: #0f1d17;
-  --color-pitch-700: #16291f;
-  --color-pitch-600: #1f3b2d;
-  --color-pitch-line: #244738;
-  --color-phosphor: #45f0a7;
-  --color-amber-signal: #f3c14b;
+  --font-mono: "SFMono-Regular", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+
+  --color-ink-950: #060906;
+  --color-ink-925: #090d0a;
+  --color-ink-900: #0c120e;
+  --color-ink-850: #101812;
+  --color-ink-800: #152019;
+  --color-ink-700: #1d2c22;
+  --color-line: #2b4032;
+  --color-line-soft: #1b2a20;
+  --color-paper: #e6efe8;
+  --color-muted: #8ba193;
+  --color-faint: #5f7567;
+  --color-mint: #78f2ad;
+  --color-mint-dim: #3fa873;
+  --color-gold: #f2c75c;
+  --color-warn: #ff9f5a;
+  --color-danger: #ff6f6f;
+  --color-info: #7cc8ff;
 }
 
 :root {
@@ -28,76 +37,122 @@ body,
 
 body {
   margin: 0;
-  background: var(--color-pitch-950);
-  color: #b7c9be;
+  background: var(--color-ink-950);
+  color: var(--color-paper);
   font-family: var(--font-mono);
+  font-size: 13px;
   overscroll-behavior: none;
 }
 
+button,
+input,
+select {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
 ::selection {
-  background: var(--color-phosphor);
-  color: #04120b;
+  background: var(--color-mint);
+  color: #04110a;
 }
 
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 9px;
+  height: 9px;
 }
 
 ::-webkit-scrollbar-track {
-  background: var(--color-pitch-900);
+  background: var(--color-ink-925);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #244738;
-  border: 2px solid var(--color-pitch-900);
+  background: #2b4032;
+  border: 2px solid var(--color-ink-925);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #2f6048;
+  background: #3c5a45;
 }
 
-.scanlines::before {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  pointer-events: none;
-  content: "";
-  background: repeating-linear-gradient(
-    to bottom,
-    rgb(0 0 0 / 0.11) 0,
-    rgb(0 0 0 / 0.11) 1px,
-    transparent 1px,
-    transparent 3px
-  );
-  opacity: 0.25;
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  margin: 0;
+  -webkit-appearance: none;
 }
 
-.grid-noise {
-  background-image:
-    linear-gradient(rgb(69 240 167 / 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(69 240 167 / 0.035) 1px, transparent 1px);
-  background-size: 28px 28px;
-}
-
-@keyframes pulse-dot {
-  0%,
-  100% {
-    opacity: 1;
-    box-shadow: 0 0 0 0 rgb(69 240 167 / 0.45);
+@layer utilities {
+  .panel {
+    background: var(--color-ink-900);
+    border: 1px solid var(--color-line);
   }
-  50% {
-    opacity: 0.65;
-    box-shadow: 0 0 0 4px rgb(69 240 167 / 0);
+
+  .panel-raised {
+    background: var(--color-ink-850);
+    border: 1px solid var(--color-line);
   }
-}
 
-.live-dot {
-  animation: pulse-dot 2.4s ease-in-out infinite;
-}
+  .hairline {
+    border-color: var(--color-line-soft);
+  }
 
-@media (prefers-reduced-motion: reduce) {
-  .live-dot {
-    animation: none;
+  .tabnum {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .entity-link {
+    color: var(--color-paper);
+    text-align: left;
+    text-decoration-color: color-mix(in srgb, var(--color-mint-dim) 70%, transparent);
+    text-decoration-line: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+  }
+
+  .entity-link:hover {
+    color: var(--color-mint);
+    text-decoration-color: var(--color-mint);
+  }
+
+  .focus-ring:focus-visible {
+    outline: 1px solid var(--color-mint);
+    outline-offset: 1px;
+  }
+
+  .segmented {
+    border: 1px solid var(--color-line);
+    background: var(--color-ink-950);
+    color: var(--color-muted);
+  }
+
+  .segmented:hover {
+    color: var(--color-paper);
+    border-color: #3d5a46;
+  }
+
+  .segmented-active {
+    border-color: color-mix(in srgb, var(--color-mint) 70%, transparent);
+    background: color-mix(in srgb, var(--color-mint) 13%, transparent);
+    color: var(--color-mint);
+  }
+
+  .scan {
+    background-image: linear-gradient(
+      rgb(120 242 173 / 0.035) 1px,
+      transparent 1px
+    );
+    background-size: 100% 28px;
+  }
+
+  .pitch-line {
+    stroke: rgb(120 242 173 / 0.28);
+    fill: none;
+    stroke-width: 1;
   }
 }

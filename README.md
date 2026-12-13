@@ -1,9 +1,12 @@
 # OpenFootie
 
-A CM 01/02-inspired football management game. Phase 4 adds the playable career
-loop: Continue until the next decision, parallel background matchdays across every
-loaded league, league tables and player stats, a punchy inbox, instant SQLite
-saves, and typed IPC commands for the frontend.
+A CM 01/02-inspired football management game. Phase 5 adds the desktop management
+UI: a persistent sidebar and header, browser-style Alt+Left/Right history, a
+sortable squad register, classic three-column player profiles, an interactive
+tactics board, standings and fixtures, a 10,000-player virtualised scouting
+screen, club finances, and an in-game editor. The phase-four career loop remains
+the engine underneath: Continue to the next decision, parallel background
+matchdays, league tables, player stats, a punchy inbox, and instant SQLite saves.
 
 ## Architecture
 
@@ -22,7 +25,11 @@ saves, and typed IPC commands for the frontend.
 │   ├── src/game_store.rs     Instant career save slots + monthly auto-save
 │   └── src/bin/cli_worldgen.rs   Generate and save a complete world
 ├── src-tauri           Thin Tauri v2 command layer + tauri-specta binding export
-└── ui                  Vite + React + TypeScript + Tailwind + TanStack Table/Virtual
+│   ├── src/commands.rs       Career, squad, tactics, scouting, editor commands
+│   └── src/career_dto.rs     UI DTOs, value estimates, forms, match reports
+└── ui                  Vite + React + TypeScript + Tailwind + TanStack Virtual
+    └── src/screens/          Inbox, squad, profile, tactics, table, fixtures,
+                              search, finances, club, match report
 ```
 
 Data flow:
@@ -83,8 +90,37 @@ On first run, SQLite is created at the platform app-data path:
 - Windows: `%APPDATA%\work.openfootie.desktop\openfootie.sqlite3`
 - Linux: `~/.local/share/work.openfootie.desktop/openfootie.sqlite3`
 
-The window displays the live `get_app_status` payload: engine date/season/phase,
-club and player counts, match totals, and the applied database schema version.
+The first launch generates a desktop career with 120 clubs, 10,040 real players,
+and a complete fixture list. The default headless world stays at 2,680 players so
+soaks and CLI world generation remain compact.
+
+## Desktop UI
+
+The shell is deliberately dense and keyboard-first:
+
+- **Header:** current date, club, balance, browser-style Back/Forward, and a
+  prominent **Continue** button bound to `Spacebar`.
+- **Sidebar:** Inbox, Squad, Tactics, League Table, Fixtures, Transfers/Search,
+  Club Finances, and the In-Game Editor toggle.
+- **History:** every player, club, and match name is a link. `Alt+Left` and
+  `Alt+Right` walk the navigation stack instantly.
+- **Squad:** sortable/filterable register with position badges, condition bars,
+  morale, form, appearances, goals, average rating, value, contract, and one-click
+  `START`/`BENCH` quick picks.
+- **Player profile:** Technical / Mental / Physical attribute columns with crisp
+  1–9 muted, 10–14 bright, 15–17 gold, and 18–20 green thresholds, season stats,
+  contract data, and a persistent shortlist toggle.
+- **Tactics:** vertical pitch with click-to-swap or drag-and-drop slots, a bench
+  list, formation and instruction selectors, and Auto Pick XI.
+- **League and fixtures:** form pills, promotion/relegation markers, division
+  switching, and clickable match reports.
+- **Search:** a `@tanstack/react-virtual` table over 10,040 players, filtered by
+  name, position, age, value, current ability, and attribute minimums.
+- **Editor:** toggling it on reveals hidden CA/PA, consistency, injury proneness,
+  plus editable attributes, ability, morale, form, and condition on player profiles.
+
+The desktop scouting pool is generated with the same seeded club and fixture RNG.
+Only the extra unattached players differ, so the match soak remains identical.
 
 ## Generate a world
 
@@ -95,6 +131,7 @@ poachers, and bargain free agents.
 
 ```bash
 # 120 clubs, 2,680 players, 2,280 fixtures in a self-contained SQLite save
+# (the desktop shell uses a deeper 10,040-player scouting pool)
 cargo run -p db --bin cli-worldgen -- --seed 42 --out openfootie-world.db
 
 # Also export the same world as a community world pack
@@ -135,6 +172,9 @@ cargo test --workspace
 
 # TypeScript check + production frontend build
 npm --prefix ui run build
+
+# Regenerate the typed frontend bindings after changing a command or DTO
+cargo test -p openfootie export_bindings_is_current
 
 # Headless match-engine season soak (no UI, no database)
 cargo run -p sim-core --bin cli-soak -- --seed 42 --league 1
@@ -279,17 +319,16 @@ database runs all pending migrations automatically. A database whose
 `user_version` is newer than the compiled migration list is rejected rather than
 silently downgraded.
 
-## Phase 4 scope
+## Phase 5 scope
 
-Implemented: everything from phases 1–3, plus the day-by-day Continue calendar,
-parallel background matchdays across every loaded league, live league tables,
-player season stats and 1.0–10.0 match ratings, fitness recovery, injuries and
-availability, transfer bid alerts, the short inbox, season rollover, instant
-SQLite career saves with an optional monthly auto-save, and typed IPC for
-`new_game`, `load_game`, `save_game`, `advance_day`, `get_inbox`, and
-`get_league_table`.
+Implemented: everything from phases 1–4, plus the desktop shell and navigation
+stack, the sortable squad register, player profiles with editor support, the
+interactive tactics board with explicit lineups, league tables with form and zone
+markers, fixtures and match reports, a 10,040-player virtualised search screen,
+club finances, inbox read state, and a persistent shortlist. New IPC covers
+squad, player, tactics, scouting, fixtures, match reports, clubs, inbox state, and
+editor writes.
 
 Deliberately deferred: accepting or negotiating transfers, promotion and
-relegation, AI manager personalities, a match-day UI, and hand-edited squad
-tactics. The sidebar entries for those areas remain marked `LOCKED` rather than
-pretending to work.
+relegation, AI manager personalities, and a live 2D match-day viewer. The search
+screen is a scouting market, not a completed transfer negotiation flow yet.
