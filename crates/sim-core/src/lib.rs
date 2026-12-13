@@ -4,11 +4,13 @@
 //! knowledge of Tauri, SQLite, the filesystem, or the UI, which keeps it runnable
 //! in fast CLI soak tests and in parallel worker threads.
 //!
-//! The crate has two layers:
+//! The crate has three layers:
 //! - [`world`] and [`generator`] hold the full football domain: nations, leagues,
 //!   clubs, squads, contracts, and fixtures, plus a versioned JSON pack format.
-//! - [`Engine`] is still the phase-1 weekly clock, kept as the small headless
-//!   loop that later phases will drive with the generated world.
+//! - [`match_engine`] turns two team sheets into a deterministic, zone-based
+//!   match event stream, with live pause/resume and a parallel season soak.
+//! - [`Engine`] is the phase-1 weekly clock, kept as the small headless loop for
+//!   status payloads and the original soak tests.
 
 use std::fmt;
 use std::time::{Duration, Instant};
@@ -17,6 +19,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub mod attributes;
 pub mod generator;
+pub mod match_engine;
 mod rng;
 pub mod schedule;
 pub mod world;
@@ -25,6 +28,12 @@ pub use attributes::{Attributes, HiddenAttributes, PlayerArchetype, Position, Po
 pub use generator::{
     generate_world, WorldGenConfig, CLUBS_PER_DIVISION, DIVISIONS_PER_NATION, FREE_AGENTS, NATIONS,
     PLAYERS_PER_CLUB,
+};
+pub use match_engine::{
+    season_soak, simulate_match, CardReason, Commentary, EventContext, Formation, FormationLine,
+    FormationSlot, InjurySeverity, MatchConfig, MatchError, MatchEvent, MatchPlayer, MatchReport,
+    MatchSession, MatchStats, MatchTeam, Mentality, PassingStyle, Pressing, Score, ScorerTally,
+    SeasonSoakReport, StatTag, Tactics, TeamMatchStats, TeamSide, Zone, LENGTH_ZONES, WIDTH_LANES,
 };
 pub use schedule::{
     berger_schedule, verify_league_schedule, ScheduleError, ScheduledMatch, ScheduledRound,
