@@ -1,0 +1,406 @@
+//! Player attributes, positions, and the hidden "gamey" numbers.
+//!
+//! Visible attributes use the CM 01/02-friendly 1–20 scale. Current ability and
+//! potential are the classic 1–200 editor numbers, intentionally hidden from the
+//! match UI but available to the editor and to the world generator.
+
+use serde::{Deserialize, Serialize};
+
+pub const MIN_ATTRIBUTE: u8 = 1;
+pub const MAX_ATTRIBUTE: u8 = 20;
+pub const MAX_ABILITY: u8 = 200;
+
+/// Visible player attributes. Every field is 1–20.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Attributes {
+    // Technical
+    pub finishing: u8,
+    pub passing: u8,
+    pub dribbling: u8,
+    pub tackling: u8,
+    pub marking: u8,
+    pub crossing: u8,
+    pub goalkeeping: u8,
+    // Mental
+    pub decisions: u8,
+    pub vision: u8,
+    pub composure: u8,
+    pub work_rate: u8,
+    pub leadership: u8,
+    // Physical
+    pub pace: u8,
+    pub stamina: u8,
+    pub strength: u8,
+}
+
+impl Attributes {
+    /// Every attribute with its editor label, in display order.
+    pub fn entries(&self) -> [(&'static str, u8); 15] {
+        [
+            ("Finishing", self.finishing),
+            ("Passing", self.passing),
+            ("Dribbling", self.dribbling),
+            ("Tackling", self.tackling),
+            ("Marking", self.marking),
+            ("Crossing", self.crossing),
+            ("Goalkeeping", self.goalkeeping),
+            ("Decisions", self.decisions),
+            ("Vision", self.vision),
+            ("Composure", self.composure),
+            ("Work rate", self.work_rate),
+            ("Leadership", self.leadership),
+            ("Pace", self.pace),
+            ("Stamina", self.stamina),
+            ("Strength", self.strength),
+        ]
+    }
+
+    /// First out-of-range attribute, for world-pack validation.
+    pub fn first_invalid(&self) -> Option<(&'static str, u8)> {
+        self.entries()
+            .into_iter()
+            .find(|(_, value)| !(MIN_ATTRIBUTE..=MAX_ATTRIBUTE).contains(value))
+    }
+
+    /// Weighted 1–200 ability estimate for a position.
+    ///
+    /// This is not the only way to judge a player (form and morale matter), but it
+    /// gives the editor and the generator one consistent number. Key attributes
+    /// carry more weight; irrelevant attributes are ignored.
+    pub fn position_ability(&self, position: Position) -> u8 {
+        let weights = position.weights();
+        let values = [
+            self.finishing,
+            self.passing,
+            self.dribbling,
+            self.tackling,
+            self.marking,
+            self.crossing,
+            self.goalkeeping,
+            self.decisions,
+            self.vision,
+            self.composure,
+            self.work_rate,
+            self.leadership,
+            self.pace,
+            self.stamina,
+            self.strength,
+        ];
+
+        let mut total = 0u32;
+        let mut weight_sum = 0u32;
+        for (value, weight) in values.into_iter().zip(weights) {
+            total += u32::from(value) * weight;
+            weight_sum += weight;
+        }
+
+        // A 20 average maps to 200; a 1 average maps to 10, never 0.
+        let ability = (total * 10 + weight_sum / 2) / weight_sum;
+        ability.clamp(1, u32::from(MAX_ABILITY)) as u8
+    }
+}
+
+/// Hidden numbers that drive growth, consistency, and injuries. Visible in the
+/// editor, not in the normal squad table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HiddenAttributes {
+    /// Current ability, 1–200.
+    pub current_ability: u8,
+    /// Potential ability, 1–200. Always at least `current_ability`.
+    pub potential: u8,
+    /// 1–20. High values mean fewer off-days.
+    pub consistency: u8,
+    /// 1–20. High values mean more frequent knocks.
+    pub injury_proneness: u8,
+}
+
+impl HiddenAttributes {
+    pub fn first_invalid(&self) -> Option<(&'static str, u8)> {
+        if !(1..=MAX_ABILITY).contains(&self.current_ability) {
+            return Some(("Current ability", self.current_ability));
+        }
+        if !(1..=MAX_ABILITY).contains(&self.potential) {
+            return Some(("Potential", self.potential));
+        }
+        if !(1..=MAX_ATTRIBUTE).contains(&self.consistency) {
+            return Some(("Consistency", self.consistency));
+        }
+        if !(1..=MAX_ATTRIBUTE).contains(&self.injury_proneness) {
+            return Some(("Injury proneness", self.injury_proneness));
+        }
+        None
+    }
+}
+
+/// Where a player lines up. One position per player keeps the squad screen
+/// scannable; tactics can later reinterpret roles from this base.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Position {
+    Goalkeeper,
+    CentreBack,
+    LeftBack,
+    RightBack,
+    DefensiveMidfielder,
+    CentreMidfielder,
+    AttackingMidfielder,
+    LeftWing,
+    RightWing,
+    Striker,
+}
+
+/// Broad area of the pitch, used by the generator and by squad screens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PositionGroup {
+    Goalkeeper,
+    Defence,
+    Midfield,
+    Attack,
+}
+
+impl Position {
+    pub fn group(self) -> PositionGroup {
+        match self {
+            Self::Goalkeeper => PositionGroup::Goalkeeper,
+            Self::CentreBack | Self::LeftBack | Self::RightBack => PositionGroup::Defence,
+            Self::DefensiveMidfielder | Self::CentreMidfielder | Self::AttackingMidfielder => {
+                PositionGroup::Midfield
+            }
+            Self::LeftWing | Self::RightWing | Self::Striker => PositionGroup::Attack,
+        }
+    }
+
+    /// Short CM-style code, used by the database and compact squad tables.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Goalkeeper => "GK",
+            Self::CentreBack => "DC",
+            Self::LeftBack => "DL",
+            Self::RightBack => "DR",
+            Self::DefensiveMidfielder => "DM",
+            Self::CentreMidfielder => "MC",
+            Self::AttackingMidfielder => "AM",
+            Self::LeftWing => "AML",
+            Self::RightWing => "AMR",
+            Self::Striker => "ST",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "GK" => Some(Self::Goalkeeper),
+            "DC" => Some(Self::CentreBack),
+            "DL" => Some(Self::LeftBack),
+            "DR" => Some(Self::RightBack),
+            "DM" => Some(Self::DefensiveMidfielder),
+            "MC" => Some(Self::CentreMidfielder),
+            "AM" => Some(Self::AttackingMidfielder),
+            "AML" => Some(Self::LeftWing),
+            "AMR" => Some(Self::RightWing),
+            "ST" => Some(Self::Striker),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Goalkeeper => "Goalkeeper",
+            Self::CentreBack => "Centre-back",
+            Self::LeftBack => "Left-back",
+            Self::RightBack => "Right-back",
+            Self::DefensiveMidfielder => "Defensive midfielder",
+            Self::CentreMidfielder => "Central midfielder",
+            Self::AttackingMidfielder => "Attacking midfielder",
+            Self::LeftWing => "Left winger",
+            Self::RightWing => "Right winger",
+            Self::Striker => "Striker",
+        }
+    }
+
+    /// Attribute weights, in [`Attributes::entries`] order, for ability scoring.
+    fn weights(self) -> [u32; 15] {
+        let mut weights = match self.group() {
+            PositionGroup::Goalkeeper => {
+                // Fin, Pas, Dri, Tac, Mar, Cro, Gk, Dec, Vis, Com, Wor, Lea, Pac, Sta, Str
+                [0, 1, 0, 0, 0, 0, 8, 3, 1, 3, 1, 2, 1, 1, 1]
+            }
+            PositionGroup::Defence => [0, 1, 0, 4, 4, 1, 0, 2, 0, 2, 1, 1, 2, 1, 2],
+            PositionGroup::Midfield => [1, 4, 2, 1, 0, 1, 0, 2, 4, 1, 2, 1, 1, 3, 0],
+            PositionGroup::Attack => [4, 1, 3, 0, 0, 1, 0, 1, 1, 3, 0, 0, 3, 1, 1],
+        };
+
+        match self {
+            Self::LeftBack | Self::RightBack => {
+                weights[4] -= 1;
+                weights[5] += 2;
+                weights[12] += 1;
+            }
+            Self::CentreBack => {
+                weights[3] += 1;
+                weights[5] -= 1;
+                weights[14] += 1;
+            }
+            Self::DefensiveMidfielder => {
+                weights[3] += 1;
+                weights[8] -= 1;
+            }
+            Self::AttackingMidfielder => {
+                weights[2] += 1;
+                weights[3] -= 1;
+                weights[8] += 1;
+            }
+            Self::LeftWing | Self::RightWing => {
+                weights[5] += 1;
+                weights[12] += 1;
+                weights[14] -= 1;
+            }
+            Self::Striker => {
+                weights[0] += 1;
+                weights[7] += 1;
+            }
+            Self::Goalkeeper | Self::CentreMidfielder => {}
+        }
+
+        weights
+    }
+}
+
+/// The story a generated player is meant to tell. The editor shows this; the
+/// match engine never branches on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayerArchetype {
+    /// 16–19, electric, and already close to the first team.
+    Wonderkid,
+    /// 33+, brilliant in the box, no longer able to run.
+    CultHero,
+    /// Lives on the shoulder of the last defender; almost nothing else.
+    Poacher,
+    /// Good player, no club, suspiciously cheap wages.
+    FreeAgentBargain,
+    /// A teenager with room to grow.
+    AcademyGraduate,
+    /// The best player at a big club.
+    Star,
+    /// Honest professional.
+    SquadPlayer,
+}
+
+impl PlayerArchetype {
+    /// Stable string used by JSON and SQLite.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Wonderkid => "wonderkid",
+            Self::CultHero => "cult_hero",
+            Self::Poacher => "poacher",
+            Self::FreeAgentBargain => "free_agent_bargain",
+            Self::AcademyGraduate => "academy_graduate",
+            Self::Star => "star",
+            Self::SquadPlayer => "squad_player",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "wonderkid" => Some(Self::Wonderkid),
+            "cult_hero" => Some(Self::CultHero),
+            "poacher" => Some(Self::Poacher),
+            "free_agent_bargain" => Some(Self::FreeAgentBargain),
+            "academy_graduate" => Some(Self::AcademyGraduate),
+            "star" => Some(Self::Star),
+            "squad_player" => Some(Self::SquadPlayer),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn balanced(value: u8) -> Attributes {
+        Attributes {
+            finishing: value,
+            passing: value,
+            dribbling: value,
+            tackling: value,
+            marking: value,
+            crossing: value,
+            goalkeeping: value,
+            decisions: value,
+            vision: value,
+            composure: value,
+            work_rate: value,
+            leadership: value,
+            pace: value,
+            stamina: value,
+            strength: value,
+        }
+    }
+
+    #[test]
+    fn positions_round_trip_through_codes() {
+        let positions = [
+            Position::Goalkeeper,
+            Position::CentreBack,
+            Position::LeftBack,
+            Position::RightBack,
+            Position::DefensiveMidfielder,
+            Position::CentreMidfielder,
+            Position::AttackingMidfielder,
+            Position::LeftWing,
+            Position::RightWing,
+            Position::Striker,
+        ];
+        for position in positions {
+            assert_eq!(Position::from_code(position.code()), Some(position));
+            assert!(!position.label().is_empty());
+        }
+    }
+
+    #[test]
+    fn archetypes_round_trip_through_codes() {
+        let archetypes = [
+            PlayerArchetype::Wonderkid,
+            PlayerArchetype::CultHero,
+            PlayerArchetype::Poacher,
+            PlayerArchetype::FreeAgentBargain,
+            PlayerArchetype::AcademyGraduate,
+            PlayerArchetype::Star,
+            PlayerArchetype::SquadPlayer,
+        ];
+        for archetype in archetypes {
+            assert_eq!(
+                PlayerArchetype::from_code(archetype.code()),
+                Some(archetype)
+            );
+        }
+        assert_eq!(PlayerArchetype::from_code("unknown"), None);
+    }
+
+    #[test]
+    fn ability_scales_from_one_to_two_hundred() {
+        assert_eq!(balanced(1).position_ability(Position::Striker), 10);
+        assert_eq!(balanced(20).position_ability(Position::Striker), 200);
+        assert!(balanced(15).position_ability(Position::Goalkeeper) > 100);
+    }
+
+    #[test]
+    fn out_of_range_attributes_are_detected() {
+        assert!(balanced(10).first_invalid().is_none());
+
+        let mut invalid = balanced(10);
+        invalid.pace = 0;
+        assert_eq!(invalid.first_invalid(), Some(("Pace", 0)));
+
+        let hidden = HiddenAttributes {
+            current_ability: 120,
+            potential: 180,
+            consistency: 14,
+            injury_proneness: 21,
+        };
+        assert_eq!(hidden.first_invalid(), Some(("Injury proneness", 21)));
+    }
+}
