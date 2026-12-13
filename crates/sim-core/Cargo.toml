@@ -17,5 +17,6 @@ name = "cli-soak"
 path = "src/bin/cli_soak.rs"
 
 [dependencies]
+rayon = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }
