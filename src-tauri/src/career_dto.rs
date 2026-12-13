@@ -1,0 +1,1067 @@
+//! Read and write DTOs for the desktop management screens.
+//!
+//! These mirrors keep `sim-core` free of Specta. All dates are ISO strings when
+//! the frontend needs to sort them, with a display string alongside. Values are
+//! estimated from ability and age because the simulation does not store a
+//! transfer market yet.
+
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+use sim_core::{
+    Attributes, Club, Fixture, Formation, FormationLine, Game, GameDate, League, MatchResult,
+    Mentality, PassingStyle, Player, Position, PositionGroup, Pressing, Tactics,
+};
+use specta::Type;
+
+use crate::game_dto::MatchSummaryView;
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AttributeView {
+    pub finishing: u8,
+    pub passing: u8,
+    pub dribbling: u8,
+    pub tackling: u8,
+    pub marking: u8,
+    pub crossing: u8,
+    pub goalkeeping: u8,
+    pub decisions: u8,
+    pub vision: u8,
+    pub composure: u8,
+    pub work_rate: u8,
+    pub leadership: u8,
+    pub pace: u8,
+    pub stamina: u8,
+    pub strength: u8,
+}
+
+impl From<Attributes> for AttributeView {
+    fn from(attributes: Attributes) -> Self {
+        Self {
+            finishing: attributes.finishing,
+            passing: attributes.passing,
+            dribbling: attributes.dribbling,
+            tackling: attributes.tackling,
+            marking: attributes.marking,
+            crossing: attributes.crossing,
+            goalkeeping: attributes.goalkeeping,
+            decisions: attributes.decisions,
+            vision: attributes.vision,
+            composure: attributes.composure,
+            work_rate: attributes.work_rate,
+            leadership: attributes.leadership,
+            pace: attributes.pace,
+            stamina: attributes.stamina,
+            strength: attributes.strength,
+        }
+    }
+}
+
+impl From<AttributeView> for Attributes {
+    fn from(attributes: AttributeView) -> Self {
+        Self {
+            finishing: attributes.finishing,
+            passing: attributes.passing,
+            dribbling: attributes.dribbling,
+            tackling: attributes.tackling,
+            marking: attributes.marking,
+            crossing: attributes.crossing,
+            goalkeeping: attributes.goalkeeping,
+            decisions: attributes.decisions,
+            vision: attributes.vision,
+            composure: attributes.composure,
+            work_rate: attributes.work_rate,
+            leadership: attributes.leadership,
+            pace: attributes.pace,
+            stamina: attributes.stamina,
+            strength: attributes.strength,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerSummaryView {
+    pub id: u32,
+    pub name: String,
+    pub club_id: Option<u32>,
+    pub club_name: String,
+    pub club_short: String,
+    pub nation: String,
+    pub position: String,
+    pub position_label: String,
+    pub position_group: String,
+    pub age: u8,
+    pub squad_number: Option<u8>,
+    pub morale: u8,
+    pub form: u8,
+    pub fitness: u8,
+    pub current_ability: u8,
+    pub potential: u8,
+    pub value: i64,
+    pub wage: u32,
+    pub contract_expires: String,
+    pub apps: u16,
+    pub starts: u16,
+    pub goals: u16,
+    pub assists: u16,
+    pub minutes: u16,
+    pub average_rating: f64,
+    pub injured: bool,
+    pub injury_days: Option<u16>,
+    pub starter: bool,
+    pub attributes: AttributeView,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerProfileView {
+    pub player: PlayerSummaryView,
+    pub archetype: String,
+    pub consistency: u8,
+    pub injury_proneness: u8,
+    pub club: Option<ClubRefView>,
+    pub injury: Option<InjuryView>,
+    pub contract: ContractView,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClubRefView {
+    pub id: u32,
+    pub name: String,
+    pub short_name: String,
+    pub league_id: u32,
+    pub league_name: String,
+    pub position: Option<u16>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct InjuryView {
+    pub severity: String,
+    pub label: String,
+    pub days_remaining: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ContractView {
+    pub wage: u32,
+    pub expires: String,
+    pub expires_iso: String,
+    pub squad_number: Option<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SquadView {
+    pub club_id: u32,
+    pub club_name: String,
+    pub club_short: String,
+    pub league_id: u32,
+    pub league_name: String,
+    pub league_position: Option<u16>,
+    pub balance: i64,
+    pub wage_budget: u32,
+    pub weekly_wage_spend: u32,
+    pub squad_value: i64,
+    pub average_age: f64,
+    pub formation: String,
+    pub mentality: String,
+    pub passing: String,
+    pub pressing: String,
+    pub starters: Vec<u32>,
+    pub players: Vec<PlayerSummaryView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TacticsSlotView {
+    /// Slot order matches the starting-XI array.
+    pub index: u16,
+    pub position: String,
+    pub position_label: String,
+    /// `gk`, `def`, `mid`, or `att`.
+    pub line: String,
+    /// `0` left, `1` centre, `2` right.
+    pub lane: u8,
+    pub player_id: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TacticsView {
+    pub formation: String,
+    pub mentality: String,
+    pub passing: String,
+    pub pressing: String,
+    pub starters: Vec<u32>,
+    pub slots: Vec<TacticsSlotView>,
+    pub bench: Vec<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TacticsRequest {
+    pub formation: String,
+    pub mentality: String,
+    pub passing: String,
+    pub pressing: String,
+    pub lineup: Option<Vec<u32>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LeagueSummaryView {
+    pub id: u32,
+    pub name: String,
+    pub nation: String,
+    pub tier: u8,
+    pub reputation: u8,
+    pub promotion_spots: u8,
+    pub relegation_spots: u8,
+    pub is_user_league: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FixtureView {
+    pub id: u32,
+    pub league_id: u32,
+    pub league_name: String,
+    pub matchday: u16,
+    pub date: String,
+    pub date_iso: String,
+    pub home_club_id: u32,
+    pub home_name: String,
+    pub home_short: String,
+    pub away_club_id: u32,
+    pub away_name: String,
+    pub away_short: String,
+    pub home_goals: Option<u8>,
+    pub away_goals: Option<u8>,
+    pub played: bool,
+    pub is_user_fixture: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchSideView {
+    pub club_id: u32,
+    pub club_name: String,
+    pub club_short: String,
+    pub position: Option<u16>,
+    pub form: Vec<String>,
+    pub top_scorer: Option<TopScorerView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TopScorerView {
+    pub player_id: u32,
+    pub player_name: String,
+    pub goals: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchReportView {
+    pub fixture: FixtureView,
+    pub league_name: String,
+    pub venue: String,
+    pub home: MatchSideView,
+    pub away: MatchSideView,
+    pub recent_meetings: Vec<FixtureView>,
+    pub user_fixture: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClubView {
+    pub id: u32,
+    pub name: String,
+    pub short_name: String,
+    pub nation: String,
+    pub league_id: u32,
+    pub league_name: String,
+    pub league_tier: u8,
+    pub league_position: Option<u16>,
+    pub reputation: u8,
+    pub balance: i64,
+    pub wage_budget: u32,
+    pub weekly_wage_spend: u32,
+    pub squad_value: i64,
+    pub average_age: f64,
+    pub stadium_name: String,
+    pub stadium_capacity: u32,
+    pub primary_color: String,
+    pub secondary_color: String,
+    pub is_user_club: bool,
+    pub players: Vec<PlayerSummaryView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerEditRequest {
+    pub player_id: u32,
+    pub attributes: AttributeView,
+    pub current_ability: u8,
+    pub potential: u8,
+    pub morale: u8,
+    pub form: u8,
+    pub fitness: u8,
+}
+
+fn starter_set(game: &Game) -> HashSet<u32> {
+    game.user_starting_xi().into_iter().collect()
+}
+
+fn club_name(game: &Game, club_id: Option<u32>) -> String {
+    club_id
+        .and_then(|id| game.world.club(id))
+        .map_or_else(|| "Free agent".to_string(), |club| club.name.clone())
+}
+
+fn club_short(game: &Game, club_id: Option<u32>) -> String {
+    club_id
+        .and_then(|id| game.world.club(id))
+        .map_or_else(|| "FA".to_string(), |club| club.short_name.clone())
+}
+
+fn nation_name(game: &Game, nation_id: u32) -> String {
+    game.world
+        .nation(nation_id)
+        .map_or_else(|| "Unknown".to_string(), |nation| nation.name.clone())
+}
+
+fn position_group(position: Position) -> &'static str {
+    match position.group() {
+        PositionGroup::Goalkeeper => "GK",
+        PositionGroup::Defence => "DEF",
+        PositionGroup::Midfield => "MID",
+        PositionGroup::Attack => "ATT",
+    }
+}
+
+/// A simple transfer-value estimate. It is deliberately deterministic and
+/// transparent: the UI can explain it as "ability, age, and potential".
+pub fn estimate_value(player: &Player) -> i64 {
+    let ability = f64::from(player.hidden.current_ability);
+    let potential = f64::from(player.hidden.potential);
+    let age_factor = (1.0 - (f64::from(player.age) - 25.0).abs() * 0.055).max(0.35);
+    let potential_factor = 1.0 + (potential - ability).max(0.0) / 400.0;
+    let raw = (ability - 60.0).max(1.0).powi(2) * 720.0 * age_factor * potential_factor;
+    (raw / 5_000.0).round() as i64 * 5_000
+}
+
+fn summary(game: &Game, player: &Player, starters: &HashSet<u32>) -> PlayerSummaryView {
+    let stats = game.player_stats.get(&player.id);
+    let injury = game.injuries.get(&player.id);
+    PlayerSummaryView {
+        id: player.id,
+        name: player.name.clone(),
+        club_id: player.club_id,
+        club_name: club_name(game, player.club_id),
+        club_short: club_short(game, player.club_id),
+        nation: nation_name(game, player.nation_id),
+        position: player.position.code().to_string(),
+        position_label: player.position.label().to_string(),
+        position_group: position_group(player.position).to_string(),
+        age: player.age,
+        squad_number: player.squad_number,
+        morale: player.morale,
+        form: player.form,
+        fitness: player.fitness,
+        current_ability: player.hidden.current_ability,
+        potential: player.hidden.potential,
+        value: estimate_value(player),
+        wage: player.wage,
+        contract_expires: player.contract_expires.to_iso(),
+        apps: stats.map_or(0, |line| line.apps),
+        starts: stats.map_or(0, |line| line.starts),
+        goals: stats.map_or(0, |line| line.goals),
+        assists: stats.map_or(0, |line| line.assists),
+        minutes: stats.map_or(0, |line| line.minutes),
+        average_rating: stats.map_or(0.0, |line| line.average_rating()),
+        injured: injury.is_some(),
+        injury_days: injury.map(|injury| injury.days_remaining),
+        starter: starters.contains(&player.id),
+        attributes: AttributeView::from(player.attributes),
+    }
+}
+
+pub fn squad_view(game: &Game) -> SquadView {
+    let starters = starter_set(game);
+    let mut players: Vec<PlayerSummaryView> = game
+        .world
+        .players_of_club(game.user_club_id)
+        .map(|player| summary(game, player, &starters))
+        .collect();
+    players.sort_by(|first, second| {
+        first
+            .squad_number
+            .unwrap_or(255)
+            .cmp(&second.squad_number.unwrap_or(255))
+            .then_with(|| first.name.cmp(&second.name))
+    });
+    let club = game.user_club();
+    let league = game.user_league();
+    let total_age: u32 = players.iter().map(|player| u32::from(player.age)).sum();
+    let squad_value = players.iter().map(|player| player.value).sum();
+    let weekly_wage_spend = players.iter().map(|player| player.wage).sum();
+    let tactics = game.user_tactics;
+    SquadView {
+        club_id: club.id,
+        club_name: club.name.clone(),
+        club_short: club.short_name.clone(),
+        league_id: league.id,
+        league_name: league.name.clone(),
+        league_position: game.user_position(),
+        balance: club.balance,
+        wage_budget: club.wage_budget,
+        weekly_wage_spend,
+        squad_value,
+        average_age: if players.is_empty() {
+            0.0
+        } else {
+            f64::from(total_age) / players.len() as f64
+        },
+        formation: tactics.formation.code().to_string(),
+        mentality: mentality_code(tactics.mentality).to_string(),
+        passing: passing_code(tactics.passing).to_string(),
+        pressing: pressing_code(tactics.pressing).to_string(),
+        starters: starters.into_iter().collect(),
+        players,
+    }
+}
+
+pub fn player_profile(game: &Game, player_id: u32) -> Result<PlayerProfileView, String> {
+    let player = game
+        .world
+        .player(player_id)
+        .ok_or_else(|| format!("player {player_id} does not exist"))?;
+    let starters = starter_set(game);
+    let injury = game.injuries.get(&player_id);
+    let club = player.club_id.and_then(|club_id| {
+        let club = game.world.club(club_id)?;
+        let league = game.world.league(club.league_id)?;
+        Some(ClubRefView {
+            id: club.id,
+            name: club.name.clone(),
+            short_name: club.short_name.clone(),
+            league_id: league.id,
+            league_name: league.name.clone(),
+            position: game
+                .league_table(league.id)
+                .and_then(|table| table.position_of(club.id)),
+        })
+    });
+    Ok(PlayerProfileView {
+        player: summary(game, player, &starters),
+        archetype: player.archetype.code().to_string(),
+        consistency: player.hidden.consistency,
+        injury_proneness: player.hidden.injury_proneness,
+        club,
+        injury: injury.map(|injury| InjuryView {
+            severity: match injury.severity {
+                sim_core::InjurySeverity::Knock => "knock",
+                sim_core::InjurySeverity::Minor => "minor",
+                sim_core::InjurySeverity::Serious => "serious",
+            }
+            .to_string(),
+            label: injury.severity.label().to_string(),
+            days_remaining: injury.days_remaining,
+        }),
+        contract: ContractView {
+            wage: player.wage,
+            expires: player.contract_expires.to_string(),
+            expires_iso: player.contract_expires.to_iso(),
+            squad_number: player.squad_number,
+        },
+    })
+}
+
+pub fn all_players(game: &Game) -> Vec<PlayerSummaryView> {
+    let starters = starter_set(game);
+    let mut players: Vec<PlayerSummaryView> = game
+        .world
+        .players
+        .iter()
+        .map(|player| summary(game, player, &starters))
+        .collect();
+    players.sort_by(|first, second| {
+        second
+            .current_ability
+            .cmp(&first.current_ability)
+            .then_with(|| first.name.cmp(&second.name))
+            .then_with(|| first.id.cmp(&second.id))
+    });
+    players
+}
+
+pub fn tactics_view(game: &Game) -> TacticsView {
+    let tactics = game.user_tactics;
+    let starters = game.user_starting_xi();
+    let slots = tactics
+        .formation
+        .slots()
+        .iter()
+        .enumerate()
+        .map(|(index, slot)| TacticsSlotView {
+            index: index as u16,
+            position: slot.position.code().to_string(),
+            position_label: slot.position.label().to_string(),
+            line: formation_line_code(slot.line).to_string(),
+            lane: slot.lane,
+            player_id: starters.get(index).copied(),
+        })
+        .collect();
+    let starter_ids: HashSet<u32> = starters.iter().copied().collect();
+    let mut bench: Vec<u32> = game
+        .world
+        .players_of_club(game.user_club_id)
+        .filter(|player| !starter_ids.contains(&player.id))
+        .map(|player| player.id)
+        .collect();
+    bench.sort_by_key(|player_id| {
+        let player = game.world.player(*player_id);
+        std::cmp::Reverse(player.map_or(0, |player| player.hidden.current_ability))
+    });
+    TacticsView {
+        formation: tactics.formation.code().to_string(),
+        mentality: mentality_code(tactics.mentality).to_string(),
+        passing: passing_code(tactics.passing).to_string(),
+        pressing: pressing_code(tactics.pressing).to_string(),
+        starters,
+        slots,
+        bench,
+    }
+}
+
+pub fn parse_tactics(request: &TacticsRequest) -> Result<Tactics, String> {
+    let formation = match request.formation.as_str() {
+        "4-4-2" => Formation::FourFourTwo,
+        "4-3-3" => Formation::FourThreeThree,
+        "3-5-2" => Formation::ThreeFiveTwo,
+        "4-2-3-1" => Formation::FourTwoThreeOne,
+        other => return Err(format!("unsupported formation {other}")),
+    };
+    let mentality = match request.mentality.as_str() {
+        "defensive" => Mentality::Defensive,
+        "balanced" => Mentality::Balanced,
+        "attacking" => Mentality::Attacking,
+        "overload" => Mentality::Overload,
+        other => return Err(format!("unsupported mentality {other}")),
+    };
+    let passing = match request.passing.as_str() {
+        "short" => PassingStyle::Short,
+        "mixed" => PassingStyle::Mixed,
+        "direct" => PassingStyle::Direct,
+        other => return Err(format!("unsupported passing style {other}")),
+    };
+    let pressing = match request.pressing.as_str() {
+        "low" => Pressing::Low,
+        "normal" => Pressing::Normal,
+        "high" => Pressing::High,
+        other => return Err(format!("unsupported pressing style {other}")),
+    };
+    Ok(Tactics::new(formation, mentality, passing, pressing))
+}
+
+fn mentality_code(value: Mentality) -> &'static str {
+    match value {
+        Mentality::Defensive => "defensive",
+        Mentality::Balanced => "balanced",
+        Mentality::Attacking => "attacking",
+        Mentality::Overload => "overload",
+    }
+}
+
+fn passing_code(value: PassingStyle) -> &'static str {
+    match value {
+        PassingStyle::Short => "short",
+        PassingStyle::Mixed => "mixed",
+        PassingStyle::Direct => "direct",
+    }
+}
+
+fn pressing_code(value: Pressing) -> &'static str {
+    match value {
+        Pressing::Low => "low",
+        Pressing::Normal => "normal",
+        Pressing::High => "high",
+    }
+}
+
+fn formation_line_code(line: FormationLine) -> &'static str {
+    match line {
+        FormationLine::Goalkeeper => "gk",
+        FormationLine::Defence => "def",
+        FormationLine::Midfield => "mid",
+        FormationLine::Attack => "att",
+    }
+}
+
+pub fn leagues(game: &Game) -> Vec<LeagueSummaryView> {
+    let user_league_id = game.user_league_id();
+    let mut leagues: Vec<LeagueSummaryView> = game
+        .world
+        .leagues
+        .iter()
+        .map(|league| LeagueSummaryView {
+            id: league.id,
+            name: league.name.clone(),
+            nation: game
+                .world
+                .nation(league.nation_id)
+                .map_or_else(|| "Unknown".to_string(), |nation| nation.name.clone()),
+            tier: league.tier,
+            reputation: league.reputation,
+            promotion_spots: league.promotion_spots,
+            relegation_spots: league.relegation_spots,
+            is_user_league: league.id == user_league_id,
+        })
+        .collect();
+    leagues.sort_by_key(|league| (league.nation.clone(), league.tier));
+    leagues
+}
+
+fn fixture_view(game: &Game, fixture: &Fixture, league: Option<&League>) -> FixtureView {
+    let home = game.world.club(fixture.home_club_id);
+    let away = game.world.club(fixture.away_club_id);
+    let score: Option<MatchResult> = fixture.result;
+    FixtureView {
+        id: fixture.id,
+        league_id: fixture.league_id,
+        league_name: league.map_or_else(|| "League".to_string(), |league| league.name.clone()),
+        matchday: fixture.matchday,
+        date: fixture.date.to_string(),
+        date_iso: fixture.date.to_iso(),
+        home_club_id: fixture.home_club_id,
+        home_name: home.map_or_else(|| "Home".to_string(), |club| club.name.clone()),
+        home_short: home.map_or_else(|| "HOM".to_string(), |club| club.short_name.clone()),
+        away_club_id: fixture.away_club_id,
+        away_name: away.map_or_else(|| "Away".to_string(), |club| club.name.clone()),
+        away_short: away.map_or_else(|| "AWY".to_string(), |club| club.short_name.clone()),
+        home_goals: score.map(|result| result.home_goals),
+        away_goals: score.map(|result| result.away_goals),
+        played: score.is_some(),
+        is_user_fixture: fixture.home_club_id == game.user_club_id
+            || fixture.away_club_id == game.user_club_id,
+    }
+}
+
+pub fn fixtures(game: &Game, league_id: u32) -> Result<Vec<FixtureView>, String> {
+    let league = game
+        .world
+        .league(league_id)
+        .ok_or_else(|| format!("league {league_id} is not loaded"))?;
+    let mut fixtures: Vec<FixtureView> = game
+        .world
+        .fixtures
+        .iter()
+        .filter(|fixture| {
+            fixture.league_id == league_id && fixture.season_start_year == game.season_start_year
+        })
+        .map(|fixture| fixture_view(game, fixture, Some(league)))
+        .collect();
+    fixtures.sort_by(|first, second| {
+        first
+            .date_iso
+            .cmp(&second.date_iso)
+            .then_with(|| first.matchday.cmp(&second.matchday))
+            .then_with(|| first.id.cmp(&second.id))
+    });
+    Ok(fixtures)
+}
+
+fn form_for(game: &Game, club_id: u32, league_id: u32, through: GameDate) -> Vec<String> {
+    let mut played: Vec<(&GameDate, MatchResult, bool)> = game
+        .world
+        .fixtures
+        .iter()
+        .filter(|fixture| {
+            fixture.league_id == league_id
+                && fixture.date <= through
+                && fixture.result.is_some()
+                && (fixture.home_club_id == club_id || fixture.away_club_id == club_id)
+        })
+        .filter_map(|fixture| {
+            let result = fixture.result?;
+            Some((&fixture.date, result, fixture.home_club_id == club_id))
+        })
+        .collect();
+    played.sort_by(|first, second| first.0.cmp(second.0));
+    played
+        .iter()
+        .rev()
+        .take(5)
+        .map(|(_, result, home)| {
+            let (for_goals, against_goals) = if *home {
+                (result.home_goals, result.away_goals)
+            } else {
+                (result.away_goals, result.home_goals)
+            };
+            match for_goals.cmp(&against_goals) {
+                std::cmp::Ordering::Greater => "W",
+                std::cmp::Ordering::Equal => "D",
+                std::cmp::Ordering::Less => "L",
+            }
+            .to_string()
+        })
+        .collect()
+}
+
+fn top_scorer(game: &Game, club_id: u32) -> Option<TopScorerView> {
+    game.player_stats
+        .values()
+        .filter(|line| line.goals > 0 && line.club_id == Some(club_id))
+        .max_by(|first, second| {
+            first
+                .goals
+                .cmp(&second.goals)
+                .then_with(|| first.player_id.cmp(&second.player_id))
+        })
+        .and_then(|line| {
+            game.world
+                .player(line.player_id)
+                .map(|player| TopScorerView {
+                    player_id: player.id,
+                    player_name: player.name.clone(),
+                    goals: line.goals,
+                })
+        })
+}
+
+pub fn match_report(game: &Game, fixture_id: u32) -> Result<MatchReportView, String> {
+    let fixture = game
+        .world
+        .fixtures
+        .iter()
+        .find(|fixture| fixture.id == fixture_id)
+        .ok_or_else(|| format!("fixture {fixture_id} does not exist"))?;
+    let league = game.world.league(fixture.league_id);
+    let league_name = league.map_or("League", |league| league.name.as_str());
+    let venue = game.world.club(fixture.home_club_id).map_or_else(
+        || "Home ground".to_string(),
+        |club| club.stadium.name.clone(),
+    );
+    let home_position = game
+        .league_table(fixture.league_id)
+        .and_then(|table| table.position_of(fixture.home_club_id));
+    let away_position = game
+        .league_table(fixture.league_id)
+        .and_then(|table| table.position_of(fixture.away_club_id));
+
+    let form_through = fixture.date;
+    let home_form = form_for(game, fixture.home_club_id, fixture.league_id, form_through);
+    let away_form = form_for(game, fixture.away_club_id, fixture.league_id, form_through);
+
+    let mut meetings: Vec<FixtureView> = game
+        .world
+        .fixtures
+        .iter()
+        .filter(|other| {
+            other.id != fixture.id
+                && other.league_id == fixture.league_id
+                && ((other.home_club_id == fixture.home_club_id
+                    && other.away_club_id == fixture.away_club_id)
+                    || (other.home_club_id == fixture.away_club_id
+                        && other.away_club_id == fixture.home_club_id))
+                && other.result.is_some()
+        })
+        .map(|other| fixture_view(game, other, league))
+        .collect();
+    meetings.sort_by(|first, second| second.date_iso.cmp(&first.date_iso));
+    meetings.truncate(5);
+
+    let home_club = game
+        .world
+        .club(fixture.home_club_id)
+        .ok_or_else(|| "home club is missing".to_string())?;
+    let away_club = game
+        .world
+        .club(fixture.away_club_id)
+        .ok_or_else(|| "away club is missing".to_string())?;
+
+    Ok(MatchReportView {
+        fixture: fixture_view(game, fixture, league),
+        venue,
+        home: MatchSideView {
+            club_id: home_club.id,
+            club_name: home_club.name.clone(),
+            club_short: home_club.short_name.clone(),
+            position: home_position,
+            form: home_form,
+            top_scorer: top_scorer(game, home_club.id),
+        },
+        away: MatchSideView {
+            club_id: away_club.id,
+            club_name: away_club.name.clone(),
+            club_short: away_club.short_name.clone(),
+            position: away_position,
+            form: away_form,
+            top_scorer: top_scorer(game, away_club.id),
+        },
+        recent_meetings: meetings,
+        user_fixture: fixture.home_club_id == game.user_club_id
+            || fixture.away_club_id == game.user_club_id,
+        league_name: league_name.to_string(),
+    })
+}
+
+pub fn club_view(game: &Game, club_id: u32) -> Result<ClubView, String> {
+    let club: &Club = game
+        .world
+        .club(club_id)
+        .ok_or_else(|| format!("club {club_id} does not exist"))?;
+    let league: &League = game
+        .world
+        .league(club.league_id)
+        .ok_or_else(|| format!("league {} is not loaded", club.league_id))?;
+    let starters = starter_set(game);
+    let mut players: Vec<PlayerSummaryView> = game
+        .world
+        .players_of_club(club_id)
+        .map(|player| summary(game, player, &starters))
+        .collect();
+    players.sort_by(|first, second| {
+        first
+            .squad_number
+            .unwrap_or(255)
+            .cmp(&second.squad_number.unwrap_or(255))
+            .then_with(|| first.name.cmp(&second.name))
+    });
+    let total_age: u32 = players.iter().map(|player| u32::from(player.age)).sum();
+    let weekly_wage_spend = players.iter().map(|player| player.wage).sum();
+    let squad_value = players.iter().map(|player| player.value).sum();
+    Ok(ClubView {
+        id: club.id,
+        name: club.name.clone(),
+        short_name: club.short_name.clone(),
+        nation: game
+            .world
+            .nation(club.nation_id)
+            .map_or_else(|| "Unknown".to_string(), |nation| nation.name.clone()),
+        league_id: league.id,
+        league_name: league.name.clone(),
+        league_tier: league.tier,
+        league_position: game
+            .league_table(league.id)
+            .and_then(|table| table.position_of(club.id)),
+        reputation: club.reputation,
+        balance: club.balance,
+        wage_budget: club.wage_budget,
+        weekly_wage_spend,
+        squad_value,
+        average_age: if players.is_empty() {
+            0.0
+        } else {
+            f64::from(total_age) / players.len() as f64
+        },
+        stadium_name: club.stadium.name.clone(),
+        stadium_capacity: club.stadium.capacity,
+        primary_color: club.colors.primary.to_hex(),
+        secondary_color: club.colors.secondary.to_hex(),
+        is_user_club: club.id == game.user_club_id,
+        players,
+    })
+}
+
+pub fn apply_player_edit(
+    game: &mut Game,
+    request: &PlayerEditRequest,
+) -> Result<PlayerProfileView, String> {
+    let attributes: Attributes = request.attributes.into();
+    if let Some((name, value)) = attributes.first_invalid() {
+        return Err(format!("{name} must be 1-20, found {value}"));
+    }
+    if !(1..=200).contains(&request.current_ability) {
+        return Err("current ability must be 1-200".to_string());
+    }
+    if !(1..=200).contains(&request.potential) {
+        return Err("potential must be 1-200".to_string());
+    }
+    if request.potential < request.current_ability {
+        return Err("potential cannot be below current ability".to_string());
+    }
+    if !(1..=20).contains(&request.morale) || !(1..=20).contains(&request.form) {
+        return Err("morale and form must be 1-20".to_string());
+    }
+    if request.fitness > 100 {
+        return Err("fitness must be 0-100".to_string());
+    }
+    let player = game
+        .world
+        .players
+        .iter_mut()
+        .find(|player| player.id == request.player_id)
+        .ok_or_else(|| format!("player {} does not exist", request.player_id))?;
+    player.attributes = attributes;
+    player.hidden.current_ability = request.current_ability;
+    player.hidden.potential = request.potential;
+    player.morale = request.morale;
+    player.form = request.form;
+    player.fitness = request.fitness;
+    player_profile(game, request.player_id)
+}
+
+/// The league table is already a DTO in `game_dto`; this helper just keeps the
+/// command layer free of repeated lookup code.
+pub fn league_table(game: &Game, league_id: u32) -> Result<sim_core::LeagueTable, String> {
+    game.world
+        .league(league_id)
+        .ok_or_else(|| format!("league {league_id} is not loaded"))?;
+    game.league_table(league_id)
+        .cloned()
+        .ok_or_else(|| format!("league {league_id} has no table"))
+}
+
+/// Compact conversion used by tests and a future load-game screen.
+pub fn match_summary(game: &Game, fixture_id: u32) -> Option<MatchSummaryView> {
+    game.match_summary(fixture_id).map(MatchSummaryView::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sim_core::{NewGameConfig, StopReason};
+
+    fn game() -> Game {
+        Game::new(NewGameConfig::default()).expect("new game")
+    }
+
+    #[test]
+    fn scouting_pool_reaches_ten_thousand_real_players() {
+        let game =
+            Game::new_with_free_agents(NewGameConfig::default(), 7_400).expect("scouting game");
+        assert_eq!(game.world.clubs.len(), 120);
+        assert_eq!(game.world.players.len(), 10_040);
+        assert_eq!(all_players(&game).len(), 10_040);
+        assert_eq!(squad_view(&game).players.len(), 22);
+        assert_eq!(
+            fixtures(&game, game.user_league_id())
+                .expect("fixtures")
+                .len(),
+            380
+        );
+
+        let mut game = game;
+        let month = game.advance_day().expect("month end");
+        assert_eq!(month.stop, Some(StopReason::MonthEnd));
+        let mut reached_match = false;
+        for _ in 0..10 {
+            let report = game.advance_day().expect("continue");
+            if report.stop == Some(StopReason::UserMatch) {
+                assert!(report.user_match.is_some());
+                reached_match = true;
+                break;
+            }
+        }
+        assert!(reached_match, "the deep pool must still reach matchdays");
+    }
+
+    #[test]
+    fn squad_and_player_profiles_carry_the_visual_fields() {
+        let game = game();
+        let squad = squad_view(&game);
+        assert_eq!(squad.players.len(), 22);
+        assert_eq!(squad.formation, "4-4-2");
+        assert_eq!(squad.starters.len(), 11);
+        let profile = player_profile(&game, squad.players[0].id).expect("profile");
+        assert_eq!(profile.player.name, squad.players[0].name);
+        assert_eq!(
+            profile.contract.expires_iso,
+            profile.player.contract_expires
+        );
+        assert!(profile.player.value > 0);
+    }
+
+    #[test]
+    fn quick_pick_and_tactical_changes_update_the_effective_xi() {
+        let mut game = game();
+        let before = tactics_view(&game);
+        assert_eq!(before.slots.len(), 11);
+        assert_eq!(before.bench.len(), 11);
+        let bench_id = before.bench[0];
+        game.toggle_user_starter(bench_id)
+            .expect("promote bench player");
+        let after = tactics_view(&game);
+        assert!(after.starters.contains(&bench_id));
+        assert!(!after.bench.contains(&bench_id));
+
+        let tactics = parse_tactics(&TacticsRequest {
+            formation: "3-5-2".to_string(),
+            mentality: "attacking".to_string(),
+            passing: "direct".to_string(),
+            pressing: "high".to_string(),
+            lineup: None,
+        })
+        .expect("valid tactics");
+        game.set_user_tactics(tactics, None).expect("set tactics");
+        let changed = tactics_view(&game);
+        assert_eq!(changed.formation, "3-5-2");
+        assert_eq!(changed.mentality, "attacking");
+        assert_eq!(changed.passing, "direct");
+        assert_eq!(changed.pressing, "high");
+        assert!(changed.slots.iter().all(|slot| slot.player_id.is_some()));
+    }
+
+    #[test]
+    fn editor_write_validates_and_persists() {
+        let mut game = game();
+        let player = game
+            .world
+            .players_of_club(game.user_club_id)
+            .next()
+            .expect("squad player")
+            .clone();
+        let request = PlayerEditRequest {
+            player_id: player.id,
+            attributes: AttributeView::from(player.attributes),
+            current_ability: 190,
+            potential: 200,
+            morale: 20,
+            form: 20,
+            fitness: 100,
+        };
+        let profile = apply_player_edit(&mut game, &request).expect("editor write");
+        assert_eq!(profile.player.current_ability, 190);
+        assert_eq!(profile.player.potential, 200);
+        assert_eq!(profile.player.morale, 20);
+
+        let invalid = PlayerEditRequest {
+            potential: 100,
+            current_ability: 190,
+            ..request
+        };
+        assert!(apply_player_edit(&mut game, &invalid).is_err());
+    }
+
+    #[test]
+    fn fixtures_and_match_reports_link_played_results() {
+        let mut game = game();
+        loop {
+            let report = game.advance_day().expect("continue");
+            if report.stop == Some(StopReason::UserMatch) {
+                break;
+            }
+        }
+        let fixtures = fixtures(&game, game.user_league_id()).expect("fixtures");
+        assert_eq!(fixtures.len(), 380);
+        let played = fixtures
+            .iter()
+            .find(|fixture| fixture.played)
+            .expect("played fixture");
+        let report = match_report(&game, played.id).expect("match report");
+        assert_eq!(report.fixture.id, played.id);
+        let form_len = report.home.form.len().max(report.away.form.len());
+        assert!((1..=5).contains(&form_len));
+        assert!(!report.venue.is_empty());
+        let club = club_view(&game, game.user_club_id).expect("club view");
+        assert_eq!(club.players.len(), 22);
+        assert!(club.is_user_club);
+    }
+}
