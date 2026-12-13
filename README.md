@@ -1,8 +1,8 @@
 # OpenFootie
 
-A CM 01/02-inspired football management game. Phase 2 adds the playable world:
-nations, leagues, clubs, squads, contracts, fixtures, a procedural generator, and
-a self-contained SQLite save format.
+A CM 01/02-inspired football management game. Phase 3 adds the zone-and-tick
+match engine: formations, mentalities, passing styles, pressing, structured text
+events, live tactical changes, and a parallel 380-match season soak.
 
 ## Architecture
 
@@ -12,7 +12,8 @@ a self-contained SQLite save format.
 │   ├── src/world.rs          Nations, leagues, clubs, players, fixtures, JSON packs
 │   ├── src/generator.rs      Three-nation / 120-club procedural world generator
 │   ├── src/schedule.rs       Berger double round robin + integrity verifier
-│   └── src/bin/cli_soak.rs   `cli-soak` headless soak runner
+│   ├── src/match_engine/     Zone-and-tick match simulation, tactics, events
+│   └── src/bin/cli_soak.rs   `cli-soak` parallel 380-match season soak
 ├── crates/db           Bundled SQLite (rusqlite), migrations, world save/load
 │   └── src/bin/cli_worldgen.rs   Generate and save a complete world
 ├── src-tauri           Thin Tauri v2 command layer + tauri-specta binding export
@@ -33,8 +34,9 @@ React component
 ### Strict separation
 
 - `sim-core` has no Tauri or SQLite dependencies. It can be soaked in CI,
-  parallelised with `rayon`, or embedded in a server. `serde` is used only for
-  the versioned world-pack format, so community data can be imported without
+  parallelised with `rayon`, or embedded in a server. `serde` covers the versioned
+  world-pack format and the serialisable match-event stream, so community data
+  can be imported and match highlights can cross a network boundary without
   changing engine code.
 - `db` owns the bundled SQLite build and all schema state. Migration versions are
   forward-only, applied inside a transaction, and recorded in `schema_history`.
@@ -129,11 +131,68 @@ cargo test --workspace
 # TypeScript check + production frontend build
 npm --prefix ui run build
 
-# Headless simulation soak (no UI, no database)
-cargo run -p sim-core --bin cli-soak -- --days 365 --seed 42
+# Headless match-engine season soak (no UI, no database)
+cargo run -p sim-core --bin cli-soak -- --seed 42 --league 1
 
 # Generate a fresh world and save it (prints the elapsed milliseconds)
 cargo run -p db --bin cli-worldgen -- --seed 42 --out /tmp/world.db
+```
+
+## Match engine
+
+Every match is simulated as 90 one-minute ticks on a 5 × 3 pitch grid. Each
+minute has two possession beats; the team in possession either passes, dribbles,
+or shoots. Player attributes, tactics, stamina, home advantage, and a small
+"form of the day" swing decide the outcome. The engine produces goals at roughly
+2.6–2.9 per game, keeps home advantage meaningful, and lets a lower-table side
+upset a favourite around 15–20% of the time when it is at home.
+
+### Tactics
+
+- **Formations:** `4-4-2`, `4-3-3`, `3-5-2`, `4-2-3-1`.
+- **Mentality:** Defensive, Balanced, Attacking, Overload. Overload deliberately
+  creates end-to-end, high-event football.
+- **Passing:** Short, Mixed, Direct. Direct balls reward pace and strength in the
+  front line and produce more headers and counter-attacks.
+- **Pressing:** Low, Normal, High. High pressing wins the ball more often, draws
+  more fouls, and drains roughly twice as much stamina as a low block.
+
+### Structured events, not strings
+
+The simulation returns a `Vec<MatchEvent>` with `KickOff`, `HighlightStart`,
+`Pass`, `Dribble`, `ShotOnTarget`, `ShotOffTarget`, `Save`, `Goal`, `Woodwork`,
+`YellowCard`, `RedCard`, `Injury`, `Substitution`, and `FullTime` variants. Every
+event carries a minute, pitch zone, team side, actor IDs, and machine-readable
+stat tags. No English commentary is generated inside the simulation maths.
+
+`Commentary` is a separate presentation layer: give it the two team sheets and it
+turns the event stream into readable lines. The same event stream can therefore
+drive a text ticker, a 2D view, a stats database, or a translated UI.
+
+### Live matches
+
+`MatchSession` advances one minute at a time. A paused session accepts
+`apply_tactics` and `substitute` calls and then resumes from the same seeded RNG,
+so pausing never changes the eventual event stream. `simulate_match` is the
+fire-and-forget wrapper used by the soak.
+
+### Season soak
+
+`season_soak` pulls the fixtures for one league, builds a team sheet per club,
+runs all 380 matches through `rayon`, and aggregates goals, results, cards, and
+the top scorers. On a modern machine the simulation itself is well under the
+200 ms budget; the CLI prints the measured time.
+
+```
+OpenFootie match-engine season soak
+  seed          42
+  league        Albion Premier Division (id 1)
+  season        38 matchdays, 380 matches
+  avg goals     2.69 per game (1024 total)
+  result        home 43.7% / draw 24.5% / away 31.8%
+  top scorer    Theo Doyle (Fairhaven City) — 30 goals
+  red cards     0.074 per game (28 total)
+  elapsed       6.8 ms
 ```
 
 ## Typed IPC bindings
@@ -163,12 +222,16 @@ database runs all pending migrations automatically. A database whose
 `user_version` is newer than the compiled migration list is rejected rather than
 silently downgraded.
 
-## Phase 2 scope
+## Phase 3 scope
 
 Implemented: the full world domain, CM 01/02-style attributes, contracts, morale,
-form, fitness, promotion/relegation data, Berger fixture schedules, schema
-migrations, SQLite save/load, JSON world packs, and the procedural generator.
+form, fitness, fixture scheduling, schema migrations, SQLite save/load, JSON world
+packs, the procedural generator, the zone-and-tick match engine, all four
+formations, four mentalities, three passing styles, three pressing levels,
+stamina/card/injury modelling, live pause/resume with tactics and substitutions,
+structured match events, optional commentary rendering, and the parallel
+380-match season soak.
 
-Deliberately deferred: tactics, squad-driven match simulation, transfers, save/load
-UI, AI managers, and playing the generated fixtures. The sidebar entries for those
-areas are marked `LOCKED` rather than pretending to work.
+Deliberately deferred: transfers, save/load UI, AI managers, a match-day UI, and
+season progression that writes results back to SQLite. The sidebar entries for
+those areas remain marked `LOCKED` rather than pretending to work.
