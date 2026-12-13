@@ -261,6 +261,12 @@ pub struct Game {
     pub seed: u64,
     pub manager_name: String,
     pub user_club_id: ClubId,
+    #[serde(default)]
+    pub user_tactics: Tactics,
+    /// Explicit starting XI in formation-slot order. Empty means the engine
+    /// picks the best available eleven.
+    #[serde(default)]
+    pub user_lineup: Vec<PlayerId>,
     pub date: GameDate,
     pub season_start_year: u16,
     pub days_simulated: u32,
@@ -288,16 +294,30 @@ pub struct Game {
 impl Game {
     /// Generate a fresh world and start a career on 1 July.
     pub fn new(config: NewGameConfig) -> Result<Self, CareerError> {
+        Self::new_with_free_agents(config, crate::generator::FREE_AGENTS)
+    }
+
+    /// Start a career with a deeper free-agent scouting pool.
+    ///
+    /// Club squads and fixture generation are unchanged; only the extra
+    /// unattached players differ, so simulation results remain deterministic.
+    pub fn new_with_free_agents(
+        config: NewGameConfig,
+        free_agents: usize,
+    ) -> Result<Self, CareerError> {
         let manager_name = config.manager_name.trim();
         if manager_name.is_empty() {
             return Err(CareerError::InvalidManagerName);
         }
         let season_start_year = config.season_start_year.max(1);
-        let world = crate::generate_world(&WorldGenConfig {
-            seed: config.seed,
-            name: format!("OpenFootie {season_start_year}"),
-            season_start_year,
-        });
+        let world = crate::generate_world_with_free_agents(
+            &WorldGenConfig {
+                seed: config.seed,
+                name: format!("OpenFootie {season_start_year}"),
+                season_start_year,
+            },
+            free_agents,
+        );
         if world.club(config.user_club_id).is_none() {
             return Err(CareerError::UnknownClub {
                 club_id: config.user_club_id,
@@ -314,6 +334,8 @@ impl Game {
             seed: config.seed,
             manager_name: manager_name.to_string(),
             user_club_id: config.user_club_id,
+            user_tactics: Tactics::default(),
+            user_lineup: Vec::new(),
             date,
             season_start_year,
             days_simulated: 0,
@@ -661,22 +683,185 @@ impl Game {
             .map(|injury| injury.player_id)
             .collect();
 
-        if let Ok(team) =
-            MatchTeam::from_world_with_unavailable(&self.world, club_id, formation, &unavailable)
-        {
+        let team = match MatchTeam::from_world_with_unavailable(
+            &self.world,
+            club_id,
+            formation,
+            &unavailable,
+        ) {
+            Ok(team) => team,
+            // A club with a freak injury crisis still has to field a team. Falling
+            // back to the fit-enough squad is better than aborting the whole season.
+            Err(_) => MatchTeam::from_world(&self.world, club_id, formation)?,
+        };
+
+        if club_id != self.user_club_id || self.user_lineup.len() != 11 {
             return Ok(team);
         }
-        // A club with a freak injury crisis still has to field a team. Falling
-        // back to the fit-enough squad is better than aborting the whole season.
-        Ok(MatchTeam::from_world(&self.world, club_id, formation)?)
+        let unique: HashSet<PlayerId> = self.user_lineup.iter().copied().collect();
+        if unique.len() != 11
+            || self.user_lineup.iter().any(|player_id| {
+                unavailable.contains(player_id) || team.player(*player_id).is_none()
+            })
+        {
+            // Injuries or edits can make an explicit XI stale. Auto-selection is
+            // always a valid fallback and keeps a saved game playable.
+            return Ok(team);
+        }
+        MatchTeam::new(
+            team.club_id,
+            team.name.clone(),
+            team.tactics,
+            team.players.clone(),
+            self.user_lineup.clone(),
+        )
+        .map_err(CareerError::from)
+    }
+
+    /// The starting XI the engine would use for the user's next match.
+    pub fn user_starting_xi(&self) -> Vec<PlayerId> {
+        self.build_team(self.user_club_id)
+            .map(|team| team.starters)
+            .unwrap_or_default()
+    }
+
+    /// Replace the user's tactical instructions and, optionally, the explicit XI.
+    /// Passing `None` for the lineup restores engine auto-selection.
+    pub fn set_user_tactics(
+        &mut self,
+        tactics: Tactics,
+        lineup: Option<Vec<PlayerId>>,
+    ) -> Result<(), CareerError> {
+        if let Some(lineup) = lineup {
+            if lineup.len() != 11 {
+                return Err(CareerError::InvalidState(format!(
+                    "a starting XI must contain exactly 11 players, found {}",
+                    lineup.len()
+                )));
+            }
+            let unique: HashSet<PlayerId> = lineup.iter().copied().collect();
+            if unique.len() != 11 {
+                return Err(CareerError::InvalidState(
+                    "a starting XI cannot contain the same player twice".to_string(),
+                ));
+            }
+            for player_id in &lineup {
+                let player = self.world.player(*player_id).ok_or_else(|| {
+                    CareerError::InvalidState(format!("player {player_id} does not exist"))
+                })?;
+                if player.club_id != Some(self.user_club_id) {
+                    return Err(CareerError::InvalidState(format!(
+                        "player {player_id} is not in the user squad"
+                    )));
+                }
+                if self.injuries.contains_key(player_id) {
+                    return Err(CareerError::InvalidState(format!(
+                        "player {player_id} is injured"
+                    )));
+                }
+            }
+            self.user_lineup = lineup;
+        } else {
+            self.user_lineup.clear();
+        }
+        self.user_tactics = tactics;
+        Ok(())
+    }
+
+    /// Move one player between the XI and the bench with a sensible replacement.
+    pub fn toggle_user_starter(&mut self, player_id: PlayerId) -> Result<(), CareerError> {
+        let current = self.user_starting_xi();
+        if current.len() != 11 {
+            return Err(CareerError::InvalidState(
+                "the user squad cannot field a starting XI".to_string(),
+            ));
+        }
+        let player = self.world.player(player_id).ok_or_else(|| {
+            CareerError::InvalidState(format!("player {player_id} does not exist"))
+        })?;
+        if player.club_id != Some(self.user_club_id) {
+            return Err(CareerError::InvalidState(format!(
+                "player {player_id} is not in the user squad"
+            )));
+        }
+        if self.injuries.contains_key(&player_id) {
+            return Err(CareerError::InvalidState(format!(
+                "{player_id} is injured and cannot be selected"
+            )));
+        }
+
+        let available: Vec<&crate::Player> = self
+            .world
+            .players_of_club(self.user_club_id)
+            .filter(|candidate| !self.injuries.contains_key(&candidate.id))
+            .collect();
+        let slots = self.user_tactics.formation.slots();
+        let score = |candidate: &crate::Player, slot: crate::FormationSlot| {
+            slot.positional_fit(candidate.position) * f32::from(candidate.hidden.current_ability)
+        };
+
+        let mut next = current.clone();
+        if let Some(index) = current.iter().position(|id| *id == player_id) {
+            // Drop the selected starter and promote the best unused fit for the
+            // vacated slot.
+            next.remove(index);
+            let slot = slots[index.min(slots.len() - 1)];
+            let replacement = available
+                .iter()
+                .filter(|candidate| !next.contains(&candidate.id))
+                .filter(|candidate| slot.positional_fit(candidate.position) > 0.0)
+                .max_by(|first, second| {
+                    score(first, slot)
+                        .partial_cmp(&score(second, slot))
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
+            let Some(replacement) = replacement else {
+                return Err(CareerError::InvalidState(format!(
+                    "no fit replacement for the {} slot",
+                    slot.position.label()
+                )));
+            };
+            next.insert(index, replacement.id);
+        } else {
+            // Put the player into the slot where he improves the XI most.
+            let mut best: Option<(usize, f32)> = None;
+            for (index, slot) in slots.iter().enumerate() {
+                if slot.positional_fit(player.position) <= 0.0 {
+                    continue;
+                }
+                let incumbent = next
+                    .get(index)
+                    .and_then(|id| self.world.player(*id))
+                    .map_or(0.0, |incumbent| score(incumbent, *slot));
+                let gain = score(player, *slot) - incumbent;
+                if best.is_none_or(|(_, best_gain)| gain > best_gain) {
+                    best = Some((index, gain));
+                }
+            }
+            let Some((index, _)) = best else {
+                return Err(CareerError::InvalidState(format!(
+                    "{} cannot play in a {}",
+                    player.position.label(),
+                    self.user_tactics.formation.code()
+                )));
+            };
+            next[index] = player_id;
+        }
+
+        self.user_lineup = next;
+        Ok(())
+    }
+
+    /// Restore engine auto-selection for the user's starting XI.
+    pub fn auto_pick_user_lineup(&mut self) {
+        self.user_lineup.clear();
     }
 
     fn tactics_for_club(&self, club_id: ClubId) -> Tactics {
-        let formation = if club_id == self.user_club_id {
-            Formation::FourFourTwo
-        } else {
-            Formation::ALL[(club_id as usize) % Formation::ALL.len()]
-        };
+        if club_id == self.user_club_id {
+            return self.user_tactics;
+        }
+        let formation = Formation::ALL[(club_id as usize) % Formation::ALL.len()];
         Tactics::with_formation(formation)
     }
 
@@ -1540,6 +1725,32 @@ impl Game {
                 club_id: self.user_club_id,
             });
         }
+        if !self.user_lineup.is_empty() {
+            if self.user_lineup.len() != 11 {
+                return Err(CareerError::InvalidState(format!(
+                    "the user starting XI has {} players",
+                    self.user_lineup.len()
+                )));
+            }
+            let mut lineup = HashSet::new();
+            for player_id in &self.user_lineup {
+                if !lineup.insert(*player_id) {
+                    return Err(CareerError::InvalidState(format!(
+                        "the user starting XI repeats player {player_id}"
+                    )));
+                }
+                let player = self.world.player(*player_id).ok_or_else(|| {
+                    CareerError::InvalidState(format!(
+                        "the user starting XI references missing player {player_id}"
+                    ))
+                })?;
+                if player.club_id != Some(self.user_club_id) {
+                    return Err(CareerError::InvalidState(format!(
+                        "player {player_id} in the user starting XI belongs to another club"
+                    )));
+                }
+            }
+        }
         if self.tables.len() != self.world.leagues.len() {
             return Err(CareerError::InvalidState(format!(
                 "{} league tables for {} leagues",
@@ -1883,6 +2094,35 @@ mod tests {
             assert!(summary.top_points > summary.bottom_points);
         }
         assert!(game.matches_played > 11_000);
+    }
+
+    #[test]
+    fn tactics_and_lineup_survive_a_save_round_trip() {
+        let mut game = game();
+        let tactics = Tactics::new(
+            Formation::ThreeFiveTwo,
+            crate::Mentality::Attacking,
+            crate::PassingStyle::Direct,
+            crate::Pressing::High,
+        );
+        let bench_player = game
+            .world
+            .players_of_club(game.user_club_id)
+            .map(|player| player.id)
+            .find(|player_id| !game.user_starting_xi().contains(player_id))
+            .expect("a bench player exists");
+        game.toggle_user_starter(bench_player)
+            .expect("bench player can be promoted");
+        game.set_user_tactics(tactics, Some(game.user_starting_xi()))
+            .expect("explicit lineup is accepted");
+        assert_eq!(game.user_tactics, tactics);
+        assert!(game.user_starting_xi().contains(&bench_player));
+
+        let json = serde_json::to_string(&game).expect("serialize game");
+        let restored: Game = serde_json::from_str(&json).expect("deserialize game");
+        assert_eq!(restored.user_tactics, tactics);
+        assert_eq!(restored.user_lineup, game.user_lineup);
+        restored.validate().expect("tactics state is valid");
     }
 
     #[test]

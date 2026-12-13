@@ -33,8 +33,8 @@ pub use career::{
     SeasonSummary, StopReason, TransferOffer, CAREER_FORMAT_VERSION,
 };
 pub use generator::{
-    generate_world, WorldGenConfig, CLUBS_PER_DIVISION, DIVISIONS_PER_NATION, FREE_AGENTS, NATIONS,
-    PLAYERS_PER_CLUB,
+    generate_world, generate_world_with_free_agents, WorldGenConfig, CLUBS_PER_DIVISION,
+    DIVISIONS_PER_NATION, FREE_AGENTS, NATIONS, PLAYERS_PER_CLUB,
 };
 pub use inbox::{EntityKind, InboxEntity, InboxItem, InboxKind, MAX_INBOX_ITEMS};
 pub use match_engine::{

@@ -1,0 +1,38 @@
+import type {
+  AdvanceReportView_Serialize,
+  AppStatus_Serialize,
+  AttributeView,
+  ClubView_Serialize,
+  FixtureView_Serialize,
+  InboxItemView,
+  LeagueSummaryView,
+  LeagueTableView,
+  MatchReportView_Serialize,
+  PlayerProfileView_Serialize,
+  PlayerSummaryView_Serialize,
+  SquadView_Serialize,
+  TacticsSlotView_Serialize,
+  TacticsView_Serialize,
+} from "../bindings";
+
+export type AppStatus = AppStatus_Serialize;
+export type PlayerSummary = PlayerSummaryView_Serialize;
+export type PlayerProfile = PlayerProfileView_Serialize;
+export type Squad = SquadView_Serialize;
+export type Tactics = TacticsView_Serialize;
+export type TacticsSlot = TacticsSlotView_Serialize;
+export type LeagueSummary = LeagueSummaryView;
+export type LeagueTable = LeagueTableView;
+export type Fixture = FixtureView_Serialize;
+export type MatchReport = MatchReportView_Serialize;
+export type Club = ClubView_Serialize;
+export type InboxItem = InboxItemView;
+export type AdvanceReport = AdvanceReportView_Serialize;
+export type Attributes = AttributeView;
+
+export type PlayerMap = Map<number, PlayerSummary>;
+export type ClubMap = Map<number, Club>;
+
+export function playerMap(players: PlayerSummary[]): PlayerMap {
+  return new Map(players.map((player) => [player.id, player]));
+}
