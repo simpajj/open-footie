@@ -1,0 +1,19 @@
+[package]
+name = "sim-core"
+description = "Headless football management simulation core. No Tauri, no SQLite."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "sim_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cli-soak"
+path = "src/bin/cli_soak.rs"
+
+[dependencies]

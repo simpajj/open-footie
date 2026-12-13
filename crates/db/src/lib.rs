@@ -1,0 +1,317 @@
+//! SQLite persistence for OpenFootie.
+//!
+//! The crate owns the bundled SQLite build, PRAGMA configuration, and forward-only
+//! schema migrations. Migrations are applied in a transaction each and recorded in
+//! `schema_history`; `PRAGMA user_version` is the fast path for "what version is on
+//! disk?". Opening a database always brings it up to the latest schema.
+
+use std::fs;
+use std::path::Path;
+use std::time::Duration;
+
+use rusqlite::{params, Connection};
+
+/// A single forward-only schema migration.
+#[derive(Debug, Clone, Copy)]
+pub struct Migration {
+    pub version: u32,
+    pub name: &'static str,
+    pub sql: &'static str,
+}
+
+/// Ordered migrations. Versions must be contiguous starting at 1.
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "core_schema",
+        sql: include_str!("../migrations/0001_core_schema.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "saves",
+        sql: include_str!("../migrations/0002_saves.sql"),
+    },
+];
+
+/// Highest schema version this build of the app understands.
+pub fn latest_schema_version() -> u32 {
+    MIGRATIONS.last().map_or(0, |migration| migration.version)
+}
+
+/// Result of running pending migrations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MigrationOutcome {
+    pub from: u32,
+    pub to: u32,
+    pub applied: usize,
+}
+
+impl MigrationOutcome {
+    pub fn was_current(&self) -> bool {
+        self.applied == 0
+    }
+}
+
+/// Public snapshot of a database's health, used by the app status command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatabaseInfo {
+    pub schema_version: u32,
+    pub latest_schema_version: u32,
+    pub journal_mode: String,
+    pub location: String,
+}
+
+impl DatabaseInfo {
+    pub fn up_to_date(&self) -> bool {
+        self.schema_version == self.latest_schema_version
+    }
+}
+
+/// Errors from opening, migrating, or querying the database.
+#[derive(Debug, thiserror::Error)]
+pub enum DbError {
+    #[error("sqlite error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+
+    #[error("migration {version} ({name}) failed: {source}")]
+    Migration {
+        version: u32,
+        name: &'static str,
+        #[source]
+        source: rusqlite::Error,
+    },
+
+    #[error("database schema version {found} is newer than this build supports ({supported})")]
+    SchemaTooNew { found: u32, supported: u32 },
+
+    #[error("invalid database schema version: {0}")]
+    InvalidVersion(i64),
+
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+/// A migrated SQLite database ready for repository use.
+#[derive(Debug)]
+pub struct Database {
+    connection: Connection,
+    location: String,
+}
+
+impl Database {
+    /// Open (or create) a database file and bring it up to the latest schema.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, DbError> {
+        let path = path.as_ref();
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
+
+        let connection = Connection::open(path)?;
+        let mut database = Self {
+            connection,
+            location: path.display().to_string(),
+        };
+        database.configure()?;
+        database.migrate()?;
+        Ok(database)
+    }
+
+    /// Open a transient database, used by tests and throwaway simulations.
+    pub fn open_in_memory() -> Result<Self, DbError> {
+        let connection = Connection::open_in_memory()?;
+        let mut database = Self {
+            connection,
+            location: ":memory:".to_string(),
+        };
+        database.configure()?;
+        database.migrate()?;
+        Ok(database)
+    }
+
+    fn configure(&self) -> Result<(), DbError> {
+        self.connection
+            .execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;")?;
+        self.connection.busy_timeout(Duration::from_secs(5))?;
+        Ok(())
+    }
+
+    /// Raw connection for repositories inside this crate or higher layers.
+    pub fn connection(&self) -> &Connection {
+        &self.connection
+    }
+
+    pub fn location(&self) -> &str {
+        &self.location
+    }
+
+    pub fn schema_version(&self) -> Result<u32, DbError> {
+        let version: i64 = self
+            .connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        u32::try_from(version).map_err(|_| DbError::InvalidVersion(version))
+    }
+
+    /// Apply every migration newer than the database's current version.
+    ///
+    /// Each migration and its version bump live in one transaction, so a failure
+    /// leaves the database exactly at the previous version.
+    pub fn migrate(&mut self) -> Result<MigrationOutcome, DbError> {
+        let from = self.schema_version()?;
+        let latest = latest_schema_version();
+
+        if from > latest {
+            return Err(DbError::SchemaTooNew {
+                found: from,
+                supported: latest,
+            });
+        }
+
+        let mut applied = 0usize;
+        for migration in MIGRATIONS.iter().filter(|m| m.version > from) {
+            let transaction = self.connection.transaction()?;
+            transaction
+                .execute_batch(migration.sql)
+                .map_err(|source| DbError::Migration {
+                    version: migration.version,
+                    name: migration.name,
+                    source,
+                })?;
+            transaction.pragma_update(None, "user_version", i64::from(migration.version))?;
+            transaction.execute(
+                "INSERT INTO schema_history (version, name) VALUES (?1, ?2)",
+                params![migration.version, migration.name],
+            )?;
+            transaction.commit()?;
+            applied += 1;
+        }
+
+        Ok(MigrationOutcome {
+            from,
+            to: latest,
+            applied,
+        })
+    }
+
+    /// Everything the status command needs to assert persistence is healthy.
+    pub fn info(&self) -> Result<DatabaseInfo, DbError> {
+        let journal_mode: String = self
+            .connection
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+        Ok(DatabaseInfo {
+            schema_version: self.schema_version()?,
+            latest_schema_version: latest_schema_version(),
+            journal_mode,
+            location: self.location.clone(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn table_exists(database: &Database, name: &str) -> bool {
+        database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                [name],
+                |row| row.get::<_, i64>(0),
+            )
+            .expect("sqlite_master query")
+            > 0
+    }
+
+    #[test]
+    fn migration_versions_are_contiguous() {
+        for (index, migration) in MIGRATIONS.iter().enumerate() {
+            assert_eq!(migration.version, index as u32 + 1);
+            assert!(!migration.name.is_empty());
+        }
+        assert_eq!(latest_schema_version(), MIGRATIONS.len() as u32);
+    }
+
+    #[test]
+    fn opening_a_database_applies_every_migration() {
+        let database = Database::open_in_memory().expect("open in-memory database");
+
+        assert_eq!(database.schema_version().unwrap(), latest_schema_version());
+        assert!(table_exists(&database, "meta"));
+        assert!(table_exists(&database, "schema_history"));
+        assert!(table_exists(&database, "worlds"));
+        assert!(table_exists(&database, "saves"));
+
+        let history: i64 = database
+            .connection()
+            .query_row("SELECT COUNT(*) FROM schema_history", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(history, i64::from(latest_schema_version()));
+    }
+
+    #[test]
+    fn migrating_twice_is_a_no_op() {
+        let mut database = Database::open_in_memory().expect("open in-memory database");
+        let outcome = database.migrate().expect("second migration run");
+
+        assert!(outcome.was_current());
+        assert_eq!(outcome.from, latest_schema_version());
+        assert_eq!(outcome.to, latest_schema_version());
+        assert_eq!(outcome.applied, 0);
+    }
+
+    #[test]
+    fn newer_schema_is_rejected() {
+        let mut database = Database::open_in_memory().expect("open in-memory database");
+        database
+            .connection()
+            .pragma_update(None, "user_version", 999i64)
+            .unwrap();
+
+        let error = database
+            .migrate()
+            .expect_err("newer schema must be rejected");
+        assert!(matches!(
+            error,
+            DbError::SchemaTooNew {
+                found: 999,
+                supported: _
+            }
+        ));
+    }
+
+    #[test]
+    fn foreign_keys_are_enforced() {
+        let database = Database::open_in_memory().expect("open in-memory database");
+        let error = database
+            .connection()
+            .execute(
+                "INSERT INTO saves (world_id, name, manager_name, season_start_year, game_date, engine_version)
+                 VALUES (404, 'Orphan save', 'Nobody', 2025, '2025-07-01', '0.1.0')",
+                [],
+            )
+            .expect_err("foreign key must reject orphan save");
+        assert!(error.to_string().to_lowercase().contains("foreign key"));
+    }
+
+    #[test]
+    fn bundled_sqlite_is_recent_enough_for_strict_tables() {
+        let version: String = Database::open_in_memory()
+            .unwrap()
+            .connection()
+            .query_row("SELECT sqlite_version()", [], |row| row.get(0))
+            .unwrap();
+        let minor: u32 = version
+            .split('.')
+            .nth(1)
+            .and_then(|part| part.parse().ok())
+            .expect("sqlite version has a minor component");
+
+        // STRICT tables and modern window functions need a recent bundled SQLite.
+        assert!(
+            version.starts_with("3.") && minor >= 37,
+            "bundled sqlite is too old: {version}"
+        );
+    }
+}
