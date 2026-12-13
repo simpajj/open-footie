@@ -4,11 +4,37 @@
 //! knowledge of Tauri, SQLite, the filesystem, or the UI, which keeps it runnable
 //! in fast CLI soak tests and in parallel worker threads.
 //!
-//! Phase 1 deliberately models a thin slice: a calendar, seasons, and weekly
-//! matchdays. The shape is built to grow into fixtures, squads, tactics, and AI.
+//! The crate has two layers:
+//! - [`world`] and [`generator`] hold the full football domain: nations, leagues,
+//!   clubs, squads, contracts, and fixtures, plus a versioned JSON pack format.
+//! - [`Engine`] is still the phase-1 weekly clock, kept as the small headless
+//!   loop that later phases will drive with the generated world.
 
 use std::fmt;
 use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+pub mod attributes;
+pub mod generator;
+mod rng;
+pub mod schedule;
+pub mod world;
+
+pub use attributes::{Attributes, HiddenAttributes, PlayerArchetype, Position, PositionGroup};
+pub use generator::{
+    generate_world, WorldGenConfig, CLUBS_PER_DIVISION, DIVISIONS_PER_NATION, FREE_AGENTS, NATIONS,
+    PLAYERS_PER_CLUB,
+};
+pub use schedule::{
+    berger_schedule, verify_league_schedule, ScheduleError, ScheduledMatch, ScheduledRound,
+};
+pub use world::{
+    Club, ClubColors, ClubId, Color, Fixture, FixtureId, League, LeagueId, MatchResult, Nation,
+    NationId, Player, PlayerId, Stadium, World, WorldError, WorldPack, WORLD_FORMAT_VERSION,
+};
+
+use rng::SplitMix64;
 
 /// Semantic version of the simulation core, surfaced in the app status panel.
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -65,6 +91,31 @@ impl GameDate {
         format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
     }
 
+    /// Parse the ISO-8601 form produced by [`GameDate::to_iso`].
+    pub fn parse_iso(text: &str) -> Result<Self, DateError> {
+        let bytes = text.as_bytes();
+        if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+            return Err(DateError::InvalidFormat);
+        }
+        let mut parts = text.split('-');
+        let year = parts
+            .next()
+            .and_then(|part| part.parse::<u16>().ok())
+            .ok_or(DateError::InvalidFormat)?;
+        let month = parts
+            .next()
+            .and_then(|part| part.parse::<u8>().ok())
+            .ok_or(DateError::InvalidFormat)?;
+        let day = parts
+            .next()
+            .and_then(|part| part.parse::<u8>().ok())
+            .ok_or(DateError::InvalidFormat)?;
+        if parts.next().is_some() {
+            return Err(DateError::InvalidFormat);
+        }
+        Self::new(year, month, day)
+    }
+
     /// Advance by a whole number of days, rolling months and years correctly.
     pub fn add_days(self, mut days: u32) -> Self {
         let mut date = self;
@@ -99,9 +150,25 @@ impl fmt::Display for GameDate {
     }
 }
 
+/// Dates cross the JSON boundary as ISO-8601 strings, which keeps hand-edited
+/// community world packs readable and makes SQLite storage a plain TEXT lookup.
+impl Serialize for GameDate {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_iso())
+    }
+}
+
+impl<'de> Deserialize<'de> for GameDate {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::parse_iso(&text).map_err(serde::de::Error::custom)
+    }
+}
+
 /// Reasons a [`GameDate`] could not be constructed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DateError {
+    InvalidFormat,
     InvalidYear,
     InvalidMonth(u8),
     InvalidDay { month: u8, day: u8, last_day: u8 },
@@ -110,6 +177,7 @@ pub enum DateError {
 impl fmt::Display for DateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidFormat => write!(f, "date must be formatted as YYYY-MM-DD"),
             Self::InvalidYear => write!(f, "year must be at least 1"),
             Self::InvalidMonth(month) => write!(f, "month {month} is outside 1..=12"),
             Self::InvalidDay {
@@ -364,33 +432,6 @@ pub fn run_soak(options: SoakOptions) -> SoakReport {
     }
 }
 
-/// Small deterministic PRNG (SplitMix64) so sim-core stays dependency-free.
-#[derive(Debug, Clone)]
-struct SplitMix64 {
-    state: u64,
-}
-
-impl SplitMix64 {
-    fn new(seed: u64) -> Self {
-        Self { state: seed }
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    /// Inclusive range. `max` must be greater than or equal to `min`.
-    fn range_inclusive(&mut self, min: u32, max: u32) -> u32 {
-        debug_assert!(min <= max);
-        let span = u64::from(max - min) + 1;
-        min + (self.next_u64() % span) as u32
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -400,10 +441,32 @@ mod tests {
         let date = GameDate::new(2025, 7, 1).expect("valid");
         assert_eq!(date.to_string(), "01 Jul 2025");
         assert_eq!(date.to_iso(), "2025-07-01");
+        assert_eq!(GameDate::parse_iso("2025-07-01").expect("valid"), date);
+        assert_eq!(
+            GameDate::parse_iso("2025-7-1"),
+            Err(DateError::InvalidFormat)
+        );
+        assert_eq!(
+            GameDate::parse_iso("2025-02-29"),
+            Err(DateError::InvalidDay {
+                month: 2,
+                day: 29,
+                last_day: 28
+            })
+        );
         assert!(GameDate::new(2025, 2, 29).is_err());
         assert!(GameDate::new(2024, 2, 29).is_ok());
         assert!(GameDate::new(2025, 13, 1).is_err());
         assert!(GameDate::new(2025, 4, 31).is_err());
+    }
+
+    #[test]
+    fn dates_serialize_as_iso_strings() {
+        let date = GameDate::new(2025, 7, 1).expect("valid");
+        let json = serde_json::to_string(&date).expect("serialize date");
+        assert_eq!(json, "\"2025-07-01\"");
+        let parsed: GameDate = serde_json::from_str(&json).expect("deserialize date");
+        assert_eq!(parsed, date);
     }
 
     #[test]

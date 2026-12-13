@@ -10,4 +10,9 @@ repository.workspace = true
 
 [dependencies]
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+sim-core = { workspace = true }
 thiserror = { workspace = true }
+
+[[bin]]
+name = "cli-worldgen"
+path = "src/bin/cli_worldgen.rs"

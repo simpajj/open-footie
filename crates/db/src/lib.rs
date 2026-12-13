@@ -11,6 +11,10 @@ use std::time::Duration;
 
 use rusqlite::{params, Connection};
 
+mod world_store;
+
+pub use world_store::write_world_file;
+
 /// A single forward-only schema migration.
 #[derive(Debug, Clone, Copy)]
 pub struct Migration {
@@ -30,6 +34,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 2,
         name: "saves",
         sql: include_str!("../migrations/0002_saves.sql"),
+    },
+    Migration {
+        version: 3,
+        name: "world_domain",
+        sql: include_str!("../migrations/0003_world_domain.sql"),
     },
 ];
 
@@ -89,6 +98,15 @@ pub enum DbError {
 
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+
+    #[error("world is invalid: {0}")]
+    InvalidWorld(String),
+
+    #[error("world {0} was not found")]
+    WorldNotFound(i64),
+
+    #[error("corrupt world data: {0}")]
+    CorruptWorld(String),
 }
 
 /// A migrated SQLite database ready for repository use.
@@ -242,6 +260,11 @@ mod tests {
         assert!(table_exists(&database, "schema_history"));
         assert!(table_exists(&database, "worlds"));
         assert!(table_exists(&database, "saves"));
+        assert!(table_exists(&database, "nations"));
+        assert!(table_exists(&database, "leagues"));
+        assert!(table_exists(&database, "clubs"));
+        assert!(table_exists(&database, "players"));
+        assert!(table_exists(&database, "fixtures"));
 
         let history: i64 = database
             .connection()
