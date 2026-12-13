@@ -83,6 +83,17 @@ impl MatchTeam {
         club_id: ClubId,
         tactics: Tactics,
     ) -> Result<Self, MatchError> {
+        Self::from_world_with_unavailable(world, club_id, tactics, &HashSet::new())
+    }
+
+    /// Build a match team while skipping players the career layer knows are
+    /// injured or otherwise unavailable. The team still needs eleven fit players.
+    pub fn from_world_with_unavailable(
+        world: &World,
+        club_id: ClubId,
+        tactics: Tactics,
+        unavailable: &HashSet<PlayerId>,
+    ) -> Result<Self, MatchError> {
         let club = world
             .club(club_id)
             .ok_or(MatchError::UnknownClub { club_id })?;
@@ -114,6 +125,7 @@ impl MatchTeam {
             let best = available
                 .iter()
                 .copied()
+                .filter(|index| !unavailable.contains(&players[*index].id))
                 .filter(|index| slot.positional_fit(players[*index].position) > 0.0)
                 .max_by(|first, second| {
                     selection_score(&players[*first], *slot)

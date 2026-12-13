@@ -1,0 +1,348 @@
+//! Typed career DTOs at the IPC boundary.
+//!
+//! `sim-core` stays free of Specta. These mirrors exist only to give React
+//! generated, camelCase, serialisable shapes with enum unions where the core
+//! uses Rust enums.
+
+use db::SaveSummary;
+use serde::{Deserialize, Serialize};
+use sim_core::{
+    AdvanceReport, EntityKind, Game, InboxItem, InboxKind, LeagueTable, MatchSummary, StopReason,
+};
+use specta::Type;
+
+use crate::status::SeasonPhase;
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NewGameRequest {
+    pub manager_name: String,
+    pub club_id: u32,
+    pub seed: u64,
+    pub season_start_year: u16,
+}
+
+impl Default for NewGameRequest {
+    fn default() -> Self {
+        Self {
+            manager_name: "A. Newman".to_string(),
+            club_id: 1,
+            seed: 42,
+            season_start_year: 2025,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GameView {
+    pub manager_name: String,
+    pub club_id: u32,
+    pub club_name: String,
+    pub league_id: u32,
+    pub league_name: String,
+    pub date: String,
+    pub date_iso: String,
+    pub season: String,
+    pub phase: SeasonPhase,
+    pub days_simulated: u32,
+    pub matches_played: u32,
+    pub goals_scored: u32,
+    pub goals_per_match: f64,
+    pub user_position: Option<u16>,
+    pub unread_inbox: u32,
+}
+
+impl From<&Game> for GameView {
+    fn from(game: &Game) -> Self {
+        let club = game.user_club();
+        let league = game.user_league();
+        Self {
+            manager_name: game.manager_name.clone(),
+            club_id: club.id,
+            club_name: club.name.clone(),
+            league_id: league.id,
+            league_name: league.name.clone(),
+            date: game.date.to_string(),
+            date_iso: game.date.to_iso(),
+            season: game.season_label(),
+            phase: SeasonPhase::from(game.phase()),
+            days_simulated: game.days_simulated,
+            matches_played: game.matches_played,
+            goals_scored: game.goals_scored,
+            goals_per_match: game.goals_per_match(),
+            user_position: game.user_position(),
+            unread_inbox: game.unread_inbox_count(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchSummaryView {
+    pub fixture_id: u32,
+    pub date: String,
+    pub league_id: u32,
+    pub league_name: String,
+    pub matchday: u16,
+    pub home_club_id: u32,
+    pub home_name: String,
+    pub away_club_id: u32,
+    pub away_name: String,
+    pub home_goals: u8,
+    pub away_goals: u8,
+    pub scoreline: String,
+}
+
+impl From<MatchSummary> for MatchSummaryView {
+    fn from(summary: MatchSummary) -> Self {
+        let scoreline = summary.scoreline();
+        Self {
+            fixture_id: summary.fixture_id,
+            date: summary.date.to_iso(),
+            league_id: summary.league_id,
+            league_name: summary.league_name,
+            matchday: summary.matchday,
+            home_club_id: summary.home_club_id,
+            home_name: summary.home_name,
+            away_club_id: summary.away_club_id,
+            away_name: summary.away_name,
+            home_goals: summary.home_goals,
+            away_goals: summary.away_goals,
+            scoreline,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReasonView {
+    UserMatch,
+    InjuryToStarter,
+    TransferOffer,
+    MonthEnd,
+    SeasonEnd,
+}
+
+impl From<StopReason> for StopReasonView {
+    fn from(reason: StopReason) -> Self {
+        match reason {
+            StopReason::UserMatch => Self::UserMatch,
+            StopReason::InjuryToStarter => Self::InjuryToStarter,
+            StopReason::TransferOffer => Self::TransferOffer,
+            StopReason::MonthEnd => Self::MonthEnd,
+            StopReason::SeasonEnd => Self::SeasonEnd,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AdvanceReportView {
+    pub from_date: String,
+    pub to_date: String,
+    pub to_date_iso: String,
+    pub days_advanced: u32,
+    pub matches_played: u32,
+    pub goals_scored: u32,
+    pub stop: Option<StopReasonView>,
+    pub user_match: Option<MatchSummaryView>,
+    pub new_inbox: Vec<InboxItemView>,
+    pub month_changed: bool,
+    pub season_changed: bool,
+    pub auto_saved: Option<SaveSummaryView>,
+}
+
+impl AdvanceReportView {
+    pub fn from_report(report: AdvanceReport, auto_saved: Option<SaveSummaryView>) -> Self {
+        let to_date_iso = report.to.to_iso();
+        Self {
+            from_date: report.from.to_string(),
+            to_date: report.to.to_string(),
+            to_date_iso,
+            days_advanced: report.days_advanced,
+            matches_played: report.matches_played,
+            goals_scored: report.goals_scored,
+            stop: report.stop.map(StopReasonView::from),
+            user_match: report.user_match.map(MatchSummaryView::from),
+            new_inbox: report
+                .new_inbox
+                .into_iter()
+                .map(InboxItemView::from)
+                .collect(),
+            month_changed: report.month_changed,
+            season_changed: report.season_changed,
+            auto_saved,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum InboxKindView {
+    MatchReport,
+    LeagueRoundup,
+    WonderkidDebut,
+    InjuryReport,
+    BoardUpdate,
+    TransferBid,
+    SeasonReview,
+}
+
+impl From<InboxKind> for InboxKindView {
+    fn from(kind: InboxKind) -> Self {
+        match kind {
+            InboxKind::MatchReport => Self::MatchReport,
+            InboxKind::LeagueRoundup => Self::LeagueRoundup,
+            InboxKind::WonderkidDebut => Self::WonderkidDebut,
+            InboxKind::InjuryReport => Self::InjuryReport,
+            InboxKind::BoardUpdate => Self::BoardUpdate,
+            InboxKind::TransferBid => Self::TransferBid,
+            InboxKind::SeasonReview => Self::SeasonReview,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum EntityKindView {
+    Player,
+    Club,
+    Match,
+}
+
+impl From<EntityKind> for EntityKindView {
+    fn from(kind: EntityKind) -> Self {
+        match kind {
+            EntityKind::Player => Self::Player,
+            EntityKind::Club => Self::Club,
+            EntityKind::Match => Self::Match,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxEntityView {
+    pub kind: EntityKindView,
+    pub id: u32,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxItemView {
+    pub id: u64,
+    pub date: String,
+    pub kind: InboxKindView,
+    pub headline: String,
+    pub body: Vec<String>,
+    pub entities: Vec<InboxEntityView>,
+    pub read: bool,
+}
+
+impl From<InboxItem> for InboxItemView {
+    fn from(item: InboxItem) -> Self {
+        Self {
+            id: item.id,
+            date: item.date.to_iso(),
+            kind: InboxKindView::from(item.kind),
+            headline: item.headline,
+            body: item.body,
+            entities: item
+                .entities
+                .into_iter()
+                .map(|entity| InboxEntityView {
+                    kind: EntityKindView::from(entity.kind),
+                    id: entity.id,
+                    label: entity.label,
+                })
+                .collect(),
+            read: item.read,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LeagueTableRowView {
+    pub position: u16,
+    pub club_id: u32,
+    pub club_name: String,
+    pub short_name: String,
+    pub played: u16,
+    pub won: u16,
+    pub drawn: u16,
+    pub lost: u16,
+    pub goals_for: u16,
+    pub goals_against: u16,
+    pub goal_difference: i16,
+    pub points: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LeagueTableView {
+    pub league_id: u32,
+    pub league_name: String,
+    pub season_label: String,
+    pub rows: Vec<LeagueTableRowView>,
+}
+
+impl From<&LeagueTable> for LeagueTableView {
+    fn from(table: &LeagueTable) -> Self {
+        Self {
+            league_id: table.league_id,
+            league_name: table.league_name.clone(),
+            season_label: table.season_label.clone(),
+            rows: table
+                .rows
+                .iter()
+                .map(|row| LeagueTableRowView {
+                    position: row.position,
+                    club_id: row.club_id,
+                    club_name: row.club_name.clone(),
+                    short_name: row.short_name.clone(),
+                    played: row.played,
+                    won: row.won,
+                    drawn: row.drawn,
+                    lost: row.lost,
+                    goals_for: row.goals_for,
+                    goals_against: row.goals_against,
+                    goal_difference: row.goal_difference,
+                    points: row.points,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveSummaryView {
+    pub id: i64,
+    pub name: String,
+    pub manager_name: String,
+    pub club_id: u32,
+    pub club_name: String,
+    pub season_label: String,
+    pub game_date: String,
+    pub auto_save: bool,
+    pub updated_at: String,
+}
+
+impl From<SaveSummary> for SaveSummaryView {
+    fn from(summary: SaveSummary) -> Self {
+        Self {
+            id: summary.id,
+            name: summary.name,
+            manager_name: summary.manager_name,
+            club_id: summary.club_id,
+            club_name: summary.club_name,
+            season_label: summary.season_label,
+            game_date: summary.game_date,
+            auto_save: summary.auto_save,
+            updated_at: summary.updated_at,
+        }
+    }
+}

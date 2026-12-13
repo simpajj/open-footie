@@ -75,7 +75,7 @@ export default function App() {
           <div>
             <h1 className="text-sm font-semibold tracking-[0.3em] text-slate-100">OPENFOOTIE</h1>
             <p className="text-[9px] tracking-[0.2em] text-slate-600">
-              CM 01/02 INSPIRED · PHASE 1
+              CM 01/02 INSPIRED · PHASE 4
             </p>
           </div>
         </div>
@@ -112,8 +112,12 @@ export default function App() {
         <aside className="hidden w-52 shrink-0 flex-col border-r border-pitch-line bg-pitch-900/60 md:flex">
           <div className="border-b border-pitch-line px-3 py-3">
             <p className="text-[9px] tracking-[0.22em] text-slate-600">MANAGER</p>
-            <p className="mt-0.5 text-xs text-slate-200">A. NEWMAN</p>
-            <p className="text-[10px] text-slate-600">Unattached · profile placeholder</p>
+            <p className="mt-0.5 text-xs text-slate-200">
+              {engine?.managerName ?? "A. NEWMAN"}
+            </p>
+            <p className="text-[10px] text-slate-600">
+              {engine ? `${engine.clubName} · ${engine.leagueName}` : "Unattached"}
+            </p>
           </div>
 
           <nav className="flex flex-col gap-0.5 p-2" aria-label="Sections">

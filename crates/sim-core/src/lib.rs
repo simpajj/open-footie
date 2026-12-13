@@ -18,17 +18,25 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub mod attributes;
+pub mod career;
 pub mod generator;
+pub mod inbox;
 pub mod match_engine;
 mod rng;
 pub mod schedule;
+pub mod stats;
 pub mod world;
 
 pub use attributes::{Attributes, HiddenAttributes, PlayerArchetype, Position, PositionGroup};
+pub use career::{
+    AdvanceReport, CareerError, DayReport, Game, InjuryStatus, MatchSummary, NewGameConfig,
+    SeasonSummary, StopReason, TransferOffer, CAREER_FORMAT_VERSION,
+};
 pub use generator::{
     generate_world, WorldGenConfig, CLUBS_PER_DIVISION, DIVISIONS_PER_NATION, FREE_AGENTS, NATIONS,
     PLAYERS_PER_CLUB,
 };
+pub use inbox::{EntityKind, InboxEntity, InboxItem, InboxKind, MAX_INBOX_ITEMS};
 pub use match_engine::{
     season_soak, simulate_match, CardReason, Commentary, EventContext, Formation, FormationLine,
     FormationSlot, InjurySeverity, MatchConfig, MatchError, MatchEvent, MatchPlayer, MatchReport,
@@ -39,6 +47,7 @@ pub use match_engine::{
 pub use schedule::{
     berger_schedule, verify_league_schedule, ScheduleError, ScheduledMatch, ScheduledRound,
 };
+pub use stats::{LeagueTable, LeagueTableRow, PlayerMatchRating, PlayerSeasonStats, TopScorer};
 pub use world::{
     Club, ClubColors, ClubId, Color, Fixture, FixtureId, League, LeagueId, MatchResult, Nation,
     NationId, Player, PlayerId, Stadium, World, WorldError, WorldPack, WORLD_FORMAT_VERSION,
@@ -94,6 +103,11 @@ impl GameDate {
 
     pub fn day(self) -> u8 {
         self.day
+    }
+
+    /// Three-letter English month, used in board updates and news headlines.
+    pub fn month_name(self) -> &'static str {
+        MONTH_NAMES[usize::from(self.month - 1)]
     }
 
     /// ISO-8601 representation, handy for storage and the IPC boundary.
