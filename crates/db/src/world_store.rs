@@ -1,0 +1,617 @@
+//! Persistence for the full generated world.
+//!
+//! Saving is a single transaction with one prepared statement per table. That
+//! keeps a 120-club / 2,600-player world comfortably under the one-second
+//! interactive budget, even in debug builds.
+
+use std::path::Path;
+
+use rusqlite::{params, OptionalExtension, Row};
+use sim_core::{
+    Club, ClubColors, Color, Fixture, League, MatchResult, Nation, Player, Stadium, World,
+    WORLD_FORMAT_VERSION,
+};
+
+use crate::{Database, DbError};
+
+impl Database {
+    /// Save one validated world and return its database id.
+    ///
+    /// The caller owns the transaction boundary: either every entity is stored
+    /// or nothing is, so a failed save never leaves a half-imported world.
+    pub fn save_world(&mut self, world: &World) -> Result<i64, DbError> {
+        world
+            .validate()
+            .map_err(|error| DbError::InvalidWorld(error.to_string()))?;
+
+        let transaction = self.connection.transaction()?;
+        transaction.execute(
+            "INSERT INTO worlds (name, seed, season_start_year, format_version)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                &world.name,
+                world.seed as i64,
+                i64::from(world.season_start_year),
+                i64::from(WORLD_FORMAT_VERSION)
+            ],
+        )?;
+        let world_id = transaction.last_insert_rowid();
+
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO nations (world_id, id, name, code, reputation)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for nation in &world.nations {
+                insert.execute(params![
+                    world_id,
+                    i64::from(nation.id),
+                    &nation.name,
+                    &nation.code,
+                    i64::from(nation.reputation)
+                ])?;
+            }
+        }
+
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO leagues (
+                     world_id, id, nation_id, name, tier, reputation,
+                     promotion_spots, relegation_spots
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?;
+            for league in &world.leagues {
+                insert.execute(params![
+                    world_id,
+                    i64::from(league.id),
+                    i64::from(league.nation_id),
+                    &league.name,
+                    i64::from(league.tier),
+                    i64::from(league.reputation),
+                    i64::from(league.promotion_spots),
+                    i64::from(league.relegation_spots)
+                ])?;
+            }
+        }
+
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO clubs (
+                     world_id, id, nation_id, league_id, name, short_name, reputation,
+                     balance, wage_budget, stadium_name, stadium_capacity,
+                     primary_color, secondary_color
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            )?;
+            for club in &world.clubs {
+                insert.execute(params![
+                    world_id,
+                    i64::from(club.id),
+                    i64::from(club.nation_id),
+                    i64::from(club.league_id),
+                    &club.name,
+                    &club.short_name,
+                    i64::from(club.reputation),
+                    club.balance,
+                    i64::from(club.wage_budget),
+                    &club.stadium.name,
+                    i64::from(club.stadium.capacity),
+                    club.colors.primary.to_hex(),
+                    club.colors.secondary.to_hex()
+                ])?;
+            }
+        }
+
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO players (
+                     world_id, id, club_id, nation_id, name, position, age, squad_number,
+                     finishing, passing, dribbling, tackling, marking, crossing, goalkeeping,
+                     decisions, vision, composure, work_rate, leadership, pace, stamina, strength,
+                     current_ability, potential, consistency, injury_proneness,
+                     morale, form, fitness, wage, contract_expires, archetype
+                 ) VALUES (
+                     ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+                     ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23,
+                     ?24, ?25, ?26, ?27,
+                     ?28, ?29, ?30, ?31, ?32, ?33
+                 )",
+            )?;
+            for player in &world.players {
+                let attributes = player.attributes;
+                let hidden = player.hidden;
+                insert.execute(params![
+                    world_id,
+                    i64::from(player.id),
+                    player.club_id.map(i64::from),
+                    i64::from(player.nation_id),
+                    &player.name,
+                    player.position.code(),
+                    i64::from(player.age),
+                    player.squad_number.map(i64::from),
+                    i64::from(attributes.finishing),
+                    i64::from(attributes.passing),
+                    i64::from(attributes.dribbling),
+                    i64::from(attributes.tackling),
+                    i64::from(attributes.marking),
+                    i64::from(attributes.crossing),
+                    i64::from(attributes.goalkeeping),
+                    i64::from(attributes.decisions),
+                    i64::from(attributes.vision),
+                    i64::from(attributes.composure),
+                    i64::from(attributes.work_rate),
+                    i64::from(attributes.leadership),
+                    i64::from(attributes.pace),
+                    i64::from(attributes.stamina),
+                    i64::from(attributes.strength),
+                    i64::from(hidden.current_ability),
+                    i64::from(hidden.potential),
+                    i64::from(hidden.consistency),
+                    i64::from(hidden.injury_proneness),
+                    i64::from(player.morale),
+                    i64::from(player.form),
+                    i64::from(player.fitness),
+                    i64::from(player.wage),
+                    player.contract_expires.to_iso(),
+                    player.archetype.code()
+                ])?;
+            }
+        }
+
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO fixtures (
+                     world_id, id, league_id, season_start_year, matchday, kickoff_date,
+                     home_club_id, away_club_id, home_goals, away_goals
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            )?;
+            for fixture in &world.fixtures {
+                insert.execute(params![
+                    world_id,
+                    i64::from(fixture.id),
+                    i64::from(fixture.league_id),
+                    i64::from(fixture.season_start_year),
+                    i64::from(fixture.matchday),
+                    fixture.date.to_iso(),
+                    i64::from(fixture.home_club_id),
+                    i64::from(fixture.away_club_id),
+                    fixture.result.map(|result| i64::from(result.home_goals)),
+                    fixture.result.map(|result| i64::from(result.away_goals))
+                ])?;
+            }
+        }
+
+        transaction.commit()?;
+        Ok(world_id)
+    }
+
+    /// Rebuild a complete world from its database rows.
+    ///
+    /// Rows are read back in id order, so export remains deterministic and a
+    /// save/load round trip is byte-for-byte comparable in memory.
+    pub fn load_world(&self, world_id: i64) -> Result<World, DbError> {
+        let header = self
+            .connection
+            .query_row(
+                "SELECT name, seed, season_start_year, format_version
+                 FROM worlds WHERE id = ?1",
+                [world_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, i64>(3)?,
+                    ))
+                },
+            )
+            .optional()?;
+
+        let Some((name, seed, season_start_year, format_version)) = header else {
+            return Err(DbError::WorldNotFound(world_id));
+        };
+        let format_version = u32::try_from(format_version).map_err(|_| {
+            DbError::CorruptWorld(format!("world {world_id} has an invalid format version"))
+        })?;
+        if format_version == 0 || format_version > WORLD_FORMAT_VERSION {
+            return Err(DbError::CorruptWorld(format!(
+                "world {world_id} uses format version {format_version}, this build reads {WORLD_FORMAT_VERSION}"
+            )));
+        }
+        let season_start_year = u16::try_from(season_start_year).map_err(|_| {
+            DbError::CorruptWorld(format!("world {world_id} has an invalid season start year"))
+        })?;
+
+        let mut nations = Vec::new();
+        {
+            let mut statement = self.connection.prepare(
+                "SELECT id, name, code, reputation
+                 FROM nations WHERE world_id = ?1 ORDER BY id",
+            )?;
+            let mut rows = statement.query([world_id])?;
+            while let Some(row) = rows.next()? {
+                nations.push(Nation {
+                    id: u32_column(row, 0)?,
+                    name: row.get(1)?,
+                    code: row.get(2)?,
+                    reputation: u8_column(row, 3)?,
+                });
+            }
+        }
+
+        let mut leagues = Vec::new();
+        {
+            let mut statement = self.connection.prepare(
+                "SELECT id, nation_id, name, tier, reputation, promotion_spots, relegation_spots
+                 FROM leagues WHERE world_id = ?1 ORDER BY id",
+            )?;
+            let mut rows = statement.query([world_id])?;
+            while let Some(row) = rows.next()? {
+                leagues.push(League {
+                    id: u32_column(row, 0)?,
+                    nation_id: u32_column(row, 1)?,
+                    name: row.get(2)?,
+                    tier: u8_column(row, 3)?,
+                    reputation: u8_column(row, 4)?,
+                    promotion_spots: u8_column(row, 5)?,
+                    relegation_spots: u8_column(row, 6)?,
+                });
+            }
+        }
+
+        let mut clubs = Vec::new();
+        {
+            let mut statement = self.connection.prepare(
+                "SELECT id, nation_id, league_id, name, short_name, reputation, balance,
+                        wage_budget, stadium_name, stadium_capacity, primary_color, secondary_color
+                 FROM clubs WHERE world_id = ?1 ORDER BY id",
+            )?;
+            let mut rows = statement.query([world_id])?;
+            while let Some(row) = rows.next()? {
+                let id = u32_column(row, 0)?;
+                let primary_color: String = row.get(10)?;
+                let secondary_color: String = row.get(11)?;
+                clubs.push(Club {
+                    id,
+                    nation_id: u32_column(row, 1)?,
+                    league_id: u32_column(row, 2)?,
+                    name: row.get(3)?,
+                    short_name: row.get(4)?,
+                    reputation: u8_column(row, 5)?,
+                    balance: row.get(6)?,
+                    wage_budget: u32_column(row, 7)?,
+                    stadium: Stadium {
+                        name: row.get(8)?,
+                        capacity: u32_column(row, 9)?,
+                    },
+                    colors: ClubColors {
+                        primary: color(&primary_color, id)?,
+                        secondary: color(&secondary_color, id)?,
+                    },
+                });
+            }
+        }
+
+        let mut players = Vec::new();
+        {
+            let mut statement = self.connection.prepare(
+                "SELECT id, club_id, nation_id, name, position, age, squad_number,
+                        finishing, passing, dribbling, tackling, marking, crossing, goalkeeping,
+                        decisions, vision, composure, work_rate, leadership, pace, stamina,
+                        strength, current_ability, potential, consistency, injury_proneness,
+                        morale, form, fitness, wage, contract_expires, archetype
+                 FROM players WHERE world_id = ?1 ORDER BY id",
+            )?;
+            let mut rows = statement.query([world_id])?;
+            while let Some(row) = rows.next()? {
+                let id = u32_column(row, 0)?;
+                let position_code: String = row.get(4)?;
+                let position = sim_core::Position::from_code(&position_code).ok_or_else(|| {
+                    DbError::CorruptWorld(format!(
+                        "player {id} has unknown position {position_code}"
+                    ))
+                })?;
+                let archetype_code: String = row.get(31)?;
+                let archetype =
+                    sim_core::PlayerArchetype::from_code(&archetype_code).ok_or_else(|| {
+                        DbError::CorruptWorld(format!(
+                            "player {id} has unknown archetype {archetype_code}"
+                        ))
+                    })?;
+                let contract_expires = parse_date(row, 30)?;
+
+                players.push(Player {
+                    id,
+                    club_id: optional_u32_column(row, 1)?,
+                    nation_id: u32_column(row, 2)?,
+                    name: row.get(3)?,
+                    age: u8_column(row, 5)?,
+                    position,
+                    squad_number: optional_u8_column(row, 6)?,
+                    attributes: sim_core::Attributes {
+                        finishing: u8_column(row, 7)?,
+                        passing: u8_column(row, 8)?,
+                        dribbling: u8_column(row, 9)?,
+                        tackling: u8_column(row, 10)?,
+                        marking: u8_column(row, 11)?,
+                        crossing: u8_column(row, 12)?,
+                        goalkeeping: u8_column(row, 13)?,
+                        decisions: u8_column(row, 14)?,
+                        vision: u8_column(row, 15)?,
+                        composure: u8_column(row, 16)?,
+                        work_rate: u8_column(row, 17)?,
+                        leadership: u8_column(row, 18)?,
+                        pace: u8_column(row, 19)?,
+                        stamina: u8_column(row, 20)?,
+                        strength: u8_column(row, 21)?,
+                    },
+                    hidden: sim_core::HiddenAttributes {
+                        current_ability: u8_column(row, 22)?,
+                        potential: u8_column(row, 23)?,
+                        consistency: u8_column(row, 24)?,
+                        injury_proneness: u8_column(row, 25)?,
+                    },
+                    morale: u8_column(row, 26)?,
+                    form: u8_column(row, 27)?,
+                    fitness: u8_column(row, 28)?,
+                    wage: u32_column(row, 29)?,
+                    contract_expires,
+                    archetype,
+                });
+            }
+        }
+
+        let mut fixtures = Vec::new();
+        {
+            let mut statement = self.connection.prepare(
+                "SELECT id, league_id, season_start_year, matchday, kickoff_date,
+                        home_club_id, away_club_id, home_goals, away_goals
+                 FROM fixtures WHERE world_id = ?1 ORDER BY id",
+            )?;
+            let mut rows = statement.query([world_id])?;
+            while let Some(row) = rows.next()? {
+                let id = u32_column(row, 0)?;
+                let date = parse_date(row, 4)?;
+                let home_goals = optional_u8_column(row, 7)?;
+                let away_goals = optional_u8_column(row, 8)?;
+                let result = match (home_goals, away_goals) {
+                    (Some(home_goals), Some(away_goals)) => Some(MatchResult {
+                        home_goals,
+                        away_goals,
+                    }),
+                    (None, None) => None,
+                    _ => {
+                        return Err(DbError::CorruptWorld(format!(
+                            "fixture {id} has only one half of a score"
+                        )));
+                    }
+                };
+                fixtures.push(Fixture {
+                    id,
+                    league_id: u32_column(row, 1)?,
+                    season_start_year: u16_column(row, 2)?,
+                    matchday: u16_column(row, 3)?,
+                    date,
+                    home_club_id: u32_column(row, 5)?,
+                    away_club_id: u32_column(row, 6)?,
+                    result,
+                });
+            }
+        }
+
+        let world = World {
+            name,
+            seed: seed as u64,
+            season_start_year,
+            nations,
+            leagues,
+            clubs,
+            players,
+            fixtures,
+        };
+        world
+            .validate()
+            .map_err(|error| DbError::CorruptWorld(error.to_string()))?;
+        Ok(world)
+    }
+}
+
+/// Create a fresh save database and store `world` in one call.
+///
+/// This is the entry point used by the worldgen CLI and by first-run setup. The
+/// connection is dropped before returning, which checkpoints the WAL so the
+/// resulting `.db` file is self-contained.
+pub fn write_world_file(path: impl AsRef<Path>, world: &World) -> Result<i64, DbError> {
+    let mut database = Database::open(path)?;
+    database.save_world(world)
+}
+
+fn u8_column(row: &Row<'_>, index: usize) -> Result<u8, DbError> {
+    let value: i64 = row.get(index)?;
+    u8::try_from(value)
+        .map_err(|_| DbError::CorruptWorld(format!("column {index} value {value} is not a u8")))
+}
+
+fn u16_column(row: &Row<'_>, index: usize) -> Result<u16, DbError> {
+    let value: i64 = row.get(index)?;
+    u16::try_from(value)
+        .map_err(|_| DbError::CorruptWorld(format!("column {index} value {value} is not a u16")))
+}
+
+fn u32_column(row: &Row<'_>, index: usize) -> Result<u32, DbError> {
+    let value: i64 = row.get(index)?;
+    u32::try_from(value)
+        .map_err(|_| DbError::CorruptWorld(format!("column {index} value {value} is not a u32")))
+}
+
+fn optional_u8_column(row: &Row<'_>, index: usize) -> Result<Option<u8>, DbError> {
+    let value: Option<i64> = row.get(index)?;
+    value
+        .map(|value| {
+            u8::try_from(value).map_err(|_| {
+                DbError::CorruptWorld(format!("column {index} value {value} is not a u8"))
+            })
+        })
+        .transpose()
+}
+
+fn optional_u32_column(row: &Row<'_>, index: usize) -> Result<Option<u32>, DbError> {
+    let value: Option<i64> = row.get(index)?;
+    value
+        .map(|value| {
+            u32::try_from(value).map_err(|_| {
+                DbError::CorruptWorld(format!("column {index} value {value} is not a u32"))
+            })
+        })
+        .transpose()
+}
+
+fn parse_date(row: &Row<'_>, index: usize) -> Result<sim_core::GameDate, DbError> {
+    let raw: String = row.get(index)?;
+    sim_core::GameDate::parse_iso(&raw).map_err(|error| {
+        DbError::CorruptWorld(format!("column {index} has invalid date {raw}: {error}"))
+    })
+}
+
+fn color(raw: &str, club_id: u32) -> Result<Color, DbError> {
+    Color::from_hex(raw)
+        .ok_or_else(|| DbError::CorruptWorld(format!("club {club_id} has invalid color {raw}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+    use sim_core::{generate_world, WorldGenConfig};
+
+    struct TempDb {
+        path: PathBuf,
+    }
+
+    impl TempDb {
+        fn new(label: &str) -> Self {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system clock is after the epoch")
+                .as_nanos();
+            Self {
+                path: std::env::temp_dir().join(format!(
+                    "openfootie-{label}-{}-{nanos}.db",
+                    std::process::id()
+                )),
+            }
+        }
+
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TempDb {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.path);
+            for suffix in ["-wal", "-shm"] {
+                let _ = fs::remove_file(PathBuf::from(format!("{}{suffix}", self.path.display())));
+            }
+        }
+    }
+
+    #[test]
+    fn world_round_trips_through_sqlite() {
+        let mut world = generate_world(&WorldGenConfig::default());
+        world.fixtures[0].result = Some(MatchResult {
+            home_goals: 3,
+            away_goals: 1,
+        });
+        let mut database = Database::open_in_memory().expect("in-memory database");
+
+        let world_id = database.save_world(&world).expect("save generated world");
+        let loaded = database.load_world(world_id).expect("load saved world");
+
+        assert_eq!(loaded, world);
+        assert_eq!(
+            database
+                .connection()
+                .query_row(
+                    "SELECT COUNT(*) FROM players WHERE world_id = ?1 AND club_id IS NULL",
+                    [world_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .expect("free agent count"),
+            40
+        );
+    }
+
+    #[test]
+    fn multiple_worlds_can_share_one_database() {
+        let first = generate_world(&WorldGenConfig::default());
+        let second = generate_world(&WorldGenConfig {
+            seed: 9,
+            name: "Second World".to_string(),
+            ..WorldGenConfig::default()
+        });
+        let mut database = Database::open_in_memory().expect("in-memory database");
+
+        let first_id = database.save_world(&first).expect("save first world");
+        let second_id = database.save_world(&second).expect("save second world");
+
+        assert_ne!(first_id, second_id);
+        assert_eq!(database.load_world(first_id).unwrap(), first);
+        assert_eq!(database.load_world(second_id).unwrap(), second);
+    }
+
+    #[test]
+    fn loading_a_missing_world_is_an_error() {
+        let database = Database::open_in_memory().expect("in-memory database");
+        assert!(matches!(
+            database.load_world(404),
+            Err(DbError::WorldNotFound(404))
+        ));
+    }
+
+    #[test]
+    fn generated_world_saves_to_a_file_in_under_a_second() {
+        let temp = TempDb::new("perf");
+        let started = Instant::now();
+
+        let world = generate_world(&WorldGenConfig::default());
+        let mut database = Database::open(temp.path()).expect("open save file");
+        let world_id = database.save_world(&world).expect("save generated world");
+
+        let elapsed = started.elapsed();
+        assert_eq!(world_id, 1);
+        assert_eq!(world.players.len(), 2_680);
+        assert_eq!(world.clubs.len(), 120);
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "generation + save took {elapsed:?}, expected under 1s"
+        );
+
+        drop(database);
+        assert!(
+            temp.path().metadata().expect("save file exists").len() > 0,
+            "save file should not be empty"
+        );
+    }
+
+    #[test]
+    fn invalid_world_is_rejected_before_writing() {
+        let mut world = generate_world(&WorldGenConfig::default());
+        world.clubs[0].balance = -1;
+        let mut database = Database::open_in_memory().expect("in-memory database");
+
+        let error = database
+            .save_world(&world)
+            .expect_err("invalid world must be rejected");
+        assert!(matches!(error, DbError::InvalidWorld(_)));
+
+        let worlds: i64 = database
+            .connection()
+            .query_row("SELECT COUNT(*) FROM worlds", [], |row| row.get(0))
+            .expect("world count");
+        assert_eq!(worlds, 0, "failed validation must not leave a world row");
+    }
+}

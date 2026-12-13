@@ -1,0 +1,1159 @@
+//! Procedural world generator.
+//!
+//! Defaults produce the full playable universe: three nations, two 20-team
+//! divisions each, a complete double round robin, and roughly 2,600 players.
+//! The generator deliberately seeds a few story-shaped archetypes (wonderkids,
+//! aging cult heroes, poachers, free-agent bargains) so the first squad screen
+//! already gives the manager something to care about.
+
+use std::collections::HashSet;
+
+use crate::attributes::{Attributes, HiddenAttributes, PlayerArchetype, Position, PositionGroup};
+use crate::rng::SplitMix64;
+use crate::schedule::berger_schedule;
+use crate::world::{
+    Club, ClubColors, ClubId, Color, Fixture, League, Nation, NationId, Player, PlayerId, Stadium,
+    World,
+};
+use crate::GameDate;
+
+pub const NATIONS: usize = 3;
+pub const DIVISIONS_PER_NATION: usize = 2;
+pub const CLUBS_PER_DIVISION: usize = 20;
+pub const PLAYERS_PER_CLUB: usize = 22;
+pub const FREE_AGENTS: usize = 40;
+
+/// Configuration for a generated world. Structural counts are fixed so every
+/// generated league is guaranteed to be a clean 20-team double round robin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorldGenConfig {
+    pub seed: u64,
+    pub name: String,
+    pub season_start_year: u16,
+}
+
+impl Default for WorldGenConfig {
+    fn default() -> Self {
+        Self {
+            seed: 0x00F0_017E,
+            name: "OpenFootie World".to_string(),
+            season_start_year: 2025,
+        }
+    }
+}
+
+/// Generate a complete playable world.
+pub fn generate_world(config: &WorldGenConfig) -> World {
+    let season_start_year = config.season_start_year.max(1);
+    let mut rng = SplitMix64::new(config.seed);
+    let first_kickoff =
+        GameDate::new(season_start_year, 8, 9).expect("the generator uses a valid kickoff date");
+
+    let mut nations = Vec::with_capacity(NATIONS);
+    let mut leagues = Vec::with_capacity(NATIONS * DIVISIONS_PER_NATION);
+    let mut clubs = Vec::with_capacity(NATIONS * DIVISIONS_PER_NATION * CLUBS_PER_DIVISION);
+
+    for (nation_index, blueprint) in NATION_BLUEPRINTS.iter().enumerate() {
+        let nation_id = nation_index as NationId + 1;
+        nations.push(Nation {
+            id: nation_id,
+            name: blueprint.name.to_string(),
+            code: blueprint.code.to_string(),
+            reputation: blueprint.reputation,
+        });
+
+        // Short names must be unique across both divisions so a 20-row table
+        // never shows the same three-letter code twice.
+        let mut used_short_names = HashSet::new();
+
+        for tier_index in 0..DIVISIONS_PER_NATION {
+            let tier = tier_index as u8 + 1;
+            let league_id = (nation_index * DIVISIONS_PER_NATION + tier_index) as u32 + 1;
+            leagues.push(League {
+                id: league_id,
+                nation_id,
+                name: format!(
+                    "{} {}",
+                    blueprint.name,
+                    if tier == 1 {
+                        "Premier Division"
+                    } else {
+                        "First Division"
+                    }
+                ),
+                tier,
+                reputation: blueprint.reputation.saturating_sub((tier - 1) * 6).max(1),
+                promotion_spots: if tier == DIVISIONS_PER_NATION as u8 {
+                    3
+                } else {
+                    0
+                },
+                relegation_spots: if tier == 1 { 3 } else { 0 },
+            });
+
+            for club_index in 0..CLUBS_PER_DIVISION {
+                let reputation = if tier == 1 {
+                    // 20 down to 12 across the top flight.
+                    20 - (club_index * 8 / (CLUBS_PER_DIVISION - 1)) as u8
+                } else {
+                    // 11 down to 5 in the second tier.
+                    11 - (club_index * 6 / (CLUBS_PER_DIVISION - 1)) as u8
+                };
+                let city = blueprint.cities[club_index];
+                let suffix = if tier == 1 {
+                    TIER_ONE_SUFFIXES[club_index % TIER_ONE_SUFFIXES.len()]
+                } else {
+                    TIER_TWO_SUFFIXES[club_index % TIER_TWO_SUFFIXES.len()]
+                };
+                let name = format!("{city} {suffix}");
+                let short_name = make_short_name(city, suffix, &mut used_short_names);
+                let stadium_name = format!(
+                    "{city} {}",
+                    STADIUM_SUFFIXES[rng.range_usize(0, STADIUM_SUFFIXES.len() - 1)]
+                );
+                let (primary, secondary) = COLOR_PAIRS[rng.range_usize(0, COLOR_PAIRS.len() - 1)];
+                let reputation_squared = u32::from(reputation) * u32::from(reputation);
+
+                clubs.push(Club {
+                    id: clubs.len() as ClubId + 1,
+                    nation_id,
+                    league_id,
+                    name,
+                    short_name,
+                    reputation,
+                    balance: i64::from(reputation_squared) * 250_000
+                        + i64::from(rng.range_u32(0, 5_000_000)),
+                    wage_budget: reputation_squared * 2_000 + rng.range_u32(0, 75_000),
+                    stadium: Stadium {
+                        name: stadium_name,
+                        capacity: reputation_squared * 110 + rng.range_u32(0, 6_000),
+                    },
+                    colors: ClubColors {
+                        primary: Color::rgb(primary[0], primary[1], primary[2]),
+                        secondary: Color::rgb(secondary[0], secondary[1], secondary[2]),
+                    },
+                });
+            }
+        }
+    }
+
+    let mut players = Vec::with_capacity(clubs.len() * PLAYERS_PER_CLUB + FREE_AGENTS);
+    let mut used_names = vec![HashSet::new(); NATIONS];
+    let mut next_player_id: PlayerId = 1;
+
+    for club in &clubs {
+        let nation_index = (club.nation_id - 1) as usize;
+        let blueprint = &NATION_BLUEPRINTS[nation_index];
+        let archetypes = choose_archetypes(club.reputation, &mut rng);
+
+        for (slot, position) in SQUAD_TEMPLATE.iter().enumerate() {
+            players.push(build_player(
+                PlayerDraft {
+                    id: next_player_id,
+                    club_id: Some(club.id),
+                    nation_id: club.nation_id,
+                    blueprint,
+                    squad_number: Some(slot as u8 + 1),
+                    position: *position,
+                    archetype: archetypes[slot],
+                    base_reputation: club.reputation,
+                    season_start_year,
+                },
+                &mut used_names[nation_index],
+                &mut rng,
+            ));
+            next_player_id += 1;
+        }
+    }
+
+    for index in 0..FREE_AGENTS {
+        let nation_index = index % NATIONS;
+        let blueprint = &NATION_BLUEPRINTS[nation_index];
+        let position = FREE_AGENT_POSITIONS[index % FREE_AGENT_POSITIONS.len()];
+        let archetype = if index % 3 == 0 {
+            PlayerArchetype::FreeAgentBargain
+        } else {
+            PlayerArchetype::SquadPlayer
+        };
+        players.push(build_player(
+            PlayerDraft {
+                id: next_player_id,
+                club_id: None,
+                nation_id: nation_index as NationId + 1,
+                blueprint,
+                squad_number: None,
+                position,
+                archetype,
+                base_reputation: 12,
+                season_start_year,
+            },
+            &mut used_names[nation_index],
+            &mut rng,
+        ));
+        next_player_id += 1;
+    }
+
+    let mut fixtures =
+        Vec::with_capacity(leagues.len() * CLUBS_PER_DIVISION * (CLUBS_PER_DIVISION - 1));
+    let mut next_fixture_id = 1u32;
+    for league in &leagues {
+        let team_ids: Vec<ClubId> = clubs
+            .iter()
+            .filter(|club| club.league_id == league.id)
+            .map(|club| club.id)
+            .collect();
+        let rounds = berger_schedule(&team_ids)
+            .expect("every generated division has an even, non-empty team count");
+
+        for round in rounds {
+            let date = first_kickoff.add_days(u32::from(round.matchday - 1) * 7);
+            for scheduled in round.matches {
+                fixtures.push(Fixture {
+                    id: next_fixture_id,
+                    league_id: league.id,
+                    season_start_year,
+                    matchday: round.matchday,
+                    date,
+                    home_club_id: scheduled.home,
+                    away_club_id: scheduled.away,
+                    result: None,
+                });
+                next_fixture_id += 1;
+            }
+        }
+    }
+
+    World {
+        name: if config.name.trim().is_empty() {
+            "OpenFootie World".to_string()
+        } else {
+            config.name.clone()
+        },
+        seed: config.seed,
+        season_start_year,
+        nations,
+        leagues,
+        clubs,
+        players,
+        fixtures,
+    }
+}
+
+struct PlayerDraft<'a> {
+    id: PlayerId,
+    club_id: Option<ClubId>,
+    nation_id: NationId,
+    blueprint: &'a NationBlueprint,
+    squad_number: Option<u8>,
+    position: Position,
+    archetype: PlayerArchetype,
+    base_reputation: u8,
+    season_start_year: u16,
+}
+
+fn build_player(
+    draft: PlayerDraft<'_>,
+    used_names: &mut HashSet<String>,
+    rng: &mut SplitMix64,
+) -> Player {
+    let PlayerDraft {
+        id,
+        club_id,
+        nation_id,
+        blueprint,
+        squad_number,
+        position,
+        archetype,
+        base_reputation,
+        season_start_year,
+    } = draft;
+    let age = age_for(archetype, position, club_id.is_some(), rng);
+    let base = 4 + i16::from(base_reputation) / 2;
+    let mut attributes = base_attributes(position, base, rng);
+    apply_archetype(&mut attributes, position, archetype, rng);
+    if age >= 30 {
+        attributes.leadership = attributes.leadership.saturating_add(1).min(20);
+    }
+
+    let current_ability = attributes.position_ability(position);
+    let potential = potential_for(archetype, age, current_ability, rng);
+    let consistency = (rng.range_u8(8, 15)
+        + match archetype {
+            PlayerArchetype::Wonderkid | PlayerArchetype::Star => 2,
+            PlayerArchetype::CultHero => 1,
+            _ => 0,
+        })
+    .min(20);
+    let injury_proneness = (rng.range_u8(3, 12)
+        + match archetype {
+            PlayerArchetype::CultHero => 3,
+            PlayerArchetype::AcademyGraduate => 1,
+            _ => 0,
+        })
+    .min(20);
+
+    let (morale, form, fitness) = if club_id.is_some() {
+        (
+            rng.range_u8(10, 19),
+            rng.range_u8(8, 16),
+            rng.range_u8(78, 100),
+        )
+    } else {
+        (
+            rng.range_u8(8, 15),
+            rng.range_u8(7, 14),
+            rng.range_u8(82, 100),
+        )
+    };
+
+    let wage = if club_id.is_some() {
+        (u32::from(current_ability) * u32::from(base_reputation) * u32::from(base_reputation) / 2)
+            .max(500)
+            + rng.range_u32(0, 250)
+    } else if archetype == PlayerArchetype::FreeAgentBargain {
+        u32::from(current_ability) * 8 + rng.range_u32(0, 400)
+    } else {
+        u32::from(current_ability) * 14 + rng.range_u32(0, 1_000)
+    };
+
+    let contract_expires = if club_id.is_some() {
+        let years = match archetype {
+            PlayerArchetype::Wonderkid | PlayerArchetype::AcademyGraduate => rng.range_u16(3, 5),
+            PlayerArchetype::CultHero => rng.range_u16(1, 2),
+            _ => rng.range_u16(1, 4),
+        };
+        GameDate::new(season_start_year.saturating_add(years), 6, 30)
+            .expect("contract expiry is a valid date")
+    } else {
+        GameDate::new(season_start_year, 6, 30).expect("free-agent expiry is a valid date")
+    };
+
+    Player {
+        id,
+        club_id,
+        nation_id,
+        name: generate_name(blueprint, used_names, rng),
+        age,
+        position,
+        squad_number,
+        attributes,
+        hidden: HiddenAttributes {
+            current_ability,
+            potential,
+            consistency,
+            injury_proneness,
+        },
+        morale,
+        form,
+        fitness,
+        wage,
+        contract_expires,
+        archetype,
+    }
+}
+
+fn age_for(
+    archetype: PlayerArchetype,
+    position: Position,
+    has_club: bool,
+    rng: &mut SplitMix64,
+) -> u8 {
+    match archetype {
+        PlayerArchetype::Wonderkid => rng.range_u8(16, 19),
+        PlayerArchetype::CultHero => rng.range_u8(33, 37),
+        PlayerArchetype::Poacher => rng.range_u8(22, 29),
+        PlayerArchetype::Star => rng.range_u8(25, 31),
+        PlayerArchetype::AcademyGraduate => rng.range_u8(17, 19),
+        PlayerArchetype::FreeAgentBargain => rng.range_u8(25, 31),
+        PlayerArchetype::SquadPlayer if !has_club => rng.range_u8(24, 34),
+        PlayerArchetype::SquadPlayer => match position.group() {
+            PositionGroup::Goalkeeper => rng.range_u8(22, 34),
+            PositionGroup::Defence => rng.range_u8(20, 32),
+            PositionGroup::Midfield => rng.range_u8(19, 31),
+            PositionGroup::Attack => rng.range_u8(19, 30),
+        },
+    }
+}
+
+fn potential_for(
+    archetype: PlayerArchetype,
+    age: u8,
+    current_ability: u8,
+    rng: &mut SplitMix64,
+) -> u8 {
+    let target = match archetype {
+        PlayerArchetype::Wonderkid => rng.range_u8(170, 200),
+        PlayerArchetype::CultHero => current_ability,
+        PlayerArchetype::AcademyGraduate => {
+            // Always leave visible room to grow, even when the teenager is
+            // already good enough for the first team.
+            let growth = u16::from(current_ability) + rng.range_u16(15, 45);
+            growth.max(rng.range_u16(135, 185)).min(200) as u8
+        }
+        PlayerArchetype::Star => (u16::from(current_ability) + rng.range_u16(0, 8)).min(200) as u8,
+        PlayerArchetype::FreeAgentBargain => {
+            (u16::from(current_ability) + rng.range_u16(0, 10)).min(200) as u8
+        }
+        PlayerArchetype::Poacher | PlayerArchetype::SquadPlayer => {
+            let growth = match age {
+                0..=18 => rng.range_u16(35, 80),
+                19..=21 => rng.range_u16(20, 50),
+                22..=24 => rng.range_u16(8, 28),
+                25..=27 => rng.range_u16(0, 12),
+                _ => 0,
+            };
+            (u16::from(current_ability) + growth).min(200) as u8
+        }
+    };
+    target.max(current_ability)
+}
+
+fn choose_archetypes(reputation: u8, rng: &mut SplitMix64) -> [PlayerArchetype; 22] {
+    let mut archetypes = [PlayerArchetype::SquadPlayer; PLAYERS_PER_CLUB];
+    let mut used = [false; PLAYERS_PER_CLUB];
+
+    // Wonderkids can be any outfielder. They are rare enough to feel like a find.
+    if rng.chance(30) {
+        if let Some(slot) = pick_unused_slot(rng, &used, 4, 19) {
+            archetypes[slot] = PlayerArchetype::Wonderkid;
+            used[slot] = true;
+        }
+    }
+
+    // Strikers first: poacher and cult hero compete for the two slots.
+    let mut striker_slots = vec![20, 21];
+    if rng.chance(45) {
+        if let Some(slot) = take_striker_slot(rng, &mut striker_slots, &mut used) {
+            archetypes[slot] = PlayerArchetype::Poacher;
+        }
+    }
+    if rng.chance(30) {
+        if let Some(slot) = take_striker_slot(rng, &mut striker_slots, &mut used) {
+            archetypes[slot] = PlayerArchetype::CultHero;
+        }
+    }
+
+    // Big clubs always have one player who is clearly the main man.
+    if reputation >= 17 {
+        if let Some(slot) = pick_unused_slot(rng, &used, 4, 21) {
+            archetypes[slot] = PlayerArchetype::Star;
+            used[slot] = true;
+        }
+    }
+
+    for _ in 0..2 {
+        if rng.chance(55) {
+            if let Some(slot) = pick_unused_slot(rng, &used, 0, 21) {
+                archetypes[slot] = PlayerArchetype::AcademyGraduate;
+                used[slot] = true;
+            }
+        }
+    }
+
+    archetypes
+}
+
+fn pick_unused_slot(
+    rng: &mut SplitMix64,
+    used: &[bool],
+    start: usize,
+    end: usize,
+) -> Option<usize> {
+    let pool: Vec<usize> = (start..=end).filter(|slot| !used[*slot]).collect();
+    if pool.is_empty() {
+        None
+    } else {
+        Some(pool[rng.range_usize(0, pool.len() - 1)])
+    }
+}
+
+fn take_striker_slot(
+    rng: &mut SplitMix64,
+    striker_slots: &mut Vec<usize>,
+    used: &mut [bool],
+) -> Option<usize> {
+    if striker_slots.is_empty() {
+        return None;
+    }
+    let index = rng.range_usize(0, striker_slots.len() - 1);
+    let slot = striker_slots.remove(index);
+    used[slot] = true;
+    Some(slot)
+}
+
+fn base_attributes(position: Position, base: i16, rng: &mut SplitMix64) -> Attributes {
+    let bonus = position_bonuses(position);
+    Attributes {
+        finishing: roll(base, bonus.finishing, rng),
+        passing: roll(base, bonus.passing, rng),
+        dribbling: roll(base, bonus.dribbling, rng),
+        tackling: roll(base, bonus.tackling, rng),
+        marking: roll(base, bonus.marking, rng),
+        crossing: roll(base, bonus.crossing, rng),
+        goalkeeping: roll(base, bonus.goalkeeping, rng),
+        decisions: roll(base, bonus.decisions, rng),
+        vision: roll(base, bonus.vision, rng),
+        composure: roll(base, bonus.composure, rng),
+        work_rate: roll(base, bonus.work_rate, rng),
+        leadership: roll(base, bonus.leadership, rng),
+        pace: roll(base, bonus.pace, rng),
+        stamina: roll(base, bonus.stamina, rng),
+        strength: roll(base, bonus.strength, rng),
+    }
+}
+
+fn roll(base: i16, bonus: i16, rng: &mut SplitMix64) -> u8 {
+    let noise = rng.range_i32(-2, 2) as i16;
+    (base + bonus + noise).clamp(1, 20) as u8
+}
+
+#[derive(Default, Clone, Copy)]
+struct Bonuses {
+    finishing: i16,
+    passing: i16,
+    dribbling: i16,
+    tackling: i16,
+    marking: i16,
+    crossing: i16,
+    goalkeeping: i16,
+    decisions: i16,
+    vision: i16,
+    composure: i16,
+    work_rate: i16,
+    leadership: i16,
+    pace: i16,
+    stamina: i16,
+    strength: i16,
+}
+
+fn position_bonuses(position: Position) -> Bonuses {
+    let mut bonus = match position.group() {
+        PositionGroup::Goalkeeper => Bonuses {
+            goalkeeping: 6,
+            decisions: 2,
+            composure: 2,
+            leadership: 1,
+            passing: -2,
+            dribbling: -5,
+            finishing: -6,
+            tackling: -7,
+            marking: -7,
+            crossing: -5,
+            vision: -1,
+            pace: -2,
+            stamina: -1,
+            ..Bonuses::default()
+        },
+        PositionGroup::Defence => Bonuses {
+            tackling: 4,
+            marking: 4,
+            strength: 3,
+            decisions: 2,
+            composure: 2,
+            work_rate: 2,
+            passing: -1,
+            dribbling: -2,
+            finishing: -4,
+            vision: -1,
+            leadership: 1,
+            goalkeeping: -8,
+            pace: 1,
+            stamina: 2,
+            ..Bonuses::default()
+        },
+        PositionGroup::Midfield => Bonuses {
+            passing: 4,
+            vision: 3,
+            dribbling: 2,
+            decisions: 2,
+            work_rate: 2,
+            stamina: 3,
+            composure: 1,
+            tackling: 1,
+            crossing: 1,
+            marking: -1,
+            goalkeeping: -8,
+            leadership: 1,
+            ..Bonuses::default()
+        },
+        PositionGroup::Attack => Bonuses {
+            finishing: 4,
+            composure: 3,
+            dribbling: 3,
+            pace: 2,
+            vision: 1,
+            passing: 1,
+            goalkeeping: -8,
+            tackling: -4,
+            marking: -4,
+            crossing: 1,
+            decisions: 1,
+            stamina: 1,
+            strength: 1,
+            ..Bonuses::default()
+        },
+    };
+
+    match position {
+        Position::LeftBack | Position::RightBack => {
+            bonus.pace += 3;
+            bonus.crossing += 3;
+            bonus.marking -= 1;
+        }
+        Position::CentreBack => {
+            bonus.strength += 2;
+            bonus.pace -= 1;
+        }
+        Position::DefensiveMidfielder => {
+            bonus.tackling += 2;
+            bonus.passing += 1;
+            bonus.vision -= 1;
+        }
+        Position::CentreMidfielder => {
+            bonus.vision += 2;
+            bonus.tackling += 1;
+        }
+        Position::AttackingMidfielder => {
+            bonus.dribbling += 2;
+            bonus.finishing += 1;
+            bonus.tackling -= 2;
+        }
+        Position::LeftWing | Position::RightWing => {
+            bonus.pace += 3;
+            bonus.crossing += 2;
+            bonus.strength -= 1;
+        }
+        Position::Striker => {
+            bonus.finishing += 2;
+            bonus.composure += 1;
+            bonus.tackling -= 1;
+        }
+        Position::Goalkeeper => {}
+    }
+
+    bonus
+}
+
+fn apply_archetype(
+    attributes: &mut Attributes,
+    position: Position,
+    archetype: PlayerArchetype,
+    rng: &mut SplitMix64,
+) {
+    match archetype {
+        PlayerArchetype::Wonderkid => {
+            at_least(&mut attributes.dribbling, rng.range_u8(13, 18));
+            at_least(&mut attributes.passing, rng.range_u8(12, 17));
+            at_least(&mut attributes.vision, rng.range_u8(12, 17));
+            at_least(&mut attributes.pace, rng.range_u8(13, 18));
+            at_least(&mut attributes.composure, rng.range_u8(10, 16));
+            at_least(&mut attributes.work_rate, rng.range_u8(12, 17));
+            if position.group() == PositionGroup::Attack {
+                at_least(&mut attributes.finishing, rng.range_u8(12, 17));
+            }
+        }
+        PlayerArchetype::CultHero => {
+            attributes.finishing = rng.range_u8(15, 20);
+            attributes.composure = rng.range_u8(16, 20);
+            attributes.strength = rng.range_u8(13, 18);
+            attributes.leadership = rng.range_u8(12, 18);
+            attributes.pace = rng.range_u8(3, 8);
+            attributes.stamina = rng.range_u8(5, 10);
+            attributes.dribbling = rng.range_u8(5, 11);
+        }
+        PlayerArchetype::Poacher => {
+            attributes.finishing = rng.range_u8(16, 20);
+            attributes.composure = rng.range_u8(15, 20);
+            attributes.pace = rng.range_u8(13, 18);
+            attributes.dribbling = rng.range_u8(11, 16);
+            attributes.passing = rng.range_u8(5, 11);
+            attributes.vision = rng.range_u8(6, 12);
+            attributes.tackling = rng.range_u8(2, 7);
+            attributes.marking = rng.range_u8(2, 6);
+            attributes.work_rate = rng.range_u8(8, 14);
+        }
+        PlayerArchetype::Star => boost_key_attributes(attributes, position, 2),
+        PlayerArchetype::FreeAgentBargain => boost_key_attributes(attributes, position, 2),
+        PlayerArchetype::AcademyGraduate | PlayerArchetype::SquadPlayer => {}
+    }
+}
+
+fn boost_key_attributes(attributes: &mut Attributes, position: Position, amount: u8) {
+    let bump = |value: &mut u8| *value = value.saturating_add(amount).min(20);
+    match position.group() {
+        PositionGroup::Goalkeeper => {
+            bump(&mut attributes.goalkeeping);
+            bump(&mut attributes.decisions);
+            bump(&mut attributes.composure);
+        }
+        PositionGroup::Defence => {
+            bump(&mut attributes.tackling);
+            bump(&mut attributes.marking);
+            bump(&mut attributes.strength);
+        }
+        PositionGroup::Midfield => {
+            bump(&mut attributes.passing);
+            bump(&mut attributes.vision);
+            bump(&mut attributes.stamina);
+        }
+        PositionGroup::Attack => {
+            bump(&mut attributes.finishing);
+            bump(&mut attributes.dribbling);
+            bump(&mut attributes.pace);
+        }
+    }
+}
+
+fn at_least(value: &mut u8, floor: u8) {
+    if *value < floor {
+        *value = floor;
+    }
+}
+
+fn generate_name(
+    blueprint: &NationBlueprint,
+    used: &mut HashSet<String>,
+    rng: &mut SplitMix64,
+) -> String {
+    for _ in 0..96 {
+        let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
+        let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
+        let name = format!("{first} {last}");
+        if used.insert(name.clone()) {
+            return name;
+        }
+    }
+
+    // Very late in a nation's player pool, fall back to a numbered name rather
+    // than risk an infinite retry loop.
+    let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
+    let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
+    for number in 2..=999 {
+        let name = format!("{first} {last} {number}");
+        if used.insert(name.clone()) {
+            return name;
+        }
+    }
+    let name = format!("{first} {last} {}", used.len() + 1);
+    used.insert(name.clone());
+    name
+}
+
+fn make_short_name(city: &str, suffix: &str, used: &mut HashSet<String>) -> String {
+    let letters: String = city
+        .chars()
+        .filter(|character| character.is_ascii_alphabetic())
+        .collect();
+    let mut base: String = letters
+        .chars()
+        .take(3)
+        .collect::<String>()
+        .to_ascii_uppercase();
+    while base.len() < 3 {
+        base.push('X');
+    }
+    if used.insert(base.clone()) {
+        return base;
+    }
+    if let Some(initial) = suffix.chars().next() {
+        let candidate = format!("{}{}", &base[..2], initial.to_ascii_uppercase());
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+    }
+    for number in 2..=99 {
+        let candidate = format!("{base}{number}");
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+    }
+    base
+}
+
+const SQUAD_TEMPLATE: [Position; PLAYERS_PER_CLUB] = [
+    Position::Goalkeeper,
+    Position::Goalkeeper,
+    Position::Goalkeeper,
+    Position::CentreBack,
+    Position::CentreBack,
+    Position::CentreBack,
+    Position::CentreBack,
+    Position::LeftBack,
+    Position::LeftBack,
+    Position::RightBack,
+    Position::RightBack,
+    Position::DefensiveMidfielder,
+    Position::DefensiveMidfielder,
+    Position::CentreMidfielder,
+    Position::CentreMidfielder,
+    Position::CentreMidfielder,
+    Position::AttackingMidfielder,
+    Position::AttackingMidfielder,
+    Position::LeftWing,
+    Position::RightWing,
+    Position::Striker,
+    Position::Striker,
+];
+
+const FREE_AGENT_POSITIONS: [Position; 10] = [
+    Position::Striker,
+    Position::Goalkeeper,
+    Position::CentreBack,
+    Position::CentreMidfielder,
+    Position::AttackingMidfielder,
+    Position::LeftWing,
+    Position::RightBack,
+    Position::DefensiveMidfielder,
+    Position::LeftBack,
+    Position::RightWing,
+];
+
+const TIER_ONE_SUFFIXES: [&str; 4] = ["United", "City", "Athletic", "FC"];
+const TIER_TWO_SUFFIXES: [&str; 4] = ["Town", "Rovers", "County", "Wanderers"];
+const STADIUM_SUFFIXES: [&str; 6] = ["Park", "Arena", "Stadium", "Ground", "Lane", "Field"];
+
+const COLOR_PAIRS: [([u8; 3], [u8; 3]); 12] = [
+    ([20, 40, 90], [255, 255, 255]),
+    ([178, 34, 34], [255, 215, 0]),
+    ([0, 102, 51], [255, 255, 255]),
+    ([30, 64, 175], [255, 220, 0]),
+    ([128, 0, 32], [0, 60, 120]),
+    ([20, 20, 20], [255, 120, 0]),
+    ([125, 200, 235], [255, 255, 255]),
+    ([255, 170, 0], [16, 16, 16]),
+    ([75, 0, 130], [255, 200, 60]),
+    ([100, 0, 30], [160, 210, 235]),
+    ([0, 120, 120], [245, 240, 220]),
+    ([245, 245, 245], [20, 20, 20]),
+];
+
+struct NationBlueprint {
+    name: &'static str,
+    code: &'static str,
+    reputation: u8,
+    cities: [&'static str; CLUBS_PER_DIVISION],
+    first_names: &'static [&'static str],
+    last_names: &'static [&'static str],
+}
+
+const NATION_BLUEPRINTS: [NationBlueprint; NATIONS] = [
+    NationBlueprint {
+        name: "Albion",
+        code: "ALB",
+        reputation: 18,
+        cities: [
+            "Ashford",
+            "Barrowfield",
+            "Camden",
+            "Dunmore",
+            "Elmsley",
+            "Fairhaven",
+            "Greyport",
+            "Harrowgate",
+            "Ironbridge",
+            "Kingsbury",
+            "Langford",
+            "Millcastle",
+            "Northwood",
+            "Oakvale",
+            "Pellham",
+            "Redcliffe",
+            "Stonebridge",
+            "Thornwick",
+            "Westbourne",
+            "Yarrow",
+        ],
+        first_names: &[
+            "Alfie", "Arthur", "Ben", "Callum", "Charlie", "Danny", "Declan", "Eddie", "Finlay",
+            "George", "Harry", "Isaac", "Jack", "Jamie", "Joe", "Jordan", "Kieran", "Leo", "Lewis",
+            "Marcus", "Nathan", "Oliver", "Reece", "Sam", "Theo", "Toby", "Tyler", "Will",
+        ],
+        last_names: &[
+            "Adams", "Bailey", "Bennett", "Blake", "Brennan", "Carter", "Clarke", "Cole", "Dawson",
+            "Doyle", "Ellis", "Fletcher", "Foster", "Grant", "Hall", "Harper", "Hughes", "Hunt",
+            "Jennings", "Kelly", "Lawson", "Marsh", "Mercer", "Morgan", "Nash", "Palmer", "Quinn",
+            "Reid", "Rowe", "Shaw", "Sinclair", "Turner", "Walsh", "Ward", "Webb", "Young",
+        ],
+    },
+    NationBlueprint {
+        name: "Esperia",
+        code: "ESP",
+        reputation: 16,
+        cities: [
+            "Almar",
+            "Bellavista",
+            "Costanova",
+            "Dorada",
+            "Estrella",
+            "Fontalba",
+            "Granvia",
+            "Islara",
+            "Jazmin",
+            "Llevant",
+            "Marisma",
+            "Naranja",
+            "Oliva",
+            "Palmar",
+            "Quintana",
+            "Rioverde",
+            "Salinas",
+            "Terrano",
+            "Valdoro",
+            "Zafiro",
+        ],
+        first_names: &[
+            "Adrian",
+            "Alejandro",
+            "Alvaro",
+            "Andres",
+            "Bruno",
+            "Carlos",
+            "Cesar",
+            "Diego",
+            "Eduardo",
+            "Emilio",
+            "Enrique",
+            "Fabian",
+            "Fernando",
+            "Gabriel",
+            "Gonzalo",
+            "Hugo",
+            "Ignacio",
+            "Iker",
+            "Ivan",
+            "Javier",
+            "Jorge",
+            "Lucas",
+            "Manuel",
+            "Marcos",
+            "Mateo",
+            "Nicolas",
+            "Pablo",
+            "Raul",
+            "Sergio",
+            "Tomas",
+        ],
+        last_names: &[
+            "Aguilar", "Almeida", "Aranda", "Bautista", "Belmonte", "Blanco", "Cabrera", "Campos",
+            "Cardoso", "Castillo", "Cortes", "Cruz", "Delgado", "Duarte", "Escobar", "Fuentes",
+            "Gallardo", "Garrido", "Gil", "Guzman", "Herrera", "Iglesias", "Lara", "Leon", "Luna",
+            "Marin", "Medina", "Molina", "Montero", "Navarro", "Ortega", "Paredes", "Pena",
+            "Ramirez", "Reyes", "Rivas",
+        ],
+    },
+    NationBlueprint {
+        name: "Norrland",
+        code: "NOR",
+        reputation: 14,
+        cities: [
+            "Bjornstad",
+            "Coldhaven",
+            "Dalvik",
+            "Eidsberg",
+            "Fjordhavn",
+            "Grimstad",
+            "Halden",
+            "Isfjord",
+            "Kaldvik",
+            "Lillsund",
+            "Marstrand",
+            "Nordvik",
+            "Osterdal",
+            "Raukstad",
+            "Sandvik",
+            "Skagen",
+            "Storholm",
+            "Tromsdal",
+            "Vastervik",
+            "Yttervik",
+        ],
+        first_names: &[
+            "Anders", "Axel", "Bjorn", "Casper", "Elias", "Emil", "Erik", "Filip", "Gustav",
+            "Halvor", "Henrik", "Isak", "Jens", "Jonas", "Karl", "Lars", "Leif", "Magnus",
+            "Mattias", "Nils", "Oskar", "Petter", "Rasmus", "Sigurd", "Stefan", "Sven", "Torbjorn",
+            "Ulf", "Viktor", "Wilhelm",
+        ],
+        last_names: &[
+            "Aaberg",
+            "Ahlgren",
+            "Berg",
+            "Bergstrom",
+            "Bjork",
+            "Blom",
+            "Dahl",
+            "Ek",
+            "Ekstrom",
+            "Engberg",
+            "Falk",
+            "Fjell",
+            "Forsberg",
+            "Fredriksen",
+            "Gundersen",
+            "Haugen",
+            "Hedlund",
+            "Holm",
+            "Jakobsen",
+            "Jansen",
+            "Karlsen",
+            "Knutsen",
+            "Kristensen",
+            "Lager",
+            "Lind",
+            "Lund",
+            "Mikkelsen",
+            "Molin",
+            "Nilsen",
+            "Nordby",
+            "Olsen",
+            "Pedersen",
+            "Rasmussen",
+            "Sandberg",
+            "Sjoberg",
+            "Strom",
+        ],
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn world() -> World {
+        generate_world(&WorldGenConfig::default())
+    }
+
+    #[test]
+    fn generates_the_full_default_universe() {
+        let world = world();
+
+        assert_eq!(world.nations.len(), 3);
+        assert_eq!(world.leagues.len(), 6);
+        assert_eq!(world.clubs.len(), 120);
+        assert_eq!(world.players.len(), 2_680);
+        assert_eq!(world.fixtures.len(), 2_280);
+
+        for league in &world.leagues {
+            assert_eq!(world.clubs_in_league(league.id).count(), 20);
+            assert_eq!(world.fixtures_for_league(league.id).count(), 380);
+        }
+        assert_eq!(world.free_agents().count(), 40);
+    }
+
+    #[test]
+    fn seeds_playable_archetypes() {
+        let world = world();
+        let wonderkids: Vec<_> = world
+            .players
+            .iter()
+            .filter(|player| player.archetype == PlayerArchetype::Wonderkid)
+            .collect();
+        let cult_heroes: Vec<_> = world
+            .players
+            .iter()
+            .filter(|player| player.archetype == PlayerArchetype::CultHero)
+            .collect();
+        let poachers: Vec<_> = world
+            .players
+            .iter()
+            .filter(|player| player.archetype == PlayerArchetype::Poacher)
+            .collect();
+        let bargains: Vec<_> = world
+            .players
+            .iter()
+            .filter(|player| player.archetype == PlayerArchetype::FreeAgentBargain)
+            .collect();
+
+        assert!(!wonderkids.is_empty());
+        for player in &wonderkids {
+            assert!(player.age <= 19);
+            assert!(player.hidden.potential >= 160);
+            assert!(player.hidden.potential >= player.hidden.current_ability);
+        }
+
+        assert!(!cult_heroes.is_empty());
+        for player in &cult_heroes {
+            assert_eq!(player.position, Position::Striker);
+            assert!(player.age >= 33);
+            assert!(player.attributes.pace <= 10);
+            assert!(player.attributes.finishing >= 15);
+        }
+
+        assert!(!poachers.is_empty());
+        for player in &poachers {
+            assert_eq!(player.position, Position::Striker);
+            assert!(player.attributes.finishing >= 16);
+            assert!((22..=29).contains(&player.age));
+        }
+
+        assert_eq!(bargains.len(), 14);
+        for player in &bargains {
+            assert!(player.club_id.is_none());
+            assert!(player.wage < 5_000);
+            assert!(player.hidden.current_ability >= 100);
+        }
+    }
+
+    #[test]
+    fn same_seed_is_reproducible_and_other_seeds_differ() {
+        let first = world();
+        let second = world();
+        assert_eq!(first, second);
+
+        let third = generate_world(&WorldGenConfig {
+            seed: 7,
+            ..WorldGenConfig::default()
+        });
+        assert_ne!(first, third);
+    }
+
+    #[test]
+    fn club_short_names_are_unique_within_a_nation() {
+        let world = world();
+        for nation in &world.nations {
+            let codes: HashSet<&str> = world
+                .clubs
+                .iter()
+                .filter(|club| club.nation_id == nation.id)
+                .map(|club| club.short_name.as_str())
+                .collect();
+            assert_eq!(
+                codes.len(),
+                40,
+                "nation {} has duplicate short names",
+                nation.name
+            );
+        }
+    }
+
+    #[test]
+    fn every_club_has_a_full_squad_and_unique_numbers() {
+        let world = world();
+        for club in &world.clubs {
+            let squad: Vec<_> = world.players_of_club(club.id).collect();
+            assert_eq!(squad.len(), PLAYERS_PER_CLUB);
+
+            let numbers: HashSet<u8> = squad
+                .iter()
+                .filter_map(|player| player.squad_number)
+                .collect();
+            assert_eq!(numbers.len(), PLAYERS_PER_CLUB);
+
+            let goalkeepers = squad
+                .iter()
+                .filter(|player| player.position == Position::Goalkeeper)
+                .count();
+            assert_eq!(goalkeepers, 3);
+        }
+    }
+
+    #[test]
+    fn contracts_and_wages_are_plausible() {
+        let world = world();
+        for player in world.players_of_club(world.clubs[0].id) {
+            assert!(player.wage > 0);
+            assert!(player.contract_expires.year() > world.season_start_year);
+            assert!(player.attributes.first_invalid().is_none());
+            assert!(player.hidden.first_invalid().is_none());
+        }
+    }
+}

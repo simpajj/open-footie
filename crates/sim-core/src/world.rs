@@ -1,0 +1,681 @@
+//! The decoupled football world: nations, leagues, clubs, squads, and fixtures.
+//!
+//! The world is a plain data graph. Nothing here knows about SQLite, Tauri, or
+//! the render loop, so the same `World` can be generated, imported from a
+//! community pack, exported to JSON, or soaked headlessly in tests.
+
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::attributes::{Attributes, HiddenAttributes, PlayerArchetype, Position};
+use crate::schedule::{verify_league_schedule, ScheduleError};
+use crate::GameDate;
+
+pub type NationId = u32;
+pub type LeagueId = u32;
+pub type ClubId = u32;
+pub type PlayerId = u32;
+pub type FixtureId = u32;
+
+/// Version of the JSON world-pack format. Bumped only for breaking changes.
+pub const WORLD_FORMAT_VERSION: u32 = 1;
+
+/// A country that owns leagues and supplies nationality to generated players.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Nation {
+    pub id: NationId,
+    pub name: String,
+    /// Three-letter code, e.g. `ALB`.
+    pub code: String,
+    /// 1–20 prestige used by the generator and the scouting screen.
+    pub reputation: u8,
+}
+
+/// A division. Promotion and relegation are data, not hard-coded engine rules.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct League {
+    pub id: LeagueId,
+    pub nation_id: NationId,
+    pub name: String,
+    /// 1 = top flight.
+    pub tier: u8,
+    /// 1–20.
+    pub reputation: u8,
+    /// Clubs that go up at the end of a season.
+    pub promotion_spots: u8,
+    /// Clubs that go down at the end of a season.
+    pub relegation_spots: u8,
+}
+
+/// A small RGB value that serializes as `#RRGGBB`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Color {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+impl Color {
+    pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
+        Self { r, g, b }
+    }
+
+    pub fn to_hex(self) -> String {
+        format!("#{:02X}{:02X}{:02X}", self.r, self.g, self.b)
+    }
+
+    pub fn from_hex(text: &str) -> Option<Self> {
+        let digits = text.strip_prefix('#')?;
+        if digits.len() != 6 || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        let r = u8::from_str_radix(&digits[0..2], 16).ok()?;
+        let g = u8::from_str_radix(&digits[2..4], 16).ok()?;
+        let b = u8::from_str_radix(&digits[4..6], 16).ok()?;
+        Some(Self { r, g, b })
+    }
+}
+
+impl fmt::Display for Color {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.to_hex())
+    }
+}
+
+impl Serialize for Color {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_hex())
+    }
+}
+
+impl<'de> Deserialize<'de> for Color {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::from_hex(&text)
+            .ok_or_else(|| serde::de::Error::custom(format!("invalid #RRGGBB color: {text}")))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClubColors {
+    pub primary: Color,
+    pub secondary: Color,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stadium {
+    pub name: String,
+    pub capacity: u32,
+}
+
+/// A club with enough identity to feel real and enough money to make signings
+/// interesting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Club {
+    pub id: ClubId,
+    pub nation_id: NationId,
+    pub league_id: LeagueId,
+    pub name: String,
+    /// Short code for dense tables, e.g. `ASH`.
+    pub short_name: String,
+    /// 1–20 prestige.
+    pub reputation: u8,
+    /// Cash in whole currency units.
+    pub balance: i64,
+    /// Weekly wage budget in whole currency units.
+    pub wage_budget: u32,
+    pub stadium: Stadium,
+    pub colors: ClubColors,
+}
+
+/// A player contract and everything a manager needs to judge him at a glance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Player {
+    pub id: PlayerId,
+    /// `None` means a free agent.
+    pub club_id: Option<ClubId>,
+    pub nation_id: NationId,
+    pub name: String,
+    pub age: u8,
+    pub position: Position,
+    /// Shirt number inside the current club.
+    pub squad_number: Option<u8>,
+    pub attributes: Attributes,
+    pub hidden: HiddenAttributes,
+    /// 1–20.
+    pub morale: u8,
+    /// 1–20, 10 is average.
+    pub form: u8,
+    /// 0–100.
+    pub fitness: u8,
+    /// Weekly wage in whole currency units.
+    pub wage: u32,
+    pub contract_expires: GameDate,
+    pub archetype: PlayerArchetype,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MatchResult {
+    pub home_goals: u8,
+    pub away_goals: u8,
+}
+
+/// One league fixture. `result` is `None` until the match has been played.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fixture {
+    pub id: FixtureId,
+    pub league_id: LeagueId,
+    pub season_start_year: u16,
+    pub matchday: u16,
+    pub date: GameDate,
+    pub home_club_id: ClubId,
+    pub away_club_id: ClubId,
+    pub result: Option<MatchResult>,
+}
+
+impl Fixture {
+    pub fn is_played(&self) -> bool {
+        self.result.is_some()
+    }
+
+    /// `(home, away)` goals, if the match has been played.
+    pub fn score(&self) -> Option<(u8, u8)> {
+        self.result
+            .map(|result| (result.home_goals, result.away_goals))
+    }
+}
+
+/// The complete initial football universe for one season.
+///
+/// Everything references plain numeric ids. Keeping the graph flat makes JSON
+/// import/export and SQLite persistence mechanical, and keeps the engine free of
+/// file-format knowledge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct World {
+    pub name: String,
+    pub seed: u64,
+    pub season_start_year: u16,
+    pub nations: Vec<Nation>,
+    pub leagues: Vec<League>,
+    pub clubs: Vec<Club>,
+    pub players: Vec<Player>,
+    pub fixtures: Vec<Fixture>,
+}
+
+/// Versioned JSON envelope. The envelope exists so a future v2 can migrate old
+/// community packs instead of guessing from the payload shape.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorldPack {
+    pub format_version: u32,
+    pub world: World,
+}
+
+impl World {
+    pub fn to_pack(&self) -> WorldPack {
+        WorldPack {
+            format_version: WORLD_FORMAT_VERSION,
+            world: self.clone(),
+        }
+    }
+
+    /// Compact JSON, suitable for saves and database blobs.
+    pub fn to_json(&self) -> Result<String, WorldError> {
+        Ok(serde_json::to_string(&self.to_pack())?)
+    }
+
+    /// Human-friendly JSON for hand-edited world packs.
+    pub fn to_json_pretty(&self) -> Result<String, WorldError> {
+        Ok(serde_json::to_string_pretty(&self.to_pack())?)
+    }
+
+    /// Parse and validate a world pack. Validation is deliberately strict: a
+    /// broken import should fail loudly before it reaches the match engine.
+    pub fn from_json(json: &str) -> Result<Self, WorldError> {
+        let pack: WorldPack = serde_json::from_str(json)?;
+        if pack.format_version != WORLD_FORMAT_VERSION {
+            return Err(WorldError::UnsupportedFormat {
+                found: pack.format_version,
+                supported: WORLD_FORMAT_VERSION,
+            });
+        }
+        pack.world.validate()?;
+        Ok(pack.world)
+    }
+
+    pub fn nation(&self, id: NationId) -> Option<&Nation> {
+        self.nations.iter().find(|nation| nation.id == id)
+    }
+
+    pub fn league(&self, id: LeagueId) -> Option<&League> {
+        self.leagues.iter().find(|league| league.id == id)
+    }
+
+    pub fn club(&self, id: ClubId) -> Option<&Club> {
+        self.clubs.iter().find(|club| club.id == id)
+    }
+
+    pub fn clubs_in_league<'a>(
+        &'a self,
+        league_id: LeagueId,
+    ) -> impl Iterator<Item = &'a Club> + 'a {
+        self.clubs
+            .iter()
+            .filter(move |club| club.league_id == league_id)
+    }
+
+    pub fn players_of_club<'a>(&'a self, club_id: ClubId) -> impl Iterator<Item = &'a Player> + 'a {
+        self.players
+            .iter()
+            .filter(move |player| player.club_id == Some(club_id))
+    }
+
+    pub fn free_agents(&self) -> impl Iterator<Item = &Player> {
+        self.players
+            .iter()
+            .filter(|player| player.club_id.is_none())
+    }
+
+    pub fn fixtures_for_league<'a>(
+        &'a self,
+        league_id: LeagueId,
+    ) -> impl Iterator<Item = &'a Fixture> + 'a {
+        self.fixtures
+            .iter()
+            .filter(move |fixture| fixture.league_id == league_id)
+    }
+
+    /// Referential-integrity and scale checks for any world, generated or
+    /// imported. Full schedule integrity is checked separately by
+    /// [`World::verify_schedules`], because a mid-season save need not contain
+    /// every fixture from opening day.
+    pub fn validate(&self) -> Result<(), WorldError> {
+        if self.name.trim().is_empty() {
+            return Err(WorldError::Invalid("world name is empty".to_string()));
+        }
+        if self.season_start_year == 0 {
+            return Err(WorldError::Invalid(
+                "season start year must be at least 1".to_string(),
+            ));
+        }
+
+        require_unique("nation", self.nations.iter().map(|nation| nation.id))?;
+        require_unique("league", self.leagues.iter().map(|league| league.id))?;
+        require_unique("club", self.clubs.iter().map(|club| club.id))?;
+        require_unique("player", self.players.iter().map(|player| player.id))?;
+        require_unique("fixture", self.fixtures.iter().map(|fixture| fixture.id))?;
+
+        let nation_codes = unique_strings(self.nations.iter().map(|nation| &nation.code));
+        if nation_codes.is_none() {
+            return Err(WorldError::Invalid(
+                "nation codes must be unique and non-empty".to_string(),
+            ));
+        }
+
+        for nation in &self.nations {
+            if nation.name.trim().is_empty() {
+                return Err(WorldError::Invalid(format!(
+                    "nation {} has an empty name",
+                    nation.id
+                )));
+            }
+            check_scale("nation reputation", nation.reputation, 1, 20)?;
+        }
+
+        let nations: HashMap<NationId, &Nation> = self
+            .nations
+            .iter()
+            .map(|nation| (nation.id, nation))
+            .collect();
+        let leagues: HashMap<LeagueId, &League> = self
+            .leagues
+            .iter()
+            .map(|league| (league.id, league))
+            .collect();
+        let clubs: HashMap<ClubId, &Club> = self.clubs.iter().map(|club| (club.id, club)).collect();
+        let mut league_tiers = HashSet::new();
+
+        for league in &self.leagues {
+            let nation = nations.get(&league.nation_id).ok_or_else(|| {
+                WorldError::Invalid(format!(
+                    "league {} references missing nation {}",
+                    league.id, league.nation_id
+                ))
+            })?;
+            if nation.id != league.nation_id {
+                return Err(WorldError::Invalid(format!(
+                    "league {} has inconsistent nation",
+                    league.id
+                )));
+            }
+            if league.name.trim().is_empty() {
+                return Err(WorldError::Invalid(format!(
+                    "league {} has an empty name",
+                    league.id
+                )));
+            }
+            if league.tier == 0 {
+                return Err(WorldError::Invalid(format!(
+                    "league {} has tier 0",
+                    league.id
+                )));
+            }
+            check_scale("league reputation", league.reputation, 1, 20)?;
+            check_scale("league promotion spots", league.promotion_spots, 0, 20)?;
+            check_scale("league relegation spots", league.relegation_spots, 0, 20)?;
+            if !league_tiers.insert((league.nation_id, league.tier)) {
+                return Err(WorldError::Invalid(format!(
+                    "nation {} has more than one tier {} league",
+                    league.nation_id, league.tier
+                )));
+            }
+        }
+
+        for club in &self.clubs {
+            if club.name.trim().is_empty() || club.short_name.trim().is_empty() {
+                return Err(WorldError::Invalid(format!(
+                    "club {} has an empty name",
+                    club.id
+                )));
+            }
+            check_scale("club reputation", club.reputation, 1, 20)?;
+            if club.balance < 0 {
+                return Err(WorldError::Invalid(format!(
+                    "club {} has a negative balance",
+                    club.id
+                )));
+            }
+            if club.wage_budget == 0 {
+                return Err(WorldError::Invalid(format!(
+                    "club {} has no wage budget",
+                    club.id
+                )));
+            }
+            if club.stadium.name.trim().is_empty() || club.stadium.capacity == 0 {
+                return Err(WorldError::Invalid(format!(
+                    "club {} has an invalid stadium",
+                    club.id
+                )));
+            }
+
+            let league = leagues.get(&club.league_id).ok_or_else(|| {
+                WorldError::Invalid(format!(
+                    "club {} references missing league {}",
+                    club.id, club.league_id
+                ))
+            })?;
+            if !nations.contains_key(&club.nation_id) {
+                return Err(WorldError::Invalid(format!(
+                    "club {} references missing nation {}",
+                    club.id, club.nation_id
+                )));
+            }
+            if league.nation_id != club.nation_id {
+                return Err(WorldError::Invalid(format!(
+                    "club {} and league {} disagree about the nation",
+                    club.id, league.id
+                )));
+            }
+        }
+
+        let mut squad_numbers: HashMap<ClubId, HashSet<u8>> = HashMap::new();
+        for player in &self.players {
+            if player.name.trim().is_empty() {
+                return Err(WorldError::Invalid(format!(
+                    "player {} has an empty name",
+                    player.id
+                )));
+            }
+            if !nations.contains_key(&player.nation_id) {
+                return Err(WorldError::Invalid(format!(
+                    "player {} references missing nation {}",
+                    player.id, player.nation_id
+                )));
+            }
+            if let Some(club_id) = player.club_id {
+                if !clubs.contains_key(&club_id) {
+                    return Err(WorldError::Invalid(format!(
+                        "player {} references missing club {club_id}",
+                        player.id
+                    )));
+                }
+            }
+            check_scale("player age", player.age, 14, 50)?;
+            check_scale("player morale", player.morale, 1, 20)?;
+            check_scale("player form", player.form, 1, 20)?;
+            check_scale("player fitness", player.fitness, 0, 100)?;
+            if player.wage == 0 {
+                return Err(WorldError::Invalid(format!(
+                    "player {} has no wage",
+                    player.id
+                )));
+            }
+            if let Some((name, value)) = player.attributes.first_invalid() {
+                return Err(WorldError::Invalid(format!(
+                    "player {} has invalid {name} value {value}",
+                    player.id
+                )));
+            }
+            if let Some((name, value)) = player.hidden.first_invalid() {
+                return Err(WorldError::Invalid(format!(
+                    "player {} has invalid {name} value {value}",
+                    player.id
+                )));
+            }
+            if player.hidden.potential < player.hidden.current_ability {
+                return Err(WorldError::Invalid(format!(
+                    "player {} has potential below current ability",
+                    player.id
+                )));
+            }
+
+            if let Some(number) = player.squad_number {
+                check_scale("player squad number", number, 1, 99)?;
+                if let Some(club_id) = player.club_id {
+                    let numbers = squad_numbers.entry(club_id).or_default();
+                    if !numbers.insert(number) {
+                        return Err(WorldError::Invalid(format!(
+                            "club {club_id} uses squad number {number} more than once"
+                        )));
+                    }
+                }
+            }
+        }
+
+        for fixture in &self.fixtures {
+            if fixture.home_club_id == fixture.away_club_id {
+                return Err(WorldError::Invalid(format!(
+                    "fixture {} has the same club on both sides",
+                    fixture.id
+                )));
+            }
+            let league = leagues.get(&fixture.league_id).ok_or_else(|| {
+                WorldError::Invalid(format!(
+                    "fixture {} references missing league {}",
+                    fixture.id, fixture.league_id
+                ))
+            })?;
+            let home = clubs.get(&fixture.home_club_id).ok_or_else(|| {
+                WorldError::Invalid(format!(
+                    "fixture {} references missing home club {}",
+                    fixture.id, fixture.home_club_id
+                ))
+            })?;
+            let away = clubs.get(&fixture.away_club_id).ok_or_else(|| {
+                WorldError::Invalid(format!(
+                    "fixture {} references missing away club {}",
+                    fixture.id, fixture.away_club_id
+                ))
+            })?;
+            if home.league_id != league.id || away.league_id != league.id {
+                return Err(WorldError::Invalid(format!(
+                    "fixture {} mixes clubs from another league",
+                    fixture.id
+                )));
+            }
+            if fixture.matchday == 0 {
+                return Err(WorldError::Invalid(format!(
+                    "fixture {} has matchday 0",
+                    fixture.id
+                )));
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Assert that every league has a complete double round-robin schedule.
+    ///
+    /// This is stronger than [`World::validate`] and is intended for freshly
+    /// generated worlds. A save taken halfway through a season will fail it
+    /// because unplayed future fixtures may have been trimmed.
+    pub fn verify_schedules(&self) -> Result<(), ScheduleError> {
+        for league in &self.leagues {
+            verify_league_schedule(&self.fixtures, league.id)?;
+        }
+        Ok(())
+    }
+}
+
+/// Errors from validating, reading, or writing a world.
+#[derive(Debug)]
+pub enum WorldError {
+    UnsupportedFormat { found: u32, supported: u32 },
+    Json(serde_json::Error),
+    Invalid(String),
+}
+
+impl fmt::Display for WorldError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnsupportedFormat { found, supported } => write!(
+                f,
+                "world format version {found} is not supported (this build reads {supported})"
+            ),
+            Self::Json(error) => write!(f, "invalid world JSON: {error}"),
+            Self::Invalid(message) => write!(f, "invalid world: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for WorldError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Json(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<serde_json::Error> for WorldError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Json(error)
+    }
+}
+
+fn require_unique<T>(kind: &str, values: impl Iterator<Item = T>) -> Result<(), WorldError>
+where
+    T: std::hash::Hash + Eq + Copy + fmt::Display,
+{
+    let mut seen = HashSet::new();
+    for value in values {
+        if !seen.insert(value) {
+            return Err(WorldError::Invalid(format!("duplicate {kind} id {value}")));
+        }
+    }
+    Ok(())
+}
+
+fn unique_strings<'a>(values: impl Iterator<Item = &'a String>) -> Option<HashSet<&'a str>> {
+    let mut seen = HashSet::new();
+    for value in values {
+        if value.trim().is_empty() || !seen.insert(value.as_str()) {
+            return None;
+        }
+    }
+    Some(seen)
+}
+
+fn check_scale(name: &str, value: u8, min: u8, max: u8) -> Result<(), WorldError> {
+    if value < min || value > max {
+        return Err(WorldError::Invalid(format!(
+            "{name} {value} is outside {min}..={max}"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::generate_world;
+    use crate::WorldGenConfig;
+
+    #[test]
+    fn colors_round_trip_as_hex() {
+        let color = Color::rgb(18, 52, 86);
+        assert_eq!(color.to_hex(), "#123456");
+        assert_eq!(Color::from_hex("#123456"), Some(color));
+        assert_eq!(Color::from_hex("123456"), None);
+        assert_eq!(Color::from_hex("#12345"), None);
+        assert_eq!(Color::from_hex("#GGGGGG"), None);
+    }
+
+    #[test]
+    fn generated_world_passes_strict_validation() {
+        let world = generate_world(&WorldGenConfig::default());
+        world.validate().expect("generated world must be valid");
+        world
+            .verify_schedules()
+            .expect("generated world must have complete schedules");
+    }
+
+    #[test]
+    fn json_round_trip_preserves_world_and_dates() {
+        let world = generate_world(&WorldGenConfig {
+            seed: 77,
+            ..WorldGenConfig::default()
+        });
+        let json = world.to_json_pretty().expect("world serializes");
+        assert!(json.contains("\"format_version\": 1"));
+        assert!(json.contains("\"contract_expires\": \"20"));
+
+        let restored = World::from_json(&json).expect("world parses");
+        assert_eq!(restored, world);
+        restored.verify_schedules().expect("round-trip schedules");
+    }
+
+    #[test]
+    fn unsupported_json_format_is_rejected() {
+        let world = generate_world(&WorldGenConfig::default());
+        let json = world.to_json().expect("world serializes");
+        let json = json.replace("\"format_version\":1", "\"format_version\":999");
+        let error = World::from_json(&json).expect_err("future format must fail");
+        assert!(matches!(
+            error,
+            WorldError::UnsupportedFormat {
+                found: 999,
+                supported: 1
+            }
+        ));
+    }
+
+    #[test]
+    fn validation_catches_dangling_references() {
+        let mut world = generate_world(&WorldGenConfig::default());
+        world.players[0].club_id = Some(999_999);
+        let error = world.validate().expect_err("dangling club must fail");
+        assert!(error.to_string().contains("missing club"));
+    }
+}
