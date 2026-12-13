@@ -6,36 +6,48 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
-	/**
-	 * Return the simulation and database status.
-	 * 
-	 * This is the vertical slice that proves Rust -> generated TypeScript -> React works.
-	 */
-	getAppStatus: (options?: InvokeOptions) => __TAURI_INVOKE<AppStatus>("get_app_status", undefined, options),
-	/**
-	 * Generate a fresh world and start a career.
-	 */
-	newGame: (request: NewGameRequest, options?: InvokeOptions) => __TAURI_INVOKE<GameView>("new_game", { request }, options),
-	/**
-	 * Load a career by save id.
-	 */
-	loadGame: (saveId: number, options?: InvokeOptions) => __TAURI_INVOKE<GameView>("load_game", { saveId }, options),
-	/**
-	 * Save the live career under a name. Reusing a name updates the same slot.
-	 */
+	/** Return the simulation and database status. */
+	getAppStatus: (options?: InvokeOptions) => __TAURI_INVOKE<AppStatus_Serialize>("get_app_status", undefined, options),
+	/** Generate a fresh world and start a career. */
+	newGame: (request: NewGameRequest, options?: InvokeOptions) => __TAURI_INVOKE<GameView_Serialize>("new_game", { request }, options),
+	/** Load a career by save id. */
+	loadGame: (saveId: number, options?: InvokeOptions) => __TAURI_INVOKE<GameView_Serialize>("load_game", { saveId }, options),
+	/** Save the live career under a name. Reusing a name updates the same slot. */
 	saveGame: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<SaveSummaryView>("save_game", { name }, options),
-	/**
-	 * Advance until the next actionable stop: match, injury, bid, month, or season.
-	 */
-	advanceDay: (options?: InvokeOptions) => __TAURI_INVOKE<AdvanceReportView>("advance_day", undefined, options),
-	/**
-	 * The newest inbox items, newest first.
-	 */
+	/** Advance until the next actionable stop: match, injury, bid, month, or season. */
+	advanceDay: (options?: InvokeOptions) => __TAURI_INVOKE<AdvanceReportView_Serialize>("advance_day", undefined, options),
+	/** The newest inbox items, newest first. */
 	getInbox: (limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<InboxItemView[]>("get_inbox", { limit }, options),
-	/**
-	 * The current table for any loaded league.
-	 */
+	/** The current table for any loaded league. */
 	getLeagueTable: (leagueId: number, options?: InvokeOptions) => __TAURI_INVOKE<LeagueTableView>("get_league_table", { leagueId }, options),
+	/** The user's squad with condition, morale, form, ratings, and values. */
+	getSquad: (options?: InvokeOptions) => __TAURI_INVOKE<SquadView_Serialize>("get_squad", undefined, options),
+	/** Full profile for one player, including attributes, contract, and injury. */
+	getPlayer: (playerId: number, options?: InvokeOptions) => __TAURI_INVOKE<PlayerProfileView_Serialize>("get_player", { playerId }, options),
+	/** Every player in the world, used by the virtualised scouting screen. */
+	getAllPlayers: (options?: InvokeOptions) => __TAURI_INVOKE<PlayerSummaryView_Serialize[]>("get_all_players", undefined, options),
+	/** The effective XI and tactical instructions. */
+	getTactics: (options?: InvokeOptions) => __TAURI_INVOKE<TacticsView_Serialize>("get_tactics", undefined, options),
+	/** Save formation, instructions, and an optional explicit XI. */
+	setTactics: (request: TacticsRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TacticsView_Serialize>("set_tactics", { request }, options),
+	/** Quick-pick a starter or substitute from the squad table. */
+	toggleStarter: (playerId: number, options?: InvokeOptions) => __TAURI_INVOKE<TacticsView_Serialize>("toggle_starter", { playerId }, options),
+	/** Restore engine auto-selection for the starting XI. */
+	autoPickLineup: (options?: InvokeOptions) => __TAURI_INVOKE<TacticsView_Serialize>("auto_pick_lineup", undefined, options),
+	/** Every loaded league, for the table and fixture switchers. */
+	getLeagues: (options?: InvokeOptions) => __TAURI_INVOKE<LeagueSummaryView[]>("get_leagues", undefined, options),
+	/** Current-season fixtures for one league. */
+	getFixtures: (leagueId: number, options?: InvokeOptions) => __TAURI_INVOKE<FixtureView_Serialize[]>("get_fixtures", { leagueId }, options),
+	/** Score, form, table positions, and recent meetings for one fixture. */
+	getMatchReport: (fixtureId: number, options?: InvokeOptions) => __TAURI_INVOKE<MatchReportView_Serialize>("get_match_report", { fixtureId }, options),
+	/** Club overview, squad, finances, and stadium in one payload. */
+	getClub: (clubId: number, options?: InvokeOptions) => __TAURI_INVOKE<ClubView_Serialize>("get_club", { clubId }, options),
+	/** Mark one inbox story as read. */
+	markInboxRead: (itemId: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("mark_inbox_read", { itemId }, options),
+	/** Mark every inbox story as read and return the number that changed. */
+	markAllInboxRead: (options?: InvokeOptions) => __TAURI_INVOKE<number>("mark_all_inbox_read", undefined, options),
+	/** In-game editor write. Only reachable when the editor toggle is on. */
+	updatePlayer: (request: PlayerEditRequest, options?: InvokeOptions) => __TAURI_INVOKE<PlayerProfileView_Serialize>("update_player", { request }, options),
 };
 
 /** Built-in Tauri events */
@@ -75,8 +87,24 @@ export const tauriEvents = {
 };
 
 /* Types */
-/**  Result of one Continue action, potentially many days and matches. */
-export type AdvanceReportView = {
+export type AdvanceReportView = AdvanceReportView_Serialize | AdvanceReportView_Deserialize;
+
+export type AdvanceReportView_Deserialize = {
+	fromDate: string,
+	toDate: string,
+	toDateIso: string,
+	daysAdvanced: number,
+	matchesPlayed: number,
+	goalsScored: number,
+	stop?: StopReasonView | null,
+	userMatch?: MatchSummaryView | null,
+	newInbox: InboxItemView[],
+	monthChanged: boolean,
+	seasonChanged: boolean,
+	autoSaved?: SaveSummaryView | null,
+};
+
+export type AdvanceReportView_Serialize = {
 	fromDate: string,
 	toDate: string,
 	toDateIso: string,
@@ -92,15 +120,125 @@ export type AdvanceReportView = {
 };
 
 /**  Top-level payload for `get_app_status`. */
-export type AppStatus = {
+export type AppStatus = AppStatus_Serialize | AppStatus_Deserialize;
+
+/**  Top-level payload for `get_app_status`. */
+export type AppStatus_Deserialize = {
 	appVersion: string,
 	message: string,
-	engine: EngineStatus,
+	engine: EngineStatus_Deserialize,
 	database: DatabaseStatus,
 };
 
-/**  Which screen an entity id belongs to. */
-export type EntityKindView = "player" | "club" | "match";
+/**  Top-level payload for `get_app_status`. */
+export type AppStatus_Serialize = {
+	appVersion: string,
+	message: string,
+	engine: EngineStatus_Serialize,
+	database: DatabaseStatus,
+};
+
+export type AttributeView = {
+	finishing: number,
+	passing: number,
+	dribbling: number,
+	tackling: number,
+	marking: number,
+	crossing: number,
+	goalkeeping: number,
+	decisions: number,
+	vision: number,
+	composure: number,
+	workRate: number,
+	leadership: number,
+	pace: number,
+	stamina: number,
+	strength: number,
+};
+
+export type ClubRefView = ClubRefView_Serialize | ClubRefView_Deserialize;
+
+export type ClubRefView_Deserialize = {
+	id: number,
+	name: string,
+	shortName: string,
+	leagueId: number,
+	leagueName: string,
+	position?: number | null,
+};
+
+export type ClubRefView_Serialize = {
+	id: number,
+	name: string,
+	shortName: string,
+	leagueId: number,
+	leagueName: string,
+	position: number | null,
+};
+
+export type ClubView = ClubView_Serialize | ClubView_Deserialize;
+
+export type ClubView_Deserialize = {
+	id: number,
+	name: string,
+	shortName: string,
+	nation: string,
+	leagueId: number,
+	leagueName: string,
+	leagueTier: number,
+	leaguePosition?: number | null,
+	reputation: number,
+	balance: number,
+	wageBudget: number,
+	weeklyWageSpend: number,
+	squadValue: number,
+	averageAge: number | null,
+	stadiumName: string,
+	stadiumCapacity: number,
+	primaryColor: string,
+	secondaryColor: string,
+	isUserClub: boolean,
+	players: PlayerSummaryView_Deserialize[],
+};
+
+export type ClubView_Serialize = {
+	id: number,
+	name: string,
+	shortName: string,
+	nation: string,
+	leagueId: number,
+	leagueName: string,
+	leagueTier: number,
+	leaguePosition: number | null,
+	reputation: number,
+	balance: number,
+	wageBudget: number,
+	weeklyWageSpend: number,
+	squadValue: number,
+	averageAge: number | null,
+	stadiumName: string,
+	stadiumCapacity: number,
+	primaryColor: string,
+	secondaryColor: string,
+	isUserClub: boolean,
+	players: PlayerSummaryView_Serialize[],
+};
+
+export type ContractView = ContractView_Serialize | ContractView_Deserialize;
+
+export type ContractView_Deserialize = {
+	wage: number,
+	expires: string,
+	expiresIso: string,
+	squadNumber?: number | null,
+};
+
+export type ContractView_Serialize = {
+	wage: number,
+	expires: string,
+	expiresIso: string,
+	squadNumber: number | null,
+};
 
 /**  Persistence health, including the schema version applied on open. */
 export type DatabaseStatus = {
@@ -112,7 +250,32 @@ export type DatabaseStatus = {
 };
 
 /**  The live career's current state. */
-export type EngineStatus = {
+export type EngineStatus = EngineStatus_Serialize | EngineStatus_Deserialize;
+
+/**  The live career's current state. */
+export type EngineStatus_Deserialize = {
+	engineVersion: string,
+	date: string,
+	dateIso: string,
+	season: string,
+	phase: SeasonPhase,
+	clubs: number,
+	players: number,
+	daysSimulated: number,
+	matchesPlayed: number,
+	goalsScored: number,
+	goalsPerMatch: number | null,
+	managerName: string,
+	clubId: number,
+	clubName: string,
+	leagueId: number,
+	leagueName: string,
+	leaguePosition?: number | null,
+	unreadInbox: number,
+};
+
+/**  The live career's current state. */
+export type EngineStatus_Serialize = {
 	engineVersion: string,
 	date: string,
 	dateIso: string,
@@ -133,8 +296,69 @@ export type EngineStatus = {
 	unreadInbox: number,
 };
 
-/**  A career snapshot after `new_game` or `load_game`. */
-export type GameView = {
+export type EntityKindView = "player" | "club" | "match";
+
+export type FixtureView = FixtureView_Serialize | FixtureView_Deserialize;
+
+export type FixtureView_Deserialize = {
+	id: number,
+	leagueId: number,
+	leagueName: string,
+	matchday: number,
+	date: string,
+	dateIso: string,
+	homeClubId: number,
+	homeName: string,
+	homeShort: string,
+	awayClubId: number,
+	awayName: string,
+	awayShort: string,
+	homeGoals?: number | null,
+	awayGoals?: number | null,
+	played: boolean,
+	isUserFixture: boolean,
+};
+
+export type FixtureView_Serialize = {
+	id: number,
+	leagueId: number,
+	leagueName: string,
+	matchday: number,
+	date: string,
+	dateIso: string,
+	homeClubId: number,
+	homeName: string,
+	homeShort: string,
+	awayClubId: number,
+	awayName: string,
+	awayShort: string,
+	homeGoals: number | null,
+	awayGoals: number | null,
+	played: boolean,
+	isUserFixture: boolean,
+};
+
+export type GameView = GameView_Serialize | GameView_Deserialize;
+
+export type GameView_Deserialize = {
+	managerName: string,
+	clubId: number,
+	clubName: string,
+	leagueId: number,
+	leagueName: string,
+	date: string,
+	dateIso: string,
+	season: string,
+	phase: SeasonPhase,
+	daysSimulated: number,
+	matchesPlayed: number,
+	goalsScored: number,
+	goalsPerMatch: number | null,
+	userPosition?: number | null,
+	unreadInbox: number,
+};
+
+export type GameView_Serialize = {
 	managerName: string,
 	clubId: number,
 	clubName: string,
@@ -152,17 +376,12 @@ export type GameView = {
 	unreadInbox: number,
 };
 
-/**  A clickable entity reference. */
 export type InboxEntityView = {
 	kind: EntityKindView,
 	id: number,
 	label: string,
 };
 
-/**  The kind of story. The UI can use this for an icon or a filter chip. */
-export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "season_review";
-
-/**  Two or three lines of news, never a press conference. */
 export type InboxItemView = {
 	id: number,
 	date: string,
@@ -173,7 +392,25 @@ export type InboxItemView = {
 	read: boolean,
 };
 
-/**  One club's line in a league table. */
+export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "season_review";
+
+export type InjuryView = {
+	severity: string,
+	label: string,
+	daysRemaining: number,
+};
+
+export type LeagueSummaryView = {
+	id: number,
+	name: string,
+	nation: string,
+	tier: number,
+	reputation: number,
+	promotionSpots: number,
+	relegationSpots: number,
+	isUserLeague: boolean,
+};
+
 export type LeagueTableRowView = {
 	position: number,
 	clubId: number,
@@ -189,7 +426,6 @@ export type LeagueTableRowView = {
 	points: number,
 };
 
-/**  A sorted league table for one division and one season. */
 export type LeagueTableView = {
 	leagueId: number,
 	leagueName: string,
@@ -197,7 +433,48 @@ export type LeagueTableView = {
 	rows: LeagueTableRowView[],
 };
 
-/**  A compact match result for IPC and inbox links. */
+export type MatchReportView = MatchReportView_Serialize | MatchReportView_Deserialize;
+
+export type MatchReportView_Deserialize = {
+	fixture: FixtureView_Deserialize,
+	leagueName: string,
+	venue: string,
+	home: MatchSideView_Deserialize,
+	away: MatchSideView_Deserialize,
+	recentMeetings: FixtureView_Deserialize[],
+	userFixture: boolean,
+};
+
+export type MatchReportView_Serialize = {
+	fixture: FixtureView_Serialize,
+	leagueName: string,
+	venue: string,
+	home: MatchSideView_Serialize,
+	away: MatchSideView_Serialize,
+	recentMeetings: FixtureView_Serialize[],
+	userFixture: boolean,
+};
+
+export type MatchSideView = MatchSideView_Serialize | MatchSideView_Deserialize;
+
+export type MatchSideView_Deserialize = {
+	clubId: number,
+	clubName: string,
+	clubShort: string,
+	position?: number | null,
+	form: string[],
+	topScorer?: TopScorerView | null,
+};
+
+export type MatchSideView_Serialize = {
+	clubId: number,
+	clubName: string,
+	clubShort: string,
+	position: number | null,
+	form: string[],
+	topScorer: TopScorerView | null,
+};
+
 export type MatchSummaryView = {
 	fixtureId: number,
 	date: string,
@@ -213,7 +490,6 @@ export type MatchSummaryView = {
 	scoreline: string,
 };
 
-/**  Everything needed to start a career. */
 export type NewGameRequest = {
 	managerName: string,
 	clubId: number,
@@ -221,7 +497,104 @@ export type NewGameRequest = {
 	seasonStartYear: number,
 };
 
-/**  Metadata shown in the load-game screen. */
+export type PlayerEditRequest = {
+	playerId: number,
+	attributes: AttributeView,
+	currentAbility: number,
+	potential: number,
+	morale: number,
+	form: number,
+	fitness: number,
+};
+
+export type PlayerProfileView = PlayerProfileView_Serialize | PlayerProfileView_Deserialize;
+
+export type PlayerProfileView_Deserialize = {
+	player: PlayerSummaryView_Deserialize,
+	archetype: string,
+	consistency: number,
+	injuryProneness: number,
+	club?: ClubRefView_Deserialize | null,
+	injury?: InjuryView | null,
+	contract: ContractView_Deserialize,
+};
+
+export type PlayerProfileView_Serialize = {
+	player: PlayerSummaryView_Serialize,
+	archetype: string,
+	consistency: number,
+	injuryProneness: number,
+	club: ClubRefView_Serialize | null,
+	injury: InjuryView | null,
+	contract: ContractView_Serialize,
+};
+
+export type PlayerSummaryView = PlayerSummaryView_Serialize | PlayerSummaryView_Deserialize;
+
+export type PlayerSummaryView_Deserialize = {
+	id: number,
+	name: string,
+	clubId?: number | null,
+	clubName: string,
+	clubShort: string,
+	nation: string,
+	position: string,
+	positionLabel: string,
+	positionGroup: string,
+	age: number,
+	squadNumber?: number | null,
+	morale: number,
+	form: number,
+	fitness: number,
+	currentAbility: number,
+	potential: number,
+	value: number,
+	wage: number,
+	contractExpires: string,
+	apps: number,
+	starts: number,
+	goals: number,
+	assists: number,
+	minutes: number,
+	averageRating: number | null,
+	injured: boolean,
+	injuryDays?: number | null,
+	starter: boolean,
+	attributes: AttributeView,
+};
+
+export type PlayerSummaryView_Serialize = {
+	id: number,
+	name: string,
+	clubId: number | null,
+	clubName: string,
+	clubShort: string,
+	nation: string,
+	position: string,
+	positionLabel: string,
+	positionGroup: string,
+	age: number,
+	squadNumber: number | null,
+	morale: number,
+	form: number,
+	fitness: number,
+	currentAbility: number,
+	potential: number,
+	value: number,
+	wage: number,
+	contractExpires: string,
+	apps: number,
+	starts: number,
+	goals: number,
+	assists: number,
+	minutes: number,
+	averageRating: number | null,
+	injured: boolean,
+	injuryDays: number | null,
+	starter: boolean,
+	attributes: AttributeView,
+};
+
 export type SaveSummaryView = {
 	id: number,
 	name: string,
@@ -234,14 +607,127 @@ export type SaveSummaryView = {
 	updatedAt: string,
 };
 
-/**  Why Continue stopped. Every reason is actionable for the manager. */
-export type StopReasonView = "user_match" | "injury_to_starter" | "transfer_offer" | "month_end" | "season_end";
-
 /**
  *  Season phase mirrored for the frontend. Kept as a proper enum so the generated
  *  TypeScript is a union rather than an untyped string.
  */
 export type SeasonPhase = "pre_season" | "league" | "off_season";
+
+export type SquadView = SquadView_Serialize | SquadView_Deserialize;
+
+export type SquadView_Deserialize = {
+	clubId: number,
+	clubName: string,
+	clubShort: string,
+	leagueId: number,
+	leagueName: string,
+	leaguePosition?: number | null,
+	balance: number,
+	wageBudget: number,
+	weeklyWageSpend: number,
+	squadValue: number,
+	averageAge: number | null,
+	formation: string,
+	mentality: string,
+	passing: string,
+	pressing: string,
+	starters: number[],
+	players: PlayerSummaryView_Deserialize[],
+};
+
+export type SquadView_Serialize = {
+	clubId: number,
+	clubName: string,
+	clubShort: string,
+	leagueId: number,
+	leagueName: string,
+	leaguePosition: number | null,
+	balance: number,
+	wageBudget: number,
+	weeklyWageSpend: number,
+	squadValue: number,
+	averageAge: number | null,
+	formation: string,
+	mentality: string,
+	passing: string,
+	pressing: string,
+	starters: number[],
+	players: PlayerSummaryView_Serialize[],
+};
+
+export type StopReasonView = "user_match" | "injury_to_starter" | "transfer_offer" | "month_end" | "season_end";
+
+export type TacticsRequest = TacticsRequest_Serialize | TacticsRequest_Deserialize;
+
+export type TacticsRequest_Deserialize = {
+	formation: string,
+	mentality: string,
+	passing: string,
+	pressing: string,
+	lineup?: number[] | null,
+};
+
+export type TacticsRequest_Serialize = {
+	formation: string,
+	mentality: string,
+	passing: string,
+	pressing: string,
+	lineup: number[] | null,
+};
+
+export type TacticsSlotView = TacticsSlotView_Serialize | TacticsSlotView_Deserialize;
+
+export type TacticsSlotView_Deserialize = {
+	/**  Slot order matches the starting-XI array. */
+	index: number,
+	position: string,
+	positionLabel: string,
+	/**  `gk`, `def`, `mid`, or `att`. */
+	line: string,
+	/**  `0` left, `1` centre, `2` right. */
+	lane: number,
+	playerId?: number | null,
+};
+
+export type TacticsSlotView_Serialize = {
+	/**  Slot order matches the starting-XI array. */
+	index: number,
+	position: string,
+	positionLabel: string,
+	/**  `gk`, `def`, `mid`, or `att`. */
+	line: string,
+	/**  `0` left, `1` centre, `2` right. */
+	lane: number,
+	playerId: number | null,
+};
+
+export type TacticsView = TacticsView_Serialize | TacticsView_Deserialize;
+
+export type TacticsView_Deserialize = {
+	formation: string,
+	mentality: string,
+	passing: string,
+	pressing: string,
+	starters: number[],
+	slots: TacticsSlotView_Deserialize[],
+	bench: number[],
+};
+
+export type TacticsView_Serialize = {
+	formation: string,
+	mentality: string,
+	passing: string,
+	pressing: string,
+	starters: number[],
+	slots: TacticsSlotView_Serialize[],
+	bench: number[],
+};
+
+export type TopScorerView = {
+	playerId: number,
+	playerName: string,
+	goals: number,
+};
 
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;

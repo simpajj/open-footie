@@ -2,6 +2,8 @@
 //!
 //! Defaults produce the full playable universe: three nations, two 20-team
 //! divisions each, a complete double round robin, and roughly 2,600 players.
+//! The scouting variant can add a deeper free-agent pool for large search
+//! screens without changing the clubs, fixtures, or match results.
 //! The generator deliberately seeds a few story-shaped archetypes (wonderkids,
 //! aging cult heroes, poachers, free-agent bargains) so the first squad screen
 //! already gives the manager something to care about.
@@ -42,8 +44,18 @@ impl Default for WorldGenConfig {
     }
 }
 
-/// Generate a complete playable world.
+/// Generate the default world. Kept identical to the phase-four universe so
+/// headless soaks and save files stay byte-for-byte comparable.
 pub fn generate_world(config: &WorldGenConfig) -> World {
+    generate_world_with_free_agents(config, FREE_AGENTS)
+}
+
+/// Generate a world with an explicit free-agent pool.
+///
+/// Only the pool after [`FREE_AGENTS`] changes: club squads, fixtures, and the
+/// seeded RNG stream that feeds them are untouched. The UI uses this to build a
+/// 10,000-player scouting database while headless soaks keep the compact world.
+pub fn generate_world_with_free_agents(config: &WorldGenConfig, free_agents: usize) -> World {
     let season_start_year = config.season_start_year.max(1);
     let mut rng = SplitMix64::new(config.seed);
     let first_kickoff =
@@ -137,8 +149,9 @@ pub fn generate_world(config: &WorldGenConfig) -> World {
         }
     }
 
-    let mut players = Vec::with_capacity(clubs.len() * PLAYERS_PER_CLUB + FREE_AGENTS);
+    let mut players = Vec::with_capacity(clubs.len() * PLAYERS_PER_CLUB + free_agents);
     let mut used_names = vec![HashSet::new(); NATIONS];
+    let mut extra_names = HashSet::new();
     let mut next_player_id: PlayerId = 1;
 
     for club in &clubs {
@@ -158,6 +171,7 @@ pub fn generate_world(config: &WorldGenConfig) -> World {
                     archetype: archetypes[slot],
                     base_reputation: club.reputation,
                     season_start_year,
+                    name: None,
                 },
                 &mut used_names[nation_index],
                 &mut rng,
@@ -166,15 +180,30 @@ pub fn generate_world(config: &WorldGenConfig) -> World {
         }
     }
 
-    for index in 0..FREE_AGENTS {
+    for index in 0..free_agents {
         let nation_index = index % NATIONS;
         let blueprint = &NATION_BLUEPRINTS[nation_index];
         let position = FREE_AGENT_POSITIONS[index % FREE_AGENT_POSITIONS.len()];
-        let archetype = if index % 3 == 0 {
-            PlayerArchetype::FreeAgentBargain
+        let is_extra = index >= FREE_AGENTS;
+        let (archetype, base_reputation) = if is_extra {
+            // Deep scouting pools need more variety than a wall of bargains.
+            let archetype = match index % 16 {
+                0 => PlayerArchetype::Wonderkid,
+                1 => PlayerArchetype::Poacher,
+                2 => PlayerArchetype::CultHero,
+                3 | 4 => PlayerArchetype::FreeAgentBargain,
+                _ => PlayerArchetype::SquadPlayer,
+            };
+            (archetype, 9 + (index % 11) as u8)
         } else {
-            PlayerArchetype::SquadPlayer
+            let archetype = if index % 3 == 0 {
+                PlayerArchetype::FreeAgentBargain
+            } else {
+                PlayerArchetype::SquadPlayer
+            };
+            (archetype, 12)
         };
+        let name = is_extra.then(|| generate_extra_name(&mut extra_names, &mut rng));
         players.push(build_player(
             PlayerDraft {
                 id: next_player_id,
@@ -184,8 +213,9 @@ pub fn generate_world(config: &WorldGenConfig) -> World {
                 squad_number: None,
                 position,
                 archetype,
-                base_reputation: 12,
+                base_reputation,
                 season_start_year,
+                name,
             },
             &mut used_names[nation_index],
             &mut rng,
@@ -249,6 +279,7 @@ struct PlayerDraft<'a> {
     archetype: PlayerArchetype,
     base_reputation: u8,
     season_start_year: u16,
+    name: Option<String>,
 }
 
 fn build_player(
@@ -266,6 +297,7 @@ fn build_player(
         archetype,
         base_reputation,
         season_start_year,
+        name,
     } = draft;
     let age = age_for(archetype, position, club_id.is_some(), rng);
     let base = 4 + i16::from(base_reputation) / 2;
@@ -332,7 +364,7 @@ fn build_player(
         id,
         club_id,
         nation_id,
-        name: generate_name(blueprint, used_names, rng),
+        name: name.unwrap_or_else(|| generate_name(blueprint, used_names, rng)),
         age,
         position,
         squad_number,
@@ -708,6 +740,33 @@ fn at_least(value: &mut u8, floor: u8) {
     if *value < floor {
         *value = floor;
     }
+}
+
+fn generate_extra_name(used: &mut HashSet<String>, rng: &mut SplitMix64) -> String {
+    // Draw from every nation so a deep scouting pool reads naturally instead of
+    // filling up with numbered duplicates.
+    for _ in 0..256 {
+        let blueprint = &NATION_BLUEPRINTS[rng.range_usize(0, NATION_BLUEPRINTS.len() - 1)];
+        let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
+        let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
+        let name = format!("{first} {last}");
+        if used.insert(name.clone()) {
+            return name;
+        }
+    }
+
+    let blueprint = &NATION_BLUEPRINTS[rng.range_usize(0, NATION_BLUEPRINTS.len() - 1)];
+    let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
+    let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
+    for initial in b'A'..=b'Z' {
+        let name = format!("{first} {}. {last}", initial as char);
+        if used.insert(name.clone()) {
+            return name;
+        }
+    }
+    let name = format!("{first} {last} {}", used.len() + 1);
+    used.insert(name.clone());
+    name
 }
 
 fn generate_name(
