@@ -11,8 +11,10 @@ use std::time::Duration;
 
 use rusqlite::{params, Connection};
 
+mod game_store;
 mod world_store;
 
+pub use game_store::{LoadedGame, SaveSummary};
 pub use world_store::write_world_file;
 
 /// A single forward-only schema migration.
@@ -39,6 +41,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 3,
         name: "world_domain",
         sql: include_str!("../migrations/0003_world_domain.sql"),
+    },
+    Migration {
+        version: 4,
+        name: "career_saves",
+        sql: include_str!("../migrations/0004_career_saves.sql"),
     },
 ];
 
@@ -107,6 +114,18 @@ pub enum DbError {
 
     #[error("corrupt world data: {0}")]
     CorruptWorld(String),
+
+    #[error("save {0} was not found")]
+    SaveNotFound(i64),
+
+    #[error("save name must be 1-80 characters and not blank")]
+    InvalidSaveName,
+
+    #[error("save format version {found} is newer than this build supports ({supported})")]
+    SaveTooNew { found: u32, supported: u32 },
+
+    #[error("corrupt save data: {0}")]
+    CorruptSave(String),
 }
 
 /// A migrated SQLite database ready for repository use.
@@ -265,6 +284,7 @@ mod tests {
         assert!(table_exists(&database, "clubs"));
         assert!(table_exists(&database, "players"));
         assert!(table_exists(&database, "fixtures"));
+        assert!(table_exists(&database, "game_saves"));
 
         let history: i64 = database
             .connection()

@@ -4,6 +4,7 @@
 //! typed IPC boundary. Simulation lives in `sim-core`; persistence lives in `db`.
 
 pub mod commands;
+pub mod game_dto;
 pub mod state;
 pub mod status;
 
@@ -11,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use db::Database;
-use sim_core::{Engine, EngineConfig};
+use sim_core::{Game, NewGameConfig};
 use specta_typescript::Typescript;
 use tauri::Manager;
 use tauri_specta::{collect_commands, Builder};
@@ -20,7 +21,15 @@ use crate::state::AppState;
 
 /// Commands exposed to the frontend and their exported types.
 pub fn specta_builder() -> Builder<tauri::Wry> {
-    Builder::<tauri::Wry>::new().commands(collect_commands![commands::get_app_status])
+    Builder::<tauri::Wry>::new().commands(collect_commands![
+        commands::get_app_status,
+        commands::new_game,
+        commands::load_game,
+        commands::save_game,
+        commands::advance_day,
+        commands::get_inbox,
+        commands::get_league_table,
+    ])
 }
 
 /// Location of the generated frontend bindings inside the monorepo.
@@ -49,9 +58,9 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
 
-            let engine = Engine::new(EngineConfig::default());
+            let game = Game::new(NewGameConfig::default())?;
             let database = Database::open(data_dir.join("openfootie.sqlite3"))?;
-            app.manage(Mutex::new(AppState::new(engine, database)));
+            app.manage(Mutex::new(AppState::new(game, database)));
 
             Ok(())
         })
@@ -65,24 +74,30 @@ mod tests {
     use crate::status::{build_status, SeasonPhase};
     use db::{latest_schema_version, Database};
 
+    fn fresh_game() -> Game {
+        Game::new(NewGameConfig::default()).expect("new game")
+    }
+
     #[test]
-    fn status_bridges_engine_and_database() {
-        let engine = Engine::new(EngineConfig::default());
+    fn status_bridges_career_and_database() {
+        let game = fresh_game();
         let database = Database::open_in_memory().expect("in-memory database");
-        let status = build_status(&engine, &database).expect("status should build");
+        let status = build_status(&game, &database).expect("status should build");
 
         assert_eq!(status.app_version, env!("CARGO_PKG_VERSION"));
         assert_eq!(status.engine.date, "01 Jul 2025");
         assert_eq!(status.engine.date_iso, "2025-07-01");
         assert_eq!(status.engine.season, "2025/26");
         assert_eq!(status.engine.phase, SeasonPhase::PreSeason);
-        assert_eq!(status.engine.clubs, 20);
-        assert_eq!(status.engine.players, 480);
+        assert_eq!(status.engine.clubs, 120);
+        assert_eq!(status.engine.players, 2_680);
         assert_eq!(status.engine.goals_per_match, 0.0);
+        assert_eq!(status.engine.club_id, game.user_club_id);
+        assert_eq!(status.engine.league_position, Some(1));
         assert_eq!(status.database.schema_version, latest_schema_version());
         assert!(status.database.up_to_date);
         assert_eq!(status.database.location, ":memory:");
-        assert!(status.message.starts_with("Ready."), "{}", status.message);
+        assert!(status.message.contains(status.engine.club_name.as_str()));
     }
 
     #[test]
@@ -91,10 +106,20 @@ mod tests {
 
         let bindings =
             std::fs::read_to_string(bindings_path()).expect("bindings file should exist");
-        assert!(
-            bindings.contains("getAppStatus"),
-            "generated bindings must expose the status command"
-        );
+        for command in [
+            "getAppStatus",
+            "newGame",
+            "loadGame",
+            "saveGame",
+            "advanceDay",
+            "getInbox",
+            "getLeagueTable",
+        ] {
+            assert!(
+                bindings.contains(command),
+                "generated bindings must expose {command}"
+            );
+        }
         assert!(
             bindings.contains("appVersion"),
             "generated bindings must use camelCase fields"
@@ -102,6 +127,10 @@ mod tests {
         assert!(
             bindings.contains("pre_season"),
             "generated bindings must include the season phase union"
+        );
+        assert!(
+            bindings.contains("InboxItemView"),
+            "generated bindings must expose inbox types"
         );
     }
 }

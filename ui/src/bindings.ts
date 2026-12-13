@@ -12,6 +12,30 @@ export const commands = {
 	 * This is the vertical slice that proves Rust -> generated TypeScript -> React works.
 	 */
 	getAppStatus: (options?: InvokeOptions) => __TAURI_INVOKE<AppStatus>("get_app_status", undefined, options),
+	/**
+	 * Generate a fresh world and start a career.
+	 */
+	newGame: (request: NewGameRequest, options?: InvokeOptions) => __TAURI_INVOKE<GameView>("new_game", { request }, options),
+	/**
+	 * Load a career by save id.
+	 */
+	loadGame: (saveId: number, options?: InvokeOptions) => __TAURI_INVOKE<GameView>("load_game", { saveId }, options),
+	/**
+	 * Save the live career under a name. Reusing a name updates the same slot.
+	 */
+	saveGame: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<SaveSummaryView>("save_game", { name }, options),
+	/**
+	 * Advance until the next actionable stop: match, injury, bid, month, or season.
+	 */
+	advanceDay: (options?: InvokeOptions) => __TAURI_INVOKE<AdvanceReportView>("advance_day", undefined, options),
+	/**
+	 * The newest inbox items, newest first.
+	 */
+	getInbox: (limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<InboxItemView[]>("get_inbox", { limit }, options),
+	/**
+	 * The current table for any loaded league.
+	 */
+	getLeagueTable: (leagueId: number, options?: InvokeOptions) => __TAURI_INVOKE<LeagueTableView>("get_league_table", { leagueId }, options),
 };
 
 /** Built-in Tauri events */
@@ -51,6 +75,22 @@ export const tauriEvents = {
 };
 
 /* Types */
+/**  Result of one Continue action, potentially many days and matches. */
+export type AdvanceReportView = {
+	fromDate: string,
+	toDate: string,
+	toDateIso: string,
+	daysAdvanced: number,
+	matchesPlayed: number,
+	goalsScored: number,
+	stop: StopReasonView | null,
+	userMatch: MatchSummaryView | null,
+	newInbox: InboxItemView[],
+	monthChanged: boolean,
+	seasonChanged: boolean,
+	autoSaved: SaveSummaryView | null,
+};
+
 /**  Top-level payload for `get_app_status`. */
 export type AppStatus = {
 	appVersion: string,
@@ -58,6 +98,9 @@ export type AppStatus = {
 	engine: EngineStatus,
 	database: DatabaseStatus,
 };
+
+/**  Which screen an entity id belongs to. */
+export type EntityKindView = "player" | "club" | "match";
 
 /**  Persistence health, including the schema version applied on open. */
 export type DatabaseStatus = {
@@ -68,7 +111,7 @@ export type DatabaseStatus = {
 	upToDate: boolean,
 };
 
-/**  The headless simulation's current state. */
+/**  The live career's current state. */
 export type EngineStatus = {
 	engineVersion: string,
 	date: string,
@@ -81,7 +124,118 @@ export type EngineStatus = {
 	matchesPlayed: number,
 	goalsScored: number,
 	goalsPerMatch: number | null,
+	managerName: string,
+	clubId: number,
+	clubName: string,
+	leagueId: number,
+	leagueName: string,
+	leaguePosition: number | null,
+	unreadInbox: number,
 };
+
+/**  A career snapshot after `new_game` or `load_game`. */
+export type GameView = {
+	managerName: string,
+	clubId: number,
+	clubName: string,
+	leagueId: number,
+	leagueName: string,
+	date: string,
+	dateIso: string,
+	season: string,
+	phase: SeasonPhase,
+	daysSimulated: number,
+	matchesPlayed: number,
+	goalsScored: number,
+	goalsPerMatch: number | null,
+	userPosition: number | null,
+	unreadInbox: number,
+};
+
+/**  A clickable entity reference. */
+export type InboxEntityView = {
+	kind: EntityKindView,
+	id: number,
+	label: string,
+};
+
+/**  The kind of story. The UI can use this for an icon or a filter chip. */
+export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "season_review";
+
+/**  Two or three lines of news, never a press conference. */
+export type InboxItemView = {
+	id: number,
+	date: string,
+	kind: InboxKindView,
+	headline: string,
+	body: string[],
+	entities: InboxEntityView[],
+	read: boolean,
+};
+
+/**  One club's line in a league table. */
+export type LeagueTableRowView = {
+	position: number,
+	clubId: number,
+	clubName: string,
+	shortName: string,
+	played: number,
+	won: number,
+	drawn: number,
+	lost: number,
+	goalsFor: number,
+	goalsAgainst: number,
+	goalDifference: number,
+	points: number,
+};
+
+/**  A sorted league table for one division and one season. */
+export type LeagueTableView = {
+	leagueId: number,
+	leagueName: string,
+	seasonLabel: string,
+	rows: LeagueTableRowView[],
+};
+
+/**  A compact match result for IPC and inbox links. */
+export type MatchSummaryView = {
+	fixtureId: number,
+	date: string,
+	leagueId: number,
+	leagueName: string,
+	matchday: number,
+	homeClubId: number,
+	homeName: string,
+	awayClubId: number,
+	awayName: string,
+	homeGoals: number,
+	awayGoals: number,
+	scoreline: string,
+};
+
+/**  Everything needed to start a career. */
+export type NewGameRequest = {
+	managerName: string,
+	clubId: number,
+	seed: number,
+	seasonStartYear: number,
+};
+
+/**  Metadata shown in the load-game screen. */
+export type SaveSummaryView = {
+	id: number,
+	name: string,
+	managerName: string,
+	clubId: number,
+	clubName: string,
+	seasonLabel: string,
+	gameDate: string,
+	autoSave: boolean,
+	updatedAt: string,
+};
+
+/**  Why Continue stopped. Every reason is actionable for the manager. */
+export type StopReasonView = "user_match" | "injury_to_starter" | "transfer_offer" | "month_end" | "season_end";
 
 /**
  *  Season phase mirrored for the frontend. Kept as a proper enum so the generated
