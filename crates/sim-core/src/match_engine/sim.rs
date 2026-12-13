@@ -81,6 +81,7 @@ impl MatchSession {
             highlight_open: false,
             assist_candidate: None,
             direct_focus: None,
+            counter_side: None,
             home,
             away,
             events: Vec::with_capacity(256),
@@ -230,6 +231,7 @@ struct MatchCore {
     highlight_open: bool,
     assist_candidate: Option<(TeamSide, PlayerId)>,
     direct_focus: Option<TeamSide>,
+    counter_side: Option<TeamSide>,
     home: TeamRuntime,
     away: TeamRuntime,
     events: Vec<MatchEvent>,
@@ -249,6 +251,7 @@ impl MatchCore {
             self.highlight_open = false;
             self.assist_candidate = None;
             self.direct_focus = None;
+            self.counter_side = None;
             self.emit(MatchEvent::KickOff {
                 ctx: EventContext::new(SECOND_HALF, Zone::KICKOFF, Some(TeamSide::Away)),
             });
@@ -284,23 +287,27 @@ impl MatchCore {
     fn resolve_possession(&mut self) {
         let side = self.possession;
         let progress = self.team_progress(side);
+        let counter_active = self.counter_side == Some(side);
+        if counter_active {
+            self.counter_side = None;
+        }
 
         if progress >= 1 {
-            let chance = self.shot_chance(side, progress);
+            let chance = self.shot_chance(side, progress, counter_active);
             if self.rng.chance_f32(chance) {
-                self.take_shot(side, progress);
+                self.take_shot(side, progress, counter_active);
                 return;
             }
         }
 
         if self.rng.chance_f32(self.dribble_chance(side, progress)) {
-            self.take_dribble(side, progress);
+            self.take_dribble(side, progress, counter_active);
         } else {
-            self.take_pass(side, progress);
+            self.take_pass(side, progress, counter_active);
         }
     }
 
-    fn take_pass(&mut self, side: TeamSide, progress: u8) {
+    fn take_pass(&mut self, side: TeamSide, progress: u8, counter_active: bool) {
         let minute = self.minute;
         let zone = self.ball_zone;
         let other = side.other();
@@ -317,6 +324,7 @@ impl MatchCore {
                 lane,
                 carrier,
                 highlight_open,
+                counter_active,
             ),
             TeamSide::Away => resolve_pass(
                 &mut self.rng,
@@ -326,6 +334,7 @@ impl MatchCore {
                 lane,
                 carrier,
                 highlight_open,
+                counter_active,
             ),
         };
 
@@ -364,10 +373,11 @@ impl MatchCore {
             self.highlight_open = false;
             self.assist_candidate = None;
             self.direct_focus = None;
+            self.register_counter(other, side);
         }
     }
 
-    fn take_dribble(&mut self, side: TeamSide, progress: u8) {
+    fn take_dribble(&mut self, side: TeamSide, progress: u8, counter_active: bool) {
         let minute = self.minute;
         let zone = self.ball_zone;
         let other = side.other();
@@ -384,6 +394,7 @@ impl MatchCore {
                 lane,
                 carrier,
                 highlight_open,
+                counter_active,
             ),
             TeamSide::Away => resolve_dribble(
                 &mut self.rng,
@@ -393,6 +404,7 @@ impl MatchCore {
                 lane,
                 carrier,
                 highlight_open,
+                counter_active,
             ),
         };
 
@@ -430,10 +442,11 @@ impl MatchCore {
             self.highlight_open = false;
             self.assist_candidate = None;
             self.direct_focus = None;
+            self.register_counter(other, side);
         }
     }
 
-    fn take_shot(&mut self, side: TeamSide, progress: u8) {
+    fn take_shot(&mut self, side: TeamSide, progress: u8, counter_active: bool) {
         let minute = self.minute;
         let zone = self.ball_zone;
         let other = side.other();
@@ -456,6 +469,7 @@ impl MatchCore {
                 highlight_open,
                 self.home_day,
                 self.away_day,
+                counter_active,
             ),
             TeamSide::Away => resolve_shot(
                 &mut self.rng,
@@ -469,6 +483,7 @@ impl MatchCore {
                 highlight_open,
                 self.away_day,
                 self.home_day,
+                counter_active,
             ),
         };
 
@@ -630,7 +645,7 @@ impl MatchCore {
                 .map(|index| f32::from(team.players[*index].injury_proneness))
                 .sum::<f32>()
                 / count as f32;
-            let fatigue = 1.0 + (1.0 - team.stamina_factor()) * 0.8;
+            let fatigue = 1.0 + (1.0 - team.fatigue_factor()) * 1.2;
             let chance = 0.0011 * (0.55 + avg_proneness / 20.0) * fatigue;
             if !rng.chance_f32(chance) {
                 return;
@@ -686,7 +701,7 @@ impl MatchCore {
         }
     }
 
-    fn shot_chance(&self, side: TeamSide, progress: u8) -> f32 {
+    fn shot_chance(&self, side: TeamSide, progress: u8, counter_active: bool) -> f32 {
         let other = side.other();
         let base = match progress {
             1 => 0.011,
@@ -703,14 +718,13 @@ impl MatchCore {
         let style = team.tactics.passing;
         let mentality = team.tactics.mentality;
         let block = opponent.tactics.pressing.chance_quality();
-        let fatigue = 0.80 + 0.20 * team.stamina_factor();
         (base
             * ratio
             * mentality.shot_bias()
             * style.shot_bias()
             * block
-            * fatigue
-            * if style.is_direct() { 1.05 } else { 1.0 })
+            * if style.is_direct() { 1.05 } else { 1.0 }
+            * if counter_active { 1.15 } else { 1.0 })
         .clamp(0.0, 0.90)
     }
 
@@ -739,10 +753,11 @@ impl MatchCore {
             TeamSide::Home => self.home_day,
             TeamSide::Away => self.away_day,
         };
+        let fatigue = 0.55 + 0.45 * self.team(side).fatigue_factor();
         if side == TeamSide::Home {
-            base * 1.30 * day
+            base * 1.36 * day * fatigue
         } else {
-            base * day
+            base * day * fatigue
         }
     }
 
@@ -752,11 +767,25 @@ impl MatchCore {
             TeamSide::Home => self.home_day,
             TeamSide::Away => self.away_day,
         };
+        let fatigue = 0.55 + 0.45 * self.team(side).fatigue_factor();
         if side == TeamSide::Home {
-            base * 1.10 * day
+            base * 1.11 * day * fatigue
         } else {
-            base * day
+            base * day * fatigue
         }
+    }
+
+    /// A deep, direct side that wins the ball from an aggressive high press
+    /// gets one immediate chance to break in behind.
+    fn register_counter(&mut self, counter_side: TeamSide, losing_side: TeamSide) {
+        let counter_tactics = self.team(counter_side).tactics;
+        let losing_tactics = self.team(losing_side).tactics;
+        self.counter_side =
+            if counter_tactics.is_direct_counter() && losing_tactics.is_high_press_aggression() {
+                Some(counter_side)
+            } else {
+                None
+            };
     }
 
     fn team_progress(&self, side: TeamSide) -> u8 {
@@ -966,8 +995,8 @@ fn select_pass_target(
                 * lane_fit(position_lane(player.position), lane)
                 * (0.35 + player.engine_quality());
             if style.is_direct() && player.position.group() == PositionGroup::Attack {
-                let pace = (f32::from(player.attributes.pace) / 20.0 - 0.5).max(0.0);
-                let strength = (f32::from(player.attributes.strength) / 20.0 - 0.5).max(0.0);
+                let pace = (player.effective_pace() - 0.5).max(0.0);
+                let strength = (player.effective(player.attributes.strength) - 0.5).max(0.0);
                 weight *= 1.0 + 0.80 * pace + 0.65 * strength;
             }
             if style == PassingStyle::Short && player.position.group() == PositionGroup::Midfield {
@@ -1002,9 +1031,9 @@ fn select_defender(
             } else {
                 1.0
             };
-            let ability = 0.50 * f32::from(player.attributes.tackling) / 20.0
-                + 0.28 * f32::from(player.attributes.marking) / 20.0
-                + 0.22 * f32::from(player.attributes.work_rate) / 20.0;
+            let ability = 0.50 * player.effective(player.attributes.tackling)
+                + 0.28 * player.effective_marking()
+                + 0.22 * player.effective(player.attributes.work_rate);
             let weight = role_fit
                 * lane_fit(position_lane(player.position), lane)
                 * (0.35 + ability)
@@ -1029,17 +1058,19 @@ fn best_keeper(team: &TeamRuntime) -> Option<usize> {
         })
         .or_else(|| {
             team.lineup.iter().copied().max_by(|first, second| {
-                f32::from(team.players[*first].attributes.goalkeeping)
-                    .partial_cmp(&f32::from(team.players[*second].attributes.goalkeeping))
+                team.players[*first]
+                    .effective(team.players[*first].attributes.goalkeeping)
+                    .partial_cmp(
+                        &team.players[*second]
+                            .effective(team.players[*second].attributes.goalkeeping),
+                    )
                     .unwrap_or(std::cmp::Ordering::Equal)
             })
         })
 }
 
 fn keeper_quality(player: &RuntimePlayer) -> f32 {
-    (0.80 * f32::from(player.attributes.goalkeeping) / 20.0
-        + 0.20 * f32::from(player.attributes.decisions) / 20.0)
-        * player.effectiveness()
+    0.80 * player.effective(player.attributes.goalkeeping) + 0.20 * player.effective_decisions()
 }
 
 fn plan_pass_progress(
@@ -1091,16 +1122,28 @@ fn resolve_pass(
     lane: u8,
     carrier: Option<PlayerId>,
     highlight_open: bool,
+    counter_active: bool,
 ) -> PassResult {
     let style = team.tactics.passing;
     let mentality = team.tactics.mentality;
     let passer_index =
         carrier_index(team, carrier).unwrap_or_else(|| select_actor(rng, team, progress, lane));
     let passer_id = team.players[passer_index].id;
-    let passer_passing = f32::from(team.players[passer_index].attributes.passing) / 20.0;
-    let passer_vision = f32::from(team.players[passer_index].attributes.vision) / 20.0;
+    let passer_passing =
+        team.players[passer_index].effective(team.players[passer_index].attributes.passing);
+    let passer_vision =
+        team.players[passer_index].effective(team.players[passer_index].attributes.vision);
 
-    let new_progress = plan_pass_progress(rng, progress, style, mentality);
+    let mut new_progress = plan_pass_progress(rng, progress, style, mentality);
+    if counter_active {
+        let passer = &team.players[passer_index];
+        let vision = passer.effective(passer.attributes.vision);
+        let pace = passer.effective_pace();
+        let check = 0.5 * vision + 0.5 * pace;
+        if rng.chance_f32(0.28 + 0.47 * check) {
+            new_progress = (new_progress + 1).min(4);
+        }
+    }
     let formation_width = team.tactics.formation.width();
     let new_lane = if rng.chance_f32(0.58 + 0.12 * formation_width) {
         lane
@@ -1131,14 +1174,15 @@ fn resolve_pass(
 
     let target_id = team.players[target_index].id;
     let target_is_forward = team.players[target_index].position.group() == PositionGroup::Attack;
-    let target_control = (f32::from(team.players[target_index].attributes.composure)
-        + f32::from(team.players[target_index].attributes.dribbling))
-        / 40.0;
-    let target_strength = f32::from(team.players[target_index].attributes.strength) / 20.0;
+    let target_player = &team.players[target_index];
+    let target_control = (target_player.effective_composure()
+        + target_player.effective(target_player.attributes.dribbling))
+        / 2.0;
+    let target_strength = target_player.effective(target_player.attributes.strength);
 
     let opponent_pressing = opponent.tactics.pressing;
     let opponent_defence = opponent.ratings.defence;
-    let own_stamina = team.stamina_factor();
+    let own_stamina = team.fatigue_factor();
     let midfield_edge = team.ratings.midfield - opponent.ratings.midfield;
     let extra_midfielder = f32::from(team.tactics.formation.midfielders()) - 4.0;
 
@@ -1156,9 +1200,15 @@ fn resolve_pass(
     if style.is_direct() && target_is_forward {
         completion += 0.020 + 0.030 * target_strength;
     }
+    if opponent.tactics.is_high_press_aggression() && progress >= 2 {
+        completion -= 0.040 + 0.020 * f32::from(progress - 2);
+    }
     let completed = rng.chance_f32(completion.clamp(0.40, 0.96));
 
     let mut tags = Vec::new();
+    if counter_active {
+        tags.push(StatTag::CounterAttack);
+    }
     if style.is_direct() && new_progress >= progress {
         tags.push(StatTag::LongBall);
     }
@@ -1181,8 +1231,7 @@ fn resolve_pass(
     if !completed {
         let defender_index = select_defender(rng, opponent, progress, lane);
         let defender_id = opponent.players[defender_index].id;
-        let defender_decisions =
-            f32::from(opponent.players[defender_index].attributes.decisions) / 20.0;
+        let defender_decisions = opponent.players[defender_index].effective_decisions();
         let foul_chance = 0.14 * opponent_pressing.foul_bias() * (1.20 - defender_decisions * 0.40);
         if rng.chance_f32(foul_chance) {
             foul = true;
@@ -1233,41 +1282,46 @@ fn resolve_dribble(
     lane: u8,
     carrier: Option<PlayerId>,
     highlight_open: bool,
+    counter_active: bool,
 ) -> DribbleResult {
     let dribbler_index =
         carrier_index(team, carrier).unwrap_or_else(|| select_actor(rng, team, progress, lane));
     let dribbler_id = team.players[dribbler_index].id;
-    let dribbler_dribbling = f32::from(team.players[dribbler_index].attributes.dribbling) / 20.0;
-    let dribbler_pace = f32::from(team.players[dribbler_index].attributes.pace) / 20.0;
-    let dribbler_composure = f32::from(team.players[dribbler_index].attributes.composure) / 20.0;
+    let dribbler = &team.players[dribbler_index];
+    let dribbler_dribbling = dribbler.effective(dribbler.attributes.dribbling);
+    let dribbler_pace = dribbler.effective_pace();
+    let dribbler_composure = dribbler.effective_composure();
 
     let defender_index = select_defender(rng, opponent, progress, lane);
-    let defender_tackling = f32::from(opponent.players[defender_index].attributes.tackling) / 20.0;
-    let defender_marking = f32::from(opponent.players[defender_index].attributes.marking) / 20.0;
-    let defender_work_rate =
-        f32::from(opponent.players[defender_index].attributes.work_rate) / 20.0;
-    let defender_decisions =
-        f32::from(opponent.players[defender_index].attributes.decisions) / 20.0;
+    let defender = &opponent.players[defender_index];
+    let defender_tackling = defender.effective(defender.attributes.tackling);
+    let defender_marking = defender.effective_marking();
+    let defender_work_rate = defender.effective(defender.attributes.work_rate);
+    let defender_decisions = defender.effective_decisions();
     let opponent_pressing = opponent.tactics.pressing;
 
     let attack = 0.55 * dribbler_dribbling
         + 0.25 * dribbler_pace
         + 0.10 * dribbler_composure
-        + 0.10 * team.stamina_factor();
+        + 0.10 * team.fatigue_factor();
     let defence = 0.50 * defender_tackling + 0.30 * defender_marking + 0.20 * defender_work_rate;
     let mut success = 0.52 + (attack - defence) * 0.40
         - (opponent_pressing.pass_pressure() - 1.0) * 0.40
-        + (team.stamina_factor() - 0.80) * 0.10
+        + (team.fatigue_factor() - 0.80) * 0.10
         + if team.tactics.mentality == Mentality::Overload {
             0.03
         } else {
             0.0
         };
+    if opponent.tactics.is_high_press_aggression() && progress >= 2 {
+        success -= 0.070 + 0.015 * f32::from(progress - 2);
+    }
     success = success.clamp(0.22, 0.88);
     let completed = rng.chance_f32(success);
 
     let new_progress = if completed && progress < 4 {
-        let extra = rng.chance_f32(0.12 + 0.22 * dribbler_pace);
+        let extra =
+            rng.chance_f32(0.12 + 0.22 * dribbler_pace + if counter_active { 0.20 } else { 0.0 });
         (progress + if extra { 2 } else { 1 }).min(4)
     } else {
         progress
@@ -1289,6 +1343,9 @@ fn resolve_dribble(
     let mut tags = Vec::new();
     if completed && new_progress >= progress + 2 {
         tags.push(StatTag::SoloRun);
+    }
+    if completed && counter_active {
+        tags.push(StatTag::CounterAttack);
     }
 
     team.stats.dribbles += 1;
@@ -1397,14 +1454,23 @@ fn resolve_shot(
     highlight_open: bool,
     own_day: f32,
     opponent_day: f32,
+    counter_active: bool,
 ) -> ShotResult {
-    let shooter_index = select_shooter(rng, team, carrier, lane);
+    let shooter_index = select_shooter(
+        rng,
+        team,
+        carrier,
+        lane,
+        progress,
+        team.tactics.passing.is_direct(),
+        counter_active,
+    );
     let shooter = &team.players[shooter_index];
     let shooter_id = shooter.id;
-    let finishing = f32::from(shooter.attributes.finishing) / 20.0;
-    let composure = f32::from(shooter.attributes.composure) / 20.0;
-    let strength = f32::from(shooter.attributes.strength) / 20.0;
-    let pace = f32::from(shooter.attributes.pace) / 20.0;
+    let finishing = shooter.effective(shooter.attributes.finishing);
+    let composure = shooter.effective_composure();
+    let strength = shooter.effective(shooter.attributes.strength);
+    let pace = shooter.effective_pace();
 
     let keeper_index = best_keeper(opponent).unwrap_or(0);
     let keeper = &opponent.players[keeper_index];
@@ -1412,21 +1478,22 @@ fn resolve_shot(
     let keeper_skill = keeper_quality(keeper);
 
     let base_xg = match progress {
-        4 if lane == 1 => 0.263,
-        4 => 0.179,
-        3 if lane == 1 => 0.074,
-        3 => 0.052,
-        2 => 0.0215,
-        1 => 0.0067,
+        4 if lane == 1 => 0.2514,
+        4 => 0.1710,
+        3 if lane == 1 => 0.0708,
+        3 => 0.0497,
+        2 => 0.0206,
+        1 => 0.0064,
         _ => 0.003,
     };
     let quality = 0.68 + 0.34 * finishing + 0.06 * composure;
     let keeper_factor = 1.02 - 0.18 * keeper_skill;
-    let defence_factor = 1.02 - 0.11 * opponent.ratings.defence;
-    let stamina_factor = 0.78 + 0.22 * shooter.effectiveness();
+    let opponent_defence = opponent.ratings.defence * (0.55 + 0.45 * opponent.fatigue_factor());
+    let defence_factor = 1.02 - 0.11 * opponent_defence;
+    let stamina_factor = 0.55 + 0.45 * shooter.effectiveness();
     let block_factor = opponent.tactics.pressing.chance_quality();
     let exposure = opponent.tactics.mentality.exposure();
-    let home_factor = if side == TeamSide::Home { 1.10 } else { 1.0 };
+    let home_factor = if side == TeamSide::Home { 1.14 } else { 1.0 };
     let day_factor = (own_day / opponent_day).clamp(0.75, 1.35);
     let direct_bonus =
         if team.tactics.passing.is_direct() && shooter.position.group() == PositionGroup::Attack {
@@ -1434,6 +1501,13 @@ fn resolve_shot(
         } else {
             1.0
         };
+    let lone_striker = shot_role(shooter.position) == Some(ShotRole::Striker)
+        && team
+            .lineup
+            .iter()
+            .filter(|index| shot_role(team.players[**index].position) == Some(ShotRole::Striker))
+            .count()
+            <= 1;
     let xg = (base_xg
         * quality
         * keeper_factor
@@ -1444,6 +1518,8 @@ fn resolve_shot(
         * home_factor
         * day_factor
         * team.tactics.formation.attack_factor()
+        * if counter_active { 1.05 } else { 1.0 }
+        * if lone_striker { 0.90 } else { 1.0 }
         * direct_bonus)
         .clamp(0.003, 0.80);
 
@@ -1457,7 +1533,10 @@ fn resolve_shot(
     if team.tactics.passing.is_direct() && strength >= 0.70 {
         tags.push(StatTag::Header);
     }
-    if direct_focus == Some(side) {
+    if shot_role(shooter.position) == Some(ShotRole::Defender) && progress >= 3 {
+        tags.push(StatTag::SetPiece);
+    }
+    if direct_focus == Some(side) || counter_active {
         tags.push(StatTag::CounterAttack);
     }
 
@@ -1507,33 +1586,131 @@ fn select_shooter(
     team: &TeamRuntime,
     carrier: Option<PlayerId>,
     lane: u8,
+    progress: u8,
+    direct: bool,
+    counter_active: bool,
 ) -> usize {
-    if let Some(index) = carrier_index(team, carrier) {
-        let player = &team.players[index];
-        if player.position != Position::Goalkeeper && rng.chance_f32(0.62) {
-            return index;
-        }
+    let striker_count = team
+        .lineup
+        .iter()
+        .filter(|index| shot_role(team.players[**index].position) == Some(ShotRole::Striker))
+        .count();
+    let role = choose_shot_role(rng, progress, direct, counter_active, striker_count);
+    let candidates: Vec<usize> = team
+        .lineup
+        .iter()
+        .copied()
+        .filter(|index| shot_role(team.players[*index].position) == Some(role))
+        .collect();
+
+    if let Some(shooter) = pick_role_shooter(rng, team, &candidates, carrier, lane) {
+        return shooter;
     }
 
-    let weights: Vec<(usize, f32)> = team
+    // A 3-5-2 has no natural wingers and a hand-built team may have no striker.
+    // Fall back to the best available finisher rather than losing the chance.
+    let fallback: Vec<usize> = team
         .lineup
         .iter()
         .copied()
         .filter(|index| team.players[*index].position != Position::Goalkeeper)
+        .collect();
+    pick_role_shooter(rng, team, &fallback, carrier, lane).unwrap_or(team.lineup[0])
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShotRole {
+    Striker,
+    WideCreator,
+    CentralMid,
+    Defender,
+}
+
+fn shot_role(position: Position) -> Option<ShotRole> {
+    match position {
+        Position::Striker => Some(ShotRole::Striker),
+        Position::LeftWing | Position::RightWing | Position::AttackingMidfielder => {
+            Some(ShotRole::WideCreator)
+        }
+        Position::CentreMidfielder | Position::DefensiveMidfielder => Some(ShotRole::CentralMid),
+        Position::CentreBack | Position::LeftBack | Position::RightBack => Some(ShotRole::Defender),
+        Position::Goalkeeper => None,
+    }
+}
+
+fn choose_shot_role(
+    rng: &mut SplitMix64,
+    progress: u8,
+    direct: bool,
+    counter_active: bool,
+    striker_count: usize,
+) -> ShotRole {
+    let base = match progress {
+        4 => [0.58, 0.22, 0.14, 0.06],
+        3 => [0.54, 0.23, 0.16, 0.07],
+        2 => [0.42, 0.24, 0.23, 0.11],
+        1 => [0.30, 0.21, 0.33, 0.16],
+        _ => [0.22, 0.17, 0.39, 0.22],
+    };
+    let mut probabilities = base;
+    if direct || counter_active {
+        let shift = 0.04;
+        probabilities[0] += shift;
+        probabilities[1] -= shift * 0.5;
+        probabilities[2] -= shift * 0.5;
+    }
+    // A lone striker is easier to mark and sees less of the ball than two
+    // centre-forwards sharing the role. Spread his share to the creators.
+    if striker_count <= 1 {
+        let original = probabilities[0];
+        probabilities[0] = original * 0.58;
+        let released = original - probabilities[0];
+        probabilities[1] += released * 0.55;
+        probabilities[2] += released * 0.30;
+        probabilities[3] += released * 0.15;
+    }
+    let roll = rng.next_f32();
+    let mut cumulative = 0.0;
+    for (index, probability) in probabilities.iter().enumerate() {
+        cumulative += probability;
+        if roll < cumulative {
+            return match index {
+                0 => ShotRole::Striker,
+                1 => ShotRole::WideCreator,
+                2 => ShotRole::CentralMid,
+                _ => ShotRole::Defender,
+            };
+        }
+    }
+    ShotRole::Striker
+}
+
+fn pick_role_shooter(
+    rng: &mut SplitMix64,
+    team: &TeamRuntime,
+    candidates: &[usize],
+    carrier: Option<PlayerId>,
+    lane: u8,
+) -> Option<usize> {
+    let weights: Vec<(usize, f32)> = candidates
+        .iter()
+        .copied()
         .map(|index| {
             let player = &team.players[index];
-            let weight = progress_fit(player.position, 4)
+            let carrier_bonus = if Some(player.id) == carrier { 2.5 } else { 1.0 };
+            let finishing = player.effective(player.attributes.finishing);
+            let composure = player.effective_composure();
+            let pace = player.effective_pace();
+            let weight = carrier_bonus
                 * lane_fit(position_lane(player.position), lane)
-                * (0.30
-                    + 0.55 * f32::from(player.attributes.finishing) / 20.0
-                    + 0.20 * f32::from(player.attributes.composure) / 20.0
-                    + 0.15 * f32::from(player.attributes.pace) / 20.0)
+                * (0.35 + player.engine_quality())
+                * (0.30 + finishing + 0.70 * composure + 0.45 * pace)
                 * player.effectiveness()
                 + 0.001;
             (index, weight)
         })
         .collect();
-    pick_index(rng, &weights).unwrap_or(team.lineup[0])
+    pick_index(rng, &weights)
 }
 
 #[derive(Debug, Clone)]
@@ -1575,12 +1752,63 @@ impl RuntimePlayer {
         (ability * form * fitness).clamp(0.02, 1.15)
     }
 
-    fn effectiveness(&self) -> f32 {
-        let mut value = 0.65 + 0.35 * (self.stamina.max(0.0) / 100.0);
+    /// Non-linear stamina curve.
+    ///
+    /// The first 35% of the tank barely matters. Below 55% the legs go, and the
+    /// last 15% fall off a cliff. This is what makes a 65th-minute substitute
+    /// feel like a different player rather than a minor upgrade.
+    fn fatigue_factor(&self) -> f32 {
+        let stamina = self.stamina.clamp(0.0, 100.0);
+        let base = if stamina >= 65.0 {
+            1.0 - (100.0 - stamina) * 0.0010
+        } else if stamina >= 55.0 {
+            0.965 - (65.0 - stamina) * 0.0020
+        } else {
+            0.945 - (55.0 - stamina) * 0.0070
+        };
         if self.injured {
-            value *= 0.85;
+            base * 0.85
+        } else {
+            base
         }
-        value
+    }
+
+    /// Additional penalty for attributes that desert a tired footballer first:
+    /// acceleration, decisions, marking, and composure.
+    fn clutch_factor(&self) -> f32 {
+        let stamina = self.stamina.clamp(0.0, 100.0);
+        if stamina >= 65.0 {
+            1.0
+        } else if stamina >= 55.0 {
+            1.0 - (65.0 - stamina) / 10.0 * 0.12
+        } else {
+            0.88 - (55.0 - stamina) / 55.0 * 0.48
+        }
+    }
+
+    /// A generic, fatigue-adjusted attribute on the 0..1 scale.
+    fn effective(&self, value: u8) -> f32 {
+        f32::from(value) / 20.0 * self.fatigue_factor()
+    }
+
+    fn effective_pace(&self) -> f32 {
+        self.effective(self.attributes.pace) * self.clutch_factor()
+    }
+
+    fn effective_decisions(&self) -> f32 {
+        self.effective(self.attributes.decisions) * self.clutch_factor()
+    }
+
+    fn effective_marking(&self) -> f32 {
+        self.effective(self.attributes.marking) * self.clutch_factor()
+    }
+
+    fn effective_composure(&self) -> f32 {
+        self.effective(self.attributes.composure) * self.clutch_factor()
+    }
+
+    fn effectiveness(&self) -> f32 {
+        self.fatigue_factor()
     }
 }
 
@@ -1686,16 +1914,15 @@ impl TeamRuntime {
         self.ratings = Ratings::compute(self);
     }
 
-    fn stamina_factor(&self) -> f32 {
+    fn fatigue_factor(&self) -> f32 {
         if self.lineup.is_empty() {
             return 0.0;
         }
-        let sum: f32 = self
-            .lineup
+        self.lineup
             .iter()
-            .map(|index| self.players[*index].stamina)
-            .sum();
-        (sum / self.lineup.len() as f32 / 100.0).clamp(0.0, 1.0)
+            .map(|index| self.players[*index].fatigue_factor())
+            .sum::<f32>()
+            / self.lineup.len() as f32
     }
 
     fn average_stamina(&self) -> f32 {
@@ -1899,6 +2126,160 @@ mod tests {
         assert!(session
             .substitute(TeamSide::Home, player_off, player_on)
             .is_err());
+    }
+
+    fn test_attributes(value: u8) -> crate::attributes::Attributes {
+        crate::attributes::Attributes {
+            finishing: value,
+            passing: value,
+            dribbling: value,
+            tackling: value,
+            marking: value,
+            crossing: value,
+            goalkeeping: value,
+            decisions: value,
+            composure: value,
+            vision: value,
+            work_rate: value,
+            leadership: value,
+            pace: value,
+            stamina: value,
+            strength: value,
+        }
+    }
+
+    fn runtime_player(stamina: f32) -> RuntimePlayer {
+        RuntimePlayer {
+            id: 1,
+            position: Position::Striker,
+            attributes: test_attributes(14),
+            form: 10,
+            morale: 10,
+            fitness: 100,
+            injury_proneness: 10,
+            stamina,
+            yellow: 0,
+            injured: false,
+            sent_off: false,
+        }
+    }
+
+    #[test]
+    fn fatigue_is_mild_to_sixty_five_then_steep_below_fifty_five() {
+        let fresh = runtime_player(100.0);
+        let at_65 = runtime_player(65.0);
+        let at_55 = runtime_player(55.0);
+        let at_45 = runtime_player(45.0);
+        let at_25 = runtime_player(25.0);
+        let empty = runtime_player(0.0);
+
+        assert!((fresh.fatigue_factor() - 1.0).abs() < 0.001);
+        assert!(fresh.fatigue_factor() - at_65.fatigue_factor() < 0.05);
+
+        let shallow = at_65.fatigue_factor() - at_55.fatigue_factor();
+        let steep = at_55.fatigue_factor() - at_45.fatigue_factor();
+        assert!(
+            steep > shallow * 2.5,
+            "fatigue should steepen below 55%, shallow {shallow:.3}, steep {steep:.3}"
+        );
+        assert!(at_45.fatigue_factor() < at_55.fatigue_factor() - 0.05);
+        assert!(at_25.fatigue_factor() < 0.80);
+        assert!(empty.fatigue_factor() < 0.60);
+
+        let tired = runtime_player(40.0);
+        let passing = tired.effective(tired.attributes.passing);
+        assert!(tired.effective_pace() < passing - 0.05);
+        assert!(tired.effective_decisions() < passing - 0.05);
+        assert!(tired.effective_marking() < passing - 0.05);
+        assert!(tired.effective_composure() < passing - 0.05);
+    }
+
+    #[test]
+    fn fresh_substitutes_deliver_a_visible_late_match_burst() {
+        let high_press = Tactics {
+            pressing: Pressing::High,
+            ..Tactics::default()
+        };
+        let mut session = MatchSession::new(MatchConfig::new(
+            4242,
+            team(14, high_press, 1),
+            team(14, Tactics::default(), 2),
+        ))
+        .expect("session");
+        session.advance_to(65).expect("first hour");
+
+        let mut tired: Vec<(usize, f32)> = session
+            .core
+            .home
+            .lineup
+            .iter()
+            .copied()
+            .filter(|index| session.core.home.players[*index].position != Position::Goalkeeper)
+            .map(|index| (index, session.core.home.players[index].stamina))
+            .collect();
+        tired.sort_by(|first, second| first.1.partial_cmp(&second.1).unwrap());
+
+        let mut fresh: Vec<usize> = session
+            .core
+            .home
+            .bench
+            .iter()
+            .copied()
+            .filter(|index| session.core.home.players[*index].position != Position::Goalkeeper)
+            .collect();
+        fresh.sort_by(|first, second| {
+            session.core.home.players[*second]
+                .stamina
+                .partial_cmp(&session.core.home.players[*first].stamina)
+                .unwrap()
+        });
+
+        let outgoing: Vec<(PlayerId, f32)> = tired
+            .iter()
+            .take(3)
+            .map(|(index, _)| {
+                let player = &session.core.home.players[*index];
+                (player.id, player.effective_pace())
+            })
+            .collect();
+        let incoming: Vec<PlayerId> = fresh
+            .iter()
+            .take(3)
+            .map(|index| session.core.home.players[*index].id)
+            .collect();
+        let stamina_before = session.core.home.average_stamina();
+
+        for ((player_off, _), player_on) in outgoing.iter().zip(incoming.iter()) {
+            session
+                .substitute(TeamSide::Home, *player_off, *player_on)
+                .expect("late substitution");
+        }
+
+        let incoming_pace: f32 = incoming
+            .iter()
+            .map(|id| {
+                let index = session
+                    .core
+                    .home
+                    .players
+                    .iter()
+                    .position(|player| player.id == *id)
+                    .expect("incoming player exists");
+                session.core.home.players[index].effective_pace()
+            })
+            .sum::<f32>()
+            / incoming.len() as f32;
+        let outgoing_pace: f32 =
+            outgoing.iter().map(|(_, pace)| *pace).sum::<f32>() / outgoing.len() as f32;
+
+        assert!(
+            incoming_pace > outgoing_pace * 1.10,
+            "fresh legs should be visibly quicker: {incoming_pace:.3} vs {outgoing_pace:.3}"
+        );
+        assert!(
+            session.core.home.average_stamina() > stamina_before,
+            "substitutions should raise the average stamina of the XI"
+        );
     }
 
     #[test]
