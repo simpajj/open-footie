@@ -10,6 +10,8 @@ repository.workspace = true
 
 [dependencies]
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
 sim-core = { workspace = true }
 thiserror = { workspace = true }
 
