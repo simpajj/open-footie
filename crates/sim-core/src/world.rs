@@ -266,6 +266,10 @@ impl World {
         self.clubs.iter().find(|club| club.id == id)
     }
 
+    pub fn player(&self, id: PlayerId) -> Option<&Player> {
+        self.players.iter().find(|player| player.id == id)
+    }
+
     pub fn clubs_in_league<'a>(
         &'a self,
         league_id: LeagueId,

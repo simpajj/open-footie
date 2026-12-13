@@ -4,8 +4,12 @@
 //! exact same world and match results on every platform. SplitMix64 is tiny,
 //! fast, and good enough for game-shaped randomness.
 
+use serde::{Deserialize, Serialize};
+
 /// Small deterministic PRNG (SplitMix64).
-#[derive(Debug, Clone)]
+///
+/// The state is serialisable so a career save resumes exactly where it stopped.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SplitMix64 {
     state: u64,
 }

@@ -6,7 +6,7 @@
 
 use db::{Database, DatabaseInfo, DbError};
 use serde::{Deserialize, Serialize};
-use sim_core::{Engine, SeasonPhase as CoreSeasonPhase, SimulationStatus};
+use sim_core::{Game, SeasonPhase as CoreSeasonPhase};
 use specta::Type;
 
 /// Top-level payload for `get_app_status`.
@@ -19,7 +19,7 @@ pub struct AppStatus {
     pub database: DatabaseStatus,
 }
 
-/// The headless simulation's current state.
+/// The live career's current state.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineStatus {
@@ -34,6 +34,13 @@ pub struct EngineStatus {
     pub matches_played: u32,
     pub goals_scored: u32,
     pub goals_per_match: f64,
+    pub manager_name: String,
+    pub club_id: u32,
+    pub club_name: String,
+    pub league_id: u32,
+    pub league_name: String,
+    pub league_position: Option<u16>,
+    pub unread_inbox: u32,
 }
 
 /// Season phase mirrored for the frontend. Kept as a proper enum so the generated
@@ -80,35 +87,48 @@ impl From<DatabaseInfo> for DatabaseStatus {
     }
 }
 
-impl From<SimulationStatus> for EngineStatus {
-    fn from(status: SimulationStatus) -> Self {
+impl From<&Game> for EngineStatus {
+    fn from(game: &Game) -> Self {
+        let club = game.user_club();
+        let league = game.user_league();
         Self {
-            engine_version: status.engine_version.to_string(),
-            date: status.date.to_string(),
-            date_iso: status.date.to_iso(),
-            season: status.season.label(),
-            phase: status.phase.into(),
-            clubs: status.clubs,
-            players: status.players,
-            days_simulated: status.days_simulated,
-            matches_played: status.matches_played,
-            goals_scored: status.goals_scored,
-            goals_per_match: status.goals_per_match(),
+            engine_version: sim_core::ENGINE_VERSION.to_string(),
+            date: game.date.to_string(),
+            date_iso: game.date.to_iso(),
+            season: game.season_label(),
+            phase: game.phase().into(),
+            clubs: game.world.clubs.len() as u32,
+            players: game.world.players.len() as u32,
+            days_simulated: game.days_simulated,
+            matches_played: game.matches_played,
+            goals_scored: game.goals_scored,
+            goals_per_match: game.goals_per_match(),
+            manager_name: game.manager_name.clone(),
+            club_id: club.id,
+            club_name: club.name.clone(),
+            league_id: league.id,
+            league_name: league.name.clone(),
+            league_position: game.user_position(),
+            unread_inbox: game.unread_inbox_count(),
         }
     }
 }
 
-/// Build the IPC payload from the live engine and database.
+/// Build the IPC payload from the live career and database.
 ///
 /// Kept independent of Tauri so it can be unit-tested without spawning an app.
-pub fn build_status(engine: &Engine, database: &Database) -> Result<AppStatus, DbError> {
-    let engine_status = EngineStatus::from(engine.status());
+pub fn build_status(game: &Game, database: &Database) -> Result<AppStatus, DbError> {
+    let engine_status = EngineStatus::from(game);
     let database_status = DatabaseStatus::from(database.info()?);
 
     let message = if database_status.up_to_date {
         format!(
-            "Ready. {} clubs and {} players loaded. Schema v{} applied.",
-            engine_status.clubs, engine_status.players, database_status.schema_version
+            "{} at {}. {} clubs, {} players, {} unread.",
+            engine_status.club_name,
+            engine_status.date,
+            engine_status.clubs,
+            engine_status.players,
+            engine_status.unread_inbox
         )
     } else {
         format!(
