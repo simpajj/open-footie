@@ -32,8 +32,9 @@ pub use generator::{
 pub use match_engine::{
     season_soak, simulate_match, CardReason, Commentary, EventContext, Formation, FormationLine,
     FormationSlot, InjurySeverity, MatchConfig, MatchError, MatchEvent, MatchPlayer, MatchReport,
-    MatchSession, MatchStats, MatchTeam, Mentality, PassingStyle, Pressing, Score, ScorerTally,
-    SeasonSoakReport, StatTag, Tactics, TeamMatchStats, TeamSide, Zone, LENGTH_ZONES, WIDTH_LANES,
+    MatchSession, MatchStats, MatchTeam, Mentality, PassingStyle, PositionalGoalShare, Pressing,
+    Score, ScorerTally, SeasonSoakReport, ShotRoleShare, StatTag, TacticalMatrixReport, Tactics,
+    TeamMatchStats, TeamSide, Zone, LENGTH_ZONES, WIDTH_LANES,
 };
 pub use schedule::{
     berger_schedule, verify_league_schedule, ScheduleError, ScheduledMatch, ScheduledRound,

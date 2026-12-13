@@ -62,6 +62,8 @@ pub enum StatTag {
     SoloRun,
     /// The finish was a header.
     Header,
+    /// The chance came from a set piece.
+    SetPiece,
     /// The shot came from distance.
     LongRange,
     /// The ball was won from the opponent.

@@ -152,10 +152,28 @@ upset a favourite around 15–20% of the time when it is at home.
 - **Formations:** `4-4-2`, `4-3-3`, `3-5-2`, `4-2-3-1`.
 - **Mentality:** Defensive, Balanced, Attacking, Overload. Overload deliberately
   creates end-to-end, high-event football.
-- **Passing:** Short, Mixed, Direct. Direct balls reward pace and strength in the
-  front line and produce more headers and counter-attacks.
+- **Passing:** Short keeps the ball and lowers midfield turnover risk. Direct
+  takes more risks but creates high-variance chances for fast strikers and
+  high-strength target men.
 - **Pressing:** Low, Normal, High. High pressing wins the ball more often, draws
-  more fouls, and drains roughly twice as much stamina as a low block.
+  more fouls, and drains stamina along a non-linear curve.
+- **Counterplay:** Attacking/Overload + High Press squeezes the ball in zones 3–5.
+  Defensive/Balanced + Direct gets a counter window after winning it back, with a
+  Pace/Vision check and an extra zone-skipping chance.
+
+### Fatigue and substitutions
+
+Stamina barely matters down to 65%. The legs start to go between 65% and 55%, and
+Pace, Decisions, Marking, and Composure fall off a cliff below 55%. A fresh
+substitute around minute 60–70 therefore gets a visible burst of quality against
+a tired starter rather than a cosmetic stat bump.
+
+### Shot selection by role
+
+Shot-takers are selected by zone and role. In a typical season the split lands
+near `ST 43% / WG-AM 29% / CM 19% / DEF 9%`; defender shots are tagged as set
+pieces. This keeps striker scoring believable instead of letting one forward
+hoover up every chance.
 
 ### Structured events, not strings
 
@@ -163,7 +181,8 @@ The simulation returns a `Vec<MatchEvent>` with `KickOff`, `HighlightStart`,
 `Pass`, `Dribble`, `ShotOnTarget`, `ShotOffTarget`, `Save`, `Goal`, `Woodwork`,
 `YellowCard`, `RedCard`, `Injury`, `Substitution`, and `FullTime` variants. Every
 event carries a minute, pitch zone, team side, actor IDs, and machine-readable
-stat tags. No English commentary is generated inside the simulation maths.
+stat tags such as `KeyPass`, `CounterAttack`, `SetPiece`, `BigChance`, and
+`Foul`. No English commentary is generated inside the simulation maths.
 
 `Commentary` is a separate presentation layer: give it the two team sheets and it
 turns the event stream into readable lines. The same event stream can therefore
@@ -179,8 +198,9 @@ fire-and-forget wrapper used by the soak.
 ### Season soak
 
 `season_soak` pulls the fixtures for one league, builds a team sheet per club,
-runs all 380 matches through `rayon`, and aggregates goals, results, cards, and
-the top scorers. On a modern machine the simulation itself is well under the
+runs all 380 matches through `rayon`, and aggregates goals, results, cards, the
+top scorers, the table spread, positional goal and shot shares, and a controlled
+tactical duel. On a modern machine the 380-match simulation is well under the
 200 ms budget; the CLI prints the measured time.
 
 ```
@@ -188,11 +208,15 @@ OpenFootie match-engine season soak
   seed          42
   league        Albion Premier Division (id 1)
   season        38 matchdays, 380 matches
-  avg goals     2.69 per game (1024 total)
-  result        home 43.7% / draw 24.5% / away 31.8%
-  top scorer    Theo Doyle (Fairhaven City) — 30 goals
-  red cards     0.074 per game (28 total)
-  elapsed       6.8 ms
+  avg goals     2.68 per game (1017 total)
+  result        home 44.7% / draw 24.7% / away 30.5%
+  top scorer    Charlie Clarke (Kingsbury City) — 25 goals
+  league table  1st 76 pts / 20th 28 pts (spread 48)
+  goal share    FW 65.0% / MID 29.1% / DEF 5.9%
+  shot share    ST 43.6% / WG-AM 28.8% / CM 18.8% / DEF 8.8%
+  tactics       Def+Direct 40.0% / draw 22.7% / Overload+HP 37.3% (competitive)
+  red cards     0.058 per game (22 total)
+  elapsed       13.3 ms
 ```
 
 ## Typed IPC bindings
@@ -228,9 +252,10 @@ Implemented: the full world domain, CM 01/02-style attributes, contracts, morale
 form, fitness, fixture scheduling, schema migrations, SQLite save/load, JSON world
 packs, the procedural generator, the zone-and-tick match engine, all four
 formations, four mentalities, three passing styles, three pressing levels,
-stamina/card/injury modelling, live pause/resume with tactics and substitutions,
-structured match events, optional commentary rendering, and the parallel
-380-match season soak.
+stamina/card/injury modelling with a non-linear fatigue curve, live pause/resume
+with impactful substitutions, rock-paper-scissors pressing/counterplay,
+role-weighted shot selection, structured match events, optional commentary
+rendering, expanded season diagnostics, and the parallel 380-match season soak.
 
 Deliberately deferred: transfers, save/load UI, AI managers, a match-day UI, and
 season progression that writes results back to SQLite. The sidebar entries for
