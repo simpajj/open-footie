@@ -292,6 +292,14 @@ impl Mentality {
             Self::Overload => 1.08,
         }
     }
+
+    pub(crate) fn is_aggressive(self) -> bool {
+        matches!(self, Self::Attacking | Self::Overload)
+    }
+
+    pub(crate) fn is_counter_ready(self) -> bool {
+        matches!(self, Self::Defensive | Self::Balanced)
+    }
 }
 
 /// What the team does with the ball.
@@ -389,6 +397,10 @@ impl Pressing {
             Self::High => 1.06,
         }
     }
+
+    pub(crate) fn is_high(self) -> bool {
+        self == Self::High
+    }
 }
 
 /// The complete tactical plan for one team.
@@ -422,6 +434,16 @@ impl Tactics {
             passing: PassingStyle::Mixed,
             pressing: Pressing::Normal,
         }
+    }
+
+    /// Aggressive high pressing wins the ball higher up the pitch.
+    pub(crate) fn is_high_press_aggression(self) -> bool {
+        self.pressing.is_high() && self.mentality.is_aggressive()
+    }
+
+    /// Deep, direct sides are built to punish that pressure in behind.
+    pub(crate) fn is_direct_counter(self) -> bool {
+        self.passing.is_direct() && self.mentality.is_counter_ready()
     }
 }
 

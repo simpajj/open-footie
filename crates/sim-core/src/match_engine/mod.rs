@@ -26,7 +26,10 @@ pub use event::{
     TeamMatchStats, TeamSide,
 };
 pub use sim::{simulate_match, MatchConfig, MatchSession};
-pub use soak::{season_soak, ScorerTally, SeasonSoakReport};
+pub use soak::{
+    season_soak, PositionalGoalShare, ScorerTally, SeasonSoakReport, ShotRoleShare,
+    TacticalMatrixReport,
+};
 pub use tactics::{
     Formation, FormationLine, FormationSlot, Mentality, PassingStyle, Pressing, Tactics,
 };
