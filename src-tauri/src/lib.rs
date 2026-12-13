@@ -1,0 +1,107 @@
+//! OpenFootie desktop shell.
+//!
+//! This crate is deliberately thin: it owns window setup, app data paths, and the
+//! typed IPC boundary. Simulation lives in `sim-core`; persistence lives in `db`.
+
+pub mod commands;
+pub mod state;
+pub mod status;
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use db::Database;
+use sim_core::{Engine, EngineConfig};
+use specta_typescript::Typescript;
+use tauri::Manager;
+use tauri_specta::{collect_commands, Builder};
+
+use crate::state::AppState;
+
+/// Commands exposed to the frontend and their exported types.
+pub fn specta_builder() -> Builder<tauri::Wry> {
+    Builder::<tauri::Wry>::new().commands(collect_commands![commands::get_app_status])
+}
+
+/// Location of the generated frontend bindings inside the monorepo.
+pub fn bindings_path() -> PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui/src/bindings.ts")
+}
+
+/// Export `ui/src/bindings.ts` from the Rust command/type definitions.
+pub fn export_bindings() -> Result<(), Box<dyn std::error::Error>> {
+    specta_builder().export(Typescript::default(), bindings_path())?;
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = specta_builder();
+
+    #[cfg(debug_assertions)]
+    if let Err(error) = builder.export(Typescript::default(), bindings_path()) {
+        eprintln!("warning: could not export TypeScript bindings: {error}");
+    }
+
+    tauri::Builder::default()
+        .invoke_handler(builder.invoke_handler())
+        .setup(|app| {
+            let data_dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&data_dir)?;
+
+            let engine = Engine::new(EngineConfig::default());
+            let database = Database::open(data_dir.join("openfootie.sqlite3"))?;
+            app.manage(Mutex::new(AppState::new(engine, database)));
+
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running OpenFootie");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::status::{build_status, SeasonPhase};
+    use db::{latest_schema_version, Database};
+
+    #[test]
+    fn status_bridges_engine_and_database() {
+        let engine = Engine::new(EngineConfig::default());
+        let database = Database::open_in_memory().expect("in-memory database");
+        let status = build_status(&engine, &database).expect("status should build");
+
+        assert_eq!(status.app_version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(status.engine.date, "01 Jul 2025");
+        assert_eq!(status.engine.date_iso, "2025-07-01");
+        assert_eq!(status.engine.season, "2025/26");
+        assert_eq!(status.engine.phase, SeasonPhase::PreSeason);
+        assert_eq!(status.engine.clubs, 20);
+        assert_eq!(status.engine.players, 480);
+        assert_eq!(status.engine.goals_per_match, 0.0);
+        assert_eq!(status.database.schema_version, latest_schema_version());
+        assert!(status.database.up_to_date);
+        assert_eq!(status.database.location, ":memory:");
+        assert!(status.message.starts_with("Ready."), "{}", status.message);
+    }
+
+    #[test]
+    fn export_bindings_is_current() {
+        super::export_bindings().expect("bindings should export");
+
+        let bindings =
+            std::fs::read_to_string(bindings_path()).expect("bindings file should exist");
+        assert!(
+            bindings.contains("getAppStatus"),
+            "generated bindings must expose the status command"
+        );
+        assert!(
+            bindings.contains("appVersion"),
+            "generated bindings must use camelCase fields"
+        );
+        assert!(
+            bindings.contains("pre_season"),
+            "generated bindings must include the season phase union"
+        );
+    }
+}

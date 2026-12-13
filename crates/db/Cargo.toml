@@ -1,0 +1,13 @@
+[package]
+name = "db"
+description = "SQLite persistence, versioned migrations, and save storage for OpenFootie."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+thiserror = { workspace = true }
