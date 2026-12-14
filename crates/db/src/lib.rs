@@ -15,8 +15,17 @@ mod game_store;
 mod live_store;
 mod world_store;
 
+pub mod world_pack;
+
 pub use game_store::{LoadedGame, SaveSummary};
 pub use live_store::LiveMatchRecord;
+pub use world_pack::{
+    default_hidden_attributes, export_world_pack, import_world_pack, is_valid_slug,
+    read_world_pack, slugify, validate_world_pack, ExportReport, ImportOptions, ImportReport,
+    PackAttributes, PackClub, PackClubColors, PackFile, PackHiddenAttributes, PackLeague,
+    PackManifest, PackNation, PackPlayer, PackStadium, PackValidationError, PackValidationIssue,
+    WorldPackError, WorldPackFiles, PACK_SCHEMA_VERSION,
+};
 pub use world_store::write_world_file;
 
 /// A single forward-only schema migration.
@@ -53,6 +62,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 5,
         name: "live_match_reports",
         sql: include_str!("../migrations/0005_live_match_reports.sql"),
+    },
+    Migration {
+        version: 6,
+        name: "world_pack_meta",
+        sql: include_str!("../migrations/0006_world_pack_meta.sql"),
     },
 ];
 
@@ -296,6 +310,8 @@ mod tests {
         assert!(table_exists(&database, "fixtures"));
         assert!(table_exists(&database, "game_saves"));
         assert!(table_exists(&database, "live_match_reports"));
+        assert!(table_exists(&database, "world_pack_meta"));
+        assert!(table_exists(&database, "world_pack_league_links"));
 
         let history: i64 = database
             .connection()
