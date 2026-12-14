@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { commands } from "./bindings";
+import { commands, events } from "./bindings";
 import { CommandPalette } from "./components/CommandPalette";
+import { SimProgressOverlay } from "./components/SimProgressOverlay";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -28,6 +29,7 @@ import type {
   LeagueTable,
   PlayerSummary,
   SaveSummary,
+  SimProgress,
   Squad,
   Tactics,
   TransferMarket,
@@ -43,6 +45,7 @@ import { MatchScreen } from "./screens/MatchScreen";
 import { MenuScreen } from "./screens/MenuScreen";
 import { NewGameScreen } from "./screens/NewGameScreen";
 import { PlayerScreen } from "./screens/PlayerScreen";
+import { PreMatchScreen } from "./screens/PreMatchScreen";
 import { SearchScreen } from "./screens/SearchScreen";
 import { SquadScreen } from "./screens/SquadScreen";
 import { TitleScreen } from "./screens/TitleScreen";
@@ -102,6 +105,8 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [advancing, setAdvancing] = useState(false);
+  const [stopRequested, setStopRequested] = useState(false);
+  const [progress, setProgress] = useState<SimProgress | null>(null);
   const [lastReport, setLastReport] = useState<AdvanceReport | null>(null);
   const [tacticsSaving, setTacticsSaving] = useState(false);
   const [shortlist, setShortlist] = useState<Set<number>>(loadShortlist);
@@ -211,25 +216,60 @@ export default function App() {
     }
   }, [careerActive, route.kind, allPlayers, searchLoading, searchError, loadSearch]);
 
+  useEffect(() => {
+    if (!TAURI_AVAILABLE) return;
+    let unlisten: (() => void) | null = null;
+    void events.simProgress
+      .listen((event) => setProgress(event.payload))
+      .then((off) => {
+        unlisten = off;
+      });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
   const advance = useCallback(async () => {
     if (advancing || loading || !status) return;
     setAdvancing(true);
+    setStopRequested(false);
     setError(null);
+    setProgress({
+      currentDate: status.engine.dateIso,
+      daysElapsed: 0,
+      stage: "Advancing calendar",
+      matchesSimulated: 0,
+    });
     try {
       const report = await commands.advanceToMatchday();
       setLastReport(report);
       await refreshGame();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
+      // A worker error can still leave the career a day or more ahead. Refresh
+      // the shell so the header date never lies about the current state.
+      void refreshGame().catch(() => undefined);
     } finally {
       setAdvancing(false);
+      setStopRequested(false);
+      setProgress(null);
     }
   }, [advancing, loading, status, refreshGame]);
+
+  const stopAdvance = useCallback(() => {
+    if (!advancing || stopRequested) return;
+    setStopRequested(true);
+    void commands.cancelAdvance().catch((cause: unknown) => {
+      setStopRequested(false);
+      setError(cause instanceof Error ? cause.message : String(cause));
+    });
+  }, [advancing, stopRequested]);
 
   const unread = inbox.filter((item) => !item.read).length;
   const engine = status?.engine;
   const editorEnabled = engine?.editorEnabled ?? false;
   const inLiveMatch = route.kind === "live";
+  const inPreMatch = route.kind === "pre_match";
 
   const nextFixture = useMemo(() => {
     return [...fixtures]
@@ -257,7 +297,9 @@ export default function App() {
 
   const continueLabel = inLiveMatch
     ? "Matchday live"
-    : urgent
+    : inPreMatch
+      ? "Pre-match ready"
+      : urgent
       ? "Action required"
       : pendingFixture
         ? "Matchday · Kick Off"
@@ -268,13 +310,13 @@ export default function App() {
           : "Continue";
 
   const onContinue = () => {
-    if (inLiveMatch) return;
+    if (inLiveMatch || inPreMatch) return;
     if (urgent) {
       push({ kind: "search", tab: "centre" });
       return;
     }
     if (pendingFixture) {
-      push({ kind: "live", fixtureId: pendingFixture.id });
+      push({ kind: "pre_match", fixtureId: pendingFixture.id });
       return;
     }
     void advance();
@@ -283,7 +325,7 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        if (!careerActive) return;
+        if (!careerActive || advancing) return;
         event.preventDefault();
         setPaletteOpen((value) => !value);
         return;
@@ -293,7 +335,7 @@ export default function App() {
         setPaletteOpen(false);
         return;
       }
-      if (!careerActive || paletteOpen) return;
+      if (!careerActive || paletteOpen || advancing) return;
       if (isTypingTarget(event.target)) return;
 
       if (event.altKey && event.key === "ArrowLeft") {
@@ -310,6 +352,7 @@ export default function App() {
         event.code === "Space" &&
         !event.repeat &&
         route.kind !== "live" &&
+        route.kind !== "pre_match" &&
         route.kind !== "new_game"
       ) {
         event.preventDefault();
@@ -318,7 +361,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [back, forward, careerActive, paletteOpen, route.kind, onContinue]);
+  }, [advancing, back, forward, careerActive, paletteOpen, route.kind, onContinue]);
 
   const toggleShortlist = (playerId: number) => {
     setShortlist((current) => {
@@ -435,7 +478,7 @@ export default function App() {
   const activeKind =
     route.kind === "player" || route.kind === "tactics"
       ? "squad"
-      : route.kind === "match" || route.kind === "live"
+      : route.kind === "match" || route.kind === "live" || route.kind === "pre_match"
         ? "fixtures"
         : route.kind === "finances"
           ? "club_ops"
@@ -675,6 +718,19 @@ export default function App() {
         );
       case "match":
         return <MatchScreen fixtureId={route.fixtureId} onNavigate={push} />;
+      case "pre_match":
+        return (
+          <PreMatchScreen
+            fixtureId={route.fixtureId}
+            onNavigate={push}
+            onFinished={() => {
+              setLastReport(null);
+              void refreshGame().catch((cause: unknown) =>
+                setError(cause instanceof Error ? cause.message : String(cause)),
+              );
+            }}
+          />
+        );
       case "live":
         return (
           <LiveMatchScreen
@@ -801,7 +857,7 @@ export default function App() {
           <button
             type="button"
             onClick={onContinue}
-            disabled={advancing || loading || inLiveMatch || !status}
+            disabled={advancing || loading || inLiveMatch || inPreMatch || !status}
             title="Continue (Space)"
             className={cn(
               "group flex h-9 max-w-[320px] items-center justify-center gap-2 rounded-md border px-3 text-[11px] font-semibold transition-colors disabled:opacity-50",
@@ -846,7 +902,7 @@ export default function App() {
               {lastReport.userMatch.scoreline} · match report
             </button>
           ) : null}
-          {lastReport.pendingMatch && !inLiveMatch ? (
+          {lastReport.pendingMatch && !inLiveMatch && !inPreMatch ? (
             <div className="flex items-center gap-2">
               <span className="text-muted">
                 {lastReport.pendingMatch.homeName} v {lastReport.pendingMatch.awayName}
@@ -855,7 +911,7 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   if (lastReport.pendingMatch) {
-                    push({ kind: "live", fixtureId: lastReport.pendingMatch.fixtureId });
+                    push({ kind: "pre_match", fixtureId: lastReport.pendingMatch.fixtureId });
                   }
                 }}
                 className="h-6 rounded border border-emerald-400/40 bg-emerald-400/12 px-2 text-[10px] font-medium text-emerald-300 hover:bg-emerald-400/20"
@@ -957,6 +1013,15 @@ export default function App() {
 
         <main className="min-h-0 min-w-0 flex-1 overflow-hidden p-3 lg:p-4">{content}</main>
       </div>
+
+      {advancing ? (
+        <SimProgressOverlay
+          progress={progress}
+          fallbackDate={engine?.dateIso ?? null}
+          stopping={stopRequested}
+          onStop={stopAdvance}
+        />
+      ) : null}
 
       <CommandPalette
         open={paletteOpen}

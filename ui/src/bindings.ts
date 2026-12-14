@@ -14,7 +14,11 @@ export const commands = {
 	loadGame: (saveId: number, options?: InvokeOptions) => __TAURI_INVOKE<GameView_Serialize>("load_game", { saveId }, options),
 	/** Save the live career under a name. Reusing a name updates the same slot. */
 	saveGame: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<SaveSummaryView>("save_game", { name }, options),
-	/** Advance until the next actionable stop: match, injury, bid, month, or season. */
+	/**
+	 * Advance until the next actionable stop: match, injury, bid, month, or season.
+	 * The simulation runs on a blocking worker thread. The invoke resolves with the
+	 * final report while `sim://progress` events keep the Processing overlay alive.
+	 */
 	advanceDay: (options?: InvokeOptions) => __TAURI_INVOKE<AdvanceReportView_Serialize>("advance_day", undefined, options),
 	/**
 	 * Advance to the user's next kick-off without playing it. Background fixtures
@@ -23,6 +27,13 @@ export const commands = {
 	 * `advance_day` remains the instant-simulation path.
 	 */
 	advanceToMatchday: (options?: InvokeOptions) => __TAURI_INVOKE<AdvanceReportView_Serialize>("advance_to_matchday", undefined, options),
+	/** Ask the background Continue worker to stop after the day it is processing. */
+	cancelAdvance: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("cancel_advance", undefined, options),
+	/**
+	 * Build the pre-match header, form, and projected XIs without starting the
+	 * clock or creating a live session.
+	 */
+	getMatchPreview: (fixtureId: number, options?: InvokeOptions) => __TAURI_INVOKE<MatchPreviewView_Serialize>("get_match_preview", { fixtureId }, options),
 	/** Start, or re-open, the live session for the user's pending fixture. */
 	startLiveMatch: (fixtureId: number, options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize>("start_live_match", { fixtureId }, options),
 	/** The current live snapshot, if a session exists. */
@@ -37,9 +48,15 @@ export const commands = {
 	 * skip the window where the manager is allowed to intervene.
 	 */
 	advanceLiveMatch: (minutes: number, options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize>("advance_live_match", { minutes }, options),
-	/** Change mentality, passing, or pressing at a pause or half-time. */
+	/**
+	 * Change formation, mentality, passing, or pressing. Instructions apply from
+	 * the next simulated minute, so the match can keep running.
+	 */
 	setLiveTactics: (request: LiveTacticsRequest, options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize>("set_live_tactics", { request }, options),
-	/** Make one of the five allowed substitutions while paused. */
+	/**
+	 * Make one of the five allowed substitutions while paused. The UI pauses
+	 * automatically when the manager opens the substitution picker.
+	 */
 	substituteLive: (request: LiveSubstitutionRequest, options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize>("substitute_live", { request }, options),
 	/** Simulate the remainder in one call and commit the final numbers. */
 	instantResultLiveMatch: (options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize>("instant_result_live_match", undefined, options),
@@ -148,6 +165,11 @@ export const commands = {
 	newGameFromWorldPack: (request: NewGameFromWorldPackRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<GameView_Serialize>("new_game_from_world_pack", { request }, options),
 	/** Export the active in-memory world to a five-file pack directory. */
 	exportCurrentWorldPack: (request: ExportCurrentWorldPackRequest, options?: InvokeOptions) => __TAURI_INVOKE<WorldPackExportView>("export_current_world_pack", { request }, options),
+};
+
+/** Events */
+export const events = {
+	simProgress: makeEvent<SimProgressView, SimProgressView>("sim://progress"),
 };
 
 /** Built-in Tauri events */
@@ -1003,6 +1025,7 @@ export type LiveSubstitutionRequest = {
 };
 
 export type LiveTacticsRequest = {
+	formation: string,
 	mentality: string,
 	passing: string,
 	pressing: string,
@@ -1049,6 +1072,72 @@ export type LiveTeamView_Serialize = {
 	score: number,
 	isUser: boolean,
 	players: LivePlayerView_Serialize[],
+};
+
+export type MatchPreviewPlayerView = {
+	id: number,
+	name: string,
+	position: string,
+	positionGroup: string,
+	/**  Kick-off condition, 0-100. */
+	condition: number,
+	/**  1-20, with 10 neutral. */
+	form: number,
+};
+
+export type MatchPreviewSideView = MatchPreviewSideView_Serialize | MatchPreviewSideView_Deserialize;
+
+export type MatchPreviewSideView_Deserialize = {
+	clubId: number,
+	name: string,
+	shortName: string,
+	primaryColor: string,
+	secondaryColor: string,
+	leaguePosition?: number | null,
+	form: string[],
+	formation: string,
+	xi: MatchPreviewPlayerView[],
+};
+
+export type MatchPreviewSideView_Serialize = {
+	clubId: number,
+	name: string,
+	shortName: string,
+	primaryColor: string,
+	secondaryColor: string,
+	leaguePosition: number | null,
+	form: string[],
+	formation: string,
+	xi: MatchPreviewPlayerView[],
+};
+
+/**  Everything the pre-match screen needs without creating a live session. */
+export type MatchPreviewView = MatchPreviewView_Serialize | MatchPreviewView_Deserialize;
+
+/**  Everything the pre-match screen needs without creating a live session. */
+export type MatchPreviewView_Deserialize = {
+	fixtureId: number,
+	leagueName: string,
+	matchday: number,
+	dateIso: string,
+	venue: string,
+	/**  `home` or `away` for the manager's club. */
+	userSide: string,
+	home: MatchPreviewSideView_Deserialize,
+	away: MatchPreviewSideView_Deserialize,
+};
+
+/**  Everything the pre-match screen needs without creating a live session. */
+export type MatchPreviewView_Serialize = {
+	fixtureId: number,
+	leagueName: string,
+	matchday: number,
+	dateIso: string,
+	venue: string,
+	/**  `home` or `away` for the manager's club. */
+	userSide: string,
+	home: MatchPreviewSideView_Serialize,
+	away: MatchPreviewSideView_Serialize,
 };
 
 export type MatchReportView = MatchReportView_Serialize | MatchReportView_Deserialize;
@@ -1404,6 +1493,21 @@ export type SeasonPhase = "pre_season" | "league" | "off_season";
 export type SetMoraleRequest = {
 	playerId: number,
 	morale: number,
+};
+
+/**  One day of background simulation, streamed to the Processing overlay. */
+export type SimProgressView = {
+	/**  ISO date the worker has just reached. */
+	currentDate: string,
+	/**  Days processed in this Continue action so far. */
+	daysElapsed: number,
+	/**
+	 *  Human label such as `Simulating matchday`, `Processing transfers`, or
+	 *  `Advancing calendar`.
+	 */
+	stage: string,
+	/**  Cumulative matches simulated during this Continue action. */
+	matchesSimulated: number,
 };
 
 export type SquadView = SquadView_Serialize | SquadView_Deserialize;

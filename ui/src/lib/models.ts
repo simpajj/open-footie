@@ -20,8 +20,12 @@ import type {
   LiveMatchView_Serialize,
   LivePlayerView_Serialize,
   LiveTeamView_Serialize,
+  MatchPreviewPlayerView,
+  MatchPreviewSideView_Serialize,
+  MatchPreviewView_Serialize,
   MatchReportView_Serialize,
   PendingFixtureView,
+  SimProgressView,
   PlayerProfileView_Serialize,
   PlayerSummaryView_Serialize,
   SaveSummaryView,
@@ -56,6 +60,10 @@ export type LiveMatch = LiveMatchView_Serialize;
 export type LiveTeam = LiveTeamView_Serialize;
 export type LivePlayer = LivePlayerView_Serialize;
 export type LiveEvent = LiveEventView_Serialize;
+export type MatchPreview = MatchPreviewView_Serialize;
+export type MatchPreviewSide = MatchPreviewSideView_Serialize;
+export type MatchPreviewPlayer = MatchPreviewPlayerView;
+export type SimProgress = SimProgressView;
 export type PendingFixture = PendingFixtureView;
 export type TransferMarket = TransferMarketView_Serialize;
 export type TransferNegotiation = TransferNegotiationView_Serialize;
