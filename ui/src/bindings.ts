@@ -55,6 +55,18 @@ export const commands = {
 	getPlayer: (playerId: number, options?: InvokeOptions) => __TAURI_INVOKE<PlayerProfileView_Serialize>("get_player", { playerId }, options),
 	/** Every player in the world, used by the virtualised scouting screen. */
 	getAllPlayers: (options?: InvokeOptions) => __TAURI_INVOKE<PlayerSummaryView_Serialize[]>("get_all_players", undefined, options),
+	/** Transfer window, budget, live negotiations, bids, and scouting briefs. */
+	getTransferMarket: (options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("get_transfer_market", undefined, options),
+	/** Submit a bid and contract terms in one request. Free agents use fee 0. */
+	submitTransferBid: (request: TransferBidRequest, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("submit_transfer_bid", { request }, options),
+	/** Accept the single counter-offer attached to a negotiation. */
+	acceptTransferCounter: (negotiationId: number, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("accept_transfer_counter", { negotiationId }, options),
+	/** Accept or reject an incoming AI bid for one of the user's players. */
+	respondTransferOffer: (request: TransferOfferResponse, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("respond_transfer_offer", { request }, options),
+	/** Transfer-list or unlist one of the user's players. */
+	setTransferListed: (request: TransferListRequest, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("set_transfer_listed", { request }, options),
+	/** Send a three-to-seven-day scouting brief. Exact numbers stay hidden until it lands. */
+	startScouting: (request: ScoutRequest, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("start_scouting", { request }, options),
 	/** The effective XI and tactical instructions. */
 	getTactics: (options?: InvokeOptions) => __TAURI_INVOKE<TacticsView_Serialize>("get_tactics", undefined, options),
 	/** Save formation, instructions, and an optional explicit XI. */
@@ -462,7 +474,7 @@ export type InboxItemView = {
 	read: boolean,
 };
 
-export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "season_review";
+export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "transfer_news" | "scouting_report" | "season_review" | "season_awards";
 
 export type InjuryView = {
 	severity: string,
@@ -833,6 +845,17 @@ export type PlayerSummaryView_Deserialize = {
 	fitness: number,
 	currentAbility: number,
 	potential: number,
+	/**  Exact (true) or a deterministic estimate (false). */
+	scouted: boolean,
+	/**  `known`, `scouting`, or `unknown` for players outside the user's league. */
+	scoutStatus: string,
+	scoutingDaysRemaining?: number | null,
+	abilityLow: number,
+	abilityHigh: number,
+	/**  Attribute bands. They collapse to the same value once scouted. */
+	attributesLow: AttributeView,
+	attributesHigh: AttributeView,
+	transferListed: boolean,
 	value: number,
 	wage: number,
 	contractExpires: string,
@@ -865,6 +888,17 @@ export type PlayerSummaryView_Serialize = {
 	fitness: number,
 	currentAbility: number,
 	potential: number,
+	/**  Exact (true) or a deterministic estimate (false). */
+	scouted: boolean,
+	/**  `known`, `scouting`, or `unknown` for players outside the user's league. */
+	scoutStatus: string,
+	scoutingDaysRemaining: number | null,
+	abilityLow: number,
+	abilityHigh: number,
+	/**  Attribute bands. They collapse to the same value once scouted. */
+	attributesLow: AttributeView,
+	attributesHigh: AttributeView,
+	transferListed: boolean,
 	value: number,
 	wage: number,
 	contractExpires: string,
@@ -890,6 +924,17 @@ export type SaveSummaryView = {
 	gameDate: string,
 	autoSave: boolean,
 	updatedAt: string,
+};
+
+export type ScoutAssignmentView = {
+	playerId: number,
+	playerName: string,
+	daysRemaining: number,
+	cost: number,
+};
+
+export type ScoutRequest = {
+	playerId: number,
 };
 
 /**
@@ -1012,6 +1057,112 @@ export type TopScorerView = {
 	playerId: number,
 	playerName: string,
 	goals: number,
+};
+
+export type TransferBidRequest = {
+	playerId: number,
+	fee: number,
+	wage: number,
+	contractYears: number,
+	/**  `key_player`, `first_team`, `rotation`, `backup`, or `prospect`. */
+	role: string,
+};
+
+export type TransferListRequest = {
+	playerId: number,
+	listed: boolean,
+};
+
+export type TransferMarketView = TransferMarketView_Serialize | TransferMarketView_Deserialize;
+
+export type TransferMarketView_Deserialize = {
+	windowOpen: boolean,
+	balance: number,
+	wageBudget: number,
+	weeklyWageSpend: number,
+	listedCount: number,
+	freeAgentCount: number,
+	userListed: number[],
+	negotiations: TransferNegotiationView_Deserialize[],
+	offers: TransferOfferView[],
+	scouting: ScoutAssignmentView[],
+};
+
+export type TransferMarketView_Serialize = {
+	windowOpen: boolean,
+	balance: number,
+	wageBudget: number,
+	weeklyWageSpend: number,
+	listedCount: number,
+	freeAgentCount: number,
+	userListed: number[],
+	negotiations: TransferNegotiationView_Serialize[],
+	offers: TransferOfferView[],
+	scouting: ScoutAssignmentView[],
+};
+
+export type TransferNegotiationView = TransferNegotiationView_Serialize | TransferNegotiationView_Deserialize;
+
+export type TransferNegotiationView_Deserialize = {
+	id: number,
+	playerId: number,
+	playerName: string,
+	fromClubId?: number | null,
+	fromClubName: string,
+	submittedOn: string,
+	decisionOn: string,
+	status: string,
+	statusLabel: string,
+	fee: number,
+	wage: number,
+	contractYears: number,
+	role: string,
+	roleLabel: string,
+	counterFee?: number | null,
+	counterWage?: number | null,
+	counterYears?: number | null,
+	counterRole?: string | null,
+	counterRoleLabel?: string | null,
+	message: string,
+};
+
+export type TransferNegotiationView_Serialize = {
+	id: number,
+	playerId: number,
+	playerName: string,
+	fromClubId: number | null,
+	fromClubName: string,
+	submittedOn: string,
+	decisionOn: string,
+	status: string,
+	statusLabel: string,
+	fee: number,
+	wage: number,
+	contractYears: number,
+	role: string,
+	roleLabel: string,
+	counterFee: number | null,
+	counterWage: number | null,
+	counterYears: number | null,
+	counterRole: string | null,
+	counterRoleLabel: string | null,
+	message: string,
+};
+
+export type TransferOfferResponse = {
+	offerId: number,
+	accept: boolean,
+};
+
+export type TransferOfferView = {
+	id: number,
+	playerId: number,
+	playerName: string,
+	fromClubId: number,
+	fromClubName: string,
+	fee: number,
+	receivedOn: string,
+	expiresOn: string,
 };
 
 export type WorldPackExportView = {

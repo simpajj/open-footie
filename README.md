@@ -1,13 +1,15 @@
 # OpenFootie
 
-A CM 01/02-inspired football management game. Phase 6 adds the live matchday:
-pause/play and speed controls, full or key-highlight commentary, a club-coloured
-goal banner, a 5x3 pitch-zone indicator, live possession/shots/fouls and player
-ratings with stamina, plus paused or half-time tactical changes and five
-substitutions. Every finished live match is archived to SQLite alongside the
-career save. The career loop remains the engine underneath: Continue to the next
-decision, parallel background matchdays, league tables, player stats, a punchy
-inbox, and instant SQLite saves.
+A CM 01/02-inspired football management game. Phase 7 adds the multi-season hook:
+a snappy transfer market with one-screen contract terms, AI squad building,
+transfer lists and free agents, lightweight scouting ranges, promotion and
+relegation, end-of-season awards, player development, annual youth intakes, and
+a dedicated transfer/economy soak report. Phase 6's live matchday remains in
+place: pause/play and speed controls, full or key-highlight commentary, a
+club-coloured goal banner, a 5x3 pitch-zone indicator, live possession/shots/fouls
+and player ratings with stamina, plus paused or half-time tactical changes and
+five substitutions. Every finished live match is archived to SQLite alongside
+the career save.
 
 ## Architecture
 
@@ -18,7 +20,8 @@ inbox, and instant SQLite saves.
 │   ├── src/generator.rs      Three-nation / 120-club procedural world generator
 │   ├── src/schedule.rs       Berger double round robin + integrity verifier
 │   ├── src/match_engine/     Zone-and-tick match simulation, tactics, events
-│   ├── src/career.rs         Day-by-day calendar, Continue stops, season rollover
+│   ├── src/career.rs         Day-by-day calendar, Continue stops, transfers, rollover
+│   ├── src/market.rs         Values, contract demands, economy report snapshots
 │   ├── src/stats.rs          League tables, player season stats, 1.0–10.0 ratings
 │   ├── src/inbox.rs          Short news items with clickable entity ids
 │   └── src/bin/cli-soak.rs   `cli-soak` parallel season and career soak
@@ -294,7 +297,15 @@ the next actionable event:
 - an injury to a user starter (match or training),
 - a transfer bid for a user player,
 - the end of a month (with a board update), or
-- the start of a new season (fixtures are generated, tables and stats reset).
+- the start of a new season (promotion/relegation, awards, development, youth
+  intake, new fixtures, and reset tables/stats).
+
+Transfers are deliberately fast. A bid carries the fee, wage, contract length,
+and squad role in one request. The selling club and player answer in one or two
+days with an accept, a reject, or a single counter-offer. AI clubs transfer-list
+surplus players, replace aging starters and squad gaps, bid within their cash and
+reputation tier, and sign free agents. Players outside the user's division show
+deterministic attribute ranges until a three-to-seven-day scouting brief lands.
 
 On every matchday the non-user fixtures from all six leagues are simulated with
 `rayon`, then results are folded back in fixture order. That updates every league
@@ -339,22 +350,35 @@ database runs all pending migrations automatically. A database whose
 `user_version` is newer than the compiled migration list is rejected rather than
 silently downgraded.
 
-## Phase 6 scope
+## Phase 7 scope
 
-Implemented: everything from phases 1–5, plus the live matchday experience:
-- `advance_to_matchday` stops before the user's kick-off while committing the
-  rest of the round.
-- Live IPC for start, pause, resume, minute advance, in-match tactics,
-  substitutions, instant result, and persisted snapshots.
-- Full, key-highlight, and instant commentary modes with atmospheric templates.
-- Club-coloured goal flashes, a 5x3 pitch-zone indicator, live team stats, and
-  player ratings with stamina.
-- Up to five substitutions and paused/half-time tactical changes that feed the
-  next tick and persist through the end-of-match commit.
-- SQLite migration 5 archives each finished live match in
-  `live_match_reports`.
+Implemented: everything from phases 1–6, plus the multi-season hook:
+- User bids and free-agent approaches resolve in one contract screen: fee,
+  wage, contract length, and squad role. AI clubs answer in one or two days.
+- AI clubs audit squad gaps, list surplus players, replace aging starters, bid
+  within cash and reputation limits, and sign free agents.
+- Transfer lists and an always-available free-agent pool.
+- Lightweight scouting ranges outside the user's league, revealed by a
+  three-to-seven-day brief.
+- Off-season rollover with promotion/relegation, Golden Boot, Player of the
+  Season, Manager of the Season, development toward potential, physical decline
+  for 31+, annual youth intakes, and rare generational wonderkids.
+- Age-pipeline tuning: regens arrive at 18–19 with low starting ability and high
+  potential, outfield players retire from 31–36, keepers linger to 34–38, and
+  unsigned veterans retire sooner. Prime-age squads stay near half the world.
+- Economy tuning: tier-based broadcast floors, progressive operating costs,
+  board dividends above large cash reserves, and AI transfer budgets that keep a
+  payroll reserve. Tier 1 cash is capped in practice, Tier 2 debt is rare, and
+  elite fees stay healthy.
+- Positional value premiums and upward-move premiums keep headline deals varied
+  while Tier 1 clubs poach prime Tier 2 talent. AI clubs actively release or
+  transfer-list surplus bodies at the 28-player soft cap.
+- Regen names use middle initials and double-barrelled surnames instead of
+  numeric suffixes.
+- `cli-soak --seasons N` prints a per-season transfer/economy row, an aggregate
+  report, headline deals, awards, per-season match-engine calibration, and a
+  Phase 7 sanity check.
 
-Deliberately deferred: accepting or negotiating transfers, promotion and
-relegation, AI manager personalities, and a full 2D match engine. The pitch
-indicator is a zone view over the existing tick engine, not a ball-physics
-simulation.
+Deliberately deferred: AI manager personalities, staff/scouting networks,
+loans, and a full 2D match engine. The pitch indicator is a zone view over the
+existing tick engine, not a ball-physics simulation.

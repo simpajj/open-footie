@@ -21,6 +21,10 @@ use crate::game_dto::{
 use crate::live_dto::{self, LiveMatchView, LiveSubstitutionRequest, LiveTacticsRequest};
 use crate::state::{AppState, LiveMatchState};
 use crate::status::{build_status, AppStatus};
+use crate::transfer_dto::{
+    self, ScoutRequest, TransferBidRequest, TransferListRequest, TransferMarketView,
+    TransferOfferResponse,
+};
 use crate::world_pack_dto::{
     ExportWorldPackRequest, ImportWorldPackRequest, WorldPackExportView, WorldPackImportView,
 };
@@ -574,6 +578,104 @@ pub fn get_all_players(
         .lock()
         .map_err(|_| "application state is unavailable".to_string())?;
     Ok(career_dto::all_players(&state.game))
+}
+
+/// Transfer window, budget, live negotiations, bids, and scouting briefs.
+#[tauri::command]
+pub fn get_transfer_market(
+    state: State<'_, Mutex<AppState>>,
+) -> Result<TransferMarketView, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    Ok(transfer_dto::market_view(&state.game))
+}
+
+/// Submit a bid and contract terms in one request. Free agents use fee 0.
+#[tauri::command]
+pub fn submit_transfer_bid(
+    state: State<'_, Mutex<AppState>>,
+    request: TransferBidRequest,
+) -> Result<TransferMarketView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    let role = transfer_dto::parse_role(&request.role)?;
+    state
+        .game
+        .submit_transfer_bid(
+            request.player_id,
+            request.fee,
+            request.wage,
+            request.contract_years,
+            role,
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(transfer_dto::market_view(&state.game))
+}
+
+/// Accept the single counter-offer attached to a negotiation.
+#[tauri::command]
+pub fn accept_transfer_counter(
+    state: State<'_, Mutex<AppState>>,
+    negotiation_id: u64,
+) -> Result<TransferMarketView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state
+        .game
+        .accept_transfer_counter(negotiation_id)
+        .map_err(|error| error.to_string())?;
+    Ok(transfer_dto::market_view(&state.game))
+}
+
+/// Accept or reject an incoming AI bid for one of the user's players.
+#[tauri::command]
+pub fn respond_transfer_offer(
+    state: State<'_, Mutex<AppState>>,
+    request: TransferOfferResponse,
+) -> Result<TransferMarketView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state
+        .game
+        .respond_to_transfer_offer(request.offer_id, request.accept)
+        .map_err(|error| error.to_string())?;
+    Ok(transfer_dto::market_view(&state.game))
+}
+
+/// Transfer-list or unlist one of the user's players.
+#[tauri::command]
+pub fn set_transfer_listed(
+    state: State<'_, Mutex<AppState>>,
+    request: TransferListRequest,
+) -> Result<TransferMarketView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state
+        .game
+        .set_transfer_listed(request.player_id, request.listed)
+        .map_err(|error| error.to_string())?;
+    Ok(transfer_dto::market_view(&state.game))
+}
+
+/// Send a three-to-seven-day scouting brief. Exact numbers stay hidden until it lands.
+#[tauri::command]
+pub fn start_scouting(
+    state: State<'_, Mutex<AppState>>,
+    request: ScoutRequest,
+) -> Result<TransferMarketView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state
+        .game
+        .start_scouting(request.player_id)
+        .map_err(|error| error.to_string())?;
+    Ok(transfer_dto::market_view(&state.game))
 }
 
 /// The effective XI and tactical instructions.
