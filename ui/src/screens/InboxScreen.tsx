@@ -1,34 +1,127 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
-import type { InboxItem } from "../lib/models";
 import { cn, formatDate } from "../lib/format";
-import { EmptyState, EntityLink, LoadingBlock, Panel, type Navigate } from "../components/ui";
+import type { InboxItem } from "../lib/models";
+import {
+  CheckIcon,
+  InboxIcon,
+  TransferIcon,
+  WalletIcon,
+  SquadIcon,
+  CalendarIcon,
+  TrophyIcon,
+  AlertIcon,
+} from "../components/icons";
+import { Badge, EmptyState, EntityLink, LoadingBlock, Panel, type Navigate } from "../components/ui";
+
+type Category = "all" | "board" | "match" | "transfer" | "injury" | "scout" | "season";
+
+const CATEGORY_LABEL: Record<Category, string> = {
+  all: "All",
+  board: "Board",
+  match: "Match",
+  transfer: "Transfer",
+  injury: "Injury",
+  scout: "Scout",
+  season: "Season",
+};
 
 const KIND_LABEL: Record<InboxItem["kind"], string> = {
-  match_report: "MATCH",
-  league_roundup: "ROUND-UP",
-  wonderkid_debut: "DEBUT",
-  injury_report: "INJURY",
-  board_update: "BOARD",
-  transfer_bid: "TRANSFER",
-  transfer_news: "TRANSFER",
-  scouting_report: "SCOUT",
-  season_review: "SEASON",
-  season_awards: "AWARDS",
+  match_report: "Match report",
+  league_roundup: "Round-up",
+  wonderkid_debut: "Debut",
+  injury_report: "Injury",
+  board_update: "Board",
+  transfer_bid: "Bid",
+  transfer_news: "Transfer",
+  scouting_report: "Scout",
+  season_review: "Season",
+  season_awards: "Awards",
 };
 
-const KIND_TONE: Record<InboxItem["kind"], string> = {
-  match_report: "border-mint/35 bg-mint/10 text-mint",
-  league_roundup: "border-info/35 bg-info/10 text-info",
-  wonderkid_debut: "border-gold/35 bg-gold/10 text-gold",
-  injury_report: "border-danger/35 bg-danger/10 text-danger",
-  board_update: "border-line bg-ink-800 text-muted",
-  transfer_bid: "border-warn/35 bg-warn/10 text-warn",
-  transfer_news: "border-warn/35 bg-warn/10 text-warn",
-  scouting_report: "border-info/35 bg-info/10 text-info",
-  season_review: "border-gold/35 bg-gold/10 text-gold",
-  season_awards: "border-gold/35 bg-gold/10 text-gold",
+const KIND_TONE: Record<InboxItem["kind"], "neutral" | "emerald" | "amber" | "red" | "sky" | "orange"> = {
+  match_report: "emerald",
+  league_roundup: "sky",
+  wonderkid_debut: "amber",
+  injury_report: "red",
+  board_update: "neutral",
+  transfer_bid: "amber",
+  transfer_news: "orange",
+  scouting_report: "sky",
+  season_review: "neutral",
+  season_awards: "amber",
 };
+
+function categoryOf(kind: InboxItem["kind"]): Category {
+  switch (kind) {
+    case "board_update":
+      return "board";
+    case "match_report":
+    case "league_roundup":
+      return "match";
+    case "transfer_bid":
+    case "transfer_news":
+      return "transfer";
+    case "injury_report":
+      return "injury";
+    case "scouting_report":
+    case "wonderkid_debut":
+      return "scout";
+    case "season_review":
+    case "season_awards":
+      return "season";
+  }
+}
+
+function actionFor(item: InboxItem, onNavigate: Navigate) {
+  const player = item.entities.find((entity) => entity.kind === "player");
+  const match = item.entities.find((entity) => entity.kind === "match");
+  const category = categoryOf(item.kind);
+  if (category === "transfer") {
+    return {
+      label: "Open Transfer Centre",
+      icon: TransferIcon,
+      run: () => onNavigate({ kind: "search", tab: "centre" }),
+    };
+  }
+  if (category === "match") {
+    return match
+      ? {
+          label: "Open match report",
+          icon: CalendarIcon,
+          run: () => onNavigate({ kind: "match", fixtureId: match.id }),
+        }
+      : {
+          label: "View fixtures",
+          icon: CalendarIcon,
+          run: () => onNavigate({ kind: "fixtures" }),
+        };
+  }
+  if (category === "board") {
+    return {
+      label: "View club finances",
+      icon: WalletIcon,
+      run: () => onNavigate({ kind: "finances" }),
+    };
+  }
+  if (category === "injury") {
+    return { label: "Open squad", icon: SquadIcon, run: () => onNavigate({ kind: "squad" }) };
+  }
+  if (category === "season") {
+    return {
+      label: "View league table",
+      icon: TrophyIcon,
+      run: () => onNavigate({ kind: "league" }),
+    };
+  }
+  return player
+    ? {
+        label: "Open player profile",
+        icon: SquadIcon,
+        run: () => onNavigate({ kind: "player", playerId: player.id }),
+      }
+    : { label: "Open squad", icon: SquadIcon, run: () => onNavigate({ kind: "squad" }) };
+}
 
 export function InboxScreen({
   inbox,
@@ -45,16 +138,67 @@ export function InboxScreen({
   onMarkRead: (itemId: number) => void;
   onMarkAllRead: () => void;
 }) {
+  const [category, setCategory] = useState<Category>("all");
   const [unreadOnly, setUnreadOnly] = useState(false);
-  const visible = unreadOnly ? inbox.filter((item) => !item.read) : inbox;
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+
+  const counts = useMemo(() => {
+    const result: Record<Category, number> = {
+      all: inbox.length,
+      board: 0,
+      match: 0,
+      transfer: 0,
+      injury: 0,
+      scout: 0,
+      season: 0,
+    };
+    for (const item of inbox) {
+      result[categoryOf(item.kind)] += 1;
+    }
+    return result;
+  }, [inbox]);
+
+  const visible = useMemo(() => {
+    return inbox.filter((item) => {
+      if (unreadOnly && item.read) return false;
+      if (category !== "all" && categoryOf(item.kind) !== category) return false;
+      return true;
+    });
+  }, [inbox, category, unreadOnly]);
+
+  useEffect(() => {
+    if (visible.length === 0) {
+      setSelectedId(null);
+      return;
+    }
+    if (!visible.some((item) => item.id === selectedId)) {
+      const first = visible[0];
+      setSelectedId(first?.id ?? null);
+      // Opening the inbox on a fresh story counts as reading it. The unread
+      // filter is excluded so marking one cannot cascade through the list.
+      if (!unreadOnly && first && !first.read) onMarkRead(first.id);
+    }
+  }, [visible, selectedId, unreadOnly, onMarkRead]);
+
+  const selected = visible.find((item) => item.id === selectedId) ?? null;
+  const action = selected ? actionFor(selected, onNavigate) : null;
+  const ActionIcon = action?.icon ?? InboxIcon;
+
+  const select = (item: InboxItem) => {
+    setSelectedId(item.id);
+    if (!item.read) onMarkRead(item.id);
+  };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-[13px] font-semibold tracking-[0.18em] text-paper">INBOX</h1>
-          <p className="mt-0.5 text-[10px] text-faint">
-            {inbox.length} stories · {unread} unread
+          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-faint">Inbox</p>
+          <h1 className="mt-0.5 text-[22px] font-semibold tracking-[-0.02em] text-paper">
+            {unread > 0 ? `${unread} unread ${unread === 1 ? "story" : "stories"}` : "You are all caught up"}
+          </h1>
+          <p className="mt-1 text-[11px] tabnum text-muted">
+            {inbox.length} stories in the archive · latest from {inbox[0] ? formatDate(inbox[0].date) : "—"}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -62,107 +206,182 @@ export function InboxScreen({
             type="button"
             onClick={() => setUnreadOnly((value) => !value)}
             className={cn(
-              "h-7 border px-2 text-[10px] tracking-[0.12em]",
-              unreadOnly ? "segmented-active" : "segmented",
+              "h-8 rounded-md border px-2.5 text-[11px]",
+              unreadOnly
+                ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-300"
+                : "border-line bg-ink-850 text-muted hover:bg-ink-800 hover:text-paper",
             )}
           >
-            UNREAD ONLY
+            Unread only
           </button>
           <button
             type="button"
             onClick={onMarkAllRead}
             disabled={unread === 0}
-            className="h-7 border border-line bg-ink-850 px-2 text-[10px] tracking-[0.12em] text-muted hover:border-mint/40 hover:text-mint disabled:opacity-40"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-ink-850 px-2.5 text-[11px] text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-40"
           >
-            MARK ALL READ
+            <CheckIcon size={13} />
+            Mark all read
           </button>
         </div>
       </div>
 
-      <Panel className="min-h-0 flex-1" bodyClassName="min-h-0 overflow-y-auto">
-        {loading ? (
-          <LoadingBlock label="FETCHING INBOX" />
-        ) : visible.length === 0 ? (
-          <EmptyState
-            title={unreadOnly ? "NO UNREAD STORIES" : "THE INBOX IS EMPTY"}
-            body={
-              unreadOnly
-                ? "Switch off the unread filter to see the archive."
-                : "Press Continue. Match reports, injuries, board notes, and bids will land here."
-            }
-          />
-        ) : (
-          <ul className="divide-y divide-line-soft">
-            {visible.map((item) => (
-              <li key={item.id}>
-                <article
-                  className={cn(
-                    "group cursor-pointer px-3 py-2.5 transition-colors hover:bg-mint/[0.035]",
-                    !item.read && "bg-mint/[0.025]",
-                  )}
-                  onClick={() => {
-                    if (!item.read) onMarkRead(item.id);
-                  }}
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
+      <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(280px,0.72fr)_minmax(0,1.28fr)]">
+        <Panel className="min-h-0" bodyClassName="flex min-h-0 flex-col">
+          <div className="shrink-0 border-b border-line p-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(Object.keys(CATEGORY_LABEL) as Category[]).map((entry) => (
+              <button
+                key={entry}
+                type="button"
+                onClick={() => setCategory(entry)}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[10px] font-medium",
+                  category === entry
+                    ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-300"
+                    : "border-line bg-ink-900 text-muted hover:bg-ink-800 hover:text-paper",
+                )}
+              >
+                {CATEGORY_LABEL[entry]}
+                <span className={cn("text-[9px] tabnum", category === entry ? "text-emerald-300/70" : "text-faint")}>
+                  {counts[entry]}
+                </span>
+              </button>
+            ))}
+          </div>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+          {loading ? (
+            <LoadingBlock label="Loading inbox" />
+          ) : visible.length === 0 ? (
+            <EmptyState
+              title={unreadOnly ? "No unread stories" : "No stories in this view"}
+              body={
+                unreadOnly
+                  ? "Switch off the unread filter to see the archive."
+                  : "Press Continue. Match reports, injuries, board notes, and bids will land here."
+              }
+            />
+          ) : (
+            <ul className="divide-y divide-line">
+              {visible.map((item) => {
+                const active = item.id === selectedId;
+                return (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() => select(item)}
                       className={cn(
-                        "inline-flex h-[18px] items-center border px-1.5 text-[9px] font-semibold tracking-[0.08em]",
-                        KIND_TONE[item.kind],
+                        "w-full px-3 py-2.5 text-left transition-colors",
+                        active ? "bg-emerald-400/[0.07]" : "hover:bg-ink-800/60",
                       )}
                     >
-                      {KIND_LABEL[item.kind]}
-                    </span>
-                    <span className="text-[10px] tabnum text-faint">{formatDate(item.date)}</span>
-                    {!item.read ? (
-                      <span className="h-1.5 w-1.5 rounded-full bg-mint" title="Unread" />
-                    ) : null}
-                    <span className="ml-auto text-[9px] tracking-[0.12em] text-faint opacity-0 group-hover:opacity-100">
-                      CLICK TO MARK READ
-                    </span>
-                  </div>
-                  <h2
-                    className={cn(
-                      "mt-1.5 text-[13px] leading-snug",
-                      item.read ? "text-muted" : "font-semibold text-paper",
-                    )}
-                  >
-                    {item.headline}
-                  </h2>
-                  <div className="mt-1 space-y-0.5">
-                    {item.body.map((line, index) => (
-                      <p key={index} className="text-[11px] leading-relaxed text-faint">
-                        {line}
+                      <div className="flex items-center gap-2">
+                        <Badge tone={KIND_TONE[item.kind]}>{KIND_LABEL[item.kind]}</Badge>
+                        <span className="text-[10px] tabnum text-faint">{formatDate(item.date)}</span>
+                        {!item.read ? (
+                          <span className="ml-auto h-1.5 w-1.5 rounded-full bg-emerald-400" title="Unread" />
+                        ) : null}
+                      </div>
+                      <p
+                        className={cn(
+                          "mt-1.5 line-clamp-2 text-[12px] leading-snug",
+                          item.read ? "text-muted" : "font-medium text-paper",
+                        )}
+                      >
+                        {item.headline}
                       </p>
+                      {item.body[0] ? (
+                        <p className="mt-1 line-clamp-1 text-[10px] leading-relaxed text-faint">
+                          {item.body[0]}
+                        </p>
+                      ) : null}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          </div>
+        </Panel>
+
+        <Panel
+          className="min-h-0"
+          bodyClassName="min-h-0 overflow-y-auto"
+          title={selected ? KIND_LABEL[selected.kind] : "Story"}
+          right={
+            selected ? (
+              <span className="text-[10px] tabnum text-faint">{formatDate(selected.date)}</span>
+            ) : null
+          }
+        >
+          {selected ? (
+            <article className="flex h-full flex-col p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone={KIND_TONE[selected.kind]}>{KIND_LABEL[selected.kind]}</Badge>
+                {!selected.read ? <Badge tone="emerald">Unread</Badge> : null}
+                <span className="text-[10px] tabnum text-faint">{formatDate(selected.date)}</span>
+              </div>
+              <h2 className="mt-3 text-[20px] font-semibold leading-snug tracking-[-0.01em] text-paper">
+                {selected.headline}
+              </h2>
+              <div className="mt-3 space-y-2 text-[12px] leading-relaxed text-slate-300">
+                {selected.body.map((line, index) => (
+                  <p key={index}>{line}</p>
+                ))}
+              </div>
+
+              {selected.entities.length > 0 ? (
+                <div className="mt-4 rounded-lg border border-line bg-ink-950/60 p-3">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-faint">
+                    Linked
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                    {selected.entities.map((entity) => (
+                      <span
+                        key={`${entity.kind}-${entity.id}-${entity.label}`}
+                        className="inline-flex items-center gap-1.5 text-[11px] text-muted"
+                      >
+                        <span className="rounded border border-line bg-ink-800 px-1 py-0.5 text-[10px] uppercase tracking-[0.06em] text-faint">
+                          {entity.kind}
+                        </span>
+                        <EntityLink
+                          kind={entity.kind}
+                          id={entity.id}
+                          label={entity.label}
+                          onNavigate={onNavigate}
+                          className="text-[11px] text-paper"
+                        />
+                      </span>
                     ))}
                   </div>
-                  {item.entities.length > 0 ? (
-                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line-soft pt-2">
-                      {item.entities.map((entity) => (
-                        <span
-                          key={`${entity.kind}-${entity.id}-${entity.label}`}
-                          className="inline-flex items-center gap-1 text-[10px] text-faint"
-                        >
-                          <span className="text-[8px] tracking-[0.1em]">
-                            {entity.kind === "match" ? "REPORT" : entity.kind.toUpperCase()}
-                          </span>
-                          <EntityLink
-                            kind={entity.kind}
-                            id={entity.id}
-                            label={entity.label}
-                            onNavigate={onNavigate}
-                            className="text-[11px]"
-                          />
-                        </span>
-                      ))}
-                    </div>
-                  ) : null}
-                </article>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Panel>
+                </div>
+              ) : null}
+
+              <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-line pt-3">
+                {action ? (
+                  <button
+                    type="button"
+                    onClick={action.run}
+                    className="inline-flex h-8 items-center gap-2 rounded-md border border-emerald-400/35 bg-emerald-400/10 px-3 text-[11px] font-medium text-emerald-300 hover:bg-emerald-400/18"
+                  >
+                    <ActionIcon size={13} />
+                    {action.label}
+                  </button>
+                ) : null}
+                {selected.kind === "transfer_bid" ? (
+                  <span className="inline-flex items-center gap-1.5 text-[10px] text-amber-300/90">
+                    <AlertIcon size={12} />
+                    A decision may be waiting in the Transfer Centre.
+                  </span>
+                ) : null}
+              </div>
+            </article>
+          ) : (
+            <EmptyState title="Select a story" body="The full report opens here with linked players, clubs, and matches." />
+          )}
+        </Panel>
+      </div>
     </div>
   );
 }

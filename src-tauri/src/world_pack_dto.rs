@@ -143,6 +143,8 @@ pub struct WorldPackPreviewView {
 pub struct NewGameFromWorldPackRequest {
     pub pack_dir: String,
     pub manager_name: String,
+    #[serde(default)]
+    pub manager_nationality: String,
     /// Club id from the preview list, which is the pack file-array position.
     pub club_id: u32,
     #[serde(default)]

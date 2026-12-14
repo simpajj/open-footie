@@ -382,6 +382,10 @@ pub struct Game {
     pub world: World,
     pub seed: u64,
     pub manager_name: String,
+    /// Manager nationality chosen on the new-career screen. Empty on saves
+    /// created before the field existed.
+    #[serde(default)]
+    pub manager_nationality: String,
     pub user_club_id: ClubId,
     /// Ironman lock. New saves default to `true`; older payloads without the
     /// field are treated as editable so they keep working.
@@ -518,6 +522,7 @@ impl Game {
             world,
             seed,
             manager_name: manager_name.to_string(),
+            manager_nationality: String::new(),
             user_club_id,
             editor_enabled,
             user_tactics: Tactics::default(),

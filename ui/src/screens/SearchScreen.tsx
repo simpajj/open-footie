@@ -3,21 +3,37 @@ import type { ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 
 import { commands } from "../bindings";
-
 import {
+  AlertIcon,
+  CheckIcon,
+  SearchIcon,
+  StarIcon,
+  TransferIcon,
+} from "../components/icons";
+import {
+  Badge,
   EmptyState,
   EntityLink,
   ErrorBlock,
   LoadingBlock,
   Panel,
   PositionBadge,
+  SectionLabel,
+  Segmented,
   type Navigate,
 } from "../components/ui";
-import { cn, formatCompactMoney, formatMoney } from "../lib/format";
+import { attributeClass, cn, formatCompactMoney, formatMoney } from "../lib/format";
 import type { PlayerSummary, TransferMarket } from "../lib/models";
 
+type Tab = "search" | "shortlist" | "centre";
 type SortKey = "name" | "age" | "ability" | "value" | "rating" | "goals";
 type SortDirection = "asc" | "desc";
+
+const TABS: Array<{ value: Tab; label: string }> = [
+  { value: "search", label: "Player search" },
+  { value: "shortlist", label: "Shortlist" },
+  { value: "centre", label: "Transfer centre" },
+];
 
 const POSITION_OPTIONS = [
   ["", "Any position"],
@@ -37,37 +53,36 @@ const POSITION_OPTIONS = [
 ] as const;
 
 const GRID_TEMPLATE =
-  "38px minmax(150px, 1.7fr) 40px 34px minmax(120px, 1.2fr) 44px 32px 32px 32px 32px 68px 42px 28px 48px";
-
-const ROLE_OPTIONS = [
-  ["key_player", "Key player"],
-  ["first_team", "First team"],
-  ["rotation", "Rotation"],
-  ["backup", "Backup"],
-  ["prospect", "Prospect"],
-] as const;
+  "minmax(150px, 1.55fr) 42px 34px minmax(120px, 1.15fr) 50px 40px 40px 40px 40px 66px 44px 62px";
 
 export function SearchScreen({
   players,
   loading,
   error,
   shortlist,
+  market,
   onToggleShortlist,
   onNavigate,
   onRetry,
   userClubId,
+  initialTab,
   onChanged,
+  onMarketChanged,
 }: {
   players: PlayerSummary[] | null;
   loading: boolean;
   error: string | null;
   shortlist: Set<number>;
+  market: TransferMarket | null;
   onToggleShortlist: (playerId: number) => void;
   onNavigate: Navigate;
   onRetry: () => void;
   userClubId: number;
+  initialTab?: Tab;
   onChanged: () => void;
+  onMarketChanged: (market: TransferMarket) => void;
 }) {
+  const [tab, setTab] = useState<Tab>(initialTab ?? "search");
   const [query, setQuery] = useState("");
   const [position, setPosition] = useState("");
   const [ageMin, setAgeMin] = useState("15");
@@ -81,26 +96,22 @@ export function SearchScreen({
   const [minGoalkeeping, setMinGoalkeeping] = useState("0");
   const [freeAgentsOnly, setFreeAgentsOnly] = useState(false);
   const [shortlistOnly, setShortlistOnly] = useState(false);
+  const [transferListedOnly, setTransferListedOnly] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>("ability");
   const [direction, setDirection] = useState<SortDirection>("desc");
-  const [transferListedOnly, setTransferListedOnly] = useState(false);
-  const [market, setMarket] = useState<TransferMarket | null>(null);
+  const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [marketError, setMarketError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<PlayerSummary | null>(null);
-  const [bidOpen, setBidOpen] = useState(false);
-  const [bidFee, setBidFee] = useState("0");
-  const [bidWage, setBidWage] = useState("0");
-  const [bidYears, setBidYears] = useState("3");
-  const [bidRole, setBidRole] = useState("rotation");
-  const [savingAction, setSavingAction] = useState(false);
+  const [scoutError, setScoutError] = useState<string | null>(null);
 
-  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
 
   const refreshMarket = () => {
     void commands
       .getTransferMarket()
       .then((next) => {
-        setMarket(next);
+        onMarketChanged(next);
         setMarketError(null);
       })
       .catch((cause: unknown) =>
@@ -110,38 +121,34 @@ export function SearchScreen({
 
   useEffect(() => {
     refreshMarket();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const openPlayer = (player: PlayerSummary) => {
-    setSelected(player);
-    setBidOpen(false);
-    setBidFee(player.clubId === null ? "0" : String(player.value));
-    setBidWage(String(Math.max(500, Math.round(player.wage * 1.1))));
-    setBidYears("3");
-    setBidRole(player.age <= 21 ? "prospect" : "rotation");
+  const runAction = async (name: string, action: () => Promise<TransferMarket>) => {
+    setActionBusy(name);
     setMarketError(null);
-  };
-
-  const runAction = async (action: () => Promise<unknown>) => {
-    setSavingAction(true);
-    setMarketError(null);
+    setScoutError(null);
     try {
-      await action();
-      refreshMarket();
+      const next = await action();
+      onMarketChanged(next);
       onChanged();
     } catch (cause) {
-      setMarketError(cause instanceof Error ? cause.message : String(cause));
+      setScoutError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setSavingAction(false);
+      setActionBusy(null);
     }
   };
+
+  const startScouting = (player: PlayerSummary) =>
+    runAction(`scout-${player.id}`, () => commands.startScouting({ playerId: player.id }));
 
   const rows = useMemo(() => {
     if (!players) return [];
     const needle = query.trim().toLowerCase();
     const minAge = Number(ageMin) || 0;
     const maxAge = Number(ageMax) || 99;
-    const valueCap = maxValue.trim() === "" ? Number.POSITIVE_INFINITY : Number(maxValue) * 1_000_000;
+    const valueCap =
+      maxValue.trim() === "" ? Number.POSITIVE_INFINITY : Number(maxValue) * 1_000_000;
     const abilityFloor = Number(minAbility) || 0;
     const finishingFloor = Number(minFinishing) || 0;
     const passingFloor = Number(minPassing) || 0;
@@ -150,17 +157,19 @@ export function SearchScreen({
     const goalkeepingFloor = Number(minGoalkeeping) || 0;
 
     const filtered = players.filter((player) => {
+      const known = player.scouted ? player.attributes : player.attributesLow;
       if (player.age < minAge || player.age > maxAge) return false;
       if (player.value > valueCap) return false;
       if (player.currentAbility < abilityFloor) return false;
-      if (player.attributes.finishing < finishingFloor) return false;
-      if (player.attributes.passing < passingFloor) return false;
-      if (player.attributes.tackling < tacklingFloor) return false;
-      if (player.attributes.pace < paceFloor) return false;
-      if (player.attributes.goalkeeping < goalkeepingFloor) return false;
+      if (known.finishing < finishingFloor) return false;
+      if (known.passing < passingFloor) return false;
+      if (known.tackling < tacklingFloor) return false;
+      if (known.pace < paceFloor) return false;
+      if (known.goalkeeping < goalkeepingFloor) return false;
       if (freeAgentsOnly && player.clubId !== null) return false;
       if (shortlistOnly && !shortlist.has(player.id)) return false;
       if (transferListedOnly && !player.transferListed) return false;
+      if (tab === "shortlist" && !shortlist.has(player.id)) return false;
       if (position) {
         if (["GK", "DEF", "MID", "ATT"].includes(position)) {
           if (player.positionGroup !== position) return false;
@@ -219,16 +228,10 @@ export function SearchScreen({
     shortlistOnly,
     transferListedOnly,
     shortlist,
+    tab,
     sortKey,
     direction,
   ]);
-
-  const virtualizer = useVirtualizer({
-    count: rows.length,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => 30,
-    overscan: 14,
-  });
 
   const onSort = (key: SortKey) => {
     if (key === sortKey) {
@@ -253,6 +256,7 @@ export function SearchScreen({
     setMinGoalkeeping("0");
     setFreeAgentsOnly(false);
     setShortlistOnly(false);
+    setTransferListedOnly(false);
   };
 
   const activeFilters = [
@@ -271,549 +275,747 @@ export function SearchScreen({
     transferListedOnly,
   ].filter(Boolean).length;
 
-  const virtualRows = virtualizer.getVirtualItems();
+  const userListedPlayers = useMemo(
+    () =>
+      (players ?? []).filter(
+        (player) => player.clubId === userClubId && market?.userListed.includes(player.id),
+      ),
+    [players, userClubId, market?.userListed],
+  );
+
+  const tabOptions = TABS.map((entry) => ({
+    ...entry,
+    label:
+      entry.value === "search"
+        ? `${entry.label}${players ? ` · ${players.length.toLocaleString("en-GB")}` : ""}`
+        : entry.value === "shortlist"
+          ? `${entry.label} · ${shortlist.size}`
+          : `${entry.label}${
+              market
+                ? ` · ${market.offers.length + market.negotiations.length}`
+                : ""
+            }`,
+  }));
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2">
-      <div className="flex flex-wrap items-end justify-between gap-2">
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-[13px] font-semibold tracking-[0.18em] text-paper">
-            TRANSFERS / PLAYER SEARCH
+          <SectionLabel>Transfers</SectionLabel>
+          <h1 className="mt-0.5 text-[22px] font-semibold tracking-[-0.02em] text-paper">
+            {tab === "search"
+              ? "Player search"
+              : tab === "shortlist"
+                ? "Shortlist"
+                : "Transfer centre"}
           </h1>
-          <p className="mt-0.5 text-[10px] text-faint">
-            {players ? `${players.length.toLocaleString("en-GB")} players indexed` : "Building scouting index"} ·{" "}
-            {shortlist.size} shortlisted
+          <p className="mt-1 text-[11px] text-muted">
+            {market ? (
+              <>
+                {market.windowOpen ? (
+                  <span className="text-emerald-300">Window open</span>
+                ) : (
+                  <span className="text-amber-300">Window closed</span>
+                )}
+                {" · "}Balance <span className="tabnum text-paper">{formatMoney(market.balance)}</span>
+                {" · "}Wages <span className="tabnum text-paper">{formatMoney(market.weeklyWageSpend)}</span>
+                <span className="text-faint"> / {formatMoney(market.wageBudget)}</span>
+              </>
+            ) : (
+              "Loading market…"
+            )}
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <span className="hidden text-[9px] tracking-[0.1em] text-faint xl:inline">
-            VIRTUALISED TABLE · {activeFilters} FILTERS ACTIVE
-          </span>
-          <button
-            type="button"
-            onClick={reset}
-            className="h-7 border border-line bg-ink-850 px-2.5 text-[9px] tracking-[0.1em] text-muted hover:border-mint/40 hover:text-mint"
-          >
-            RESET FILTERS
-          </button>
+          <Segmented options={tabOptions} value={tab} onChange={setTab} />
         </div>
       </div>
 
-      {error ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="min-w-0 flex-1">
-            <ErrorBlock message={error} />
-          </div>
-          <button
-            type="button"
-            onClick={onRetry}
-            className="h-7 border border-mint/40 bg-mint/10 px-2.5 text-[9px] tracking-[0.1em] text-mint hover:bg-mint/20"
-          >
-            RETRY INDEX
-          </button>
-        </div>
-      ) : null}
+      {tab === "centre" ? (
+        <TransferCentre
+          market={market}
+          error={scoutError ?? marketError}
+          busy={actionBusy !== null}
+          onNavigate={onNavigate}
+          onAction={runAction}
+          onRefresh={refreshMarket}
+          userListedPlayers={userListedPlayers}
+        />
+      ) : (
+        <>
+          {error ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <ErrorBlock message={error} />
+              </div>
+              <button
+                type="button"
+                onClick={onRetry}
+                className="h-8 rounded-md border border-emerald-400/35 bg-emerald-400/10 px-3 text-[11px] text-emerald-300 hover:bg-emerald-400/18"
+              >
+                Retry index
+              </button>
+            </div>
+          ) : null}
+          {scoutError ? <ErrorBlock message={scoutError} /> : null}
 
-      {market ? (
+          <Panel
+            title="Filters"
+            right={
+              <span className="text-[10px] text-faint">
+                {activeFilters > 0 ? `${activeFilters} active` : "No active filters"}
+              </span>
+            }
+            bodyClassName="p-2.5"
+          >
+            <div className="grid grid-cols-2 gap-2 lg:grid-cols-4 xl:grid-cols-6">
+              <SearchField label="Name / club">
+                <input
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="e.g. Clarke"
+                  className="w-full bg-transparent text-[11px] text-paper outline-none placeholder:text-faint"
+                />
+              </SearchField>
+              <SearchField label="Position">
+                <select
+                  value={position}
+                  onChange={(event) => setPosition(event.target.value)}
+                  className="w-full bg-transparent text-[11px] text-paper outline-none"
+                >
+                  {POSITION_OPTIONS.map(([value, label]) => (
+                    <option key={value} value={value} className="bg-ink-900">
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </SearchField>
+              <SearchField label="Age range">
+                <div className="flex items-center gap-1">
+                  <input
+                    value={ageMin}
+                    onChange={(event) => setAgeMin(event.target.value)}
+                    type="number"
+                    min={14}
+                    max={50}
+                    className="w-9 bg-transparent tabnum text-[11px] text-paper outline-none"
+                    aria-label="Minimum age"
+                  />
+                  <span className="text-faint">–</span>
+                  <input
+                    value={ageMax}
+                    onChange={(event) => setAgeMax(event.target.value)}
+                    type="number"
+                    min={14}
+                    max={50}
+                    className="w-9 bg-transparent tabnum text-[11px] text-paper outline-none"
+                    aria-label="Maximum age"
+                  />
+                </div>
+              </SearchField>
+              <SearchField label="Max value (£M)">
+                <input
+                  value={maxValue}
+                  onChange={(event) => setMaxValue(event.target.value)}
+                  type="number"
+                  min={0}
+                  placeholder="No limit"
+                  className="w-full bg-transparent tabnum text-[11px] text-paper outline-none placeholder:text-faint"
+                />
+              </SearchField>
+              <SearchField label="Min current ability">
+                <input
+                  value={minAbility}
+                  onChange={(event) => setMinAbility(event.target.value)}
+                  type="number"
+                  min={0}
+                  max={200}
+                  className="w-full bg-transparent tabnum text-[11px] text-paper outline-none"
+                />
+              </SearchField>
+              <div className="flex flex-wrap items-end gap-2 pb-0.5">
+                <Toggle
+                  label="Free agents"
+                  checked={freeAgentsOnly}
+                  onChange={() => setFreeAgentsOnly((value) => !value)}
+                />
+                <Toggle
+                  label="Listed"
+                  checked={transferListedOnly}
+                  onChange={() => setTransferListedOnly((value) => !value)}
+                />
+                <Toggle
+                  label="Shortlist"
+                  checked={shortlistOnly}
+                  onChange={() => setShortlistOnly((value) => !value)}
+                />
+              </div>
+            </div>
+            <div className="mt-2 grid grid-cols-3 gap-2 border-t border-line pt-2 sm:grid-cols-5">
+              <AttributeFilter label="Finishing" value={minFinishing} onChange={setMinFinishing} />
+              <AttributeFilter label="Passing" value={minPassing} onChange={setMinPassing} />
+              <AttributeFilter label="Tackling" value={minTackling} onChange={setMinTackling} />
+              <AttributeFilter label="Pace" value={minPace} onChange={setMinPace} />
+              <AttributeFilter label="Goalkeeping" value={minGoalkeeping} onChange={setMinGoalkeeping} />
+            </div>
+            <div className="mt-2 flex justify-end">
+              <button
+                type="button"
+                onClick={reset}
+                className="h-7 rounded-md border border-line bg-ink-850 px-2.5 text-[10px] text-muted hover:bg-ink-800 hover:text-paper"
+              >
+                Reset filters
+              </button>
+            </div>
+          </Panel>
+
+          <PlayerTable
+            rows={rows}
+            loading={loading}
+            players={players}
+            shortlist={shortlist}
+            tab={tab}
+            sortKey={sortKey}
+            direction={direction}
+            busy={actionBusy}
+            onSort={onSort}
+            onNavigate={onNavigate}
+            onToggleShortlist={onToggleShortlist}
+            onScout={startScouting}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
+function PlayerTable({
+  rows,
+  loading,
+  players,
+  shortlist,
+  tab,
+  sortKey,
+  direction,
+  busy,
+  onSort,
+  onNavigate,
+  onToggleShortlist,
+  onScout,
+}: {
+  rows: PlayerSummary[];
+  loading: boolean;
+  players: PlayerSummary[] | null;
+  shortlist: Set<number>;
+  tab: Tab;
+  sortKey: SortKey;
+  direction: SortDirection;
+  busy: string | null;
+  onSort: (key: SortKey) => void;
+  onNavigate: Navigate;
+  onToggleShortlist: (playerId: number) => void;
+  onScout: (player: PlayerSummary) => void;
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 30,
+    overscan: 14,
+  });
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 });
+    virtualizer.scrollToOffset(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
+
+  return (
+    <Panel
+      className="min-h-0 flex-1"
+      title={tab === "shortlist" ? "Shortlisted players" : "Results"}
+      right={
+        <span className="text-[10px] tabnum text-faint">
+          {loading
+            ? "Loading…"
+            : `${rows.length.toLocaleString("en-GB")} of ${(players?.length ?? 0).toLocaleString("en-GB")}`}
+        </span>
+      }
+      bodyClassName="flex min-h-0 flex-col"
+    >
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
+        <div
+          className="sticky top-0 z-10 grid min-w-[740px] border-b border-line bg-ink-850 text-[10px] font-medium uppercase tracking-[0.1em] text-faint"
+          style={{ gridTemplateColumns: GRID_TEMPLATE }}
+        >
+          <SortCell label="Player" active={sortKey === "name"} direction={direction} onClick={() => onSort("name")} />
+          <span className="px-1 py-2 text-center">Pos</span>
+          <SortCell label="Age" active={sortKey === "age"} direction={direction} onClick={() => onSort("age")} align="right" />
+          <span className="px-2 py-2">Club</span>
+          <SortCell label="CA" active={sortKey === "ability"} direction={direction} onClick={() => onSort("ability")} align="right" />
+          <span className="px-1 py-2 text-right">Fin</span>
+          <span className="px-1 py-2 text-right">Pas</span>
+          <span className="px-1 py-2 text-right">Tac</span>
+          <span className="px-1 py-2 text-right">Pac</span>
+          <SortCell label="Value" active={sortKey === "value"} direction={direction} onClick={() => onSort("value")} align="right" />
+          <SortCell label="Rat" active={sortKey === "rating"} direction={direction} onClick={() => onSort("rating")} align="right" />
+          <span className="px-1 py-2 text-center">Actions</span>
+        </div>
+        {loading ? (
+          <LoadingBlock label="Loading players" />
+        ) : !players ? (
+          <EmptyState title="No scouting data" body="The player index is loading." />
+        ) : rows.length === 0 ? (
+          <EmptyState
+            title={tab === "shortlist" ? "No shortlisted players" : "No players match"}
+            body={
+              tab === "shortlist"
+                ? "Add players from the search table to build a shortlist."
+                : "Loosen an attribute minimum or widen the age range."
+            }
+          />
+        ) : (
+          <div className="relative min-w-[740px]" style={{ height: `${virtualizer.getTotalSize()}px` }}>
+            {virtualizer.getVirtualItems().map((virtualRow) => {
+              const player = rows[virtualRow.index];
+              if (!player) return null;
+              const shortlisted = shortlist.has(player.id);
+              const canScout = !player.scouted && player.scoutStatus !== "scouting";
+              const scoutingId = `scout-${player.id}`;
+              return (
+                <div
+                  key={player.id}
+                  className={cn(
+                    "group absolute left-0 top-0 grid w-full cursor-pointer items-center border-b border-line/60 text-[11px] transition-colors hover:bg-ink-800/60",
+                    virtualRow.index % 2 === 1 && "bg-ink-925/30",
+                  )}
+                  style={{
+                    gridTemplateColumns: GRID_TEMPLATE,
+                    height: `${virtualRow.size}px`,
+                    transform: `translateY(${virtualRow.start}px)`,
+                  }}
+                  onClick={() => onNavigate({ kind: "player", playerId: player.id })}
+                >
+                  <span className="min-w-0 px-2">
+                    <EntityLink
+                      kind="player"
+                      id={player.id}
+                      label={player.name}
+                      onNavigate={onNavigate}
+                      className="block truncate text-paper"
+                    />
+                  </span>
+                  <span className="text-center">
+                    <PositionBadge
+                      code={player.position}
+                      group={player.positionGroup}
+                      className="h-[17px] min-w-[26px] px-1 text-[10px]"
+                    />
+                  </span>
+                  <span className="px-1 text-right tabnum text-muted">{player.age}</span>
+                  <span className="min-w-0 px-2">
+                    {player.clubId ? (
+                      <EntityLink
+                        kind="club"
+                        id={player.clubId}
+                        label={player.clubName}
+                        onNavigate={onNavigate}
+                        className="block truncate text-muted"
+                      />
+                    ) : (
+                      <span className="text-faint">Free agent</span>
+                    )}
+                  </span>
+                  <span className="whitespace-nowrap px-1 text-right tabnum text-paper">
+                    {player.scouted ? player.currentAbility : `${player.abilityLow}–${player.abilityHigh}`}
+                  </span>
+                  <AttributeCell player={player} keyName="finishing" />
+                  <AttributeCell player={player} keyName="passing" />
+                  <AttributeCell player={player} keyName="tackling" />
+                  <AttributeCell player={player} keyName="pace" />
+                  <span className="whitespace-nowrap px-2 text-right tabnum text-amber-300">
+                    {formatCompactMoney(player.value)}
+                  </span>
+                  <span className="px-1 text-right tabnum text-muted">
+                    {player.averageRating && player.averageRating > 0
+                      ? player.averageRating.toFixed(1)
+                      : "—"}
+                  </span>
+                  <span className="flex items-center justify-center gap-1">
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onToggleShortlist(player.id);
+                      }}
+                      className={cn(
+                        "inline-flex h-[20px] w-[22px] items-center justify-center rounded border",
+                        shortlisted
+                          ? "border-amber-400/40 bg-amber-400/10 text-amber-300"
+                          : "border-line bg-ink-850 text-faint opacity-60 group-hover:opacity-100 hover:border-amber-400/40 hover:text-amber-300",
+                      )}
+                      title={shortlisted ? "Remove from shortlist" : "Add to shortlist"}
+                    >
+                      <StarIcon size={11} filled={shortlisted} />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canScout || busy === scoutingId}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onScout(player);
+                      }}
+                      className={cn(
+                        "inline-flex h-[20px] w-[24px] items-center justify-center rounded border text-[10px]",
+                        canScout
+                          ? "border-sky-400/30 bg-sky-400/10 text-sky-300 opacity-0 group-hover:opacity-100 focus:opacity-100"
+                          : "border-line bg-ink-850 text-faint/50",
+                      )}
+                      title={
+                        canScout
+                          ? "Scout player"
+                          : player.scoutStatus === "scouting"
+                            ? `Scouting · ${player.scoutingDaysRemaining ?? 0}d`
+                            : "Fully scouted"
+                      }
+                    >
+                      {busy === scoutingId ? "…" : <SearchIcon size={11} />}
+                    </button>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <div className="flex shrink-0 items-center justify-between border-t border-line px-2.5 py-1.5 text-[10px] text-faint">
+        <span>
+          {players
+            ? `${players.filter((player) => player.clubId === null).length.toLocaleString("en-GB")} free agents in the pool`
+            : "—"}
+        </span>
+        <span>{rows.length.toLocaleString("en-GB")} rows shown</span>
+      </div>
+    </Panel>
+  );
+}
+
+function AttributeCell({
+  player,
+  keyName,
+}: {
+  player: PlayerSummary;
+  keyName: "finishing" | "passing" | "tackling" | "pace";
+}) {
+  if (!player.scouted) {
+    return (
+      <span className="whitespace-nowrap px-1 text-right tabnum text-faint">
+        {player.attributesLow[keyName]}–{player.attributesHigh[keyName]}
+      </span>
+    );
+  }
+  return (
+    <span className={cn("whitespace-nowrap px-1 text-right tabnum", attributeClass(player.attributes[keyName]))}>
+      {player.attributes[keyName]}
+    </span>
+  );
+}
+
+function TransferCentre({
+  market,
+  error,
+  busy,
+  onNavigate,
+  onAction,
+  onRefresh,
+  userListedPlayers,
+}: {
+  market: TransferMarket | null;
+  error: string | null;
+  busy: boolean;
+  onNavigate: Navigate;
+  onAction: (name: string, action: () => Promise<TransferMarket>) => Promise<void>;
+  onRefresh: () => void;
+  userListedPlayers: PlayerSummary[];
+}) {
+  if (!market) {
+    return (
+      <Panel title="Transfer centre" className="min-h-0 flex-1">
+        <div className="p-3">
+          {error ? <ErrorBlock message={error} /> : <LoadingBlock label="Loading transfer centre" />}
+        </div>
+      </Panel>
+    );
+  }
+
+  const activeNegotiations = market.negotiations.filter(
+    (entry) => entry.status === "pending" || entry.status === "countered",
+  );
+  return (
+    <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto xl:grid-cols-[minmax(0,1.2fr)_minmax(320px,0.8fr)]">
+      <div className="flex min-h-0 flex-col gap-3">
+        {error ? <ErrorBlock message={error} /> : null}
         <Panel
-          title="TRANSFER MARKET"
-          bodyClassName="px-2.5 py-1.5"
+          title="Incoming offers"
           right={
-            <span className="text-[9px] tracking-[0.08em] text-faint">
-              {market.windowOpen ? "WINDOW OPEN" : "WINDOW CLOSED"} · {market.listedCount} LISTED ·{" "}
-              {market.freeAgentCount} FREE AGENTS
+            <span className="text-[10px] text-faint">
+              {market.offers.length} active
             </span>
           }
+          bodyClassName="p-2.5"
         >
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-muted">
-            <span>
-              BALANCE <span className="tabnum text-gold">{formatMoney(market.balance)}</span>
-            </span>
-            <span>
-              WAGES <span className="tabnum text-paper">{formatMoney(market.weeklyWageSpend)}</span>
-              <span className="text-faint"> / {formatMoney(market.wageBudget)}</span>
-            </span>
-            {market.scouting.length > 0 ? (
-              <span className="text-info">
-                SCOUTING: {market.scouting.map((brief) => `${brief.playerName} (${brief.daysRemaining}d)`).join(" · ")}
-              </span>
-            ) : null}
-          </div>
-
-          {market.offers.length > 0 ? (
-            <div className="mt-1.5 space-y-1 border-t border-line-soft pt-1.5">
+          {market.offers.length === 0 ? (
+            <p className="px-1 py-2 text-[11px] text-faint">No clubs have bid for your players.</p>
+          ) : (
+            <div className="space-y-2">
               {market.offers.map((offer) => (
-                <div key={offer.id} className="flex flex-wrap items-center gap-2 text-[10px]">
-                  <span className="border border-warn/40 bg-warn/10 px-1.5 py-0.5 text-[8px] tracking-[0.08em] text-warn">
-                    INCOMING BID
-                  </span>
+                <div
+                  key={offer.id}
+                  className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-ink-950 px-2.5 py-2"
+                >
+                  <Badge tone="amber">
+                    <AlertIcon size={11} />
+                    Bid
+                  </Badge>
                   <EntityLink
                     kind="player"
                     id={offer.playerId}
                     label={offer.playerName}
                     onNavigate={onNavigate}
+                    className="text-[12px] text-paper"
                   />
-                  <span className="text-faint">from {offer.fromClubName}</span>
-                  <span className="tabnum text-gold">{formatMoney(offer.fee)}</span>
-                  <span className="text-faint">expires {offer.expiresOn}</span>
-                  <button
-                    type="button"
-                    disabled={savingAction}
-                    onClick={() => void runAction(() => commands.respondTransferOffer({ offerId: offer.id, accept: true }))}
-                    className="h-[21px] border border-mint/40 bg-mint/10 px-2 text-[8px] tracking-[0.08em] text-mint hover:bg-mint/20 disabled:opacity-40"
-                  >
-                    ACCEPT
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingAction}
-                    onClick={() => void runAction(() => commands.respondTransferOffer({ offerId: offer.id, accept: false }))}
-                    className="h-[21px] border border-line px-2 text-[8px] tracking-[0.08em] text-muted hover:text-danger disabled:opacity-40"
-                  >
-                    REJECT
-                  </button>
+                  <span className="text-[10px] text-muted">from {offer.fromClubName}</span>
+                  <span className="text-[12px] font-semibold tabnum text-amber-300">
+                    {formatMoney(offer.fee)}
+                  </span>
+                  <span className="text-[10px] text-faint">expires {offer.expiresOn}</span>
+                  <div className="ml-auto flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void onAction(`offer-accept-${offer.id}`, () =>
+                          commands.respondTransferOffer({ offerId: offer.id, accept: true }),
+                        )
+                      }
+                      className="h-7 rounded border border-emerald-400/35 bg-emerald-400/10 px-2 text-[10px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-45"
+                    >
+                      Accept
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void onAction(`offer-reject-${offer.id}`, () =>
+                          commands.respondTransferOffer({ offerId: offer.id, accept: false }),
+                        )
+                      }
+                      className="h-7 rounded border border-line px-2 text-[10px] text-muted hover:bg-ink-800 hover:text-red-300 disabled:opacity-45"
+                    >
+                      Reject
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
-          ) : null}
+          )}
+        </Panel>
 
-          {market.negotiations.length > 0 ? (
-            <div className="mt-1.5 space-y-1 border-t border-line-soft pt-1.5">
-              {market.negotiations.map((negotiation) => (
-                <div key={negotiation.id} className="flex flex-wrap items-center gap-2 text-[10px]">
-                  <span className="border border-line bg-ink-850 px-1.5 py-0.5 text-[8px] tracking-[0.08em] text-muted">
-                    {negotiation.statusLabel.toUpperCase()}
-                  </span>
-                  <EntityLink
-                    kind="player"
-                    id={negotiation.playerId}
-                    label={negotiation.playerName}
-                    onNavigate={onNavigate}
-                  />
-                  <span className="text-faint">{negotiation.fromClubName}</span>
-                  <span className="tabnum text-gold">{formatMoney(negotiation.fee)}</span>
-                  <span className="text-muted">{negotiation.message}</span>
+        <Panel
+          title="Negotiations"
+          right={
+            <button
+              type="button"
+              onClick={onRefresh}
+              className="text-[10px] text-faint hover:text-paper"
+            >
+              Refresh
+            </button>
+          }
+          bodyClassName="p-2.5"
+          className="min-h-0"
+        >
+          {activeNegotiations.length === 0 ? (
+            <p className="px-1 py-2 text-[11px] text-faint">
+              No live negotiations. Make a bid from a player profile.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {activeNegotiations.map((negotiation) => (
+                <div
+                  key={negotiation.id}
+                  className="rounded-md border border-line bg-ink-950 px-2.5 py-2"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tone={negotiation.status === "countered" ? "amber" : "neutral"}>
+                      {negotiation.statusLabel}
+                    </Badge>
+                    <EntityLink
+                      kind="player"
+                      id={negotiation.playerId}
+                      label={negotiation.playerName}
+                      onNavigate={onNavigate}
+                      className="text-[12px] text-paper"
+                    />
+                    <span className="text-[10px] text-muted">{negotiation.fromClubName}</span>
+                    <span className="text-[12px] tabnum text-amber-300">
+                      {formatMoney(negotiation.fee)}
+                    </span>
+                    <span className="text-[10px] text-faint">
+                      {formatMoney(negotiation.wage)}/w · {negotiation.contractYears}y ·{" "}
+                      {negotiation.roleLabel}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[10px] leading-relaxed text-muted">{negotiation.message}</p>
                   {negotiation.status === "countered" ? (
-                    <button
-                      type="button"
-                      disabled={savingAction}
-                      onClick={() => void runAction(() => commands.acceptTransferCounter(negotiation.id))}
-                      className="h-[21px] border border-gold/45 bg-gold/10 px-2 text-[8px] tracking-[0.08em] text-gold hover:bg-gold/20 disabled:opacity-40"
-                    >
-                      ACCEPT COUNTER
-                    </button>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2 border-t border-line pt-1.5">
+                      <span className="text-[10px] text-amber-300">
+                        Counter: fee {formatMoney(negotiation.counterFee ?? 0)} · wage{" "}
+                        {formatMoney(negotiation.counterWage ?? 0)}/w
+                      </span>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          void onAction(`counter-${negotiation.id}`, () =>
+                            commands.acceptTransferCounter(negotiation.id),
+                          )
+                        }
+                        className="ml-auto h-7 rounded border border-amber-400/40 bg-amber-400/10 px-2 text-[10px] font-medium text-amber-300 hover:bg-amber-400/18 disabled:opacity-45"
+                      >
+                        Accept counter
+                      </button>
+                    </div>
                   ) : null}
                 </div>
               ))}
             </div>
-          ) : null}
+          )}
+        </Panel>
 
-          {selected ? (
-            <div className="mt-1.5 border-t border-line-soft pt-1.5">
-              <div className="flex flex-wrap items-center gap-2 text-[10px]">
-                <span className="border border-mint/35 bg-mint/10 px-1.5 py-0.5 text-[8px] tracking-[0.08em] text-mint">
-                  ACTION
-                </span>
-                <EntityLink kind="player" id={selected.id} label={selected.name} onNavigate={onNavigate} />
-                <span className="text-faint">
-                  {selected.clubName} · {selected.positionLabel} · {selected.age} · CA{" "}
-                  {selected.scouted ? selected.currentAbility : `${selected.abilityLow}-${selected.abilityHigh}`}
-                </span>
-                <span className="tabnum text-gold">{formatMoney(selected.value)}</span>
-                {selected.scoutStatus !== "known" ? (
+        <Panel title="Your transfer list" bodyClassName="p-2.5">
+          {userListedPlayers.length === 0 ? (
+            <p className="px-1 py-2 text-[11px] text-faint">No listed players.</p>
+          ) : (
+            <div className="space-y-1">
+              {userListedPlayers.map((player) => (
+                <div
+                  key={player.id}
+                  className="flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-ink-800/60"
+                >
+                  <PositionBadge code={player.position} group={player.positionGroup} />
+                  <EntityLink
+                    kind="player"
+                    id={player.id}
+                    label={player.name}
+                    onNavigate={onNavigate}
+                    className="min-w-0 flex-1 truncate text-[11px] text-paper"
+                  />
+                  <span className="text-[10px] tabnum text-amber-300">{formatMoney(player.value)}</span>
                   <button
                     type="button"
-                    disabled={savingAction || selected.scoutStatus === "scouting"}
-                    onClick={() => void runAction(() => commands.startScouting({ playerId: selected.id }))}
-                    className="h-[21px] border border-info/40 bg-info/10 px-2 text-[8px] tracking-[0.08em] text-info hover:bg-info/20 disabled:opacity-40"
-                  >
-                    {selected.scoutStatus === "scouting"
-                      ? `SCOUTING ${selected.scoutingDaysRemaining ?? 0}d`
-                      : "SCOUT 3-7 DAYS"}
-                  </button>
-                ) : null}
-                {selected.clubId === userClubId ? (
-                  <button
-                    type="button"
-                    disabled={savingAction}
+                    disabled={busy}
                     onClick={() =>
-                      void runAction(() =>
-                        commands.setTransferListed({
-                          playerId: selected.id,
-                          listed: !selected.transferListed,
-                        }),
+                      void onAction(`unlist-${player.id}`, () =>
+                        commands.setTransferListed({ playerId: player.id, listed: false }),
                       )
                     }
-                    className="h-[21px] border border-warn/40 bg-warn/10 px-2 text-[8px] tracking-[0.08em] text-warn hover:bg-warn/20 disabled:opacity-40"
+                    className="h-6 rounded border border-line px-1.5 text-[9px] text-muted hover:text-paper disabled:opacity-45"
                   >
-                    {selected.transferListed ? "REMOVE FROM LIST" : "TRANSFER LIST"}
+                    Unlist
                   </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={
-                      savingAction ||
-                      (selected.clubId !== null && !market.windowOpen) ||
-                      selected.currentAbility === 0
-                    }
-                    onClick={() => setBidOpen((open) => !open)}
-                    className="h-[21px] border border-mint/40 bg-mint/10 px-2 text-[8px] tracking-[0.08em] text-mint hover:bg-mint/20 disabled:opacity-40"
-                  >
-                    {selected.clubId === null ? "SIGN FREE AGENT" : "MAKE A BID"}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelected(null);
-                    setBidOpen(false);
-                  }}
-                  className="ml-auto text-[12px] leading-none text-faint hover:text-paper"
-                >
-                  ×
-                </button>
-              </div>
-              {bidOpen ? (
-                <div className="mt-1.5 grid grid-cols-2 gap-1.5 border border-line bg-ink-950 p-2 sm:grid-cols-5">
-                  <MarketField label="FEE">
-                    <input
-                      type="number"
-                      min={0}
-                      disabled={selected.clubId === null}
-                      value={selected.clubId === null ? "0" : bidFee}
-                      onChange={(event) => setBidFee(event.target.value)}
-                      className="w-full bg-transparent tabnum text-[11px] text-paper outline-none disabled:text-faint"
-                    />
-                  </MarketField>
-                  <MarketField label="WEEKLY WAGE">
-                    <input
-                      type="number"
-                      min={500}
-                      value={bidWage}
-                      onChange={(event) => setBidWage(event.target.value)}
-                      className="w-full bg-transparent tabnum text-[11px] text-paper outline-none"
-                    />
-                  </MarketField>
-                  <MarketField label="CONTRACT YEARS">
-                    <input
-                      type="number"
-                      min={1}
-                      max={5}
-                      value={bidYears}
-                      onChange={(event) => setBidYears(event.target.value)}
-                      className="w-full bg-transparent tabnum text-[11px] text-paper outline-none"
-                    />
-                  </MarketField>
-                  <MarketField label="SQUAD ROLE">
-                    <select
-                      value={bidRole}
-                      onChange={(event) => setBidRole(event.target.value)}
-                      className="w-full bg-transparent text-[11px] text-paper outline-none"
-                    >
-                      {ROLE_OPTIONS.map(([value, label]) => (
-                        <option key={value} value={value} className="bg-ink-900">
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                  </MarketField>
-                  <div className="flex items-end">
-                    <button
-                      type="button"
-                      disabled={savingAction}
-                      onClick={() =>
-                        void runAction(() =>
-                          commands.submitTransferBid({
-                            playerId: selected.id,
-                            fee: selected.clubId === null ? 0 : Number(bidFee) || 0,
-                            wage: Number(bidWage) || 0,
-                            contractYears: Math.max(1, Math.min(5, Number(bidYears) || 1)),
-                            role: bidRole,
-                          }),
-                        )
-                      }
-                      className="h-[26px] w-full border border-mint/50 bg-mint/15 px-2 text-[9px] font-semibold tracking-[0.08em] text-mint hover:bg-mint/25 disabled:opacity-40"
-                    >
-                      SEND BID
-                    </button>
-                  </div>
                 </div>
-              ) : null}
-            </div>
-          ) : null}
-          {marketError ? <div className="mt-1 text-[10px] text-danger">{marketError}</div> : null}
-        </Panel>
-      ) : null}
-
-      <Panel title="SCOUTING FILTERS" bodyClassName="px-2 py-1.5">
-        <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 lg:grid-cols-4 xl:grid-cols-6">
-          <SearchField label="NAME / CLUB">
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="e.g. Clarke"
-              className="w-full bg-transparent text-[11px] text-paper outline-none placeholder:text-faint"
-            />
-          </SearchField>
-          <SearchField label="POSITION">
-            <select
-              value={position}
-              onChange={(event) => setPosition(event.target.value)}
-              className="w-full bg-transparent text-[11px] text-paper outline-none"
-            >
-              {POSITION_OPTIONS.map(([value, label]) => (
-                <option key={value} value={value} className="bg-ink-900">
-                  {label}
-                </option>
               ))}
-            </select>
-          </SearchField>
-          <SearchField label="AGE RANGE">
-            <div className="flex items-center gap-1">
-              <input
-                value={ageMin}
-                onChange={(event) => setAgeMin(event.target.value)}
-                type="number"
-                min={14}
-                max={50}
-                className="w-10 bg-transparent tabnum text-[11px] text-paper outline-none"
-                aria-label="Minimum age"
-              />
-              <span className="text-faint">–</span>
-              <input
-                value={ageMax}
-                onChange={(event) => setAgeMax(event.target.value)}
-                type="number"
-                min={14}
-                max={50}
-                className="w-10 bg-transparent tabnum text-[11px] text-paper outline-none"
-                aria-label="Maximum age"
-              />
-            </div>
-          </SearchField>
-          <SearchField label="MAX VALUE (£M)">
-            <input
-              value={maxValue}
-              onChange={(event) => setMaxValue(event.target.value)}
-              type="number"
-              min={0}
-              placeholder="no limit"
-              className="w-full bg-transparent tabnum text-[11px] text-paper outline-none placeholder:text-faint"
-            />
-          </SearchField>
-          <SearchField label="MIN CURRENT ABILITY">
-            <input
-              value={minAbility}
-              onChange={(event) => setMinAbility(event.target.value)}
-              type="number"
-              min={0}
-              max={200}
-              className="w-full bg-transparent tabnum text-[11px] text-paper outline-none"
-            />
-          </SearchField>
-          <div className="flex items-end gap-3 pb-0.5 text-[9px] tracking-[0.06em] text-faint">
-            <Toggle
-              label="FREE AGENTS"
-              checked={freeAgentsOnly}
-              onChange={() => setFreeAgentsOnly((value) => !value)}
-            />
-            <Toggle
-              label="TRANSFER LISTED"
-              checked={transferListedOnly}
-              onChange={() => setTransferListedOnly((value) => !value)}
-            />
-            <Toggle
-              label="SHORTLIST"
-              checked={shortlistOnly}
-              onChange={() => setShortlistOnly((value) => !value)}
-            />
-          </div>
-        </div>
-        <div className="mt-1.5 grid grid-cols-3 gap-x-3 gap-y-1.5 border-t border-line-soft pt-1.5 sm:grid-cols-5">
-          <AttributeFilter label="FINISHING" value={minFinishing} onChange={setMinFinishing} />
-          <AttributeFilter label="PASSING" value={minPassing} onChange={setMinPassing} />
-          <AttributeFilter label="TACKLING" value={minTackling} onChange={setMinTackling} />
-          <AttributeFilter label="PACE" value={minPace} onChange={setMinPace} />
-          <AttributeFilter label="GOALKEEPING" value={minGoalkeeping} onChange={setMinGoalkeeping} />
-        </div>
-      </Panel>
-
-      <Panel
-        className="min-h-0 flex-1"
-        title={`RESULTS · ${rows.length.toLocaleString("en-GB")}`}
-        right={
-          <span className="text-[9px] tracking-[0.1em] text-faint">
-            {loading ? "LOADING…" : `${rows.length.toLocaleString("en-GB")} of ${(players?.length ?? 0).toLocaleString("en-GB")}`}
-          </span>
-        }
-        bodyClassName="flex min-h-0 flex-col"
-      >
-        <div
-          className="grid shrink-0 border-b border-line bg-ink-850 text-[9px] font-medium tracking-[0.1em] text-faint"
-          style={{ gridTemplateColumns: GRID_TEMPLATE }}
-        >
-          <span className="px-1 py-2 text-center">ID</span>
-          <SortCell label="PLAYER" active={sortKey === "name"} direction={direction} onClick={() => onSort("name")} />
-          <span className="px-1 py-2 text-center">POS</span>
-          <SortCell label="AGE" active={sortKey === "age"} direction={direction} onClick={() => onSort("age")} align="right" />
-          <span className="px-2 py-2">CLUB</span>
-          <SortCell label="CA" active={sortKey === "ability"} direction={direction} onClick={() => onSort("ability")} align="right" />
-          <span className="px-1 py-2 text-right">FIN</span>
-          <span className="px-1 py-2 text-right">PAS</span>
-          <span className="px-1 py-2 text-right">TAC</span>
-          <span className="px-1 py-2 text-right">PAC</span>
-          <SortCell label="VALUE" active={sortKey === "value"} direction={direction} onClick={() => onSort("value")} align="right" />
-          <SortCell label="RAT" active={sortKey === "rating"} direction={direction} onClick={() => onSort("rating")} align="right" />
-          <span className="px-1 py-2 text-center">★</span>
-          <span className="px-1 py-2 text-center">ACT</span>
-        </div>
-
-        <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
-          {loading ? (
-            <LoadingBlock label="INDEXING 10,000 PLAYERS" />
-          ) : !players ? (
-            <EmptyState title="NO SCOUTING DATA" body="The player index is loading." />
-          ) : rows.length === 0 ? (
-            <EmptyState title="NO PLAYERS MATCH" body="Loosen an attribute minimum or widen the age range." />
-          ) : (
-            <div
-              className="relative min-w-[760px]"
-              style={{ height: `${virtualizer.getTotalSize()}px` }}
-            >
-              {virtualRows.map((virtualRow) => {
-                const player = rows[virtualRow.index];
-                if (!player) return null;
-                const shortlisted = shortlist.has(player.id);
-                return (
-                  <div
-                    key={player.id}
-                    className={cn(
-                      "absolute left-0 top-0 grid w-full cursor-pointer items-center border-b border-line-soft/60 text-[11px] hover:bg-mint/[0.045]",
-                      virtualRow.index % 2 === 1 && "bg-ink-925/40",
-                    )}
-                    style={{
-                      gridTemplateColumns: GRID_TEMPLATE,
-                      height: `${virtualRow.size}px`,
-                      transform: `translateY(${virtualRow.start}px)`,
-                    }}
-                    onClick={() => onNavigate({ kind: "player", playerId: player.id })}
-                  >
-                    <span className="px-1 text-center text-[9px] tabnum text-faint">{player.id}</span>
-                    <span className="min-w-0 px-2">
-                      <EntityLink
-                        kind="player"
-                        id={player.id}
-                        label={player.name}
-                        onNavigate={onNavigate}
-                        className="block truncate"
-                      />
-                    </span>
-                    <span className="text-center">
-                      <PositionBadge
-                        code={player.position}
-                        group={player.positionGroup}
-                        className="h-[17px] min-w-[27px] text-[8px]"
-                      />
-                    </span>
-                    <span className="px-1 text-right tabnum text-muted">{player.age}</span>
-                    <span className="min-w-0 px-2">
-                      {player.clubId ? (
-                        <EntityLink
-                          kind="club"
-                          id={player.clubId}
-                          label={player.clubName}
-                          onNavigate={onNavigate}
-                          className="block truncate text-muted"
-                        />
-                      ) : (
-                        <span className="text-faint">Free agent</span>
-                      )}
-                    </span>
-                    <span className="px-1 text-right tabnum text-paper">
-                      {player.scouted ? player.currentAbility : `${player.abilityLow}-${player.abilityHigh}`}
-                    </span>
-                    <span className="px-1 text-right tabnum text-muted">
-                      {player.scouted ? player.attributes.finishing : `${player.attributesLow.finishing}-${player.attributesHigh.finishing}`}
-                    </span>
-                    <span className="px-1 text-right tabnum text-muted">
-                      {player.scouted ? player.attributes.passing : `${player.attributesLow.passing}-${player.attributesHigh.passing}`}
-                    </span>
-                    <span className="px-1 text-right tabnum text-muted">
-                      {player.scouted ? player.attributes.tackling : `${player.attributesLow.tackling}-${player.attributesHigh.tackling}`}
-                    </span>
-                    <span className="px-1 text-right tabnum text-muted">
-                      {player.scouted ? player.attributes.pace : `${player.attributesLow.pace}-${player.attributesHigh.pace}`}
-                    </span>
-                    <span className="px-2 text-right tabnum text-gold">{formatCompactMoney(player.value)}</span>
-                    <span className="px-2 text-right tabnum text-muted">
-                      {player.averageRating && player.averageRating > 0 ? player.averageRating.toFixed(1) : "—"}
-                    </span>
-                    <span className="text-center">
-                      <button
-                        type="button"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onToggleShortlist(player.id);
-                        }}
-                        className={cn(
-                          "h-[18px] w-[20px] border text-[10px]",
-                          shortlisted
-                            ? "border-gold/50 bg-gold/15 text-gold"
-                            : "border-line bg-ink-850 text-faint hover:border-gold/40 hover:text-gold",
-                        )}
-                        title={shortlisted ? "Remove from shortlist" : "Add to shortlist"}
-                      >
-                        {shortlisted ? "★" : "☆"}
-                      </button>
-                    </span>
-                    <span className="text-center">
-                      <button
-                        type="button"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          openPlayer(player);
-                        }}
-                        className="h-[18px] w-[38px] border border-line bg-ink-850 text-[8px] tracking-[0.06em] text-muted hover:border-mint/40 hover:text-mint"
-                        title="Open transfer actions"
-                      >
-                        {player.transferListed ? "LISTED" : "ACT"}
-                      </button>
-                    </span>
-                  </div>
-                );
-              })}
             </div>
           )}
-        </div>
+        </Panel>
+      </div>
 
-        <div className="flex shrink-0 items-center justify-between border-t border-line-soft px-2 py-1 text-[9px] text-faint">
-          <span>
-            {players
-              ? `${players.filter((player) => player.clubId === null).length.toLocaleString("en-GB")} free agents in pool`
-              : "—"}
-          </span>
-          <span>
-            {formatMoney(rows[0]?.value ?? 0)} top value shown · {virtualizer.getVirtualItems().length} rows in DOM
-          </span>
-        </div>
-      </Panel>
+      <div className="flex flex-col gap-3">
+        <Panel title="Market status" bodyClassName="p-3">
+          <div className="grid grid-cols-2 gap-3">
+            <StatusStat label="Window" value={market.windowOpen ? "Open" : "Closed"} tone={market.windowOpen ? "text-emerald-300" : "text-amber-300"} />
+            <StatusStat label="Balance" value={formatMoney(market.balance)} />
+            <StatusStat label="Weekly wages" value={formatMoney(market.weeklyWageSpend)} hint={`of ${formatMoney(market.wageBudget)}`} />
+            <StatusStat label="Free agents" value={market.freeAgentCount.toLocaleString("en-GB")} />
+            <StatusStat label="Listed" value={String(market.listedCount)} />
+            <StatusStat label="Bids" value={String(market.offers.length)} />
+          </div>
+        </Panel>
+
+        <Panel title="Scouting briefs" bodyClassName="p-2.5">
+          {market.scouting.length === 0 ? (
+            <p className="px-1 py-2 text-[11px] text-faint">No active scouting briefs.</p>
+          ) : (
+            <div className="space-y-1">
+              {market.scouting.map((brief) => (
+                <div key={brief.playerId} className="flex items-center gap-2 rounded-md px-1.5 py-1">
+                  <Badge tone="sky">
+                    {brief.daysRemaining}d
+                  </Badge>
+                  <EntityLink
+                    kind="player"
+                    id={brief.playerId}
+                    label={brief.playerName}
+                    onNavigate={onNavigate}
+                    className="min-w-0 flex-1 truncate text-[11px] text-paper"
+                  />
+                  <span className="text-[10px] tabnum text-faint">{formatMoney(brief.cost)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Panel>
+
+        <Panel title="Quick links" bodyClassName="p-1.5">
+          <button
+            type="button"
+            onClick={() => onNavigate({ kind: "squad" })}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11px] text-muted hover:bg-ink-800 hover:text-paper"
+          >
+            <TransferIcon size={13} />
+            Your squad and contracts
+            <span className="ml-auto text-[10px] text-faint">Open</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate({ kind: "finances" })}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11px] text-muted hover:bg-ink-800 hover:text-paper"
+          >
+            <CheckIcon size={13} />
+            Club finances
+          </button>
+        </Panel>
+      </div>
     </div>
   );
 }
 
-function MarketField({ label, children }: { label: string; children: ReactNode }) {
+function StatusStat({
+  label,
+  value,
+  hint,
+  tone = "text-paper",
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+  tone?: string;
+}) {
   return (
-    <label className="flex min-w-0 flex-col gap-0.5 border border-line bg-ink-900 px-1.5 py-1 focus-within:border-mint/45">
-      <span className="text-[8px] tracking-[0.1em] text-faint">{label}</span>
-      {children}
-    </label>
+    <div>
+      <p className="text-[10px] text-faint">{label}</p>
+      <p className={cn("mt-0.5 text-[13px] font-semibold tabnum", tone)}>{value}</p>
+      {hint ? <p className="text-[9px] text-faint">{hint}</p> : null}
+    </div>
   );
 }
 
 function SearchField({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <label className="flex min-w-0 flex-col gap-0.5 border border-line bg-ink-950 px-2 py-1 focus-within:border-mint/45">
-      <span className="text-[8px] tracking-[0.12em] text-faint">{label}</span>
+    <label className="flex min-w-0 flex-col gap-0.5 rounded-md border border-line bg-ink-950 px-2 py-1.5 focus-within:border-emerald-400/35">
+      <span className="text-[10px] font-medium text-faint">{label}</span>
       {children}
     </label>
   );
@@ -829,8 +1031,8 @@ function AttributeFilter({
   onChange: (value: string) => void;
 }) {
   return (
-    <label className="flex items-center justify-between gap-2 border border-line bg-ink-950 px-2 py-1 text-[8px] tracking-[0.1em] text-faint focus-within:border-mint/45">
-      <span className="truncate">MIN {label}</span>
+    <label className="flex items-center justify-between gap-2 rounded-md border border-line bg-ink-950 px-2 py-1 text-[10px] text-faint focus-within:border-emerald-400/35">
+      <span className="truncate">Min {label}</span>
       <input
         value={value}
         onChange={(event) => onChange(event.target.value)}
@@ -857,11 +1059,13 @@ function Toggle({
       type="button"
       onClick={onChange}
       className={cn(
-        "inline-flex h-[22px] items-center gap-1 border px-1.5 text-[8px] tracking-[0.08em]",
-        checked ? "border-mint/45 bg-mint/10 text-mint" : "border-line bg-ink-950 text-faint hover:text-muted",
+        "inline-flex h-[23px] items-center gap-1 rounded border px-1.5 text-[10px]",
+        checked
+          ? "border-emerald-400/35 bg-emerald-400/10 text-emerald-300"
+          : "border-line bg-ink-950 text-faint hover:text-muted",
       )}
     >
-      <span className={cn("h-1.5 w-1.5", checked ? "bg-mint" : "bg-line")} />
+      <span className={cn("h-1.5 w-1.5 rounded-full", checked ? "bg-emerald-400" : "bg-line")} />
       {label}
     </button>
   );
@@ -885,12 +1089,12 @@ function SortCell({
       type="button"
       onClick={onClick}
       className={cn(
-        "px-1 py-2 text-[9px] font-medium tracking-[0.1em] hover:text-mint",
+        "px-1 py-2 text-[10px] font-medium uppercase tracking-[0.1em] hover:text-paper",
         align === "right" ? "text-right" : "text-left",
-        active ? "text-mint" : "text-faint",
+        active ? "text-emerald-300" : "text-faint",
       )}
     >
-      {label} {active ? (direction === "asc" ? "▲" : "▼") : "·"}
+      {label} {active ? (direction === "asc" ? "↑" : "↓") : ""}
     </button>
   );
 }
