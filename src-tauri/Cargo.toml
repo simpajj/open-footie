@@ -19,6 +19,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2.13", features = [] }
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 sim-core = { workspace = true }
 db = { workspace = true }

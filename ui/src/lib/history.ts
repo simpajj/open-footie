@@ -10,7 +10,8 @@ export type Route =
   | { kind: "finances" }
   | { kind: "player"; playerId: number }
   | { kind: "club"; clubId: number }
-  | { kind: "match"; fixtureId: number };
+  | { kind: "match"; fixtureId: number }
+  | { kind: "live"; fixtureId: number };
 
 type HistoryState = {
   entries: Route[];
@@ -25,6 +26,8 @@ export function routeKey(route: Route): string {
       return `club:${route.clubId}`;
     case "match":
       return `match:${route.fixtureId}`;
+    case "live":
+      return `live:${route.fixtureId}`;
     default:
       return route.kind;
   }

@@ -206,7 +206,7 @@ function MatchdayGroup({
       </tr>
       {fixtures.map((fixture) => {
         const isUser = fixture.homeClubId === userClubId || fixture.awayClubId === userClubId;
-        const clickable = fixture.played;
+        const clickable = fixture.played || isUser;
         return (
           <tr
             key={fixture.id}
@@ -214,6 +214,7 @@ function MatchdayGroup({
               "h-[30px] border-b border-line-soft/60",
               clickable && "cursor-pointer hover:bg-mint/[0.045]",
               isUser && "bg-mint/[0.045]",
+              isUser && !fixture.played && "border-l-2 border-l-mint/50",
             )}
             onClick={() => {
               if (clickable) onNavigate({ kind: "match", fixtureId: fixture.id });

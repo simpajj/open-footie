@@ -7,7 +7,12 @@ import type {
   InboxItemView,
   LeagueSummaryView,
   LeagueTableView,
+  LiveEventView_Serialize,
+  LiveMatchView_Serialize,
+  LivePlayerView_Serialize,
+  LiveTeamView_Serialize,
   MatchReportView_Serialize,
+  PendingFixtureView,
   PlayerProfileView_Serialize,
   PlayerSummaryView_Serialize,
   SquadView_Serialize,
@@ -29,6 +34,11 @@ export type Club = ClubView_Serialize;
 export type InboxItem = InboxItemView;
 export type AdvanceReport = AdvanceReportView_Serialize;
 export type Attributes = AttributeView;
+export type LiveMatch = LiveMatchView_Serialize;
+export type LiveTeam = LiveTeamView_Serialize;
+export type LivePlayer = LivePlayerView_Serialize;
+export type LiveEvent = LiveEventView_Serialize;
+export type PendingFixture = PendingFixtureView;
 
 export type PlayerMap = Map<number, PlayerSummary>;
 export type ClubMap = Map<number, Club>;

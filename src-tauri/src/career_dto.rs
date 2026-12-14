@@ -275,6 +275,8 @@ pub struct MatchReportView {
     pub away: MatchSideView,
     pub recent_meetings: Vec<FixtureView>,
     pub user_fixture: bool,
+    /// The user can start an interactive session for this fixture right now.
+    pub live_available: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -808,6 +810,7 @@ pub fn match_report(game: &Game, fixture_id: u32) -> Result<MatchReportView, Str
         recent_meetings: meetings,
         user_fixture: fixture.home_club_id == game.user_club_id
             || fixture.away_club_id == game.user_club_id,
+        live_available: game.live_match_available(fixture.id),
         league_name: league_name.to_string(),
     })
 }
