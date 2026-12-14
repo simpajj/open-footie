@@ -262,7 +262,7 @@ fn build_world(pack: &WorldPackFiles) -> Result<PreparedWorld, WorldPackError> {
 
     let fixtures = build_fixtures(&leagues, &clubs, start_date, season_start_year)?;
 
-    let world = World {
+    let mut world = World {
         name: pack.manifest.name.clone(),
         seed: pack.manifest.seed,
         season_start_year,
@@ -271,7 +271,10 @@ fn build_world(pack: &WorldPackFiles) -> Result<PreparedWorld, WorldPackError> {
         clubs,
         players,
         fixtures,
+        staff: Vec::new(),
+        facilities: Vec::new(),
     };
+    sim_core::generator::seed_world_support(&mut world);
     world
         .validate()
         .map_err(|error| WorldPackError::InvalidPack(error.to_string()))?;
@@ -352,6 +355,16 @@ fn build_player(
         None => PlayerArchetype::SquadPlayer,
     };
 
+    let squad_tier = match player.squad_tier.as_deref() {
+        None => sim_core::SquadTier::Senior,
+        Some(code) => sim_core::SquadTier::from_code(code).ok_or_else(|| {
+            WorldPackError::InvalidPack(format!(
+                "player '{}' has unknown squad tier '{code}'",
+                player.id
+            ))
+        })?,
+    };
+
     Ok(Player {
         id: lookup(player_ids, &player.id, "player")?,
         club_id: player
@@ -378,6 +391,7 @@ fn build_player(
         },
         contract_expires,
         archetype,
+        squad_tier,
     })
 }
 

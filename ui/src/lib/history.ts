@@ -9,6 +9,7 @@ export type Route =
   | { kind: "fixtures" }
   | { kind: "search"; tab?: "search" | "shortlist" | "centre" }
   | { kind: "finances" }
+  | { kind: "club_ops"; tab?: "facilities" | "staff" | "finances" }
   | { kind: "player"; playerId: number }
   | { kind: "club"; clubId: number }
   | { kind: "match"; fixtureId: number }
@@ -37,6 +38,8 @@ export function routeKey(route: Route): string {
       return route.tab === undefined ? "search" : `search:${route.tab}`;
     case "new_game":
       return route.mode === undefined ? "new_game" : `new_game:${route.mode}`;
+    case "club_ops":
+      return route.tab === undefined ? "club_ops" : `club_ops:${route.tab}`;
     default:
       return route.kind;
   }

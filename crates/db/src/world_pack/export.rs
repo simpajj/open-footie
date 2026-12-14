@@ -225,6 +225,7 @@ fn world_to_pack(
             wage: Some(i64::from(player.wage)),
             contract_expires: Some(player.contract_expires.to_iso()),
             archetype: Some(player.archetype.code().to_string()),
+            squad_tier: Some(player.squad_tier.code().to_string()),
         })
         .collect();
 

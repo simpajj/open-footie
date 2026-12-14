@@ -980,7 +980,7 @@ function TransferCentre({
           </button>
           <button
             type="button"
-            onClick={() => onNavigate({ kind: "finances" })}
+            onClick={() => onNavigate({ kind: "club_ops", tab: "finances" })}
             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11px] text-muted hover:bg-ink-800 hover:text-paper"
           >
             <CheckIcon size={13} />

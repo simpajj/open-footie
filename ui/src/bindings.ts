@@ -101,6 +101,22 @@ export const commands = {
 	getLeagueLeaders: (leagueId: number, options?: InvokeOptions) => __TAURI_INVOKE<LeagueLeadersView>("get_league_leaders", { leagueId }, options),
 	/** Season-to-date cash-flow estimate for the club finances screen. */
 	getClubFinanceSummary: (clubId: number, options?: InvokeOptions) => __TAURI_INVOKE<ClubFinanceSummaryView>("get_club_finance_summary", { clubId }, options),
+	/** Club facilities, backroom staff, and the available staff market. */
+	getClubOperations: (clubId: number, options?: InvokeOptions) => __TAURI_INVOKE<ClubOperationsView_Serialize>("get_club_operations", { clubId }, options),
+	/** Free agents and poachable staff, optionally filtered by role or name. */
+	getAvailableStaff: (role: StaffRoleView | null, query: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StaffView_Serialize[]>("get_available_staff", { role, query }, options),
+	/** Hire or replace a staff member. Poaching pays a small compensation fee. */
+	hireStaff: (request: HireStaffRequest, options?: InvokeOptions) => __TAURI_INVOKE<ClubOperationsView_Serialize>("hire_staff", { request }, options),
+	/** Release one of the user's staff members to the open market. */
+	releaseStaff: (staffId: number, options?: InvokeOptions) => __TAURI_INVOKE<ClubOperationsView_Serialize>("release_staff", { staffId }, options),
+	/** Start one construction project on the user's chosen track. */
+	startFacilityUpgrade: (request: StartFacilityUpgradeRequest, options?: InvokeOptions) => __TAURI_INVOKE<ClubOperationsView_Serialize>("start_facility_upgrade", { request }, options),
+	/** The user's academy roster with youth form and a scouting assessment. */
+	getAcademySquad: (options?: InvokeOptions) => __TAURI_INVOKE<AcademySquadView_Serialize>("get_academy_squad", undefined, options),
+	/** Promote one academy player into the senior squad. */
+	promoteAcademyPlayer: (playerId: number, options?: InvokeOptions) => __TAURI_INVOKE<AcademySquadView_Serialize>("promote_academy_player", { playerId }, options),
+	/** Release one academy player to free agency. */
+	releaseAcademyPlayer: (playerId: number, options?: InvokeOptions) => __TAURI_INVOKE<AcademySquadView_Serialize>("release_academy_player", { playerId }, options),
 	/** All SQLite career slots, newest first, for the save menu. */
 	listSaves: (options?: InvokeOptions) => __TAURI_INVOKE<SaveSummaryView[]>("list_saves", undefined, options),
 	/** Open the OS folder picker. `Ok(None)` means the manager cancelled. */
@@ -112,6 +128,8 @@ export const commands = {
 	forceTransferPlayer: (request: ForceTransferRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PlayerProfileView_Serialize>("force_transfer_player", { request }, options),
 	updateClub: (request: ClubEditorRequest, options?: InvokeOptions) => __TAURI_INVOKE<ClubView_Serialize>("update_club", { request }, options),
 	updateLeague: (request: LeagueEditorRequest, options?: InvokeOptions) => __TAURI_INVOKE<LeagueSummaryView>("update_league", { request }, options),
+	updateFacilityLevels: (request: FacilityEditorRequest, options?: InvokeOptions) => __TAURI_INVOKE<ClubOperationsView_Serialize>("update_facility_levels", { request }, options),
+	updateStaff: (request: StaffEditorRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ClubOperationsView_Serialize>("update_staff", { request }, options),
 	/**
 	 * Export a world (or the latest career save) from `db_path` to a five-file
 	 * JSON pack directory.
@@ -169,6 +187,34 @@ export const tauriEvents = {
 };
 
 /* Types */
+export type AcademySquadView = AcademySquadView_Serialize | AcademySquadView_Deserialize;
+
+export type AcademySquadView_Deserialize = {
+	clubId: number,
+	clubName: string,
+	players: PlayerSummaryView_Deserialize[],
+	matches: number,
+	goals: number,
+	averageAge: number | null,
+	trainingLevel: number,
+	youthLevel: number,
+	headOfYouthRating: number,
+	developmentFactor: number | null,
+};
+
+export type AcademySquadView_Serialize = {
+	clubId: number,
+	clubName: string,
+	players: PlayerSummaryView_Serialize[],
+	matches: number,
+	goals: number,
+	averageAge: number | null,
+	trainingLevel: number,
+	youthLevel: number,
+	headOfYouthRating: number,
+	developmentFactor: number | null,
+};
+
 export type AdvanceReportView = AdvanceReportView_Serialize | AdvanceReportView_Deserialize;
 
 export type AdvanceReportView_Deserialize = {
@@ -263,6 +309,54 @@ export type ClubFinanceSummaryView = {
 	totalExpenditure: number,
 	net: number,
 	annualWageBill: number,
+};
+
+export type ClubOperationsView = ClubOperationsView_Serialize | ClubOperationsView_Deserialize;
+
+export type ClubOperationsView_Deserialize = {
+	clubId: number,
+	clubName: string,
+	leagueName: string,
+	balance: number,
+	reputation: number,
+	stadiumName: string,
+	stadiumCapacity: number,
+	stadiumLevel: number,
+	trainingLevel: number,
+	youthLevel: number,
+	facilityUpkeepWeekly: number,
+	staffWageWeekly: number,
+	playerWageWeekly: number,
+	totalWageWeekly: number,
+	facilities: FacilityCardView_Deserialize[],
+	staff: StaffView_Deserialize[],
+	availableStaff: StaffView_Deserialize[],
+	academySize: number,
+	academyAverageAge: number | null,
+	maxFacilityLevel: number,
+};
+
+export type ClubOperationsView_Serialize = {
+	clubId: number,
+	clubName: string,
+	leagueName: string,
+	balance: number,
+	reputation: number,
+	stadiumName: string,
+	stadiumCapacity: number,
+	stadiumLevel: number,
+	trainingLevel: number,
+	youthLevel: number,
+	facilityUpkeepWeekly: number,
+	staffWageWeekly: number,
+	playerWageWeekly: number,
+	totalWageWeekly: number,
+	facilities: FacilityCardView_Serialize[],
+	staff: StaffView_Serialize[],
+	availableStaff: StaffView_Serialize[],
+	academySize: number,
+	academyAverageAge: number | null,
+	maxFacilityLevel: number,
 };
 
 /**
@@ -458,6 +552,61 @@ export type ExportWorldPackRequest = {
 	outDir: string,
 };
 
+export type FacilityCardView = FacilityCardView_Serialize | FacilityCardView_Deserialize;
+
+export type FacilityCardView_Deserialize = {
+	track: FacilityTrackView,
+	label: string,
+	level: number,
+	maxLevel: number,
+	effect: string,
+	nextLevel: number,
+	addedSeats: number,
+	cost: number,
+	durationDays: number,
+	canAfford: boolean,
+	atMax: boolean,
+	inProgress: boolean,
+	project?: FacilityProjectView | null,
+	upkeepWeekly: number,
+};
+
+export type FacilityCardView_Serialize = {
+	track: FacilityTrackView,
+	label: string,
+	level: number,
+	maxLevel: number,
+	effect: string,
+	nextLevel: number,
+	addedSeats: number,
+	cost: number,
+	durationDays: number,
+	canAfford: boolean,
+	atMax: boolean,
+	inProgress: boolean,
+	project: FacilityProjectView | null,
+	upkeepWeekly: number,
+};
+
+export type FacilityEditorRequest = {
+	clubId: number,
+	trainingLevel: number,
+	youthLevel: number,
+};
+
+export type FacilityProjectView = {
+	track: FacilityTrackView,
+	trackLabel: string,
+	targetLevel: number,
+	addedSeats: number,
+	cost: number,
+	completionDate: string,
+	completionDateIso: string,
+	daysRemaining: number,
+};
+
+export type FacilityTrackView = "training_ground" | "youth_academy" | "stadium";
+
 /**  One line of the season-to-date cash-flow estimate. */
 export type FinanceLineView = {
 	label: string,
@@ -569,6 +718,10 @@ export type GameView_Serialize = {
 	unreadInbox: number,
 };
 
+export type HireStaffRequest = {
+	staffId: number,
+};
+
 export type ImportWorldPackRequest = ImportWorldPackRequest_Serialize | ImportWorldPackRequest_Deserialize;
 
 export type ImportWorldPackRequest_Deserialize = {
@@ -605,7 +758,7 @@ export type InboxItemView = {
 	read: boolean,
 };
 
-export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "transfer_news" | "scouting_report" | "season_review" | "season_awards";
+export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "transfer_news" | "scouting_report" | "season_review" | "season_awards" | "facility_update" | "academy_update" | "staff_news";
 
 export type InjuryView = {
 	severity: string,
@@ -1156,6 +1309,14 @@ export type PlayerSummaryView_Deserialize = {
 	injuryDays?: number | null,
 	starter: boolean,
 	attributes: AttributeView,
+	/**  `senior` or `academy`. */
+	squadTier: string,
+	youthApps: number,
+	youthStarts: number,
+	youthGoals: number,
+	youthAssists: number,
+	youthAverageRating: number | null,
+	youthCleanSheets: number,
 };
 
 export type PlayerSummaryView_Serialize = {
@@ -1200,6 +1361,14 @@ export type PlayerSummaryView_Serialize = {
 	injuryDays: number | null,
 	starter: boolean,
 	attributes: AttributeView,
+	/**  `senior` or `academy`. */
+	squadTier: string,
+	youthApps: number,
+	youthStarts: number,
+	youthGoals: number,
+	youthAssists: number,
+	youthAverageRating: number | null,
+	youthCleanSheets: number,
 };
 
 export type SaveSummaryView = {
@@ -1277,6 +1446,78 @@ export type SquadView_Serialize = {
 	pressing: string,
 	starters: number[],
 	players: PlayerSummaryView_Serialize[],
+};
+
+export type StaffEditorRequest = StaffEditorRequest_Serialize | StaffEditorRequest_Deserialize;
+
+export type StaffEditorRequest_Deserialize = {
+	staffId: number,
+	name: string,
+	age: number,
+	nationalityId: number,
+	role: StaffRoleView,
+	rating: number,
+	wageWeekly: number,
+	contractExpiresIso: string,
+	clubId?: number | null,
+};
+
+export type StaffEditorRequest_Serialize = {
+	staffId: number,
+	name: string,
+	age: number,
+	nationalityId: number,
+	role: StaffRoleView,
+	rating: number,
+	wageWeekly: number,
+	contractExpiresIso: string,
+	clubId: number | null,
+};
+
+export type StaffRoleView = "assistant_manager" | "first_team_coach" | "goalkeeping_coach" | "head_of_youth";
+
+export type StaffView = StaffView_Serialize | StaffView_Deserialize;
+
+export type StaffView_Deserialize = {
+	id: number,
+	name: string,
+	nationality: string,
+	nationalityId: number,
+	age: number,
+	role: StaffRoleView,
+	roleLabel: string,
+	rating: number,
+	wageWeekly: number,
+	contractExpiry: string,
+	contractExpiryIso: string,
+	clubId?: number | null,
+	clubName: string,
+	/**  Compensation owed to the current club when poaching. */
+	compensation: number,
+	effectHint: string,
+};
+
+export type StaffView_Serialize = {
+	id: number,
+	name: string,
+	nationality: string,
+	nationalityId: number,
+	age: number,
+	role: StaffRoleView,
+	roleLabel: string,
+	rating: number,
+	wageWeekly: number,
+	contractExpiry: string,
+	contractExpiryIso: string,
+	clubId: number | null,
+	clubName: string,
+	/**  Compensation owed to the current club when poaching. */
+	compensation: number,
+	effectHint: string,
+};
+
+export type StartFacilityUpgradeRequest = {
+	track: FacilityTrackView,
 };
 
 export type StopReasonView = "user_match" | "injury_to_starter" | "transfer_offer" | "month_end" | "season_end";

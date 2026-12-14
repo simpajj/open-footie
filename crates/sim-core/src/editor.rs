@@ -12,6 +12,7 @@ use std::collections::HashSet;
 
 use crate::attributes::{Attributes, MAX_ABILITY, MAX_ATTRIBUTE, MIN_ATTRIBUTE};
 use crate::market::{player_value, TransferKind, TransferRecord};
+use crate::operations::StaffRole;
 use crate::{CareerError, ClubId, Color, Game, GameDate, PlayerArchetype, PlayerId, Position};
 
 /// Full replacement for the editable player fields.
@@ -60,6 +61,29 @@ pub struct ClubEdit {
     pub stadium_capacity: u32,
     pub primary_color: Color,
     pub secondary_color: Color,
+}
+
+/// Editable facility levels. Active construction is intentionally not edited;
+/// the editor changes the current baseline, not a project's completion date.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FacilityEdit {
+    pub club_id: ClubId,
+    pub training_level: u8,
+    pub youth_level: u8,
+}
+
+/// Full replacement for editable staff fields, including the employing club.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaffEdit {
+    pub staff_id: u32,
+    pub name: String,
+    pub age: u8,
+    pub nationality_id: u32,
+    pub role: StaffRole,
+    pub rating: u8,
+    pub wage_weekly: u32,
+    pub contract_expiry: GameDate,
+    pub club_id: Option<ClubId>,
 }
 
 /// Lightweight league identity edit. The schema has no prize-money column, so
@@ -510,6 +534,109 @@ impl Game {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Edit the training and youth baseline for a club.
+    pub fn edit_facilities(&mut self, edit: FacilityEdit) -> Result<(), CareerError> {
+        self.require_editor()?;
+        let max = crate::operations::MAX_FACILITY_LEVEL;
+        if !(1..=max).contains(&edit.training_level) || !(1..=max).contains(&edit.youth_level) {
+            return Err(CareerError::InvalidState(format!(
+                "facility levels must be 1-{max}"
+            )));
+        }
+        if self.world.club(edit.club_id).is_none() {
+            return Err(CareerError::UnknownClub {
+                club_id: edit.club_id,
+            });
+        }
+        let facilities = self
+            .world
+            .facilities
+            .iter_mut()
+            .find(|facilities| facilities.club_id == edit.club_id);
+        match facilities {
+            Some(facilities) => {
+                facilities.training_level = edit.training_level;
+                facilities.youth_level = edit.youth_level;
+            }
+            None => {
+                let reputation = self
+                    .world
+                    .club(edit.club_id)
+                    .map_or(10, |club| club.reputation);
+                let mut facilities =
+                    crate::operations::default_club_facilities(edit.club_id, reputation);
+                facilities.training_level = edit.training_level;
+                facilities.youth_level = edit.youth_level;
+                self.world.facilities.push(facilities);
+                self.world.facilities.sort_by_key(|entry| entry.club_id);
+            }
+        }
+        Ok(())
+    }
+
+    /// Edit a staff member. Moving a member to a club replaces the current
+    /// holder of that role so the one-per-role invariant always holds.
+    pub fn edit_staff(&mut self, edit: StaffEdit) -> Result<(), CareerError> {
+        self.require_editor()?;
+        let name = edit.name.trim();
+        if name.is_empty() {
+            return Err(CareerError::InvalidState(
+                "staff name cannot be empty".to_string(),
+            ));
+        }
+        if !(18..=70).contains(&edit.age) {
+            return Err(CareerError::InvalidState(
+                "staff age must be 18-70".to_string(),
+            ));
+        }
+        if !(1..=20).contains(&edit.rating) {
+            return Err(CareerError::InvalidState(
+                "staff rating must be 1-20".to_string(),
+            ));
+        }
+        if edit.wage_weekly == 0 {
+            return Err(CareerError::InvalidState(
+                "staff wage must be above zero".to_string(),
+            ));
+        }
+        if self.world.nation(edit.nationality_id).is_none() {
+            return Err(CareerError::InvalidState(format!(
+                "nation {} does not exist",
+                edit.nationality_id
+            )));
+        }
+        if let Some(club_id) = edit.club_id {
+            if self.world.club(club_id).is_none() {
+                return Err(CareerError::UnknownClub { club_id });
+            }
+            for member in &mut self.world.staff {
+                if member.id != edit.staff_id
+                    && member.club_id == Some(club_id)
+                    && member.role == edit.role
+                {
+                    member.club_id = None;
+                }
+            }
+        }
+        let member = self
+            .world
+            .staff
+            .iter_mut()
+            .find(|member| member.id == edit.staff_id)
+            .ok_or_else(|| {
+                CareerError::InvalidState(format!("staff member {} does not exist", edit.staff_id))
+            })?;
+        member.name = name.to_string();
+        member.age = edit.age;
+        member.nationality_id = edit.nationality_id;
+        member.role = edit.role;
+        member.rating = edit.rating;
+        member.wage_weekly = edit.wage_weekly;
+        member.contract_expiry = edit.contract_expiry;
+        member.club_id = edit.club_id;
         Ok(())
     }
 

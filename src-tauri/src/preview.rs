@@ -77,7 +77,7 @@ fn league_averages(clubs: impl Iterator<Item = (u32, u8)>) -> HashMap<u32, f32> 
 }
 
 fn world_top_players(game: &Game, club_id: u32) -> Vec<ClubPreviewPlayerView> {
-    let mut players: Vec<&Player> = game.world.players_of_club(club_id).collect();
+    let mut players: Vec<&Player> = game.world.senior_players_of_club(club_id).collect();
     players.sort_by(|first, second| {
         second
             .hidden
@@ -586,11 +586,14 @@ pub fn finance_summary(game: &Game, club: &Club) -> ClubFinanceSummaryView {
                 && fixture.result.is_some()
         })
         .count() as u32;
-    let weekly_wage_spend: i64 = game
+    let player_wage_spend: i64 = game
         .world
-        .players_of_club(club.id)
+        .senior_players_of_club(club.id)
         .map(|player| i64::from(player.wage))
         .sum();
+    let staff_wage_spend: i64 = i64::from(game.staff_wage_bill(club.id));
+    let weekly_wage_spend = player_wage_spend.saturating_add(staff_wage_spend);
+    let facility_upkeep = i64::from(game.facility_upkeep_weekly(club.id));
     let (transfer_income, transfer_spend) = transfer_totals(game, club.id);
     let ticket_price = i64::from(club.reputation.clamp(1, 20)) + 12;
     let matchday_income = i64::from(home_matches_played)
@@ -600,7 +603,7 @@ pub fn finance_summary(game: &Game, club: &Club) -> ClubFinanceSummaryView {
         .saturating_mul(180_000)
         .saturating_mul(i64::from(weeks_elapsed))
         / 52;
-    let wage_spend = weekly_wage_spend.saturating_mul(i64::from(weeks_elapsed));
+
     let matchday_cost = i64::from(home_matches_played)
         .saturating_mul(i64::from(club.stadium.capacity))
         .saturating_mul(3);
@@ -628,9 +631,19 @@ pub fn finance_summary(game: &Game, club: &Club) -> ClubFinanceSummaryView {
     ];
     let expenditure = vec![
         FinanceLineView {
-            label: "Wages".to_string(),
-            amount: wage_spend,
-            hint: format!("{} weeks at the current bill", weeks_elapsed),
+            label: "Player wages".to_string(),
+            amount: player_wage_spend.saturating_mul(i64::from(weeks_elapsed)),
+            hint: format!("{} weeks at the current senior bill", weeks_elapsed),
+        },
+        FinanceLineView {
+            label: "Staff wages".to_string(),
+            amount: staff_wage_spend.saturating_mul(i64::from(weeks_elapsed)),
+            hint: "Backroom wages, paid weekly".to_string(),
+        },
+        FinanceLineView {
+            label: "Facility upkeep".to_string(),
+            amount: facility_upkeep.saturating_mul(i64::from(weeks_elapsed)),
+            hint: "Training, academy, and stadium running costs".to_string(),
         },
         FinanceLineView {
             label: "Transfers out".to_string(),
@@ -695,7 +708,7 @@ mod tests {
         assert!(results.iter().any(|entry| entry.kind == "club"));
         let player_stem: String = game
             .world
-            .players_of_club(game.user_club_id)
+            .senior_players_of_club(game.user_club_id)
             .next()
             .expect("squad player")
             .name
@@ -715,7 +728,7 @@ mod tests {
         assert!(summary.total_income >= 0);
         assert!(summary.annual_wage_bill > 0);
         assert_eq!(summary.income.len(), 3);
-        assert!(summary.expenditure.len() >= 3);
+        assert!(summary.expenditure.len() >= 5);
     }
 
     #[test]

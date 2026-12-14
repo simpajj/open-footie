@@ -31,7 +31,7 @@ const ACTIONS: ActionItem[] = [
   { key: "league", label: "League Table", detail: "Standings, form, and division leaders", route: { kind: "league" }, icon: TableIcon },
   { key: "fixtures", label: "Fixtures", detail: "My club schedule and league matchdays", route: { kind: "fixtures" }, icon: CalendarIcon },
   { key: "transfers", label: "Transfers", detail: "Player search, shortlist, and transfer centre", route: { kind: "search" }, icon: TransferIcon },
-  { key: "finances", label: "Club Finances", detail: "Budget, wages, and season cash flow", route: { kind: "finances" }, icon: WalletIcon },
+  { key: "club_ops", label: "Club", detail: "Facilities, staff, and finances", route: { kind: "club_ops", tab: "facilities" }, icon: WalletIcon },
   { key: "menu", label: "Game Menu", detail: "Save, load, and export", route: { kind: "menu" }, icon: MenuIcon },
 ];
 

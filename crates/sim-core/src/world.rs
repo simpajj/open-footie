@@ -10,6 +10,7 @@ use std::fmt;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::attributes::{Attributes, HiddenAttributes, PlayerArchetype, Position};
+use crate::operations::{ClubFacilities, FacilityTrack, SquadTier, Staff, StaffRole};
 use crate::schedule::{verify_league_schedule, ScheduleError};
 use crate::GameDate;
 
@@ -160,6 +161,10 @@ pub struct Player {
     pub wage: u32,
     pub contract_expires: GameDate,
     pub archetype: PlayerArchetype,
+    /// Senior players are eligible for the first team; academy players train
+    /// and play youth fixtures until they are promoted.
+    #[serde(default)]
+    pub squad_tier: SquadTier,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -211,6 +216,12 @@ pub struct World {
     pub clubs: Vec<Club>,
     pub players: Vec<Player>,
     pub fixtures: Vec<Fixture>,
+    /// Backroom staff across every club plus the open market.
+    #[serde(default)]
+    pub staff: Vec<Staff>,
+    /// Training ground, youth academy, and construction state per club.
+    #[serde(default)]
+    pub facilities: Vec<ClubFacilities>,
 }
 
 /// Versioned JSON envelope. The envelope exists so a future v2 can migrate old
@@ -285,6 +296,48 @@ impl World {
             .filter(move |player| player.club_id == Some(club_id))
     }
 
+    pub fn senior_players_of_club<'a>(
+        &'a self,
+        club_id: ClubId,
+    ) -> impl Iterator<Item = &'a Player> + 'a {
+        self.players.iter().filter(move |player| {
+            player.club_id == Some(club_id) && player.squad_tier == SquadTier::Senior
+        })
+    }
+
+    pub fn academy_players_of_club<'a>(
+        &'a self,
+        club_id: ClubId,
+    ) -> impl Iterator<Item = &'a Player> + 'a {
+        self.players.iter().filter(move |player| {
+            player.club_id == Some(club_id) && player.squad_tier == SquadTier::Academy
+        })
+    }
+
+    pub fn staff_of_club<'a>(&'a self, club_id: ClubId) -> impl Iterator<Item = &'a Staff> + 'a {
+        self.staff
+            .iter()
+            .filter(move |member| member.club_id == Some(club_id))
+    }
+
+    pub fn staff_in_role(&self, club_id: ClubId, role: StaffRole) -> Option<&Staff> {
+        self.staff
+            .iter()
+            .filter(|member| member.club_id == Some(club_id) && member.role == role)
+            .max_by_key(|member| member.rating)
+    }
+
+    pub fn staff_rating(&self, club_id: ClubId, role: StaffRole) -> u8 {
+        self.staff_in_role(club_id, role)
+            .map_or(0, |member| member.rating)
+    }
+
+    pub fn facilities_of_club(&self, club_id: ClubId) -> Option<&ClubFacilities> {
+        self.facilities
+            .iter()
+            .find(|facilities| facilities.club_id == club_id)
+    }
+
     pub fn free_agents(&self) -> impl Iterator<Item = &Player> {
         self.players
             .iter()
@@ -319,6 +372,11 @@ impl World {
         require_unique("club", self.clubs.iter().map(|club| club.id))?;
         require_unique("player", self.players.iter().map(|player| player.id))?;
         require_unique("fixture", self.fixtures.iter().map(|fixture| fixture.id))?;
+        require_unique("staff", self.staff.iter().map(|member| member.id))?;
+        require_unique(
+            "club facilities",
+            self.facilities.iter().map(|facilities| facilities.club_id),
+        )?;
 
         let nation_codes = unique_strings(self.nations.iter().map(|nation| &nation.code));
         if nation_codes.is_none() {
@@ -456,6 +514,11 @@ impl World {
                         player.id
                     )));
                 }
+            } else if player.squad_tier == SquadTier::Academy {
+                return Err(WorldError::Invalid(format!(
+                    "academy player {} has no club",
+                    player.id
+                )));
             }
             check_scale("player age", player.age, 14, 50)?;
             check_scale("player morale", player.morale, 1, 20)?;
@@ -495,6 +558,97 @@ impl World {
                             "club {club_id} uses squad number {number} more than once"
                         )));
                     }
+                }
+            }
+        }
+
+        for member in &self.staff {
+            if member.name.trim().is_empty() {
+                return Err(WorldError::Invalid(format!(
+                    "staff member {} has an empty name",
+                    member.id
+                )));
+            }
+            if !nations.contains_key(&member.nationality_id) {
+                return Err(WorldError::Invalid(format!(
+                    "staff member {} references missing nation {}",
+                    member.id, member.nationality_id
+                )));
+            }
+            if let Some(club_id) = member.club_id {
+                if !clubs.contains_key(&club_id) {
+                    return Err(WorldError::Invalid(format!(
+                        "staff member {} references missing club {club_id}",
+                        member.id
+                    )));
+                }
+            }
+            check_scale("staff age", member.age, 18, 70)?;
+            check_scale("staff rating", member.rating, 1, 20)?;
+            if member.wage_weekly == 0 {
+                return Err(WorldError::Invalid(format!(
+                    "staff member {} has no wage",
+                    member.id
+                )));
+            }
+        }
+        let mut staff_roles: HashSet<(ClubId, StaffRole)> = HashSet::new();
+        for member in &self.staff {
+            if let Some(club_id) = member.club_id {
+                if !staff_roles.insert((club_id, member.role)) {
+                    return Err(WorldError::Invalid(format!(
+                        "club {club_id} has more than one {}",
+                        member.role.label()
+                    )));
+                }
+            }
+        }
+
+        for facilities in &self.facilities {
+            if !clubs.contains_key(&facilities.club_id) {
+                return Err(WorldError::Invalid(format!(
+                    "facilities reference missing club {}",
+                    facilities.club_id
+                )));
+            }
+            check_scale(
+                "training level",
+                facilities.training_level,
+                1,
+                crate::operations::MAX_FACILITY_LEVEL,
+            )?;
+            check_scale(
+                "youth level",
+                facilities.youth_level,
+                1,
+                crate::operations::MAX_FACILITY_LEVEL,
+            )?;
+            let mut tracks = HashSet::new();
+            for project in &facilities.projects {
+                if !tracks.insert(project.track) {
+                    return Err(WorldError::Invalid(format!(
+                        "club {} has two active {} projects",
+                        facilities.club_id,
+                        project.track.label()
+                    )));
+                }
+                check_scale(
+                    "project target level",
+                    project.target_level,
+                    1,
+                    crate::operations::MAX_FACILITY_LEVEL,
+                )?;
+                if project.cost < 0 {
+                    return Err(WorldError::Invalid(format!(
+                        "club {} has a negative project cost",
+                        facilities.club_id
+                    )));
+                }
+                if project.track == FacilityTrack::Stadium && project.added_seats == 0 {
+                    return Err(WorldError::Invalid(format!(
+                        "club {} has a stadium project with no seats",
+                        facilities.club_id
+                    )));
                 }
             }
         }

@@ -33,8 +33,8 @@ import type {
   TransferMarket,
 } from "./lib/models";
 import { loadShortlist, saveShortlist } from "./lib/preferences";
+import { ClubOperationsScreen } from "./screens/ClubOperationsScreen";
 import { ClubScreen } from "./screens/ClubScreen";
-import { FinancesScreen } from "./screens/FinancesScreen";
 import { FixturesScreen } from "./screens/FixturesScreen";
 import { InboxScreen } from "./screens/InboxScreen";
 import { LeagueScreen } from "./screens/LeagueScreen";
@@ -437,7 +437,9 @@ export default function App() {
       ? "squad"
       : route.kind === "match" || route.kind === "live"
         ? "fixtures"
-        : route.kind;
+        : route.kind === "finances"
+          ? "club_ops"
+          : route.kind;
 
   const navItems: Array<{
     route: Route;
@@ -478,9 +480,9 @@ export default function App() {
       icon: TransferIcon,
     },
     {
-      route: { kind: "finances" },
-      label: "Club Finances",
-      active: activeKind === "finances",
+      route: { kind: "club_ops", tab: "facilities" },
+      label: "Club",
+      active: activeKind === "club_ops",
       icon: WalletIcon,
     },
     {
@@ -540,6 +542,12 @@ export default function App() {
             onNavigate={push}
             onSetTactics={(change) => void setTacticsAndRefresh(change)}
             onAutoPick={() => void autoPick()}
+            onSquadChanged={() => {
+              void refreshGame().catch((cause: unknown) =>
+                setError(cause instanceof Error ? cause.message : String(cause)),
+              );
+            }}
+            editorEnabled={editorEnabled}
           />
         );
       case "league":
@@ -593,7 +601,21 @@ export default function App() {
           />
         );
       case "finances":
-        return <FinancesScreen club={club} loading={loading} onNavigate={push} />;
+      case "club_ops":
+        return (
+          <ClubOperationsScreen
+            club={club}
+            loading={loading}
+            editorEnabled={editorEnabled}
+            initialTab={route.kind === "club_ops" ? route.tab : "finances"}
+            onNavigate={push}
+            onClubUpdated={() => {
+              void refreshGame().catch((cause: unknown) =>
+                setError(cause instanceof Error ? cause.message : String(cause)),
+              );
+            }}
+          />
+        );
       case "menu":
         return (
           <MenuScreen

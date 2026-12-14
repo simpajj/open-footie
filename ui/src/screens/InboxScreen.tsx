@@ -37,6 +37,9 @@ const KIND_LABEL: Record<InboxItem["kind"], string> = {
   scouting_report: "Scout",
   season_review: "Season",
   season_awards: "Awards",
+  facility_update: "Facility",
+  academy_update: "Academy",
+  staff_news: "Staff",
 };
 
 const KIND_TONE: Record<InboxItem["kind"], "neutral" | "emerald" | "amber" | "red" | "sky" | "orange"> = {
@@ -50,6 +53,9 @@ const KIND_TONE: Record<InboxItem["kind"], "neutral" | "emerald" | "amber" | "re
   scouting_report: "sky",
   season_review: "neutral",
   season_awards: "amber",
+  facility_update: "sky",
+  academy_update: "emerald",
+  staff_news: "neutral",
 };
 
 function categoryOf(kind: InboxItem["kind"]): Category {
@@ -70,6 +76,10 @@ function categoryOf(kind: InboxItem["kind"]): Category {
     case "season_review":
     case "season_awards":
       return "season";
+    case "facility_update":
+    case "academy_update":
+    case "staff_news":
+      return "board";
   }
 }
 
@@ -101,7 +111,7 @@ function actionFor(item: InboxItem, onNavigate: Navigate) {
     return {
       label: "View club finances",
       icon: WalletIcon,
-      run: () => onNavigate({ kind: "finances" }),
+      run: () => onNavigate({ kind: "club_ops", tab: "finances" }),
     };
   }
   if (category === "injury") {

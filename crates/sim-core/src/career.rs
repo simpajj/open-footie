@@ -26,6 +26,12 @@ use crate::match_engine::{
     simulate_match, Formation, InjurySeverity, MatchConfig, MatchError, MatchEvent, MatchReport,
     MatchTeam, Tactics, TeamSide,
 };
+use crate::operations::{
+    assistant_morale_bonus, assistant_recovery_bonus, facility_upgrade_preview,
+    goalkeeper_development_factor, outfield_development_factor, weekly_facility_upkeep,
+    youth_development_factor, ClubFacilities, FacilityProject, FacilityTrack, SquadTier, Staff,
+    StaffId, StaffRole,
+};
 use crate::rng::SplitMix64;
 use crate::schedule::berger_schedule;
 use crate::stats::{
@@ -436,6 +442,18 @@ pub struct Game {
     #[serde(default)]
     pub economy_reports: Vec<SeasonEconomyReport>,
     pub season_summaries: Vec<SeasonSummary>,
+    /// Youth-team appearances and ratings for the academy tab.
+    #[serde(default)]
+    pub academy_stats: BTreeMap<PlayerId, PlayerSeasonStats>,
+    #[serde(default)]
+    pub academy_matches: u32,
+    #[serde(default)]
+    pub academy_goals: u32,
+    /// Facility cash spent this season, captured in the economy report.
+    #[serde(default)]
+    pub season_facility_investment: i64,
+    #[serde(default)]
+    pub season_facility_upkeep: i64,
     rng: SplitMix64,
 }
 
@@ -487,12 +505,13 @@ impl Game {
     }
 
     fn from_world_with_seed(
-        world: World,
+        mut world: World,
         manager_name: &str,
         user_club_id: ClubId,
         seed: u64,
         editor_enabled: bool,
     ) -> Result<Self, CareerError> {
+        crate::generator::seed_world_support(&mut world);
         world
             .validate()
             .map_err(|error| CareerError::InvalidState(error.to_string()))?;
@@ -557,6 +576,11 @@ impl Game {
             season_listed_moved: BTreeSet::new(),
             economy_reports: Vec::new(),
             season_summaries: Vec::new(),
+            academy_stats: BTreeMap::new(),
+            academy_matches: 0,
+            academy_goals: 0,
+            season_facility_investment: 0,
+            season_facility_upkeep: 0,
             rng: SplitMix64::new(seed ^ 0xC0DE_CAFE_1234_5678),
         };
         game.validate()?;
@@ -616,6 +640,378 @@ impl Game {
     }
 
     /// Newest first, capped at `limit`.
+    /// Backfill support data for a save or world created before Phase 9.
+    pub fn ensure_support_data(&mut self) {
+        crate::generator::seed_world_support(&mut self.world);
+    }
+
+    // ----- Club operations: staff, academy, facilities ---------------------
+
+    pub fn club_facilities(&self, club_id: ClubId) -> ClubFacilities {
+        self.world
+            .facilities_of_club(club_id)
+            .cloned()
+            .unwrap_or_else(|| {
+                let reputation = self.world.club(club_id).map_or(10, |club| club.reputation);
+                crate::operations::default_club_facilities(club_id, reputation)
+            })
+    }
+
+    pub fn staff_rating(&self, club_id: ClubId, role: StaffRole) -> u8 {
+        self.world.staff_rating(club_id, role)
+    }
+
+    pub fn staff_wage_bill(&self, club_id: ClubId) -> u32 {
+        self.world
+            .staff_of_club(club_id)
+            .map(|member| member.wage_weekly)
+            .sum()
+    }
+
+    pub fn staff_wage_bill_including_players(&self, club_id: ClubId) -> u32 {
+        self.staff_wage_bill(club_id).saturating_add(
+            self.world
+                .senior_players_of_club(club_id)
+                .map(|player| player.wage)
+                .sum(),
+        )
+    }
+
+    pub fn facility_upkeep_weekly(&self, club_id: ClubId) -> u32 {
+        let facilities = self.club_facilities(club_id);
+        let capacity = self
+            .world
+            .club(club_id)
+            .map_or(0, |club| club.stadium.capacity);
+        weekly_facility_upkeep(&facilities, capacity)
+    }
+
+    /// Hire a staff member, replacing the current holder of that role.
+    ///
+    /// Poaching from another club costs a small compensation fee; the old club
+    /// receives it and the incoming staff member signs a fresh three-year deal.
+    pub fn hire_staff(&mut self, staff_id: StaffId, club_id: ClubId) -> Result<Staff, CareerError> {
+        let club = self
+            .world
+            .club(club_id)
+            .ok_or(CareerError::UnknownClub { club_id })?;
+        let staff_index = self
+            .world
+            .staff
+            .iter()
+            .position(|member| member.id == staff_id)
+            .ok_or_else(|| {
+                CareerError::InvalidState(format!("staff member {staff_id} does not exist"))
+            })?;
+        let incoming = self.world.staff[staff_index].clone();
+        if incoming.club_id == Some(club_id) {
+            return Err(CareerError::InvalidState(
+                "that staff member already works for this club".to_string(),
+            ));
+        }
+        let compensation = incoming.compensation();
+        if club.balance < compensation {
+            return Err(CareerError::InvalidState(format!(
+                "the club cannot afford a {} compensation fee",
+                money(compensation)
+            )));
+        }
+
+        let previous = self
+            .world
+            .staff
+            .iter()
+            .position(|member| member.club_id == Some(club_id) && member.role == incoming.role);
+        if let Some(previous_index) = previous {
+            self.world.staff[previous_index].club_id = None;
+        }
+        let previous_club = incoming.club_id;
+        if compensation > 0 {
+            if let Some(previous_club_id) = previous_club {
+                if let Some(old_club) = self
+                    .world
+                    .clubs
+                    .iter_mut()
+                    .find(|club| club.id == previous_club_id)
+                {
+                    old_club.balance = old_club.balance.saturating_add(compensation);
+                }
+            }
+            if let Some(new_club) = self.world.clubs.iter_mut().find(|club| club.id == club_id) {
+                new_club.balance = new_club.balance.saturating_sub(compensation);
+            }
+            self.season_facility_investment =
+                self.season_facility_investment.saturating_add(compensation);
+        }
+        let signed = &mut self.world.staff[staff_index];
+        signed.club_id = Some(club_id);
+        signed.contract_expiry = GameDate::new(self.season_start_year.saturating_add(3), 6, 30)
+            .map_err(|error| CareerError::InvalidState(error.to_string()))?;
+        let signed = signed.clone();
+        self.world
+            .validate()
+            .map_err(|error| CareerError::InvalidState(error.to_string()))?;
+        Ok(signed)
+    }
+
+    /// Release a staff member to the open market.
+    pub fn release_staff(&mut self, staff_id: StaffId) -> Result<Staff, CareerError> {
+        let member = self
+            .world
+            .staff
+            .iter_mut()
+            .find(|member| member.id == staff_id)
+            .ok_or_else(|| {
+                CareerError::InvalidState(format!("staff member {staff_id} does not exist"))
+            })?;
+        member.club_id = None;
+        member.contract_expiry = GameDate::new(self.season_start_year.saturating_add(1), 6, 30)
+            .map_err(|error| CareerError::InvalidState(error.to_string()))?;
+        Ok(member.clone())
+    }
+
+    /// Start a facility project for the user's club, or any club when used by
+    /// the AI investment pass.
+    pub fn start_facility_upgrade(
+        &mut self,
+        club_id: ClubId,
+        track: FacilityTrack,
+    ) -> Result<FacilityProject, CareerError> {
+        self.start_facility_upgrade_for(club_id, track, true)
+    }
+
+    pub fn start_facility_upgrade_for(
+        &mut self,
+        club_id: ClubId,
+        track: FacilityTrack,
+        notify: bool,
+    ) -> Result<FacilityProject, CareerError> {
+        let club = self
+            .world
+            .club(club_id)
+            .cloned()
+            .ok_or(CareerError::UnknownClub { club_id })?;
+        let mut facilities = self.club_facilities(club_id);
+        if facilities.has_project(track) {
+            return Err(CareerError::InvalidState(format!(
+                "{} already has a {} construction project",
+                club.name,
+                track.label()
+            )));
+        }
+        let (target_level, added_seats, cost, days) =
+            facility_upgrade_preview(&facilities, club.reputation, club.stadium.capacity, track);
+        if cost <= 0 {
+            return Err(CareerError::InvalidState(format!(
+                "{} cannot be upgraded further",
+                track.label()
+            )));
+        }
+        if club.balance < cost {
+            return Err(CareerError::InvalidState(format!(
+                "the club cannot afford the {} {} upgrade",
+                money(cost),
+                track.label()
+            )));
+        }
+        let completion_date = self.date.add_days(days);
+        let project = FacilityProject {
+            track,
+            target_level,
+            added_seats,
+            cost,
+            completion_date,
+        };
+        if let Some(club_mut) = self.world.clubs.iter_mut().find(|club| club.id == club_id) {
+            club_mut.balance = club_mut.balance.saturating_sub(cost);
+        }
+        facilities.projects.push(project.clone());
+        if let Some(stored) = self
+            .world
+            .facilities
+            .iter_mut()
+            .find(|stored| stored.club_id == club_id)
+        {
+            *stored = facilities;
+        } else {
+            self.world.facilities.push(facilities);
+        }
+        self.world.facilities.sort_by_key(|entry| entry.club_id);
+        self.season_facility_investment = self.season_facility_investment.saturating_add(cost);
+
+        if notify && club_id == self.user_club_id {
+            let mut report = DayReport::new(self.date, self.date);
+            let detail = if track == FacilityTrack::Stadium {
+                format!("{} extra seats", added_seats)
+            } else {
+                format!("Level {target_level}")
+            };
+            self.push_inbox(
+                &mut report,
+                InboxKind::FacilityUpdate,
+                format!("Construction began: {}", track.label()),
+                vec![
+                    format!("{detail} · {}", money(cost)),
+                    format!("Expected completion: {completion_date}."),
+                ],
+                vec![InboxEntity::club(club_id, club.name.clone())],
+            );
+        }
+        Ok(project)
+    }
+
+    fn advance_facility_projects(&mut self) {
+        let today = self.date;
+        let completed: Vec<(ClubId, FacilityProject)> = self
+            .world
+            .facilities
+            .iter()
+            .flat_map(|facilities| {
+                facilities
+                    .projects
+                    .iter()
+                    .filter(|project| project.is_complete_on(today))
+                    .map(|project| (facilities.club_id, project.clone()))
+            })
+            .collect();
+        if completed.is_empty() {
+            return;
+        }
+        for (club_id, project) in completed {
+            let Some(facilities) = self
+                .world
+                .facilities
+                .iter_mut()
+                .find(|facilities| facilities.club_id == club_id)
+            else {
+                continue;
+            };
+            facilities
+                .projects
+                .retain(|entry| entry.track != project.track);
+            match project.track {
+                FacilityTrack::TrainingGround => {
+                    facilities.training_level = project.target_level;
+                }
+                FacilityTrack::YouthAcademy => {
+                    facilities.youth_level = project.target_level;
+                }
+                FacilityTrack::Stadium => {
+                    if let Some(club) = self.world.clubs.iter_mut().find(|club| club.id == club_id)
+                    {
+                        club.stadium.capacity = club
+                            .stadium
+                            .capacity
+                            .saturating_add(project.added_seats)
+                            .min(crate::operations::MAX_STADIUM_CAPACITY);
+                        club.reputation = club.reputation.saturating_add(1).min(20);
+                    }
+                }
+            }
+            if club_id == self.user_club_id {
+                let club_name = self
+                    .world
+                    .club(club_id)
+                    .map_or_else(|| "The club".to_string(), |club| club.name.clone());
+                let detail = match project.track {
+                    FacilityTrack::TrainingGround => {
+                        format!("Training Ground is now level {}.", project.target_level)
+                    }
+                    FacilityTrack::YouthAcademy => {
+                        format!("Youth Academy is now level {}.", project.target_level)
+                    }
+                    FacilityTrack::Stadium => format!(
+                        "Capacity increased by {} seats and the club's reputation grew.",
+                        project.added_seats
+                    ),
+                };
+                let mut report = DayReport::new(self.date, self.date);
+                self.push_inbox(
+                    &mut report,
+                    InboxKind::FacilityUpdate,
+                    format!("Completed: {}", project.track.label()),
+                    vec![
+                        detail,
+                        "The board expects the investment to pay off.".to_string(),
+                    ],
+                    vec![InboxEntity::club(club_id, club_name)],
+                );
+            }
+        }
+    }
+
+    /// Promote an academy player into the senior squad and hand him a shirt.
+    pub fn promote_academy_player(&mut self, player_id: PlayerId) -> Result<(), CareerError> {
+        self.move_academy_player_for(self.user_club_id, player_id, true)
+    }
+
+    /// Release an academy player to free agency.
+    pub fn release_academy_player(&mut self, player_id: PlayerId) -> Result<(), CareerError> {
+        self.move_academy_player_for(self.user_club_id, player_id, false)
+    }
+
+    fn move_academy_player_for(
+        &mut self,
+        club_id: ClubId,
+        player_id: PlayerId,
+        promote: bool,
+    ) -> Result<(), CareerError> {
+        let player = self
+            .world
+            .player(player_id)
+            .ok_or_else(|| CareerError::InvalidState(format!("player {player_id} does not exist")))?
+            .clone();
+        if player.club_id != Some(club_id) || player.squad_tier != SquadTier::Academy {
+            return Err(CareerError::InvalidState(
+                "that player is not in the academy".to_string(),
+            ));
+        }
+        if promote {
+            let used: HashSet<u8> = self
+                .world
+                .players_of_club(club_id)
+                .filter_map(|player| player.squad_number)
+                .collect();
+            let squad_number = (1..=99u8)
+                .find(|number| !used.contains(number))
+                .ok_or_else(|| {
+                    CareerError::InvalidState(
+                        "the senior squad has no free shirt number".to_string(),
+                    )
+                })?;
+            let player = self
+                .world
+                .players
+                .iter_mut()
+                .find(|entry| entry.id == player_id)
+                .expect("player was just checked");
+            player.squad_tier = SquadTier::Senior;
+            player.squad_number = Some(squad_number);
+            player.fitness = player.fitness.max(90);
+            player.form = 10;
+            if player.contract_expires.year() <= self.season_start_year {
+                player.contract_expires =
+                    GameDate::new(self.season_start_year.saturating_add(2), 6, 30)
+                        .map_err(|error| CareerError::InvalidState(error.to_string()))?;
+            }
+            self.academy_stats.remove(&player_id);
+        } else {
+            let player = self
+                .world
+                .players
+                .iter_mut()
+                .find(|entry| entry.id == player_id)
+                .expect("player was just checked");
+            player.club_id = None;
+            player.squad_number = None;
+            player.squad_tier = SquadTier::Senior;
+            player.morale = player.morale.min(10);
+            self.academy_stats.remove(&player_id);
+            self.transfer_list.remove(&player_id);
+        }
+        Ok(())
+    }
+
     pub fn recent_inbox(&self, limit: usize) -> Vec<InboxItem> {
         self.inbox.iter().rev().take(limit).cloned().collect()
     }
@@ -914,7 +1310,7 @@ impl Game {
         }
         let wage_bill: u32 = self
             .world
-            .players_of_club(self.user_club_id)
+            .senior_players_of_club(self.user_club_id)
             .map(|player| player.wage)
             .sum();
         if wage_bill.saturating_add(wage) > self.user_club().wage_budget {
@@ -1155,7 +1551,7 @@ impl Game {
         }
         let wage_bill: u32 = self
             .world
-            .players_of_club(self.user_club_id)
+            .senior_players_of_club(self.user_club_id)
             .map(|player| player.wage)
             .sum();
         if wage_bill.saturating_add(terms.wage) > self.user_club().wage_budget {
@@ -1447,6 +1843,7 @@ impl Game {
             report.transfer_offer_received = true;
         }
         self.pay_weekly_wages();
+        self.advance_facility_projects();
         self.run_ai_transfer_market(&mut report);
         // Safety net: no AI sale may leave a club unable to field a keeper.
         self.ensure_roster_minimums();
@@ -1816,7 +2213,7 @@ impl Game {
 
         let available: Vec<&crate::Player> = self
             .world
-            .players_of_club(self.user_club_id)
+            .senior_players_of_club(self.user_club_id)
             .filter(|candidate| !self.injuries.contains_key(&candidate.id))
             .collect();
         let slots = self.user_tactics.formation.slots();
@@ -2094,8 +2491,32 @@ impl Game {
     // ----- Daily recovery, injuries, and gossip ---------------------------
 
     fn recover_players(&mut self) {
+        let support: HashMap<ClubId, (u8, u8)> = self
+            .world
+            .clubs
+            .iter()
+            .map(|club| {
+                (
+                    club.id,
+                    (
+                        self.world
+                            .facilities_of_club(club.id)
+                            .map_or(0, |facilities| facilities.training_level),
+                        self.world
+                            .staff_rating(club.id, StaffRole::AssistantManager),
+                    ),
+                )
+            })
+            .collect();
         for player in &mut self.world.players {
-            let recovery = 3 + player.attributes.stamina / 3;
+            let (training_level, assistant) = player
+                .club_id
+                .and_then(|club_id| support.get(&club_id).copied())
+                .unwrap_or((0, 0));
+            let recovery = 3
+                + player.attributes.stamina / 3
+                + training_level / 3
+                + assistant_recovery_bonus(assistant) / 2;
             player.fitness = player.fitness.saturating_add(recovery).min(100);
         }
 
@@ -2448,7 +2869,7 @@ impl Game {
             let listed = self.transfer_list.contains(&player.id);
             let top_three = self
                 .world
-                .players_of_club(from_club_id)
+                .senior_players_of_club(from_club_id)
                 .map(|candidate| candidate.hidden.current_ability)
                 .filter(|ability| *ability >= player.hidden.current_ability)
                 .count()
@@ -2560,7 +2981,7 @@ impl Game {
             .ok_or(CareerError::UnknownClub {
                 club_id: to_club_id,
             })?;
-        if self.world.players_of_club(to_club_id).count() >= 30 {
+        if self.world.senior_players_of_club(to_club_id).count() >= 30 {
             return Err(CareerError::InvalidState(format!(
                 "{} already has a full squad",
                 to_club.name
@@ -2703,13 +3124,13 @@ impl Game {
         // into a club-wide fire sale.
         let already_listed = self
             .world
-            .players_of_club(club_id)
+            .senior_players_of_club(club_id)
             .filter(|player| self.transfer_list.contains(&player.id))
             .count();
         if already_listed >= 3 {
             return;
         }
-        let mut candidates: Vec<&Player> = self.world.players_of_club(club_id).collect();
+        let mut candidates: Vec<&Player> = self.world.senior_players_of_club(club_id).collect();
         candidates.sort_by_key(|player| {
             (
                 release_bucket(player),
@@ -2755,7 +3176,7 @@ impl Game {
             // Never list a player who is one of the club's three best.
             let better = self
                 .world
-                .players_of_club(club_id)
+                .senior_players_of_club(club_id)
                 .filter(|candidate| {
                     candidate.hidden.current_ability > player.hidden.current_ability
                 })
@@ -2779,9 +3200,12 @@ impl Game {
             return None;
         };
         let shape = SquadShape::from_world(&self.world, club_id);
-        // A full squad can still improve by replacing a surplus body. This is
-        // the soft-cap churn that keeps the market moving in later seasons.
-        let at_capacity = shape.size >= 28;
+        // At the 24-man working size a club may still upgrade by selling a
+        // surplus body, but it must not inhale the free-agent pool indefinitely.
+        if shape.size >= 28 {
+            return None;
+        }
+        let at_capacity = shape.size >= 24;
         let buyer_tier = self
             .world
             .league(club.league_id)
@@ -2821,7 +3245,9 @@ impl Game {
         let wage_reserve = i64::from(shape.wage_bill) * 13;
         let available_cash = club.balance.saturating_sub(wage_reserve).max(0);
         let budget = ((club.balance.max(0) as f64 * 0.45) as i64).min(available_cash);
-        if club.balance < -5_000_000 {
+        // Clubs in debt stop signing. Allowing free-agent churn while negative
+        // turns a short cash dip into a wage spiral.
+        if club.balance <= 0 {
             return None;
         }
         // AI clubs allow a small wage-budget overrun (board-backed flexibility)
@@ -2867,6 +3293,13 @@ impl Game {
                 continue;
             }
             if shape.count_for_group(group) >= SquadShape::maximum_for_group(group) {
+                continue;
+            }
+            if at_capacity
+                && player.club_id.is_none()
+                && u16::from(player.hidden.current_ability)
+                    < shape.average_ability.saturating_add(18)
+            {
                 continue;
             }
             if player.hidden.current_ability > ceiling && player.hidden.potential <= ceiling {
@@ -3011,7 +3444,11 @@ impl Game {
         if shape.size <= 16 {
             return false;
         }
-        let mut squad: Vec<Player> = self.world.players_of_club(club_id).cloned().collect();
+        let mut squad: Vec<Player> = self
+            .world
+            .senior_players_of_club(club_id)
+            .cloned()
+            .collect();
         squad.sort_by_key(|player| {
             (
                 release_bucket(player),
@@ -3145,10 +3582,210 @@ impl Game {
         if !self.days_simulated.is_multiple_of(7) {
             return;
         }
-        let bills = wage_bills(&self.world);
+        let player_bills = wage_bills(&self.world);
+        let staff_bills: HashMap<ClubId, u32> =
+            self.world
+                .staff
+                .iter()
+                .fold(HashMap::new(), |mut bills, member| {
+                    if let Some(club_id) = member.club_id {
+                        bills
+                            .entry(club_id)
+                            .and_modify(|bill| *bill = bill.saturating_add(member.wage_weekly))
+                            .or_insert(member.wage_weekly);
+                    }
+                    bills
+                });
+        let upkeep: HashMap<ClubId, u32> = self
+            .world
+            .clubs
+            .iter()
+            .map(|club| {
+                let facilities = self
+                    .world
+                    .facilities_of_club(club.id)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        crate::operations::default_club_facilities(club.id, club.reputation)
+                    });
+                (
+                    club.id,
+                    weekly_facility_upkeep(&facilities, club.stadium.capacity),
+                )
+            })
+            .collect();
+        let mut total_upkeep = 0i64;
         for club in &mut self.world.clubs {
-            if let Some(bill) = bills.get(&club.id) {
-                club.balance = club.balance.saturating_sub(i64::from(*bill));
+            let player_bill = player_bills.get(&club.id).copied().unwrap_or(0);
+            let staff_bill = staff_bills.get(&club.id).copied().unwrap_or(0);
+            let club_upkeep = upkeep.get(&club.id).copied().unwrap_or(500);
+            total_upkeep = total_upkeep.saturating_add(i64::from(club_upkeep));
+            let total = i64::from(player_bill)
+                .saturating_add(i64::from(staff_bill))
+                .saturating_add(i64::from(club_upkeep));
+            club.balance = club.balance.saturating_sub(total);
+        }
+        self.season_facility_upkeep = self.season_facility_upkeep.saturating_add(total_upkeep);
+        self.refresh_squad_sharpness();
+        self.simulate_academy_week();
+    }
+
+    /// Weekly squad sharpness: the assistant manager nudges form and morale back
+    /// towards a healthy baseline. It is deliberately gentle, so a good assistant
+    /// is a tailwind rather than a switch that turns every squad into world beaters.
+    fn refresh_squad_sharpness(&mut self) {
+        let support: HashMap<ClubId, (u8, u8)> = self
+            .world
+            .clubs
+            .iter()
+            .map(|club| {
+                (
+                    club.id,
+                    (
+                        self.world
+                            .staff_rating(club.id, StaffRole::AssistantManager),
+                        self.world
+                            .facilities_of_club(club.id)
+                            .map_or(0, |facilities| facilities.training_level),
+                    ),
+                )
+            })
+            .collect();
+        for player in &mut self.world.players {
+            let Some(club_id) = player.club_id else {
+                continue;
+            };
+            let (assistant, training) = support.get(&club_id).copied().unwrap_or((0, 0));
+            let form_chance = 12 + u32::from(assistant) * 3 + u32::from(training) / 2;
+            if player.form < 12 && self.rng.chance(form_chance) {
+                player.form = player.form.saturating_add(1).min(20);
+            }
+            let morale_chance =
+                10 + u32::from(assistant) * 3 + u32::from(assistant_morale_bonus(assistant));
+            if player.morale < 14 && self.rng.chance(morale_chance) {
+                player.morale = player.morale.saturating_add(1).min(20);
+            }
+        }
+    }
+
+    /// Lightweight weekly academy fixtures. Every club's U19 group plays one
+    /// opponent from the same division. The result is not a full match report;
+    /// it only records appearances, goals, clean sheets, and a rating so youth
+    /// form can feed development and the Academy tab.
+    fn simulate_academy_week(&mut self) {
+        let mut fixtures: Vec<(ClubId, ClubId, Vec<PlayerId>, f64, Vec<PlayerId>, f64)> =
+            Vec::new();
+        for league in &self.world.leagues {
+            let mut clubs: Vec<ClubId> = self
+                .world
+                .clubs_in_league(league.id)
+                .map(|club| club.id)
+                .collect();
+            clubs.sort_unstable();
+            for pair in clubs.chunks(2) {
+                if pair.len() < 2 {
+                    continue;
+                }
+                let mut sides = Vec::new();
+                for club_id in pair {
+                    let mut prospects: Vec<&Player> =
+                        self.world.academy_players_of_club(*club_id).collect();
+                    prospects.sort_by(|first, second| {
+                        second
+                            .hidden
+                            .potential
+                            .cmp(&first.hidden.potential)
+                            .then_with(|| {
+                                second
+                                    .hidden
+                                    .current_ability
+                                    .cmp(&first.hidden.current_ability)
+                            })
+                            .then_with(|| first.id.cmp(&second.id))
+                    });
+                    let ids: Vec<PlayerId> = prospects.iter().take(11).map(|p| p.id).collect();
+                    let average = if ids.is_empty() {
+                        0.0
+                    } else {
+                        ids.iter()
+                            .filter_map(|id| self.world.player(*id))
+                            .map(|player| f64::from(player.hidden.current_ability))
+                            .sum::<f64>()
+                            / ids.len() as f64
+                    };
+                    sides.push((*club_id, ids, average));
+                }
+                if sides[0].1.len() >= 5 && sides[1].1.len() >= 5 {
+                    fixtures.push((
+                        sides[0].0,
+                        sides[1].0,
+                        sides[0].1.clone(),
+                        sides[0].2,
+                        sides[1].1.clone(),
+                        sides[1].2,
+                    ));
+                }
+            }
+        }
+        if fixtures.is_empty() {
+            return;
+        }
+        let mut updates: Vec<(PlayerId, ClubId, u16, u16, f64, bool)> = Vec::new();
+        for (home_id, away_id, home_players, home_avg, away_players, away_avg) in fixtures {
+            let home_goals = academy_goals(home_avg, away_avg, &mut self.rng);
+            let away_goals = academy_goals(away_avg, home_avg, &mut self.rng);
+            self.academy_matches = self.academy_matches.saturating_add(1);
+            self.academy_goals = self
+                .academy_goals
+                .saturating_add(u32::from(home_goals) + u32::from(away_goals));
+            for (club_id, players, goals, conceded, strength) in [
+                (home_id, &home_players, home_goals, away_goals, home_avg),
+                (away_id, &away_players, away_goals, home_goals, away_avg),
+            ] {
+                let mut scorers: Vec<PlayerId> = Vec::new();
+                for _ in 0..goals {
+                    if let Some(player_id) =
+                        pick_academy_scorer(&self.world, players, &mut self.rng)
+                    {
+                        scorers.push(player_id);
+                    }
+                }
+                for player_id in players {
+                    let goals = scorers.iter().filter(|id| *id == player_id).count() as u16;
+                    let assists = if self.rng.chance(28) && !scorers.is_empty() {
+                        1
+                    } else {
+                        0
+                    };
+                    let form = (((5.1
+                        + (strength - 70.0) / 85.0
+                        + f64::from(self.rng.range_u32(0, 120)) / 100.0
+                        + f64::from(goals) * 0.35)
+                        .clamp(3.0, 10.0))
+                        * 100.0)
+                        .round()
+                        / 100.0;
+                    updates.push((*player_id, club_id, goals, assists, form, conceded == 0));
+                }
+            }
+        }
+        for (player_id, club_id, goals, assists, rating, clean_sheet) in updates {
+            let entry = self
+                .academy_stats
+                .entry(player_id)
+                .or_insert_with(|| PlayerSeasonStats::new(player_id, Some(club_id)));
+            entry.club_id = Some(club_id);
+            entry.apps = entry.apps.saturating_add(1);
+            entry.starts = entry.starts.saturating_add(1);
+            entry.goals = entry.goals.saturating_add(goals);
+            entry.assists = entry.assists.saturating_add(assists);
+            entry.minutes = entry.minutes.saturating_add(90);
+            // Keep youth rating totals at two decimals so a JSON save round trip
+            // is bit-identical instead of drifting by a few ULPs.
+            entry.rating_total = (((entry.rating_total + rating) * 100.0).round()) / 100.0;
+            entry.rating_count = entry.rating_count.saturating_add(1);
+            if clean_sheet {
+                entry.clean_sheets = entry.clean_sheets.saturating_add(1);
             }
         }
     }
@@ -3364,11 +4001,25 @@ impl Game {
             )
         };
         let month_label = format!("{} {}", self.date.month_name(), self.date.year());
+        let assistant = self.staff_rating(self.user_club_id, StaffRole::AssistantManager);
+        let insight = if assistant >= 15 {
+            Some(format!(
+                "Assistant's note: the group is sharp; {assistant}/20 coaching is lifting recovery."
+            ))
+        } else if self.user_club().balance < 0 {
+            Some("Assistant's note: the balance is negative. Cut wages or sell before the board acts.".to_string())
+        } else {
+            None
+        };
+        let mut body = vec![first, mood];
+        if let Some(insight) = insight {
+            body.push(insight);
+        }
         self.push_inbox(
             report,
             InboxKind::BoardUpdate,
             format!("Board update — {month_label}"),
-            vec![first, mood],
+            body,
             vec![InboxEntity::club(row.club_id, row.club_name)],
         );
     }
@@ -3432,6 +4083,9 @@ impl Game {
         // then the economy snapshot records post-revenue balances. That is the
         // number a club actually carries into the summer.
         self.pay_season_revenue();
+        // AI boards spend part of their summer surplus before the economy
+        // snapshot, so the soak sees the cash sink rather than a paper reserve.
+        self.run_ai_facility_investment();
         let economy = self.capture_economy_report(&summary.season_label);
         if summary.matches > 0 {
             self.season_summaries.push(summary);
@@ -3440,24 +4094,57 @@ impl Game {
         self.apply_promotion_relegation(report);
         self.age_and_develop_players();
         let club_retirements = self.retire_players(report);
+        self.promote_ai_academy_prospects();
+        self.process_academy_graduates(report);
         self.season_start_year = self.season_start_year.saturating_add(1);
         self.world.season_start_year = self.season_start_year;
         self.refresh_contracts();
         let next_year = self.season_start_year;
-        let intake_target = club_retirements.saturating_add(10);
+        let quality: HashMap<ClubId, f64> = self
+            .world
+            .clubs
+            .iter()
+            .map(|club| {
+                let facilities = self
+                    .world
+                    .facilities_of_club(club.id)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        crate::operations::default_club_facilities(club.id, club.reputation)
+                    });
+                let head = self.world.staff_rating(club.id, StaffRole::HeadOfYouth);
+                (
+                    club.id,
+                    youth_development_factor(facilities.youth_level, head),
+                )
+            })
+            .collect();
+        let intake_target = self
+            .world
+            .clubs
+            .len()
+            .saturating_mul(2)
+            .saturating_add(club_retirements);
         crate::generator::generate_youth_intake(
             &mut self.world,
             &mut self.rng,
             next_year,
             intake_target,
+            &quality,
         );
         crate::generator::generate_free_agents(&mut self.world, &mut self.rng, next_year, 24);
         self.trim_squads(report);
+        self.trim_ai_academies();
         self.ensure_roster_minimums();
         self.generate_next_season_fixtures()?;
         let season_label = self.season_label();
         self.tables = build_tables(&self.world, &season_label);
         self.player_stats.clear();
+        self.academy_stats.clear();
+        self.academy_matches = 0;
+        self.academy_goals = 0;
+        self.season_facility_investment = 0;
+        self.season_facility_upkeep = 0;
         self.season_matches = 0;
         self.season_goals = 0;
         self.season_home_wins = 0;
@@ -3860,15 +4547,55 @@ impl Game {
             player.age = player.age.saturating_add(1).min(50);
         }
         let stats_by_player = self.player_stats.clone();
+        let academy_by_player = self.academy_stats.clone();
+        let support: HashMap<ClubId, (ClubFacilities, u8, u8, u8)> = self
+            .world
+            .clubs
+            .iter()
+            .map(|club| {
+                let facilities = self
+                    .world
+                    .facilities_of_club(club.id)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        crate::operations::default_club_facilities(club.id, club.reputation)
+                    });
+                (
+                    club.id,
+                    (
+                        facilities,
+                        self.world.staff_rating(club.id, StaffRole::FirstTeamCoach),
+                        self.world
+                            .staff_rating(club.id, StaffRole::GoalkeepingCoach),
+                        self.world.staff_rating(club.id, StaffRole::HeadOfYouth),
+                    ),
+                )
+            })
+            .collect();
         for player in &mut self.world.players {
-            let stats = stats_by_player.get(&player.id);
-            let minutes = stats.map_or(0, |line| line.minutes);
-            let rating = stats.map_or(6.0, |line| line.average_rating());
+            let is_academy = player.squad_tier == SquadTier::Academy;
+            let support = player
+                .club_id
+                .and_then(|club_id| support.get(&club_id).cloned())
+                .unwrap_or_else(|| (crate::operations::default_club_facilities(0, 10), 0, 0, 0));
+            let goalkeeper = player.position == crate::Position::Goalkeeper;
+            let development_factor = if is_academy {
+                youth_development_factor(support.0.youth_level, support.3)
+            } else if goalkeeper {
+                goalkeeper_development_factor(support.0.training_level, support.2)
+            } else {
+                outfield_development_factor(support.0.training_level, support.1)
+            };
             let potential = player.hidden.potential;
             let current = player.hidden.current_ability;
             if player.age >= 31 {
-                let decline = (f64::from(player.age - 30) * 0.32
+                let coach = if goalkeeper { support.2 } else { support.1 };
+                // A strong specialist coach can shave up to a third off the
+                // physical decline without ever stopping it.
+                let cushion = (1.0 - f64::from(coach.clamp(0, 20)) * 0.016).clamp(0.66, 1.0);
+                let decline = ((f64::from(player.age - 30) * 0.32
                     + f64::from(self.rng.range_u32(0, 150)) / 100.0)
+                    * cushion)
                     .round() as u8;
                 decline_physical(player, decline.min(10));
                 continue;
@@ -3887,16 +4614,27 @@ impl Game {
             if rate <= 0.0 {
                 continue;
             }
-            let minutes_factor = (f64::from(minutes) / 1_800.0).clamp(0.0, 1.0);
-            let rating_factor = if stats.map_or(false, |line| line.rating_count > 0) {
+            let stats = if is_academy {
+                academy_by_player.get(&player.id)
+            } else {
+                stats_by_player.get(&player.id)
+            };
+            let minutes = stats.map_or(0, |line| line.minutes);
+            let rating = stats.map_or(6.0, |line| line.average_rating());
+            let minute_denominator = if is_academy { 900.0 } else { 1_800.0 };
+            let minutes_factor = (f64::from(minutes) / minute_denominator).clamp(0.0, 1.0);
+            let rating_factor = if stats.is_some_and(|line| line.rating_count > 0) {
                 ((rating - 6.0) / 2.0).clamp(0.0, 1.0)
             } else {
                 0.25
             };
             let room = f64::from(potential - current);
-            let growth =
-                (room * rate * (0.35 + 0.65 * minutes_factor) * (0.40 + 0.60 * rating_factor))
-                    .round() as u8;
+            let growth = (room
+                * rate
+                * development_factor
+                * (0.35 + 0.65 * minutes_factor)
+                * (0.40 + 0.60 * rating_factor))
+                .round() as u8;
             if growth > 0 {
                 grow_towards(
                     player,
@@ -3961,7 +4699,11 @@ impl Game {
         let mut released: HashSet<PlayerId> = HashSet::new();
         for club_id in club_ids {
             let target = if club_id == self.user_club_id { 28 } else { 24 };
-            let mut squad: Vec<Player> = self.world.players_of_club(club_id).cloned().collect();
+            let mut squad: Vec<Player> = self
+                .world
+                .senior_players_of_club(club_id)
+                .cloned()
+                .collect();
             if squad.len() <= target {
                 continue;
             }
@@ -4039,6 +4781,232 @@ impl Game {
         }
     }
 
+    /// AI clubs give their very best teenagers a first-team path before 20.
+    /// This keeps the senior age profile young and mirrors how a real manager
+    /// bloods a special prospect once the academy has done its job.
+    fn promote_ai_academy_prospects(&mut self) {
+        let club_ids: Vec<ClubId> = self.world.clubs.iter().map(|club| club.id).collect();
+        for club_id in club_ids {
+            if club_id == self.user_club_id {
+                continue;
+            }
+            if self.world.senior_players_of_club(club_id).count() >= 24 {
+                continue;
+            }
+            let mut prospects: Vec<Player> = self
+                .world
+                .academy_players_of_club(club_id)
+                .filter(|player| player.age >= 18 && player.hidden.potential >= 110)
+                .cloned()
+                .collect();
+            prospects.sort_by(|first, second| {
+                second
+                    .hidden
+                    .potential
+                    .cmp(&first.hidden.potential)
+                    .then_with(|| first.id.cmp(&second.id))
+            });
+            let mut promoted = 0usize;
+            for player in prospects {
+                let senior_count = self.world.senior_players_of_club(club_id).count();
+                if senior_count >= 24 || promoted >= 2 {
+                    break;
+                }
+                if player.position == crate::Position::Goalkeeper {
+                    let keepers = self
+                        .world
+                        .senior_players_of_club(club_id)
+                        .filter(|candidate| candidate.position == crate::Position::Goalkeeper)
+                        .count();
+                    if keepers >= 4 {
+                        continue;
+                    }
+                }
+                if self
+                    .move_academy_player_for(club_id, player.id, true)
+                    .is_ok()
+                {
+                    promoted += 1;
+                }
+            }
+        }
+    }
+
+    /// Age-20 academy decisions. The user gets an actionable inbox prompt; AI
+    /// clubs promote their best prospects and release the rest, which keeps the
+    /// senior soft cap intact without an academy full of stalled teenagers.
+    fn process_academy_graduates(&mut self, report: &mut DayReport) {
+        let club_ids: Vec<ClubId> = self.world.clubs.iter().map(|club| club.id).collect();
+        for club_id in club_ids {
+            let mut graduates: Vec<Player> = self
+                .world
+                .academy_players_of_club(club_id)
+                .filter(|player| player.age >= 20)
+                .cloned()
+                .collect();
+            if graduates.is_empty() {
+                continue;
+            }
+            graduates.sort_by(|first, second| {
+                second
+                    .hidden
+                    .potential
+                    .cmp(&first.hidden.potential)
+                    .then_with(|| {
+                        second
+                            .hidden
+                            .current_ability
+                            .cmp(&first.hidden.current_ability)
+                    })
+                    .then_with(|| first.id.cmp(&second.id))
+            });
+            if club_id == self.user_club_id {
+                let names: Vec<String> = graduates
+                    .iter()
+                    .take(2)
+                    .map(|player| player.name.clone())
+                    .collect();
+                let suffix = if graduates.len() > 2 {
+                    format!(" and {} more", graduates.len() - 2)
+                } else {
+                    String::new()
+                };
+                let club_name = self.user_club().name.clone();
+                self.push_inbox(
+                    report,
+                    InboxKind::AcademyUpdate,
+                    format!(
+                        "Academy decision: {} player{} turned 20",
+                        graduates.len(),
+                        if graduates.len() == 1 { "" } else { "s" }
+                    ),
+                    vec![
+                        format!("{}{suffix} must be promoted or released.", names.join(", ")),
+                        "Open Squad & Tactics → Academy to decide.".to_string(),
+                    ],
+                    graduates
+                        .iter()
+                        .take(3)
+                        .map(|player| InboxEntity::player(player.id, player.name.clone()))
+                        .chain(std::iter::once(InboxEntity::club(club_id, club_name)))
+                        .collect(),
+                );
+                continue;
+            }
+
+            let mut senior_count = self.world.senior_players_of_club(club_id).count();
+            let mut promoted = 0usize;
+            for (index, player) in graduates.iter().enumerate() {
+                let best_prospect = index < 2 && player.hidden.potential >= 100;
+                let elite_prospect = player.hidden.potential >= 125;
+                let goalkeeper_blocked = player.position == crate::Position::Goalkeeper
+                    && self
+                        .world
+                        .senior_players_of_club(club_id)
+                        .filter(|candidate| candidate.position == crate::Position::Goalkeeper)
+                        .count()
+                        >= 4;
+                if senior_count < 24
+                    && promoted < 2
+                    && !goalkeeper_blocked
+                    && (best_prospect || elite_prospect)
+                {
+                    if self
+                        .move_academy_player_for(club_id, player.id, true)
+                        .is_ok()
+                    {
+                        senior_count += 1;
+                        promoted += 1;
+                        continue;
+                    }
+                }
+                let _ = self.move_academy_player_for(club_id, player.id, false);
+            }
+        }
+    }
+
+    /// Keep AI academies small enough to be plausible. The user's academy is
+    /// never trimmed automatically; the manager decides who stays.
+    fn trim_ai_academies(&mut self) {
+        let club_ids: Vec<ClubId> = self.world.clubs.iter().map(|club| club.id).collect();
+        for club_id in club_ids {
+            if club_id == self.user_club_id {
+                continue;
+            }
+            let mut prospects: Vec<Player> = self
+                .world
+                .academy_players_of_club(club_id)
+                .cloned()
+                .collect();
+            if prospects.len() <= 14 {
+                continue;
+            }
+            prospects.sort_by(|first, second| {
+                second
+                    .hidden
+                    .potential
+                    .cmp(&first.hidden.potential)
+                    .then_with(|| first.age.cmp(&second.age))
+                    .then_with(|| first.id.cmp(&second.id))
+            });
+            for player in prospects.into_iter().skip(12) {
+                let _ = self.move_academy_player_for(club_id, player.id, false);
+            }
+        }
+    }
+
+    /// Wealthy AI clubs reinvest part of their surplus each summer. The reserve
+    /// makes sure an upgrade never leaves a club unable to pay wages.
+    fn run_ai_facility_investment(&mut self) {
+        let clubs = self.world.clubs.clone();
+        for club in clubs {
+            if club.id == self.user_club_id {
+                continue;
+            }
+            let facilities = self.club_facilities(club.id);
+            if facilities.projects.len() >= 2 {
+                continue;
+            }
+            let tier = self
+                .world
+                .league(club.league_id)
+                .map_or(2, |league| league.tier);
+            let reserve = if tier == 1 { 90_000_000 } else { 25_000_000 };
+            let surplus = club.balance.saturating_sub(reserve);
+            if surplus <= 0 || !self.rng.chance(55) {
+                continue;
+            }
+            let mut options: Vec<(u8, i64, FacilityTrack)> = Vec::new();
+            for track in FacilityTrack::ALL {
+                if facilities.has_project(track) {
+                    continue;
+                }
+                let (target, seats, cost, _) = facility_upgrade_preview(
+                    &facilities,
+                    club.reputation,
+                    club.stadium.capacity,
+                    track,
+                );
+                if cost <= 0 || cost > surplus {
+                    continue;
+                }
+                let level = match track {
+                    FacilityTrack::TrainingGround => facilities.training_level,
+                    FacilityTrack::YouthAcademy => facilities.youth_level,
+                    FacilityTrack::Stadium => {
+                        let _ = (target, seats);
+                        crate::operations::stadium_level(club.stadium.capacity)
+                    }
+                };
+                options.push((level, cost, track));
+            }
+            options.sort_by_key(|(level, cost, track)| (*level, *cost, *track));
+            if let Some((_, _, track)) = options.first() {
+                let _ = self.start_facility_upgrade_for(club.id, *track, false);
+            }
+        }
+    }
+
     fn ensure_roster_minimums(&mut self) {
         let mut needed: Vec<(ClubId, crate::Position)> = Vec::new();
         for club in &self.world.clubs {
@@ -4097,6 +5065,13 @@ impl Game {
                 }
             }
         }
+        for member in &mut self.world.staff {
+            if member.contract_expiry.year() <= self.season_start_year {
+                if let Ok(date) = GameDate::new(self.season_start_year.saturating_add(2), 6, 30) {
+                    member.contract_expiry = date;
+                }
+            }
+        }
     }
 
     fn capture_economy_report(&self, season_label: &str) -> SeasonEconomyReport {
@@ -4150,6 +5125,10 @@ impl Game {
         let mut wage_utilisation = Vec::new();
         let mut age_sum = 0u64;
         let mut age_count = 0u64;
+        let mut senior_ability_sum = 0u64;
+        let mut senior_ability_count = 0u64;
+        let mut max_senior_ability = 0u8;
+        let mut academy_players = 0u32;
         let mut young = 0u64;
         let mut peak = 0u64;
         let mut veteran = 0u64;
@@ -4180,15 +5159,19 @@ impl Game {
             if shape.forwards == 0 {
                 without_fwd += 1;
             }
-            for player in self.world.players_of_club(club.id) {
+            for player in self.world.senior_players_of_club(club.id) {
                 age_sum += u64::from(player.age);
                 age_count += 1;
+                senior_ability_sum += u64::from(player.hidden.current_ability);
+                senior_ability_count += 1;
+                max_senior_ability = max_senior_ability.max(player.hidden.current_ability);
                 match player.age {
                     0..=21 => young += 1,
                     22..=29 => peak += 1,
                     _ => veteran += 1,
                 }
             }
+            academy_players += self.world.academy_players_of_club(club.id).count() as u32;
         }
         let squad_min = squad_sizes.iter().copied().min().unwrap_or(0);
         let squad_max = squad_sizes.iter().copied().max().unwrap_or(0);
@@ -4314,6 +5297,28 @@ impl Game {
             tier_moves_down,
             ping_pong_transfers,
             top_deals,
+            facility_investment: self.season_facility_investment,
+            facility_upkeep: self.season_facility_upkeep,
+            staff_wage_bill: self
+                .world
+                .staff
+                .iter()
+                .filter(|member| member.club_id.is_some())
+                .map(|member| i64::from(member.wage_weekly))
+                .sum(),
+            staff_count: self
+                .world
+                .staff
+                .iter()
+                .filter(|member| member.club_id.is_some())
+                .count() as u32,
+            academy_players,
+            average_senior_ability: if senior_ability_count == 0 {
+                0.0
+            } else {
+                senior_ability_sum as f64 / senior_ability_count as f64
+            },
+            max_senior_ability,
         }
     }
 
@@ -4468,9 +5473,11 @@ impl Game {
                         "the user starting XI references missing player {player_id}"
                     ))
                 })?;
-                if player.club_id != Some(self.user_club_id) {
+                if player.club_id != Some(self.user_club_id)
+                    || player.squad_tier != SquadTier::Senior
+                {
                     return Err(CareerError::InvalidState(format!(
-                        "player {player_id} in the user starting XI belongs to another club"
+                        "player {player_id} in the user starting XI is not in the senior squad"
                     )));
                 }
             }
@@ -4678,7 +5685,10 @@ fn position_group_code(group: PositionGroup) -> &'static str {
 }
 
 fn release_bucket(player: &Player) -> u8 {
-    if player.age >= 32 {
+    // Only clearly finished players leave first. Keeping 32-34 year-olds in the
+    // pool prevents the prime cohort from swallowing the whole league as the
+    // academy starts feeding the first team.
+    if player.age >= 35 {
         0
     } else if player.age <= 21
         && player.hidden.potential < player.hidden.current_ability.saturating_add(15)
@@ -4771,6 +5781,48 @@ fn minimum_for_group_index(index: usize) -> u32 {
         2 => 6,
         _ => 3,
     }
+}
+
+fn academy_goals(attack_average: f64, defence_average: f64, rng: &mut SplitMix64) -> u8 {
+    let edge = (attack_average - defence_average) / 55.0;
+    let expected = (1.30 + edge).clamp(0.25, 3.6);
+    let noise = f64::from(rng.range_i32(-55, 55)) / 100.0;
+    (expected + noise).round().clamp(0.0, 7.0) as u8
+}
+
+fn pick_academy_scorer(
+    world: &World,
+    players: &[PlayerId],
+    rng: &mut SplitMix64,
+) -> Option<PlayerId> {
+    let weighted: Vec<(PlayerId, u32)> = players
+        .iter()
+        .filter_map(|player_id| {
+            let player = world.player(*player_id)?;
+            let weight = match player.position.group() {
+                PositionGroup::Goalkeeper => return None,
+                PositionGroup::Defence => 1,
+                PositionGroup::Midfield => 3,
+                PositionGroup::Attack => 6,
+            };
+            Some((
+                *player_id,
+                weight + u32::from(player.attributes.finishing) / 4,
+            ))
+        })
+        .collect();
+    let total: u32 = weighted.iter().map(|(_, weight)| *weight).sum();
+    if total == 0 {
+        return None;
+    }
+    let mut roll = rng.range_u32(0, total.saturating_sub(1));
+    for (player_id, weight) in weighted {
+        if roll < weight {
+            return Some(player_id);
+        }
+        roll -= weight;
+    }
+    None
 }
 
 fn attribute_mut(attributes: &mut crate::Attributes, index: usize) -> &mut u8 {
@@ -5200,7 +6252,7 @@ mod tests {
         );
         let bench_player = game
             .world
-            .players_of_club(game.user_club_id)
+            .senior_players_of_club(game.user_club_id)
             .map(|player| player.id)
             .find(|player_id| !game.user_starting_xi().contains(player_id))
             .expect("a bench player exists");
@@ -5577,6 +6629,157 @@ mod tests {
                 veteran.attributes.work_rate,
             )
         );
+    }
+
+    fn set_development_tier(game: &mut Game, training: u8, coach: u8) {
+        if let Some(facilities) = game
+            .world
+            .facilities
+            .iter_mut()
+            .find(|facilities| facilities.club_id == game.user_club_id)
+        {
+            facilities.training_level = training;
+            facilities.youth_level = training;
+        }
+        for member in &mut game.world.staff {
+            if member.club_id == Some(game.user_club_id)
+                && matches!(
+                    member.role,
+                    StaffRole::FirstTeamCoach | StaffRole::GoalkeepingCoach
+                )
+            {
+                member.rating = coach;
+            }
+        }
+    }
+
+    fn user_young_growth_before(game: &Game) -> (u32, u64) {
+        let players: Vec<&Player> = game
+            .world
+            .senior_players_of_club(game.user_club_id)
+            .filter(|player| player.age <= 21)
+            .collect();
+        (
+            players.len() as u32,
+            players
+                .iter()
+                .map(|player| u64::from(player.hidden.current_ability))
+                .sum(),
+        )
+    }
+
+    #[test]
+    fn elite_training_and_coaches_accelerate_young_player_growth() {
+        let mut low = game();
+        let mut high = game();
+        let club_id = low.user_club_id;
+        for game in [&mut low, &mut high] {
+            for player in game.world.players.iter_mut().filter(|player| {
+                player.club_id == Some(club_id) && player.squad_tier == SquadTier::Senior
+            }) {
+                player.age = 18;
+                player.hidden.potential = player.hidden.current_ability.saturating_add(18).min(200);
+            }
+        }
+        set_development_tier(&mut low, 1, 1);
+        set_development_tier(&mut high, 10, 20);
+        let (count, low_before) = user_young_growth_before(&low);
+        let (_, high_before) = user_young_growth_before(&high);
+        assert!(count > 0, "test needs a young senior player");
+        assert_eq!(low_before, high_before);
+        low.age_and_develop_players();
+        high.age_and_develop_players();
+        let (_, low_after) = user_young_growth_before(&low);
+        let (_, high_after) = user_young_growth_before(&high);
+        let low_growth = low_after.saturating_sub(low_before);
+        let high_growth = high_after.saturating_sub(high_before);
+        assert!(
+            high_growth > low_growth,
+            "elite setup should outgrow bare facilities: high {high_growth} vs low {low_growth}"
+        );
+    }
+
+    #[test]
+    fn academy_promotion_release_and_ai_graduate_caps_are_clean() {
+        let mut game = game();
+        let mut academy: Vec<PlayerId> = game
+            .world
+            .academy_players_of_club(game.user_club_id)
+            .map(|player| player.id)
+            .collect();
+        academy.sort_unstable();
+        let promote = academy[0];
+        let release = academy[1];
+        let seniors_before = game.world.senior_players_of_club(game.user_club_id).count();
+        game.promote_academy_player(promote)
+            .expect("promote academy player");
+        let promoted = game.world.player(promote).expect("promoted player");
+        assert_eq!(promoted.squad_tier, SquadTier::Senior);
+        assert!(promoted.squad_number.is_some());
+        assert_eq!(
+            game.world.senior_players_of_club(game.user_club_id).count(),
+            seniors_before + 1
+        );
+
+        game.release_academy_player(release)
+            .expect("release academy player");
+        let released = game.world.player(release).expect("released player");
+        assert!(released.club_id.is_none());
+        assert_eq!(released.squad_tier, SquadTier::Senior);
+
+        let ai_club = game
+            .world
+            .clubs
+            .iter()
+            .find(|club| club.id != game.user_club_id)
+            .expect("AI club")
+            .id;
+        let ai_academy: Vec<PlayerId> = game
+            .world
+            .academy_players_of_club(ai_club)
+            .map(|player| player.id)
+            .collect();
+        for player_id in ai_academy.into_iter().take(3) {
+            if let Some(player) = game.world.players.iter_mut().find(|p| p.id == player_id) {
+                player.age = 20;
+            }
+        }
+        let mut report = DayReport::new(game.date, game.date);
+        game.process_academy_graduates(&mut report);
+        game.trim_squads(&mut report);
+        assert!(
+            game.world.senior_players_of_club(ai_club).count() <= 28,
+            "AI senior squad exceeded the soft cap"
+        );
+        assert!(game.world.validate().is_ok());
+    }
+
+    #[test]
+    fn facility_upgrade_deducts_cash_and_completes_on_schedule() {
+        let mut game = game();
+        let club_id = game.user_club_id;
+        let before = game.club_facilities(club_id);
+        let balance_before = game.user_club().balance;
+        let project = game
+            .start_facility_upgrade(club_id, FacilityTrack::TrainingGround)
+            .expect("start training upgrade");
+        assert!(project.cost > 0);
+        assert!(project.is_complete_on(project.completion_date));
+        assert_eq!(game.user_club().balance, balance_before - project.cost);
+        assert!(game
+            .club_facilities(club_id)
+            .has_project(FacilityTrack::TrainingGround));
+        let days = game.date.days_until(project.completion_date);
+        game.advance_days(days)
+            .expect("advance through construction");
+        let after = game.club_facilities(club_id);
+        assert_eq!(after.training_level, project.target_level);
+        assert!(!after.has_project(FacilityTrack::TrainingGround));
+        assert!(before.training_level < after.training_level);
+        assert!(game
+            .inbox
+            .iter()
+            .any(|item| item.kind == InboxKind::FacilityUpdate));
     }
 
     #[test]

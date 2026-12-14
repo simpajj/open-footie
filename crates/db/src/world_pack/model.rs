@@ -187,6 +187,10 @@ pub struct PackPlayer {
     pub contract_expires: Option<String>,
     #[serde(default)]
     pub archetype: Option<String>,
+    /// `senior` or `academy`. Omitted on older v1 packs, where every player is
+    /// treated as a senior player and the importer seeds a fresh academy.
+    #[serde(default)]
+    pub squad_tier: Option<String>,
 }
 
 /// Visible attributes, all `1..=20`.

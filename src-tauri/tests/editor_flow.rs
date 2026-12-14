@@ -190,9 +190,19 @@ fn player_edit_and_heal_persist_and_change_the_next_match_sheet() {
     assert_eq!(match_player.attributes.finishing, 20);
     assert_eq!(match_player.fitness, 100);
 
-    let report = state.game.advance_day().expect("play edited matchday");
-    assert_eq!(report.stop, Some(StopReason::UserMatch));
-    assert!(report.user_match.is_some());
+    let mut played = false;
+    for _ in 0..40 {
+        let report = state.game.advance_day().expect("play edited matchday");
+        if report.user_match.is_some() {
+            played = true;
+            break;
+        }
+    }
+    assert!(played, "edited player's matchday was never played");
+    assert_ne!(
+        state.game.pending_user_fixture().map(|fixture| fixture.id),
+        Some(fixture_id)
+    );
 }
 
 #[test]
