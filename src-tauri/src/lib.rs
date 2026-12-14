@@ -6,6 +6,7 @@
 pub mod career_dto;
 pub mod commands;
 pub mod game_dto;
+pub mod live_dto;
 pub mod state;
 pub mod status;
 
@@ -33,6 +34,16 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::load_game,
             commands::save_game,
             commands::advance_day,
+            commands::advance_to_matchday,
+            commands::start_live_match,
+            commands::get_live_match_state,
+            commands::pause_live_match,
+            commands::resume_live_match,
+            commands::advance_live_match,
+            commands::set_live_tactics,
+            commands::substitute_live,
+            commands::instant_result_live_match,
+            commands::get_live_match_report,
             commands::get_inbox,
             commands::get_league_table,
             commands::get_squad,
@@ -133,6 +144,16 @@ mod tests {
             "loadGame",
             "saveGame",
             "advanceDay",
+            "advanceToMatchday",
+            "startLiveMatch",
+            "getLiveMatchState",
+            "pauseLiveMatch",
+            "resumeLiveMatch",
+            "advanceLiveMatch",
+            "setLiveTactics",
+            "substituteLive",
+            "instantResultLiveMatch",
+            "getLiveMatchReport",
             "getInbox",
             "getLeagueTable",
             "getSquad",

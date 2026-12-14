@@ -114,6 +114,21 @@ impl From<MatchSummary> for MatchSummaryView {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingFixtureView {
+    pub fixture_id: u32,
+    pub matchday: u16,
+    pub date_iso: String,
+    pub home_club_id: u32,
+    pub home_name: String,
+    pub home_short: String,
+    pub away_club_id: u32,
+    pub away_name: String,
+    pub away_short: String,
+    pub league_name: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum StopReasonView {
@@ -147,6 +162,7 @@ pub struct AdvanceReportView {
     pub goals_scored: u32,
     pub stop: Option<StopReasonView>,
     pub user_match: Option<MatchSummaryView>,
+    pub pending_match: Option<PendingFixtureView>,
     pub new_inbox: Vec<InboxItemView>,
     pub month_changed: bool,
     pub season_changed: bool,
@@ -154,7 +170,11 @@ pub struct AdvanceReportView {
 }
 
 impl AdvanceReportView {
-    pub fn from_report(report: AdvanceReport, auto_saved: Option<SaveSummaryView>) -> Self {
+    pub fn from_report(
+        report: AdvanceReport,
+        auto_saved: Option<SaveSummaryView>,
+        pending_match: Option<PendingFixtureView>,
+    ) -> Self {
         let to_date_iso = report.to.to_iso();
         Self {
             from_date: report.from.to_string(),
@@ -165,6 +185,7 @@ impl AdvanceReportView {
             goals_scored: report.goals_scored,
             stop: report.stop.map(StopReasonView::from),
             user_match: report.user_match.map(MatchSummaryView::from),
+            pending_match,
             new_inbox: report
                 .new_inbox
                 .into_iter()

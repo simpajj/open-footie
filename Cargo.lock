@@ -1996,6 +1996,7 @@ version = "0.1.0"
 dependencies = [
  "db",
  "serde",
+ "serde_json",
  "sim-core",
  "specta",
  "specta-typescript",

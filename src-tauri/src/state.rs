@@ -1,5 +1,16 @@
 use db::Database;
-use sim_core::Game;
+use sim_core::{Game, LiveMatchSetup, MatchSession};
+
+/// The live match currently being played, if any.
+///
+/// The career stays untouched until full time. Pausing is server-side so a
+/// tactics or substitution command cannot race the advance timer.
+pub struct LiveMatchState {
+    pub setup: LiveMatchSetup,
+    pub session: MatchSession,
+    pub paused: bool,
+    pub committed: bool,
+}
 
 /// Shared application state managed by Tauri.
 ///
@@ -11,6 +22,7 @@ pub struct AppState {
     pub save_id: Option<i64>,
     pub save_name: Option<String>,
     pub auto_save_enabled: bool,
+    pub live_match: Option<LiveMatchState>,
 }
 
 impl AppState {
@@ -21,6 +33,7 @@ impl AppState {
             save_id: None,
             save_name: None,
             auto_save_enabled: true,
+            live_match: None,
         }
     }
 }
