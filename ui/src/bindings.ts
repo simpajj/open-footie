@@ -77,6 +77,18 @@ export const commands = {
 	markAllInboxRead: (options?: InvokeOptions) => __TAURI_INVOKE<number>("mark_all_inbox_read", undefined, options),
 	/** In-game editor write. Only reachable when the editor toggle is on. */
 	updatePlayer: (request: PlayerEditRequest, options?: InvokeOptions) => __TAURI_INVOKE<PlayerProfileView_Serialize>("update_player", { request }, options),
+	/**
+	 * Export a world (or the latest career save) from `db_path` to a five-file
+	 * JSON pack directory.
+	 */
+	exportWorldPack: (request: ExportWorldPackRequest, options?: InvokeOptions) => __TAURI_INVOKE<WorldPackExportView>("export_world_pack", { request }, options),
+	/**
+	 * Validate a world pack and import it into a fresh SQLite database.
+	 * 
+	 * The command never touches the running career. It writes the requested file
+	 * so the caller can open it as a new world or carry on with the current game.
+	 */
+	importWorldPack: (request: ImportWorldPackRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<WorldPackImportView>("import_world_pack", { request }, options),
 };
 
 /** Built-in Tauri events */
@@ -329,6 +341,13 @@ export type EngineStatus_Serialize = {
 
 export type EntityKindView = "player" | "club" | "match";
 
+export type ExportWorldPackRequest = {
+	/**  SQLite save database to read. A world or the latest career save is used. */
+	dbPath: string,
+	/**  Directory that receives the five JSON files. */
+	outDir: string,
+};
+
 export type FixtureView = FixtureView_Serialize | FixtureView_Deserialize;
 
 export type FixtureView_Deserialize = {
@@ -405,6 +424,26 @@ export type GameView_Serialize = {
 	goalsPerMatch: number | null,
 	userPosition: number | null,
 	unreadInbox: number,
+};
+
+export type ImportWorldPackRequest = ImportWorldPackRequest_Serialize | ImportWorldPackRequest_Deserialize;
+
+export type ImportWorldPackRequest_Deserialize = {
+	/**  Directory containing manifest.json plus the four entity files. */
+	packDir: string,
+	/**  Fresh SQLite file to create. Any existing database is replaced. */
+	dbPath: string,
+	/**  Generate deterministic youth players for short squads instead of failing. */
+	allowAutofill?: boolean,
+};
+
+export type ImportWorldPackRequest_Serialize = {
+	/**  Directory containing manifest.json plus the four entity files. */
+	packDir: string,
+	/**  Fresh SQLite file to create. Any existing database is replaced. */
+	dbPath: string,
+	/**  Generate deterministic youth players for short squads instead of failing. */
+	allowAutofill: boolean,
 };
 
 export type InboxEntityView = {
@@ -973,6 +1012,34 @@ export type TopScorerView = {
 	playerId: number,
 	playerName: string,
 	goals: number,
+};
+
+export type WorldPackExportView = {
+	outDir: string,
+	packId: string,
+	worldName: string,
+	nations: number,
+	leagues: number,
+	clubs: number,
+	players: number,
+};
+
+export type WorldPackImportView = {
+	dbPath: string,
+	schemaVersion: number,
+	packId: string,
+	worldName: string,
+	seed: number,
+	seasonStartYear: number,
+	startDate: string,
+	nations: number,
+	leagues: number,
+	clubs: number,
+	players: number,
+	freeAgents: number,
+	autofilledPlayers: number,
+	fixtures: number,
+	worldId: number,
 };
 
 /* Tauri Specta runtime */

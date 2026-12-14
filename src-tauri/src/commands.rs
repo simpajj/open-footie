@@ -21,6 +21,9 @@ use crate::game_dto::{
 use crate::live_dto::{self, LiveMatchView, LiveSubstitutionRequest, LiveTacticsRequest};
 use crate::state::{AppState, LiveMatchState};
 use crate::status::{build_status, AppStatus};
+use crate::world_pack_dto::{
+    ExportWorldPackRequest, ImportWorldPackRequest, WorldPackExportView, WorldPackImportView,
+};
 
 /// Extra unattached players generated for the desktop scouting database. The
 /// 120 clubs keep their normal 22-man squads, so the search screen has 10,040
@@ -702,6 +705,32 @@ pub fn update_player(
         .lock()
         .map_err(|_| "application state is unavailable".to_string())?;
     career_dto::apply_player_edit(&mut state.game, &request)
+}
+
+/// Export a world (or the latest career save) from `db_path` to a five-file
+/// JSON pack directory.
+#[tauri::command]
+pub fn export_world_pack(request: ExportWorldPackRequest) -> Result<WorldPackExportView, String> {
+    db::export_world_pack(&request.db_path, &request.out_dir)
+        .map(WorldPackExportView::from)
+        .map_err(|error| error.to_string())
+}
+
+/// Validate a world pack and import it into a fresh SQLite database.
+///
+/// The command never touches the running career. It writes the requested file
+/// so the caller can open it as a new world or carry on with the current game.
+#[tauri::command]
+pub fn import_world_pack(request: ImportWorldPackRequest) -> Result<WorldPackImportView, String> {
+    db::import_world_pack(
+        &request.pack_dir,
+        &request.db_path,
+        db::ImportOptions {
+            allow_autofill: request.allow_autofill,
+        },
+    )
+    .map(WorldPackImportView::from)
+    .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

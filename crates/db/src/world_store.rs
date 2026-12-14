@@ -14,12 +14,45 @@ use sim_core::{
 
 use crate::{Database, DbError};
 
+/// World-pack manifest fields that are not part of the simulation domain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PackMetaRecord {
+    pub schema_version: u32,
+    pub pack_id: String,
+    pub author: String,
+    pub currency: String,
+    pub description: String,
+    pub start_date: String,
+}
+
+/// Optional promotion/relegation links from one imported pack league to another.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LeagueLinkRecord {
+    pub league_id: u32,
+    pub promotion_league_id: Option<u32>,
+    pub relegation_league_id: Option<u32>,
+}
+
 impl Database {
     /// Save one validated world and return its database id.
     ///
     /// The caller owns the transaction boundary: either every entity is stored
     /// or nothing is, so a failed save never leaves a half-imported world.
     pub fn save_world(&mut self, world: &World) -> Result<i64, DbError> {
+        self.save_world_with_pack_meta(world, None, &[])
+    }
+
+    /// Save a world together with world-pack metadata in one transaction.
+    ///
+    /// The metadata only exists so an imported five-file pack can be exported
+    /// again byte-for-byte. Normal generated worlds pass `None` and an empty
+    /// link list and still save exactly as before.
+    pub(crate) fn save_world_with_pack_meta(
+        &mut self,
+        world: &World,
+        meta: Option<&PackMetaRecord>,
+        links: &[LeagueLinkRecord],
+    ) -> Result<i64, DbError> {
         world
             .validate()
             .map_err(|error| DbError::InvalidWorld(error.to_string()))?;
@@ -181,8 +214,97 @@ impl Database {
             }
         }
 
+        if let Some(meta) = meta {
+            transaction.execute(
+                "INSERT INTO world_pack_meta (
+                     world_id, schema_version, pack_id, author, currency, description, start_date
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    world_id,
+                    i64::from(meta.schema_version),
+                    &meta.pack_id,
+                    &meta.author,
+                    &meta.currency,
+                    &meta.description,
+                    &meta.start_date
+                ],
+            )?;
+        }
+
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO world_pack_league_links (
+                     world_id, league_id, promotion_league_id, relegation_league_id
+                 ) VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for link in links {
+                insert.execute(params![
+                    world_id,
+                    i64::from(link.league_id),
+                    link.promotion_league_id.map(i64::from),
+                    link.relegation_league_id.map(i64::from)
+                ])?;
+            }
+        }
+
         transaction.commit()?;
         Ok(world_id)
+    }
+
+    /// World-pack manifest metadata for an imported world, if it has any.
+    pub(crate) fn load_pack_meta(&self, world_id: i64) -> Result<Option<PackMetaRecord>, DbError> {
+        let row = self
+            .connection
+            .query_row(
+                "SELECT schema_version, pack_id, author, currency, description, start_date
+                 FROM world_pack_meta WHERE world_id = ?1",
+                [world_id],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, String>(5)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((schema_version, pack_id, author, currency, description, start_date)) = row else {
+            return Ok(None);
+        };
+        let schema_version = u32::try_from(schema_version).map_err(|_| {
+            DbError::CorruptWorld(format!(
+                "world {world_id} has an invalid pack schema version {schema_version}"
+            ))
+        })?;
+        Ok(Some(PackMetaRecord {
+            schema_version,
+            pack_id,
+            author,
+            currency,
+            description,
+            start_date,
+        }))
+    }
+
+    /// Promotion/relegation links persisted by an import.
+    pub(crate) fn load_pack_links(&self, world_id: i64) -> Result<Vec<LeagueLinkRecord>, DbError> {
+        let mut statement = self.connection.prepare(
+            "SELECT league_id, promotion_league_id, relegation_league_id
+             FROM world_pack_league_links WHERE world_id = ?1 ORDER BY league_id",
+        )?;
+        let mut rows = statement.query([world_id])?;
+        let mut links = Vec::new();
+        while let Some(row) = rows.next()? {
+            links.push(LeagueLinkRecord {
+                league_id: u32_column(row, 0)?,
+                promotion_league_id: optional_u32_column(row, 1)?,
+                relegation_league_id: optional_u32_column(row, 2)?,
+            });
+        }
+        Ok(links)
     }
 
     /// Rebuild a complete world from its database rows.
