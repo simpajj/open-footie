@@ -9,6 +9,7 @@ pub mod game_dto;
 pub mod live_dto;
 pub mod state;
 pub mod status;
+pub mod world_pack_dto;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -60,6 +61,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::mark_inbox_read,
             commands::mark_all_inbox_read,
             commands::update_player,
+            commands::export_world_pack,
+            commands::import_world_pack,
         ])
 }
 
@@ -170,6 +173,8 @@ mod tests {
             "markInboxRead",
             "markAllInboxRead",
             "updatePlayer",
+            "exportWorldPack",
+            "importWorldPack",
         ] {
             assert!(
                 bindings.contains(command),

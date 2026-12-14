@@ -3,8 +3,8 @@
 //! Usage:
 //!   cargo run -p db --bin cli-worldgen -- --seed 42 --out my-world.db
 //!
-//! Add `--json my-world.json` to export the same world in the community
-//! world-pack format.
+//! Add `--json my-world.json` to export the legacy single-file JSON world, or
+//! `--pack my-world-pack` to export the five-file versioned world pack.
 
 use std::fs;
 use std::path::PathBuf;
@@ -28,6 +28,7 @@ fn run() -> Result<(), String> {
     let mut config = WorldGenConfig::default();
     let mut save_path = PathBuf::from("openfootie-world.db");
     let mut json_path: Option<PathBuf> = None;
+    let mut pack_path: Option<PathBuf> = None;
     let mut args = std::env::args().skip(1);
 
     while let Some(arg) = args.next() {
@@ -53,6 +54,9 @@ fn run() -> Result<(), String> {
             "--json" => {
                 json_path = Some(PathBuf::from(args.next().ok_or("--json needs a value")?));
             }
+            "--pack" => {
+                pack_path = Some(PathBuf::from(args.next().ok_or("--pack needs a value")?));
+            }
             "--help" | "-h" => {
                 print_help();
                 return Ok(());
@@ -71,6 +75,15 @@ fn run() -> Result<(), String> {
             .map_err(|error| format!("could not export JSON: {error}"))?;
         fs::write(path, json).map_err(|error| format!("could not write {path:?}: {error}"))?;
     }
+
+    let pack_report = if let Some(path) = &pack_path {
+        Some(
+            db::export_world_pack(&save_path, path)
+                .map_err(|error| format!("could not export world pack: {error}"))?,
+        )
+    } else {
+        None
+    };
     let elapsed = started.elapsed();
 
     let free_agents = world.free_agents().count();
@@ -103,6 +116,16 @@ fn run() -> Result<(), String> {
     if let Some(path) = json_path {
         println!("  json          {}", path.display());
     }
+    if let Some(report) = &pack_report {
+        println!(
+            "  pack          {} ({} nations, {} leagues, {} clubs, {} players)",
+            report.out_dir.display(),
+            report.nations,
+            report.leagues,
+            report.clubs,
+            report.players
+        );
+    }
     println!("  elapsed       {} ms", elapsed.as_millis());
     println!("worldgen: OK");
 
@@ -116,6 +139,7 @@ fn print_help() {
     println!("  --season N    Season start year (default: 2025)");
     println!("  --name NAME   World name");
     println!("  --out PATH    SQLite save file (default: openfootie-world.db)");
-    println!("  --json PATH   Also export the world-pack JSON");
+    println!("  --json PATH   Also export the legacy single-file JSON world");
+    println!("  --pack DIR    Export the five-file versioned world pack");
     println!("  -h, --help    Print this help");
 }
