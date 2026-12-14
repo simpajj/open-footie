@@ -44,8 +44,9 @@ impl Default for WorldGenConfig {
     }
 }
 
-/// Generate the default world. Kept identical to the phase-four universe so
-/// headless soaks and save files stay byte-for-byte comparable.
+/// Generate the default world. League, club, and stadium names follow each
+/// nation's football culture, while the structural counts and seeded player
+/// generation remain deterministic for a given seed.
 pub fn generate_world(config: &WorldGenConfig) -> World {
     generate_world_with_free_agents(config, FREE_AGENTS)
 }
@@ -84,15 +85,7 @@ pub fn generate_world_with_free_agents(config: &WorldGenConfig, free_agents: usi
             leagues.push(League {
                 id: league_id,
                 nation_id,
-                name: format!(
-                    "{} {}",
-                    blueprint.name,
-                    if tier == 1 {
-                        "Premier Division"
-                    } else {
-                        "First Division"
-                    }
-                ),
+                name: league_name(blueprint, tier),
                 tier,
                 reputation: blueprint.reputation.saturating_sub((tier - 1) * 6).max(1),
                 promotion_spots: if tier == DIVISIONS_PER_NATION as u8 {
@@ -112,17 +105,9 @@ pub fn generate_world_with_free_agents(config: &WorldGenConfig, free_agents: usi
                     11 - (club_index * 6 / (CLUBS_PER_DIVISION - 1)) as u8
                 };
                 let city = blueprint.cities[club_index];
-                let suffix = if tier == 1 {
-                    TIER_ONE_SUFFIXES[club_index % TIER_ONE_SUFFIXES.len()]
-                } else {
-                    TIER_TWO_SUFFIXES[club_index % TIER_TWO_SUFFIXES.len()]
-                };
-                let name = format!("{city} {suffix}");
-                let short_name = make_short_name(city, suffix, &mut used_short_names);
-                let stadium_name = format!(
-                    "{city} {}",
-                    STADIUM_SUFFIXES[rng.range_usize(0, STADIUM_SUFFIXES.len() - 1)]
-                );
+                let (name, short_hint) = club_name(blueprint, city, tier, club_index);
+                let short_name = make_short_name(city, short_hint, &mut used_short_names);
+                let stadium_name = stadium_name(blueprint, city, &mut rng);
                 let (primary, secondary) = COLOR_PAIRS[rng.range_usize(0, COLOR_PAIRS.len() - 1)];
                 let reputation_squared = u32::from(reputation) * u32::from(reputation);
 
@@ -1189,7 +1174,7 @@ fn generate_name(
     name
 }
 
-fn make_short_name(city: &str, suffix: &str, used: &mut HashSet<String>) -> String {
+fn make_short_name(city: &str, hint: &str, used: &mut HashSet<String>) -> String {
     let letters: String = city
         .chars()
         .filter(|character| character.is_ascii_alphabetic())
@@ -1205,12 +1190,35 @@ fn make_short_name(city: &str, suffix: &str, used: &mut HashSet<String>) -> Stri
     if used.insert(base.clone()) {
         return base;
     }
-    if let Some(initial) = suffix.chars().next() {
-        let candidate = format!("{}{}", &base[..2], initial.to_ascii_uppercase());
+
+    // Two clubs can share a city across divisions. Use the naming pattern as
+    // the tie-breaker so short codes stay readable instead of ending in digits.
+    let hint_letters: Vec<char> = hint
+        .chars()
+        .filter(|character| character.is_ascii_alphabetic())
+        .map(|character| character.to_ascii_uppercase())
+        .collect();
+    let mut candidates = Vec::with_capacity(3);
+    if let Some(first) = hint_letters.first() {
+        candidates.push(format!("{}{}", &base[..2], first));
+    }
+    if hint_letters.len() >= 2 {
+        candidates.push(format!(
+            "{}{}{}",
+            &base[..1],
+            hint_letters[0],
+            hint_letters[1]
+        ));
+    }
+    if hint_letters.len() >= 3 {
+        candidates.push(hint_letters.iter().take(3).collect::<String>());
+    }
+    for candidate in candidates {
         if used.insert(candidate.clone()) {
             return candidate;
         }
     }
+
     for number in 2..=99 {
         let candidate = format!("{base}{number}");
         if used.insert(candidate.clone()) {
@@ -1271,9 +1279,158 @@ const FREE_AGENT_POSITIONS: [Position; 10] = [
     Position::RightWing,
 ];
 
-const TIER_ONE_SUFFIXES: [&str; 4] = ["United", "City", "Athletic", "FC"];
-const TIER_TWO_SUFFIXES: [&str; 4] = ["Town", "Rovers", "County", "Wanderers"];
-const STADIUM_SUFFIXES: [&str; 6] = ["Park", "Arena", "Stadium", "Ground", "Lane", "Field"];
+#[derive(Clone, Copy)]
+enum ClubPattern {
+    Prefix(&'static str),
+    Suffix(&'static str),
+}
+
+impl ClubPattern {
+    fn apply(self, city: &str) -> String {
+        match self {
+            Self::Prefix(prefix) => format!("{prefix} {city}"),
+            Self::Suffix(suffix) => format!("{city} {suffix}"),
+        }
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            Self::Prefix(word) | Self::Suffix(word) => word,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum StadiumPattern {
+    Prefix(&'static str),
+    Suffix(&'static str),
+}
+
+impl StadiumPattern {
+    fn apply(self, city: &str) -> String {
+        match self {
+            Self::Prefix(prefix) => format!("{prefix}{city}"),
+            Self::Suffix(suffix) => format!("{city}{suffix}"),
+        }
+    }
+}
+
+const ALBION_CLUB_SUFFIXES: [&str; 9] = [
+    "FC",
+    "United",
+    "City",
+    "Town",
+    "Rovers",
+    "Wanderers",
+    "County",
+    "Athletic",
+    "Albion",
+];
+
+const ESPERIA_CLUB_PATTERNS: [ClubPattern; 8] = [
+    ClubPattern::Prefix("Real"),
+    ClubPattern::Prefix("Atlético"),
+    ClubPattern::Prefix("CD"),
+    ClubPattern::Prefix("UD"),
+    ClubPattern::Prefix("RC"),
+    ClubPattern::Prefix("Deportivo"),
+    ClubPattern::Suffix("CF"),
+    ClubPattern::Prefix("Sporting"),
+];
+
+const NORRLAND_CLUB_PATTERNS: [ClubPattern; 8] = [
+    ClubPattern::Prefix("IFK"),
+    ClubPattern::Suffix("IF"),
+    ClubPattern::Suffix("BK"),
+    ClubPattern::Suffix("FF"),
+    ClubPattern::Suffix("SK"),
+    ClubPattern::Suffix("IK"),
+    ClubPattern::Prefix("GIF"),
+    ClubPattern::Suffix("BoIS"),
+];
+
+const ALBION_STADIUM_PATTERNS: [StadiumPattern; 5] = [
+    StadiumPattern::Suffix(" Park"),
+    StadiumPattern::Suffix(" Ground"),
+    StadiumPattern::Suffix(" Road"),
+    StadiumPattern::Suffix(" Lane"),
+    StadiumPattern::Suffix(" Stadium"),
+];
+
+const ESPERIA_STADIUM_PATTERNS: [StadiumPattern; 3] = [
+    StadiumPattern::Prefix("Estadio de "),
+    StadiumPattern::Prefix("Estadio Municipal de "),
+    StadiumPattern::Prefix("Campo de "),
+];
+
+const NORRLAND_STADIUM_PATTERNS: [StadiumPattern; 4] = [
+    StadiumPattern::Suffix(" Arena"),
+    StadiumPattern::Suffix(" IP"),
+    StadiumPattern::Suffix("vallen"),
+    StadiumPattern::Suffix(" Stadion"),
+];
+
+fn league_name(blueprint: &NationBlueprint, tier: u8) -> String {
+    match (blueprint.code, tier) {
+        ("ALB", 1) => "Albion Premier Division".to_string(),
+        ("ALB", _) => "Albion First Division".to_string(),
+        ("ESP", 1) => "Primera División".to_string(),
+        ("ESP", _) => "Segunda División".to_string(),
+        ("NOR", 1) => "Norrlandsligan".to_string(),
+        ("NOR", _) => "Superettan".to_string(),
+        (_, 1) => format!("{} Premier Division", blueprint.name),
+        _ => format!("{} First Division", blueprint.name),
+    }
+}
+
+fn club_name(
+    blueprint: &NationBlueprint,
+    city: &str,
+    tier: u8,
+    club_index: usize,
+) -> (String, &'static str) {
+    let tier_offset = if tier == 1 { 0 } else { 4 };
+    match blueprint.code {
+        "ALB" => {
+            let suffix =
+                ALBION_CLUB_SUFFIXES[(club_index + tier_offset) % ALBION_CLUB_SUFFIXES.len()];
+            (format!("{city} {suffix}"), suffix)
+        }
+        "ESP" => {
+            let pattern =
+                ESPERIA_CLUB_PATTERNS[(club_index + tier_offset) % ESPERIA_CLUB_PATTERNS.len()];
+            (pattern.apply(city), pattern.hint())
+        }
+        "NOR" => {
+            let pattern =
+                NORRLAND_CLUB_PATTERNS[(club_index + tier_offset) % NORRLAND_CLUB_PATTERNS.len()];
+            (pattern.apply(city), pattern.hint())
+        }
+        _ => {
+            let suffix =
+                ALBION_CLUB_SUFFIXES[(club_index + tier_offset) % ALBION_CLUB_SUFFIXES.len()];
+            (format!("{city} {suffix}"), suffix)
+        }
+    }
+}
+
+fn stadium_name(blueprint: &NationBlueprint, city: &str, rng: &mut SplitMix64) -> String {
+    let pattern = match blueprint.code {
+        "ESP" => {
+            let index = rng.range_usize(0, ESPERIA_STADIUM_PATTERNS.len() - 1);
+            ESPERIA_STADIUM_PATTERNS[index]
+        }
+        "NOR" => {
+            let index = rng.range_usize(0, NORRLAND_STADIUM_PATTERNS.len() - 1);
+            NORRLAND_STADIUM_PATTERNS[index]
+        }
+        _ => {
+            let index = rng.range_usize(0, ALBION_STADIUM_PATTERNS.len() - 1);
+            ALBION_STADIUM_PATTERNS[index]
+        }
+    };
+    pattern.apply(city)
+}
 
 const COLOR_PAIRS: [([u8; 3], [u8; 3]); 12] = [
     ([20, 40, 90], [255, 255, 255]),
@@ -1570,22 +1727,127 @@ mod tests {
     }
 
     #[test]
-    fn club_short_names_are_unique_within_a_nation() {
+    fn club_names_and_short_names_are_unique() {
         let world = world();
+        let all_names: HashSet<&str> = world.clubs.iter().map(|club| club.name.as_str()).collect();
+        assert_eq!(all_names.len(), world.clubs.len(), "duplicate club names");
+        for club in &world.clubs {
+            assert_eq!(club.short_name.len(), 3, "short code {}", club.short_name);
+            assert!(
+                club.short_name
+                    .chars()
+                    .all(|character| character.is_ascii_uppercase()),
+                "unclean short code {}",
+                club.short_name
+            );
+        }
+
         for nation in &world.nations {
-            let codes: HashSet<&str> = world
+            let clubs: Vec<_> = world
                 .clubs
                 .iter()
                 .filter(|club| club.nation_id == nation.id)
-                .map(|club| club.short_name.as_str())
                 .collect();
+            let names: HashSet<&str> = clubs.iter().map(|club| club.name.as_str()).collect();
+            let codes: HashSet<&str> = clubs.iter().map(|club| club.short_name.as_str()).collect();
+            assert_eq!(
+                names.len(),
+                clubs.len(),
+                "nation {} has duplicate club names",
+                nation.name
+            );
             assert_eq!(
                 codes.len(),
-                40,
+                clubs.len(),
                 "nation {} has duplicate short names",
                 nation.name
             );
         }
+    }
+
+    #[test]
+    fn league_club_and_stadium_names_follow_national_styles() {
+        let world = world();
+        let league_names: HashSet<&str> = world
+            .leagues
+            .iter()
+            .map(|league| league.name.as_str())
+            .collect();
+        for name in [
+            "Albion Premier Division",
+            "Albion First Division",
+            "Primera División",
+            "Segunda División",
+            "Norrlandsligan",
+            "Superettan",
+        ] {
+            assert!(league_names.contains(name), "missing league {name}");
+        }
+
+        let albion = world
+            .nations
+            .iter()
+            .find(|nation| nation.code == "ALB")
+            .expect("Albion");
+        let esperia = world
+            .nations
+            .iter()
+            .find(|nation| nation.code == "ESP")
+            .expect("Esperia");
+        let norrland = world
+            .nations
+            .iter()
+            .find(|nation| nation.code == "NOR")
+            .expect("Norrland");
+
+        let albion_clubs: Vec<_> = world
+            .clubs
+            .iter()
+            .filter(|club| club.nation_id == albion.id)
+            .collect();
+        assert!(albion_clubs
+            .iter()
+            .any(|club| club.name.ends_with(" Rovers")));
+        assert!(albion_clubs
+            .iter()
+            .any(|club| club.stadium.name.ends_with(" Park")));
+        assert!(albion_clubs
+            .iter()
+            .any(|club| club.stadium.name.ends_with(" Lane")));
+
+        let esperia_clubs: Vec<_> = world
+            .clubs
+            .iter()
+            .filter(|club| club.nation_id == esperia.id)
+            .collect();
+        assert!(esperia_clubs
+            .iter()
+            .any(|club| club.name.starts_with("Real ")));
+        assert!(esperia_clubs
+            .iter()
+            .any(|club| club.name.starts_with("Deportivo ")));
+        assert!(esperia_clubs.iter().any(|club| club.name.ends_with(" CF")));
+        assert!(esperia_clubs
+            .iter()
+            .any(|club| club.stadium.name.starts_with("Estadio de ")));
+
+        let norrland_clubs: Vec<_> = world
+            .clubs
+            .iter()
+            .filter(|club| club.nation_id == norrland.id)
+            .collect();
+        assert!(norrland_clubs
+            .iter()
+            .any(|club| club.name.starts_with("IFK ")));
+        assert!(norrland_clubs
+            .iter()
+            .any(|club| club.name.ends_with(" BoIS")));
+        assert!(norrland_clubs
+            .iter()
+            .any(|club| club.stadium.name.ends_with(" Arena")));
+        assert!(norrland_clubs
+            .iter()
+            .any(|club| club.stadium.name.ends_with("vallen")));
     }
 
     #[test]

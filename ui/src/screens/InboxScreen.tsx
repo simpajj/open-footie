@@ -193,12 +193,9 @@ export function InboxScreen({
     <div className="flex h-full min-h-0 flex-col gap-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-faint">Inbox</p>
-          <h1 className="mt-0.5 text-[22px] font-semibold tracking-[-0.02em] text-paper">
-            {unread > 0 ? `${unread} unread ${unread === 1 ? "story" : "stories"}` : "You are all caught up"}
-          </h1>
+          <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-paper">Inbox</h1>
           <p className="mt-1 text-[11px] tabnum text-muted">
-            {inbox.length} stories in the archive · latest from {inbox[0] ? formatDate(inbox[0].date) : "—"}
+            {unread} unread · {inbox.length} total
           </p>
         </div>
         <div className="flex items-center gap-2">

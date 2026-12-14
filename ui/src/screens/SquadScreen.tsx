@@ -395,7 +395,6 @@ export function SquadScreen({
                 </span>
               </div>
               <div className="relative mx-auto aspect-[5/6] max-h-full min-h-[300px] w-full max-w-[560px] overflow-hidden rounded-lg border border-emerald-400/12 bg-ink-950">
-                <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_45%,rgba(16,185,129,0.07),transparent_58%)]" />
                 <div className="absolute inset-x-2 inset-y-2 rounded border border-emerald-400/14" />
                 <div className="absolute left-1/2 top-1/2 h-20 w-20 -translate-x-1/2 -translate-y-1/2 rounded-full border border-emerald-400/12" />
                 <div className="absolute left-1/2 top-1/2 h-px w-full -translate-y-1/2 bg-emerald-400/[0.08]" />
@@ -434,7 +433,7 @@ export function SquadScreen({
                       }}
                       onClick={() => onSlotClick(slot.index)}
                       className={cn(
-                        "absolute z-10 flex w-[80px] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-0.5 rounded-lg border px-1 py-1.5 text-center transition-colors",
+                        "absolute z-10 flex w-[88px] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-0.5 rounded-lg border px-1 py-1.5 text-center transition-colors",
                         isDropTarget
                           ? "border-white/60 bg-white/10"
                           : isSelected
@@ -466,7 +465,7 @@ export function SquadScreen({
                           code={slot.position}
                           className="h-[14px] min-w-[22px] rounded-sm px-1 text-[8px]"
                         />
-                        <span className="max-w-[46px] truncate text-[10px] font-medium text-paper">
+                        <span className="max-w-[54px] truncate text-[10px] font-medium text-paper">
                           {player ? player.name.split(" ").slice(-1)[0] : "Empty"}
                         </span>
                       </span>

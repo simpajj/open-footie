@@ -426,6 +426,7 @@ export default function App() {
           onResume={(saveId) => void loadCareer(saveId)}
           onNewCareer={() => push({ kind: "new_game" })}
           onLoad={(saveId) => void loadCareer(saveId)}
+          onImportWorldPack={() => push({ kind: "new_game", mode: "pack" })}
         />
       </div>
     );
@@ -615,6 +616,7 @@ export default function App() {
             onStarted={startCareer}
             onCancel={back}
             onNavigate={push}
+            initialMode={route.mode}
           />
         );
       case "player":
@@ -671,22 +673,37 @@ export default function App() {
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-ink-950 text-paper">
-      <header
-        className="relative flex h-[60px] shrink-0 items-center gap-3 border-b border-line bg-ink-900 px-3.5 lg:px-4"
-        style={
-          club
-            ? {
-                backgroundImage: `linear-gradient(90deg, ${club.primaryColor}12, transparent 45%)`,
-              }
-            : undefined
-        }
-      >
+      <header className="relative flex h-[60px] shrink-0 items-center gap-3 border-b border-line bg-ink-900 px-3.5 lg:px-4">
         {club ? (
           <span
             className="absolute inset-x-0 top-0 h-[3px]"
-            style={{ background: `linear-gradient(90deg, ${club.primaryColor}, ${club.secondaryColor})` }}
+            style={{ backgroundColor: club.primaryColor }}
           />
         ) : null}
+
+        <div className="flex shrink-0 items-center">
+          <button
+            type="button"
+            onClick={back}
+            disabled={!canBack}
+            title="Back (Alt+Left)"
+            aria-label="Back"
+            className="flex h-8 w-8 items-center justify-center rounded-l-md border border-line bg-ink-850 text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-30"
+          >
+            <ArrowLeftIcon size={14} />
+          </button>
+          <button
+            type="button"
+            onClick={forward}
+            disabled={!canForward}
+            title="Forward (Alt+Right)"
+            aria-label="Forward"
+            className="-ml-px flex h-8 w-8 items-center justify-center rounded-r-md border border-line bg-ink-850 text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-30"
+          >
+            <ArrowRightIcon size={14} />
+          </button>
+        </div>
+
         <button
           type="button"
           onClick={() => push({ kind: "squad" })}
@@ -751,29 +768,6 @@ export default function App() {
               ⌘K
             </span>
           </button>
-
-          <div className="flex items-center">
-            <button
-              type="button"
-              onClick={back}
-              disabled={!canBack}
-              title="Back (Alt+Left)"
-              aria-label="Back"
-              className="flex h-8 w-8 items-center justify-center rounded-l-md border border-line bg-ink-850 text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-30"
-            >
-              <ArrowLeftIcon size={14} />
-            </button>
-            <button
-              type="button"
-              onClick={forward}
-              disabled={!canForward}
-              title="Forward (Alt+Right)"
-              aria-label="Forward"
-              className="-ml-px flex h-8 w-8 items-center justify-center rounded-r-md border border-line bg-ink-850 text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-30"
-            >
-              <ArrowRightIcon size={14} />
-            </button>
-          </div>
 
           {editorEnabled ? (
             <span className="hidden h-8 items-center gap-1.5 rounded-md border border-amber-400/30 bg-amber-400/[0.08] px-2.5 text-[10px] font-medium text-amber-300 lg:inline-flex">
