@@ -4,7 +4,6 @@
 //! inspect a folder without importing, turn a validated pack into the active
 //! career, and export the current in-memory world.
 
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -14,8 +13,11 @@ use db::{ImportOptions, WorldPackError};
 use sim_core::{Game, GameDate};
 use tauri::State;
 
+use crate::commands::normalize_nationality;
 use crate::editor::persist_current_game;
-use crate::game_dto::{ClubOptionView, GameView};
+use crate::game_dto::GameView;
+use crate::preview;
+use crate::startup::seed_welcome_inbox;
 use crate::state::AppState;
 use crate::world_pack_dto::{
     ExportCurrentWorldPackRequest, InspectWorldPackRequest, NewGameFromWorldPackRequest,
@@ -67,61 +69,7 @@ pub fn inspect_pack(request: InspectWorldPackRequest) -> Result<WorldPackPreview
         return Ok(preview);
     }
 
-    let nation_names: HashMap<&str, &str> = pack
-        .nations
-        .iter()
-        .map(|nation| (nation.id.as_str(), nation.name.as_str()))
-        .collect();
-    let league_names: HashMap<&str, &str> = pack
-        .leagues
-        .iter()
-        .map(|league| (league.id.as_str(), league.name.as_str()))
-        .collect();
-    let league_ids: HashMap<&str, u32> = pack
-        .leagues
-        .iter()
-        .enumerate()
-        .map(|(index, league)| {
-            (
-                league.id.as_str(),
-                u32::try_from(index + 1).unwrap_or(u32::MAX),
-            )
-        })
-        .collect();
-    let mut club_options: Vec<ClubOptionView> = pack
-        .clubs
-        .iter()
-        .enumerate()
-        .map(|(index, club)| {
-            let league_name = league_names
-                .get(club.league_id.as_str())
-                .copied()
-                .unwrap_or("League");
-            let nation = nation_names
-                .get(club.nation_id.as_str())
-                .copied()
-                .unwrap_or("Unknown");
-            ClubOptionView {
-                id: u32::try_from(index + 1).unwrap_or(u32::MAX),
-                name: club.name.clone(),
-                short_name: club.short_name.clone(),
-                league_id: league_ids
-                    .get(club.league_id.as_str())
-                    .copied()
-                    .unwrap_or(0),
-                league_name: league_name.to_string(),
-                nation: nation.to_string(),
-                reputation: u8::try_from(club.reputation).unwrap_or(1).clamp(1, 20),
-            }
-        })
-        .collect();
-    club_options.sort_by(|first, second| {
-        first
-            .nation
-            .cmp(&second.nation)
-            .then_with(|| first.league_name.cmp(&second.league_name))
-            .then_with(|| first.name.cmp(&second.name))
-    });
+    let club_options = preview::pack_club_options(&pack);
 
     Ok(WorldPackPreviewView {
         valid: true,
@@ -196,6 +144,8 @@ pub fn start_pack_game(
     )
     .map_err(|error| error.to_string())?;
     state.game = game;
+    state.game.manager_nationality = normalize_nationality(request.manager_nationality);
+    seed_welcome_inbox(&mut state.game);
     state.save_id = None;
     state.save_name = None;
     state.live_match = None;

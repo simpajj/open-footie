@@ -8,6 +8,9 @@ pub mod commands;
 pub mod editor;
 pub mod game_dto;
 pub mod live_dto;
+pub mod native;
+pub mod preview;
+pub mod startup;
 pub mod state;
 pub mod status;
 pub mod transfer_dto;
@@ -70,7 +73,12 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::mark_inbox_read,
             commands::mark_all_inbox_read,
             commands::get_world_options,
+            commands::get_world_options_for_seed,
+            commands::search_world,
+            commands::get_league_leaders,
+            commands::get_club_finance_summary,
             commands::list_saves,
+            native::pick_directory,
             editor::update_player,
             editor::heal_player_injury,
             editor::restore_player_fitness,
@@ -199,7 +207,12 @@ mod tests {
             "markInboxRead",
             "markAllInboxRead",
             "getWorldOptions",
+            "getWorldOptionsForSeed",
+            "searchWorld",
+            "getLeagueLeaders",
+            "getClubFinanceSummary",
             "listSaves",
+            "pickDirectory",
             "updatePlayer",
             "healPlayerInjury",
             "restorePlayerFitness",

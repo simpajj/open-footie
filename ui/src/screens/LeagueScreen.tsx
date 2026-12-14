@@ -9,10 +9,17 @@ import {
   LoadingBlock,
   Panel,
   PencilButton,
+  PositionBadge,
+  SectionLabel,
   type Navigate,
 } from "../components/ui";
 import { cn, sortLabel } from "../lib/format";
-import type { Fixture, LeagueSummary, LeagueTable } from "../lib/models";
+import type {
+  Fixture,
+  LeagueLeaders,
+  LeagueSummary,
+  LeagueTable,
+} from "../lib/models";
 
 function buildForm(fixtures: Fixture[]): Map<number, string[]> {
   const form = new Map<number, string[]>();
@@ -35,12 +42,25 @@ function buildForm(fixtures: Fixture[]): Map<number, string[]> {
   return form;
 }
 
+function zoneFor(
+  position: number,
+  total: number,
+  promotionSpots: number,
+  relegationSpots: number,
+): "title" | "promotion" | "relegation" | null {
+  if (position === 1) return "title";
+  if (promotionSpots > 0 && position <= promotionSpots) return "promotion";
+  if (relegationSpots > 0 && position > total - relegationSpots) return "relegation";
+  return null;
+}
+
 export function LeagueScreen({
   leagues,
   initialTable,
   initialFixtures,
   userLeagueId,
   userClubId,
+  initialLeagueId,
   editorEnabled,
   onNavigate,
   onLeagueUpdated,
@@ -50,15 +70,22 @@ export function LeagueScreen({
   initialFixtures: Fixture[];
   userLeagueId: number;
   userClubId: number;
+  initialLeagueId?: number;
   editorEnabled: boolean;
   onNavigate: Navigate;
   onLeagueUpdated: () => void;
 }) {
-  const [leagueId, setLeagueId] = useState(userLeagueId);
-  const [table, setTable] = useState<LeagueTable | null>(initialTable);
-  const [fixtures, setFixtures] = useState<Fixture[]>(initialFixtures);
-  const [loading, setLoading] = useState(false);
+  const [leagueId, setLeagueId] = useState(initialLeagueId ?? userLeagueId);
+  const [table, setTable] = useState<LeagueTable | null>(
+    leagueId === userLeagueId ? initialTable : null,
+  );
+  const [fixtures, setFixtures] = useState<Fixture[]>(
+    leagueId === userLeagueId ? initialFixtures : [],
+  );
+  const [leaders, setLeaders] = useState<LeagueLeaders | null>(null);
+  const [loading, setLoading] = useState(leagueId !== userLeagueId);
   const [error, setError] = useState<string | null>(null);
+  const [leadersError, setLeadersError] = useState<string | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorName, setEditorName] = useState("");
   const [editorReputation, setEditorReputation] = useState(10);
@@ -66,16 +93,19 @@ export function LeagueScreen({
   const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (initialLeagueId && initialLeagueId !== leagueId) {
+      setLeagueId(initialLeagueId);
+    }
+  }, [initialLeagueId, leagueId]);
+
+  useEffect(() => {
     if (leagueId === userLeagueId) {
       setTable(initialTable);
       setFixtures(initialFixtures);
       setError(null);
       setLoading(false);
+      return;
     }
-  }, [initialTable, initialFixtures, leagueId, userLeagueId]);
-
-  useEffect(() => {
-    if (leagueId === userLeagueId) return;
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -95,7 +125,24 @@ export function LeagueScreen({
     return () => {
       cancelled = true;
     };
-  }, [leagueId, userLeagueId]);
+  }, [leagueId, userLeagueId, initialTable, initialFixtures]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLeaders(null);
+    setLeadersError(null);
+    void commands
+      .getLeagueLeaders(leagueId)
+      .then((next) => {
+        if (!cancelled) setLeaders(next);
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled) setLeadersError(cause instanceof Error ? cause.message : String(cause));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [leagueId, table]);
 
   const form = useMemo(() => buildForm(fixtures), [fixtures]);
   const league = leagues.find((entry) => entry.id === leagueId) ?? null;
@@ -130,12 +177,16 @@ export function LeagueScreen({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2">
-      <div className="flex flex-wrap items-end justify-between gap-2">
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-[13px] font-semibold tracking-[0.18em] text-paper">LEAGUE TABLE</h1>
-          <p className="mt-0.5 text-[10px] text-faint">
-            {table ? `${table.seasonLabel} · ${table.leagueName}` : "Loading standings"}
+          <SectionLabel>League table</SectionLabel>
+          <h1 className="mt-0.5 text-[22px] font-semibold tracking-[-0.02em] text-paper">
+            {table?.leagueName ?? league?.name ?? "Standings"}
+          </h1>
+          <p className="mt-1 text-[11px] text-muted">
+            {table ? `${table.seasonLabel} · ${table.rows.length} clubs` : "Loading standings"}
+            {league ? ` · Reputation ${league.reputation}/20` : ""}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -146,16 +197,19 @@ export function LeagueScreen({
               onClick={() => setEditorOpen((value) => !value)}
             />
           ) : null}
-          <label className="flex items-center gap-2 text-[9px] tracking-[0.12em] text-faint">
-            DIVISION
+          <label className="flex items-center gap-2 text-[10px] text-faint">
+            Division
             <select
               value={leagueId}
-              onChange={(event) => setLeagueId(Number(event.target.value))}
-              className="h-7 border border-line bg-ink-900 px-2 text-[10px] text-paper outline-none focus:border-mint/50"
+              onChange={(event) => {
+                setLeagueId(Number(event.target.value));
+                setEditorOpen(false);
+              }}
+              className="h-8 rounded-md border border-line bg-ink-900 px-2 text-[11px] text-paper outline-none focus:border-emerald-400/40"
             >
               {leagues.map((entry) => (
                 <option key={entry.id} value={entry.id}>
-                  {entry.nation} · {entry.name} (T{entry.tier})
+                  {entry.nation} · {entry.name}
                 </option>
               ))}
             </select>
@@ -167,183 +221,316 @@ export function LeagueScreen({
 
       {editorEnabled && league && editorOpen ? (
         <Panel
-          title="IN-GAME EDITOR · LEAGUE"
-          right={<span className="text-[9px] tracking-[0.12em] text-gold">TRANSACTIONAL SQLITE WRITE</span>}
-          bodyClassName="flex flex-col gap-2 p-2.5"
+          title="League editor"
+          bodyClassName="flex flex-col gap-2 p-3"
         >
           {saveError ? <ErrorBlock message={saveError} /> : null}
           <div className="grid gap-2 sm:grid-cols-3">
-            <label className="flex flex-col gap-1 text-[9px] tracking-[0.1em] text-faint sm:col-span-2">
-              LEAGUE NAME
+            <label className="flex flex-col gap-1 text-[10px] text-faint sm:col-span-2">
+              League name
               <input
                 value={editorName}
                 onChange={(event) => setEditorName(event.target.value)}
-                className="h-7 border border-line bg-ink-950 px-2 text-[11px] tracking-normal text-paper outline-none focus:border-gold/50"
+                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-[11px] text-paper outline-none focus:border-amber-400/40"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[9px] tracking-[0.1em] text-faint">
-              REPUTATION (1-20)
+            <label className="flex flex-col gap-1 text-[10px] text-faint">
+              Reputation (1–20)
               <input
                 type="number"
                 min={1}
                 max={20}
                 value={editorReputation}
                 onChange={(event) => setEditorReputation(Number(event.target.value))}
-                className="h-7 border border-line bg-ink-950 px-2 text-right tabnum text-[11px] text-paper outline-none focus:border-gold/50"
+                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[11px] text-paper outline-none focus:border-amber-400/40"
               />
             </label>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-2">
-            <p className="text-[9px] leading-relaxed text-faint">
-              Prize money is not a column in the version-1 schema, so only the persisted name and
-              reputation are editable here.
-            </p>
+          <div className="flex items-center justify-between gap-2 border-t border-line pt-2">
+            <p className="text-[10px] text-faint">Name and reputation are saved with the career.</p>
             <button
               type="button"
               onClick={() => void saveLeague()}
               disabled={saving}
-              className="h-7 border border-gold/50 bg-gold/15 px-3 text-[10px] font-semibold tracking-[0.1em] text-gold hover:bg-gold/25 disabled:opacity-50"
+              className="h-8 rounded-md border border-amber-400/45 bg-amber-400/12 px-3 text-[11px] font-semibold text-amber-300 hover:bg-amber-400/20 disabled:opacity-45"
             >
-              {saving ? "SAVING…" : "APPLY CHANGES"}
+              {saving ? "Saving…" : "Apply changes"}
             </button>
           </div>
         </Panel>
       ) : null}
 
-      <Panel
-        title={`STANDINGS${league ? ` · ${league.name.toUpperCase()}` : ""}`}
-        right={
-          <div className="flex items-center gap-3 text-[9px] tracking-[0.08em]">
-            {promotionSpots > 0 ? (
-              <span className="flex items-center gap-1 text-mint">
-                <span className="h-2 w-2 border-l-2 border-mint" /> PROMOTION
+      <div className="grid min-h-0 flex-1 gap-3 xl:grid-cols-[minmax(0,1.45fr)_minmax(300px,0.55fr)]">
+        <Panel
+          title="Standings"
+          right={
+            <div className="flex items-center gap-3 text-[9px] text-faint">
+              <span className="flex items-center gap-1">
+                <span className="h-2.5 w-0.5 rounded bg-amber-400" /> Title
               </span>
-            ) : null}
-            {relegationSpots > 0 ? (
-              <span className="flex items-center gap-1 text-danger">
-                <span className="h-2 w-2 border-l-2 border-danger" /> RELEGATION
-              </span>
-            ) : null}
-          </div>
-        }
-        className="min-h-0 flex-1"
-        bodyClassName="min-h-0 overflow-auto"
-      >
-        {loading ? (
-          <LoadingBlock label="LOADING TABLE" />
-        ) : !table ? (
-          <EmptyState title="NO TABLE" body="Select a division to load its standings." />
-        ) : (
-          <table className="w-full min-w-[820px] border-collapse text-left text-[11px]">
-            <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
-              <tr>
-                <th className="h-8 w-10 px-2 text-center text-[9px] font-medium tracking-[0.12em] text-faint">
-                  POS
-                </th>
-                <th className="h-8 px-2 text-[9px] font-medium tracking-[0.12em] text-faint">CLUB</th>
-                <th className="h-8 w-10 px-2 text-right text-[9px] font-medium tracking-[0.12em] text-faint">P</th>
-                <th className="h-8 w-10 px-2 text-right text-[9px] font-medium tracking-[0.12em] text-faint">W</th>
-                <th className="h-8 w-10 px-2 text-right text-[9px] font-medium tracking-[0.12em] text-faint">D</th>
-                <th className="h-8 w-10 px-2 text-right text-[9px] font-medium tracking-[0.12em] text-faint">L</th>
-                <th className="h-8 w-12 px-2 text-right text-[9px] font-medium tracking-[0.12em] text-faint">GF</th>
-                <th className="h-8 w-12 px-2 text-right text-[9px] font-medium tracking-[0.12em] text-faint">GA</th>
-                <th className="h-8 w-12 px-2 text-right text-[9px] font-medium tracking-[0.12em] text-faint">GD</th>
-                <th className="h-8 w-12 px-2 text-right text-[9px] font-medium tracking-[0.12em] text-faint">PTS</th>
-                <th className="h-8 w-28 px-2 text-[9px] font-medium tracking-[0.12em] text-faint">FORM</th>
-              </tr>
-            </thead>
-            <tbody>
-              {table.rows.map((row) => {
-                const isUser = row.clubId === userClubId;
-                const isPromotion = promotionSpots > 0 && row.position <= promotionSpots;
-                const isRelegation =
-                  relegationSpots > 0 && row.position > table.rows.length - relegationSpots;
-                return (
-                  <tr
-                    key={row.clubId}
-                    className={cn(
-                      "h-[31px] cursor-pointer border-b border-line-soft/60 hover:bg-mint/[0.045]",
-                      isUser && "bg-mint/[0.05]",
-                    )}
-                    onClick={() => onNavigate({ kind: "club", clubId: row.clubId })}
-                  >
-                    <td
+              {promotionSpots > 0 ? (
+                <span className="flex items-center gap-1">
+                  <span className="h-2.5 w-0.5 rounded bg-emerald-400" /> Promotion
+                </span>
+              ) : null}
+              {relegationSpots > 0 ? (
+                <span className="flex items-center gap-1">
+                  <span className="h-2.5 w-0.5 rounded bg-red-400" /> Relegation
+                </span>
+              ) : null}
+            </div>
+          }
+          className="min-h-0"
+          bodyClassName="min-h-0 overflow-auto"
+        >
+          {loading ? (
+            <LoadingBlock label="Loading table" />
+          ) : !table ? (
+            <EmptyState title="No table" body="Select a division to load its standings." />
+          ) : (
+            <table className="w-full min-w-[640px] border-collapse text-left text-[11px]">
+              <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
+                <tr>
+                  <th className="h-8 w-9 px-2 text-center text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                    Pos
+                  </th>
+                  <th className="h-8 px-2 text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                    Club
+                  </th>
+                  <th className="h-8 w-9 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                    P
+                  </th>
+                  <th className="h-8 w-9 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                    W
+                  </th>
+                  <th className="h-8 w-9 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                    D
+                  </th>
+                  <th className="h-8 w-9 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                    L
+                  </th>
+                  <th className="h-8 w-11 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                    GF
+                  </th>
+                  <th className="h-8 w-11 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                    GA
+                  </th>
+                  <th className="h-8 w-11 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                    GD
+                  </th>
+                  <th className="h-8 w-11 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                    Pts
+                  </th>
+                  <th className="h-8 w-[104px] px-2 text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                    Form
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {table.rows.map((row) => {
+                  const isUser = row.clubId === userClubId;
+                  const zone = zoneFor(row.position, table.rows.length, promotionSpots, relegationSpots);
+                  return (
+                    <tr
+                      key={row.clubId}
                       className={cn(
-                        "border-l-2 px-2 text-center tabnum",
-                        isPromotion
-                          ? "border-l-mint text-mint"
-                          : isRelegation
-                            ? "border-l-danger text-danger"
-                            : "border-l-transparent text-faint",
+                        "h-[31px] cursor-pointer border-b border-line/60 transition-colors hover:bg-ink-800/60",
+                        isUser && "bg-emerald-400/[0.06]",
                       )}
+                      onClick={() => onNavigate({ kind: "club", clubId: row.clubId })}
                     >
-                      {row.position}
-                    </td>
-                    <td className="px-2">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span className="w-8 shrink-0 text-[9px] tabnum text-faint">
-                          {row.shortName}
-                        </span>
-                        <EntityLink
-                          kind="club"
-                          id={row.clubId}
-                          label={row.clubName}
-                          onNavigate={onNavigate}
-                          className={cn("truncate", isUser && "font-semibold text-mint")}
-                        />
-                        {isUser ? (
-                          <span className="inline-flex h-[15px] items-center border border-mint/35 bg-mint/10 px-1 text-[8px] text-mint">
-                            YOU
+                      <td
+                        className={cn(
+                          "border-l-2 px-2 text-center text-[11px] font-semibold tabnum",
+                          zone === "title"
+                            ? "border-l-amber-400 text-amber-300"
+                            : zone === "promotion"
+                              ? "border-l-emerald-400 text-emerald-300"
+                              : zone === "relegation"
+                                ? "border-l-red-400 text-red-300"
+                                : "border-l-transparent text-faint",
+                        )}
+                      >
+                        {row.position}
+                      </td>
+                      <td className="px-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="w-8 shrink-0 text-[9px] tabnum text-faint">
+                            {row.shortName}
                           </span>
-                        ) : null}
-                      </div>
-                    </td>
-                    <td className="px-2 text-right tabnum text-muted">{row.played}</td>
-                    <td className="px-2 text-right tabnum text-muted">{row.won}</td>
-                    <td className="px-2 text-right tabnum text-muted">{row.drawn}</td>
-                    <td className="px-2 text-right tabnum text-muted">{row.lost}</td>
-                    <td className="px-2 text-right tabnum text-muted">{row.goalsFor}</td>
-                    <td className="px-2 text-right tabnum text-muted">{row.goalsAgainst}</td>
-                    <td
-                      className={cn(
-                        "px-2 text-right tabnum",
-                        row.goalDifference > 0
-                          ? "text-mint"
-                          : row.goalDifference < 0
-                            ? "text-danger"
-                            : "text-muted",
-                      )}
-                    >
-                      {sortLabel(row.goalDifference)}
-                    </td>
-                    <td className="px-2 text-right text-[12px] font-semibold tabnum text-paper">
-                      {row.points}
-                    </td>
-                    <td className="px-2">
-                      <FormPills results={form.get(row.clubId) ?? []} />
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-      </Panel>
+                          <EntityLink
+                            kind="club"
+                            id={row.clubId}
+                            label={row.clubName}
+                            onNavigate={onNavigate}
+                            className={cn("truncate", isUser && "font-medium text-emerald-200")}
+                          />
+                          {isUser ? (
+                            <span className="rounded border border-emerald-400/25 bg-emerald-400/10 px-1 text-[9px] text-emerald-300">
+                              You
+                            </span>
+                          ) : null}
+                        </div>
+                      </td>
+                      <td className="px-1 text-right tabnum text-muted">{row.played}</td>
+                      <td className="px-1 text-right tabnum text-muted">{row.won}</td>
+                      <td className="px-1 text-right tabnum text-muted">{row.drawn}</td>
+                      <td className="px-1 text-right tabnum text-muted">{row.lost}</td>
+                      <td className="px-1 text-right tabnum text-muted">{row.goalsFor}</td>
+                      <td className="px-1 text-right tabnum text-muted">{row.goalsAgainst}</td>
+                      <td
+                        className={cn(
+                          "px-1 text-right tabnum",
+                          row.goalDifference > 0
+                            ? "text-emerald-300"
+                            : row.goalDifference < 0
+                              ? "text-red-300"
+                              : "text-muted",
+                        )}
+                      >
+                        {sortLabel(row.goalDifference)}
+                      </td>
+                      <td className="px-1 text-right text-[12px] font-semibold tabnum text-paper">
+                        {row.points}
+                      </td>
+                      <td className="px-2">
+                        <FormPills results={form.get(row.clubId) ?? []} />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </Panel>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[9px] tracking-[0.1em] text-faint">
-        <span>
-          {table
-            ? `${table.rows.length} clubs · ${table.rows[0]?.played ?? 0} matches played`
-            : "—"}
-        </span>
-        <span>
-          {userClubId
-            ? `YOUR CLUB: ${table?.rows.find((row) => row.clubId === userClubId)?.clubName ?? "—"} · ${
-                table?.rows.find((row) => row.clubId === userClubId)?.points ?? 0
-              } PTS`
-            : ""}
-        </span>
+        <div className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-0.5">
+          <Panel title="Division summary" bodyClassName="p-3">
+            <div className="grid grid-cols-2 gap-3 text-[11px]">
+              <div>
+                <p className="text-[10px] uppercase tracking-[0.14em] text-faint">Clubs</p>
+                <p className="mt-0.5 text-[15px] font-semibold tabnum text-paper">
+                  {table?.rows.length ?? "—"}
+                </p>
+              </div>
+              <div>
+                <p className="text-[10px] uppercase tracking-[0.14em] text-faint">Tier</p>
+                <p className="mt-0.5 text-[15px] font-semibold tabnum text-paper">
+                  {league ? `T${league.tier}` : "—"}
+                </p>
+              </div>
+              <div>
+                <p className="text-[10px] uppercase tracking-[0.14em] text-faint">Reputation</p>
+                <p className="mt-0.5 text-[15px] font-semibold tabnum text-paper">
+                  {league ? `${league.reputation}/20` : "—"}
+                </p>
+              </div>
+              <div>
+                <p className="text-[10px] uppercase tracking-[0.14em] text-faint">Promotion</p>
+                <p className="mt-0.5 text-[13px] text-emerald-300">
+                  {promotionSpots > 0 ? `${promotionSpots} spots` : "—"}
+                </p>
+              </div>
+              <div>
+                <p className="text-[10px] uppercase tracking-[0.14em] text-faint">Relegation</p>
+                <p className="mt-0.5 text-[13px] text-red-300">
+                  {relegationSpots > 0 ? `${relegationSpots} spots` : "—"}
+                </p>
+              </div>
+            </div>
+          </Panel>
+
+          <LeaderPanel
+            title="Top scorers"
+            metric="Goals"
+            leaders={leaders?.topScorers ?? []}
+            loading={leaders === null}
+            error={leadersError}
+            onNavigate={onNavigate}
+          />
+          <LeaderPanel
+            title="Top assists"
+            metric="Assists"
+            leaders={leaders?.topAssists ?? []}
+            loading={leaders === null}
+            error={leadersError}
+            onNavigate={onNavigate}
+          />
+          <LeaderPanel
+            title="Highest rated"
+            metric="Rating"
+            leaders={leaders?.topRated ?? []}
+            loading={leaders === null}
+            error={leadersError}
+            onNavigate={onNavigate}
+          />
+        </div>
       </div>
     </div>
+  );
+}
+
+function LeaderPanel({
+  title,
+  metric,
+  leaders,
+  loading,
+  error,
+  onNavigate,
+}: {
+  title: string;
+  metric: string;
+  leaders: LeagueLeaders["topScorers"];
+  loading: boolean;
+  error: string | null;
+  onNavigate: Navigate;
+}) {
+  return (
+    <Panel
+      title={title}
+      right={<span className="text-[10px] uppercase tracking-[0.12em] text-faint">{metric}</span>}
+      bodyClassName="p-1.5"
+      className="min-h-0"
+    >
+      {error ? (
+        <p className="px-2 py-2 text-[10px] text-red-300">{error}</p>
+      ) : loading ? (
+        <p className="px-2 py-2 text-[10px] text-faint">Loading leaders…</p>
+      ) : leaders.length === 0 ? (
+        <p className="px-2 py-2 text-[10px] text-faint">No players qualify yet.</p>
+      ) : (
+        <ul className="space-y-0.5">
+          {leaders.map((leader, index) => (
+            <li key={`${title}-${leader.playerId}`}>
+              <div className="flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-ink-800/60">
+                <span className="w-4 text-center text-[10px] tabnum text-faint">{index + 1}</span>
+                <PositionBadge
+                  code={leader.position}
+                  group={leader.positionGroup}
+                  className="h-[17px] min-w-[25px] px-1 text-[9px]"
+                />
+                <div className="min-w-0 flex-1">
+                  <EntityLink
+                    kind="player"
+                    id={leader.playerId}
+                    label={leader.playerName}
+                    onNavigate={onNavigate}
+                    className="block truncate text-[11px] text-paper"
+                  />
+                  <p className="truncate text-[9px] text-faint">
+                    {leader.clubName} · {leader.secondary}
+                  </p>
+                </div>
+                <span className="text-[12px] font-semibold tabnum text-emerald-300">
+                  {metric === "Rating"
+                    ? (leader.value ?? 0).toFixed(2)
+                    : Math.round(leader.value ?? 0)}
+                </span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
   );
 }

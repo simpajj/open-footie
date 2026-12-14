@@ -89,15 +89,15 @@ export function ClubScreen({
 
   if (loading) {
     return (
-      <Panel title="CLUB" className="h-full">
-        <LoadingBlock label="LOADING CLUB" />
+      <Panel title="Club" className="h-full">
+        <LoadingBlock label="Loading club" />
       </Panel>
     );
   }
 
   if (error || !club) {
     return (
-      <Panel title="CLUB" className="h-full">
+      <Panel title="Club" className="h-full">
         <div className="p-3">
           <ErrorBlock message={error ?? "Club not found."} />
         </div>
@@ -139,7 +139,7 @@ export function ClubScreen({
               <h1 className="truncate text-lg font-semibold text-paper">{club.name}</h1>
               {club.isUserClub ? (
                 <span className="inline-flex h-[17px] items-center border border-mint/40 bg-mint/10 px-1.5 text-[8px] font-semibold tracking-[0.1em] text-mint">
-                  YOUR CLUB
+                  Your club
                 </span>
               ) : null}
             </div>
@@ -186,14 +186,13 @@ export function ClubScreen({
 
       {editorEnabled && editor && editorOpen ? (
         <Panel
-          title="IN-GAME EDITOR · CLUB"
-          right={<span className="text-[9px] tracking-[0.12em] text-gold">TRANSACTIONAL SQLITE WRITE</span>}
+          title="Club editor"
           bodyClassName="flex flex-col gap-2 p-2.5"
         >
           {saveError ? <ErrorBlock message={saveError} /> : null}
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <label className="flex flex-col gap-1 text-[9px] tracking-[0.1em] text-faint">
-              CLUB NAME
+            <label className="flex flex-col gap-1 text-[10px] text-faint">
+              Club name
               <input
                 value={editor.name}
                 onChange={(event) =>
@@ -202,8 +201,8 @@ export function ClubScreen({
                 className="h-7 border border-line bg-ink-950 px-2 text-[11px] tracking-normal text-paper outline-none focus:border-gold/50"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[9px] tracking-[0.1em] text-faint">
-              SHORT NAME
+            <label className="flex flex-col gap-1 text-[10px] text-faint">
+              Short name
               <input
                 value={editor.shortName}
                 maxLength={5}
@@ -213,8 +212,8 @@ export function ClubScreen({
                 className="h-7 border border-line bg-ink-950 px-2 text-[11px] tracking-normal text-paper outline-none focus:border-gold/50"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[9px] tracking-[0.1em] text-faint">
-              REPUTATION (1-20)
+            <label className="flex flex-col gap-1 text-[10px] text-faint">
+              Reputation (1–20)
               <input
                 type="number"
                 min={1}
@@ -226,8 +225,8 @@ export function ClubScreen({
                 className="h-7 border border-line bg-ink-950 px-2 text-right tabnum text-[11px] text-paper outline-none focus:border-gold/50"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[9px] tracking-[0.1em] text-faint">
-              BALANCE
+            <label className="flex flex-col gap-1 text-[10px] text-faint">
+              Balance
               <input
                 type="number"
                 min={0}
@@ -238,8 +237,8 @@ export function ClubScreen({
                 className="h-7 border border-line bg-ink-950 px-2 text-right tabnum text-[11px] text-paper outline-none focus:border-gold/50"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[9px] tracking-[0.1em] text-faint">
-              WEEKLY WAGE BUDGET
+            <label className="flex flex-col gap-1 text-[10px] text-faint">
+              Weekly wage budget
               <input
                 type="number"
                 min={1}
@@ -250,8 +249,8 @@ export function ClubScreen({
                 className="h-7 border border-line bg-ink-950 px-2 text-right tabnum text-[11px] text-paper outline-none focus:border-gold/50"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[9px] tracking-[0.1em] text-faint">
-              STADIUM NAME
+            <label className="flex flex-col gap-1 text-[10px] text-faint">
+              Stadium name
               <input
                 value={editor.stadiumName}
                 onChange={(event) =>
@@ -260,8 +259,8 @@ export function ClubScreen({
                 className="h-7 border border-line bg-ink-950 px-2 text-[11px] tracking-normal text-paper outline-none focus:border-gold/50"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[9px] tracking-[0.1em] text-faint">
-              CAPACITY
+            <label className="flex flex-col gap-1 text-[10px] text-faint">
+              Capacity
               <input
                 type="number"
                 min={1}
@@ -273,8 +272,8 @@ export function ClubScreen({
               />
             </label>
             <div className="grid grid-cols-2 gap-2">
-              <label className="flex flex-col gap-1 text-[9px] tracking-[0.1em] text-faint">
-                PRIMARY
+              <label className="flex flex-col gap-1 text-[10px] text-faint">
+                Primary
                 <span className="flex items-center gap-1">
                   <input
                     type="color"
@@ -293,8 +292,8 @@ export function ClubScreen({
                   />
                 </span>
               </label>
-              <label className="flex flex-col gap-1 text-[9px] tracking-[0.1em] text-faint">
-                SECONDARY
+              <label className="flex flex-col gap-1 text-[10px] text-faint">
+                Secondary
                 <span className="flex items-center gap-1">
                   <input
                     type="color"
@@ -316,9 +315,8 @@ export function ClubScreen({
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-2">
-            <p className="text-[9px] leading-relaxed text-faint">
-              Balance is the club&apos;s spendable cash. The schema has no separate transfer-budget column.
-              Colours must be #RRGGBB; names must not be blank.
+            <p className="text-[10px] leading-relaxed text-faint">
+              Balance is the club&apos;s spendable cash. Colours use hex values.
             </p>
             <button
               type="button"
@@ -326,14 +324,14 @@ export function ClubScreen({
               disabled={saving}
               className="h-7 border border-gold/50 bg-gold/15 px-3 text-[10px] font-semibold tracking-[0.1em] text-gold hover:bg-gold/25 disabled:opacity-50"
             >
-              {saving ? "SAVING…" : "APPLY CHANGES"}
+              {saving ? "Saving…" : "Apply changes"}
             </button>
           </div>
         </Panel>
       ) : null}
 
       <Panel
-        title={`SQUAD · ${club.players.length}`}
+        title={`Squad · ${club.players.length}`}
         right={<span className="text-[9px] text-faint">{club.leagueName.toUpperCase()}</span>}
         className="min-h-0"
         bodyClassName="overflow-auto"
@@ -341,18 +339,18 @@ export function ClubScreen({
         <table className="w-full min-w-[900px] border-collapse text-left text-[11px]">
           <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
             <tr>
-              <th className="h-8 w-10 px-2 text-center text-[9px] font-medium tracking-[0.12em] text-faint">#</th>
-              <th className="h-8 px-2 text-[9px] font-medium tracking-[0.12em] text-faint">PLAYER</th>
-              <th className="h-8 px-2 text-center text-[9px] font-medium tracking-[0.12em] text-faint">POS</th>
-              <th className="h-8 px-2 text-right text-[9px] font-medium tracking-[0.12em] text-faint">AGE</th>
-              <th className="h-8 px-2 text-[9px] font-medium tracking-[0.12em] text-faint">CONDITION</th>
-              <th className="h-8 px-2 text-center text-[9px] font-medium tracking-[0.12em] text-faint">MORALE</th>
-              <th className="h-8 px-2 text-center text-[9px] font-medium tracking-[0.12em] text-faint">FORM</th>
-              <th className="h-8 px-2 text-right text-[9px] font-medium tracking-[0.12em] text-faint">APPS</th>
-              <th className="h-8 px-2 text-right text-[9px] font-medium tracking-[0.12em] text-faint">GLS</th>
-              <th className="h-8 px-2 text-right text-[9px] font-medium tracking-[0.12em] text-faint">RAT</th>
-              <th className="h-8 px-2 text-right text-[9px] font-medium tracking-[0.12em] text-faint">VALUE</th>
-              <th className="h-8 px-2 text-right text-[9px] font-medium tracking-[0.12em] text-faint">CONTRACT</th>
+              <th className="h-8 w-10 px-2 text-center text-[10px] font-medium tracking-[0.12em] text-faint">#</th>
+              <th className="h-8 px-2 text-[10px] font-medium tracking-[0.12em] text-faint">PLAYER</th>
+              <th className="h-8 px-2 text-center text-[10px] font-medium tracking-[0.12em] text-faint">POS</th>
+              <th className="h-8 px-2 text-right text-[10px] font-medium tracking-[0.12em] text-faint">AGE</th>
+              <th className="h-8 px-2 text-[10px] font-medium tracking-[0.12em] text-faint">CONDITION</th>
+              <th className="h-8 px-2 text-center text-[10px] font-medium tracking-[0.12em] text-faint">MORALE</th>
+              <th className="h-8 px-2 text-center text-[10px] font-medium tracking-[0.12em] text-faint">FORM</th>
+              <th className="h-8 px-2 text-right text-[10px] font-medium tracking-[0.12em] text-faint">APPS</th>
+              <th className="h-8 px-2 text-right text-[10px] font-medium tracking-[0.12em] text-faint">GLS</th>
+              <th className="h-8 px-2 text-right text-[10px] font-medium tracking-[0.12em] text-faint">RAT</th>
+              <th className="h-8 px-2 text-right text-[10px] font-medium tracking-[0.12em] text-faint">VALUE</th>
+              <th className="h-8 px-2 text-right text-[10px] font-medium tracking-[0.12em] text-faint">CONTRACT</th>
             </tr>
           </thead>
           <tbody>

@@ -68,6 +68,7 @@ fn inspect_start_and_export_a_world_pack_through_the_desktop_layer() {
         NewGameFromWorldPackRequest {
             pack_dir: pack_dir.path().display().to_string(),
             manager_name: "Pack Manager".to_string(),
+            manager_nationality: "England".to_string(),
             club_id,
             allow_autofill: false,
             editor_enabled: true,

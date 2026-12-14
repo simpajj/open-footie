@@ -7,516 +7,859 @@ import {
   MoraleMeter,
   Panel,
   PositionBadge,
+  Segmented,
   type Navigate,
 } from "../components/ui";
+import { cn, formatCompactMoney, formatDate, formatMoney, ratingClass } from "../lib/format";
+import type { Club, PlayerSummary, Squad, Tactics } from "../lib/models";
 import {
-  cn,
-  formatCompactMoney,
-  formatDate,
-  formatMoney,
-  ratingClass,
-} from "../lib/format";
-import type { PlayerSummary, Squad, Tactics } from "../lib/models";
+  compatibilityScore,
+  familiarity,
+  familiarityRing,
+  squadRole,
+} from "../lib/player";
 
-type SortKey =
-  | "number"
-  | "name"
-  | "position"
-  | "age"
-  | "fitness"
-  | "morale"
-  | "form"
-  | "apps"
-  | "goals"
-  | "assists"
-  | "rating"
-  | "value"
-  | "wage";
+type TacticsChange = {
+  formation: string;
+  mentality: string;
+  passing: string;
+  pressing: string;
+  lineup: number[] | null;
+};
 
-type SortDirection = "asc" | "desc";
+type ColumnView = "readiness" | "contracts";
+type GroupFilter = "ALL" | "GK" | "DEF" | "MID" | "ATT";
+type DragSource =
+  | { kind: "slot"; index: number }
+  | { kind: "player"; playerId: number }
+  | null;
 
-const GROUPS = ["ALL", "GK", "DEF", "MID", "ATT"] as const;
-type GroupFilter = (typeof GROUPS)[number];
+const GROUP_FILTERS: Array<{ value: GroupFilter; label: string }> = [
+  { value: "ALL", label: "All" },
+  { value: "GK", label: "GK" },
+  { value: "DEF", label: "DEF" },
+  { value: "MID", label: "MID" },
+  { value: "ATT", label: "ATT" },
+];
 
-function sortValue(player: PlayerSummary, key: SortKey): string | number {
-  switch (key) {
-    case "number":
-      return player.squadNumber ?? 255;
-    case "name":
-      return player.name;
-    case "position":
-      return player.position;
-    case "age":
-      return player.age;
-    case "fitness":
-      return player.fitness;
-    case "morale":
-      return player.morale;
-    case "form":
-      return player.form;
-    case "apps":
-      return player.apps;
-    case "goals":
-      return player.goals;
-    case "assists":
-      return player.assists;
-    case "rating":
-      return player.averageRating ?? 0;
-    case "value":
-      return player.value;
-    case "wage":
-      return player.wage;
+const FORMATIONS = ["4-4-2", "4-3-3", "3-5-2", "4-2-3-1"].map((value) => ({
+  value,
+  label: value,
+}));
+
+function slotY(slot: Tactics["slots"][number], hasAttackingMid: boolean): number {
+  if (slot.line === "gk") return 91;
+  if (slot.line === "def") return 72;
+  if (slot.line === "att") {
+    return slot.position === "ST" ? 18 : 26;
   }
+  if (slot.position === "DM") return 59;
+  if (slot.position === "AM") return 38;
+  if (slot.position === "AML" || slot.position === "AMR") {
+    return hasAttackingMid ? 44 : 50;
+  }
+  return 50;
 }
 
-function HeaderCell({
-  label,
-  sortKey,
-  active,
-  direction,
-  onSort,
-  align = "left",
-  className,
+function pitchPositions(tactics: Tactics): Map<number, { x: number; y: number }> {
+  const hasAttackingMid = tactics.slots.some((slot) => slot.position === "AM");
+  const buckets = new Map<string, Array<Tactics["slots"][number]>>();
+  for (const slot of tactics.slots) {
+    const y = slotY(slot, hasAttackingMid);
+    const key = `${slot.line}:${y}`;
+    const list = buckets.get(key) ?? [];
+    list.push(slot);
+    buckets.set(key, list);
+  }
+  const positions = new Map<number, { x: number; y: number }>();
+  for (const slots of buckets.values()) {
+    const sorted = [...slots].sort(
+      (first, second) => first.lane - second.lane || first.index - second.index,
+    );
+    sorted.forEach((slot, index) => {
+      const x = ((index + 1) / (sorted.length + 1)) * 100;
+      positions.set(slot.index, { x, y: slotY(slot, hasAttackingMid) });
+    });
+  }
+  return positions;
+}
+
+function PlayerShirt({
+  player,
+  club,
+  selected,
+  slotPosition,
 }: {
-  label: string;
-  sortKey: SortKey;
-  active: boolean;
-  direction: SortDirection;
-  onSort: (key: SortKey) => void;
-  align?: "left" | "right" | "center";
-  className?: string;
+  player: PlayerSummary | null;
+  club: Club | null;
+  selected: boolean;
+  slotPosition: string;
 }) {
+  const fit = player ? familiarity(slotPosition, player.position) : null;
   return (
-    <th
-      scope="col"
+    <span
       className={cn(
-        "h-8 whitespace-nowrap px-2 text-[9px] font-medium uppercase tracking-[0.12em] text-faint",
-        align === "right" && "text-right",
-        align === "center" && "text-center",
-        align === "left" && "text-left",
-        className,
+        "relative flex h-[34px] w-[34px] items-center justify-center rounded-full border-[3px] bg-ink-900 shadow-[0_2px_10px_rgba(0,0,0,0.45)]",
+        fit ? familiarityRing(fit) : "border-white/10",
+        selected && "outline outline-2 outline-white/80 outline-offset-1",
       )}
     >
-      <button
-        type="button"
-        onClick={() => onSort(sortKey)}
-        className={cn(
-          "inline-flex items-center gap-1 hover:text-mint",
-          align === "right" && "justify-end",
-          active && "text-mint",
-        )}
-      >
-        {label}
-        <span className={active ? "text-mint" : "text-line"}>
-          {active ? (direction === "asc" ? "▲" : "▼") : "·"}
-        </span>
-      </button>
-    </th>
+      <svg viewBox="0 0 32 32" className="h-5 w-5" aria-hidden="true">
+        <path
+          d="M10 4 5 8l2.5 5 2.5-1v15h12V12l2.5 1L27 8l-5-4-3 2h-6l-3-2Z"
+          fill={club?.primaryColor ?? "#10b981"}
+          stroke="rgba(0,0,0,0.4)"
+          strokeWidth="0.8"
+        />
+        <path d="M12 6h8" stroke={club?.secondaryColor ?? "#0b0f14"} strokeWidth="2" />
+      </svg>
+    </span>
   );
 }
 
 export function SquadScreen({
   squad,
   tactics,
+  club,
   loading,
-  togglingPlayerId,
+  saving,
   onNavigate,
-  onToggleStarter,
+  onSetTactics,
+  onAutoPick,
 }: {
   squad: Squad | null;
   tactics: Tactics | null;
+  club: Club | null;
   loading: boolean;
-  togglingPlayerId: number | null;
+  saving: boolean;
   onNavigate: Navigate;
-  onToggleStarter: (playerId: number) => void;
+  onSetTactics: (change: TacticsChange) => void;
+  onAutoPick: () => void;
 }) {
-  const [query, setQuery] = useState("");
-  const [group, setGroup] = useState<GroupFilter>("ALL");
-  const [sortKey, setSortKey] = useState<SortKey>("number");
-  const [direction, setDirection] = useState<SortDirection>("asc");
+  const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
+  const [selectedPlayerId, setSelectedPlayerId] = useState<number | null>(null);
+  const [columnView, setColumnView] = useState<ColumnView>("readiness");
+  const [groupFilter, setGroupFilter] = useState<GroupFilter>("ALL");
+  const [dragSource, setDragSource] = useState<DragSource>(null);
+  const [dropSlot, setDropSlot] = useState<number | null>(null);
 
-  const starters = useMemo(() => new Set(squad?.starters ?? []), [squad?.starters]);
+  const playerMap = useMemo(
+    () => new Map<number, PlayerSummary>((squad?.players ?? []).map((player) => [player.id, player])),
+    [squad?.players],
+  );
+  const roleById = useMemo(
+    () =>
+      new Map<number, string>(
+        (squad?.players ?? []).map((player) => [player.id, squadRole(player, squad)]),
+      ),
+    [squad],
+  );
 
-  const players = useMemo(() => {
-    if (!squad) return [];
-    const needle = query.trim().toLowerCase();
-    const filtered = squad.players.filter((player) => {
-      if (group !== "ALL" && player.positionGroup !== group) return false;
-      if (!needle) return true;
-      return (
-        player.name.toLowerCase().includes(needle) ||
-        player.position.toLowerCase().includes(needle) ||
-        player.nation.toLowerCase().includes(needle)
-      );
-    });
-    return filtered.toSorted((first, second) => {
-      const firstValue = sortValue(first, sortKey);
-      const secondValue = sortValue(second, sortKey);
-      const comparison =
-        typeof firstValue === "string" && typeof secondValue === "string"
-          ? firstValue.localeCompare(secondValue)
-          : Number(firstValue) - Number(secondValue);
-      return direction === "asc" ? comparison : -comparison;
-    });
-  }, [squad, query, group, sortKey, direction]);
+  const positions = useMemo(() => (tactics ? pitchPositions(tactics) : new Map()), [tactics]);
 
-  const onSort = (key: SortKey) => {
-    if (key === sortKey) {
-      setDirection((value) => (value === "asc" ? "desc" : "asc"));
-    } else {
-      setSortKey(key);
-      setDirection(key === "name" || key === "position" || key === "number" ? "asc" : "desc");
-    }
-  };
+  const selectedPlayer =
+    selectedPlayerId !== null ? playerMap.get(selectedPlayerId) ?? null : null;
+  const selectedSlotDefinition =
+    selectedSlot !== null ? tactics?.slots.find((slot) => slot.index === selectedSlot) ?? null : null;
 
-  if (!squad) {
+  const starters = useMemo(
+    () =>
+      (tactics?.starters ?? [])
+        .map((playerId) => playerMap.get(playerId))
+        .filter((player): player is PlayerSummary => Boolean(player)),
+    [tactics?.starters, playerMap],
+  );
+  const nonStarters = useMemo(() => {
+    const starterIds = new Set(tactics?.starters ?? []);
+    return (tactics?.bench ?? [])
+      .filter((playerId) => !starterIds.has(playerId))
+      .map((playerId) => playerMap.get(playerId))
+      .filter((player): player is PlayerSummary => Boolean(player));
+  }, [tactics?.bench, tactics?.starters, playerMap]);
+
+  const substitutes = nonStarters.slice(0, 7);
+  const reserves = nonStarters.slice(7);
+
+  const groups = useMemo(
+    () => [
+      { key: "starters", label: "Starting XI", players: starters, tone: "emerald" },
+      { key: "subs", label: "Substitutes", players: substitutes, tone: "amber" },
+      { key: "reserves", label: "Reserves", players: reserves, tone: "slate" },
+    ],
+    [starters, substitutes, reserves],
+  );
+
+  if (!squad || !tactics) {
     return (
-      <Panel title="SQUAD REGISTER" className="h-full">
-        {loading ? <LoadingBlock label="LOADING SQUAD" /> : <LoadingBlock label="NO SQUAD DATA" />}
+      <Panel title="Squad" className="h-full">
+        {loading ? <LoadingBlock label="Loading squad" /> : <LoadingBlock label="No squad data" />}
       </Panel>
     );
   }
 
-  const injuredCount = squad.players.filter((player) => player.injured).length;
-  const ratingCount = squad.players.filter((player) => player.apps > 0).length;
-  const teamRating =
-    ratingCount === 0
-      ? 0
-      : squad.players.reduce((total, player) => total + (player.averageRating ?? 0), 0) / ratingCount;
+  const startChange = (patch: Partial<TacticsChange>) => {
+    onSetTactics({
+      formation: tactics.formation,
+      mentality: tactics.mentality,
+      passing: tactics.passing,
+      pressing: tactics.pressing,
+      lineup: tactics.starters,
+      ...patch,
+    });
+  };
+
+  const swapSlots = (first: number, second: number) => {
+    if (saving || first === second) return;
+    const lineup = [...tactics.starters];
+    const firstPlayer = lineup[first];
+    const secondPlayer = lineup[second];
+    if (firstPlayer === undefined || secondPlayer === undefined) return;
+    lineup[first] = secondPlayer;
+    lineup[second] = firstPlayer;
+    startChange({ lineup });
+    setSelectedSlot(null);
+    setSelectedPlayerId(null);
+  };
+
+  const assignPlayer = (playerId: number, slotIndex: number) => {
+    if (saving) return;
+    const player = playerMap.get(playerId);
+    if (!player || player.injured) return;
+    const lineup = [...tactics.starters];
+    const existingSlot = lineup.indexOf(playerId);
+    if (existingSlot === slotIndex) {
+      setSelectedSlot(null);
+      setSelectedPlayerId(null);
+      return;
+    }
+    if (existingSlot >= 0) {
+      const replaced = lineup[slotIndex];
+      if (replaced === undefined) return;
+      lineup[slotIndex] = playerId;
+      lineup[existingSlot] = replaced;
+    } else {
+      if (lineup[slotIndex] === undefined) return;
+      lineup[slotIndex] = playerId;
+    }
+    startChange({ lineup });
+    setSelectedSlot(null);
+    setSelectedPlayerId(null);
+  };
+
+  const onSlotClick = (index: number) => {
+    if (selectedPlayerId !== null) {
+      assignPlayer(selectedPlayerId, index);
+      return;
+    }
+    if (selectedSlot === index) {
+      setSelectedSlot(null);
+      return;
+    }
+    if (selectedSlot !== null) {
+      swapSlots(selectedSlot, index);
+      return;
+    }
+    setSelectedSlot(index);
+  };
+
+  const onPlayerClick = (player: PlayerSummary) => {
+    if (selectedSlot !== null) {
+      assignPlayer(player.id, selectedSlot);
+      return;
+    }
+    if (selectedPlayerId === player.id) {
+      setSelectedPlayerId(null);
+      return;
+    }
+    setSelectedPlayerId(player.id);
+    const slot = tactics.slots.find((entry) => entry.playerId === player.id);
+    if (slot) setSelectedSlot(slot.index);
+  };
+
+  const dropOnSlot = (slotIndex: number) => {
+    if (!dragSource) return;
+    if (dragSource.kind === "slot") swapSlots(dragSource.index, slotIndex);
+    else assignPlayer(dragSource.playerId, slotIndex);
+    setDragSource(null);
+    setDropSlot(null);
+  };
+
+  const slotPlayer = (index: number) => {
+    const slot = tactics.slots.find((entry) => entry.index === index);
+    return slot?.playerId ? playerMap.get(slot.playerId) ?? null : null;
+  };
+
+  const compatibleIds = useMemo(() => {
+    if (selectedSlotDefinition === null) return new Set<number>();
+    return new Set(
+      squad.players
+        .filter(
+          (player) =>
+            !player.injured &&
+            familiarity(selectedSlotDefinition.position, player.position) !== "out",
+        )
+        .map((player) => player.id),
+    );
+  }, [selectedSlotDefinition, squad.players]);
+
+  const orderedForSlot = useMemo(() => {
+    if (selectedSlotDefinition === null) return [];
+    return [...squad.players]
+      .filter((player) => !player.injured)
+      .sort(
+        (first, second) =>
+          compatibilityScore(selectedSlotDefinition.position, second) -
+          compatibilityScore(selectedSlotDefinition.position, first),
+      )
+      .slice(0, 4);
+  }, [selectedSlotDefinition, squad.players]);
+
+  const conditionLabel =
+    selectedSlotDefinition !== null
+      ? `Assigning ${selectedSlotDefinition.positionLabel}${selectedPlayer ? ` · ${selectedPlayer.name}` : ""}`
+      : selectedPlayer
+        ? `${selectedPlayer.name} ready`
+        : null;
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2">
-      <div className="grid shrink-0 grid-cols-2 border border-line bg-ink-900 sm:grid-cols-3 xl:grid-cols-6">
-        <div className="border-b border-r border-line-soft px-3 py-2">
-          <p className="text-[9px] tracking-[0.16em] text-faint">SQUAD</p>
-          <p className="mt-0.5 text-base font-semibold tabnum text-paper">
-            {squad.players.length}
-            <span className="ml-1 text-[10px] font-normal text-faint">players</span>
-          </p>
-        </div>
-        <div className="border-b border-r border-line-soft px-3 py-2">
-          <p className="text-[9px] tracking-[0.16em] text-faint">AVG AGE</p>
-          <p className="mt-0.5 text-base font-semibold tabnum text-paper">
-            {(squad.averageAge ?? 0).toFixed(1)}
-          </p>
-        </div>
-        <div className="border-b border-r border-line-soft px-3 py-2">
-          <p className="text-[9px] tracking-[0.16em] text-faint">WEEKLY WAGES</p>
-          <p className="mt-0.5 text-base font-semibold tabnum text-paper">
-            {formatCompactMoney(squad.weeklyWageSpend)}
-            <span className="ml-1 text-[10px] font-normal text-faint">
-              / {formatCompactMoney(squad.wageBudget)}
-            </span>
-          </p>
-        </div>
-        <div className="border-b border-r border-line-soft px-3 py-2">
-          <p className="text-[9px] tracking-[0.16em] text-faint">SQUAD VALUE</p>
-          <p className="mt-0.5 text-base font-semibold tabnum text-gold">
-            {formatMoney(squad.squadValue)}
-          </p>
-        </div>
-        <div className="border-b border-r border-line-soft px-3 py-2">
-          <p className="text-[9px] tracking-[0.16em] text-faint">SHAPE</p>
-          <p className="mt-0.5 text-base font-semibold tabnum text-mint">{squad.formation}</p>
-        </div>
-        <div className="border-b border-line-soft px-3 py-2">
-          <p className="text-[9px] tracking-[0.16em] text-faint">FORM / INJURIES</p>
-          <p className="mt-0.5 text-base font-semibold tabnum text-paper">
-            {teamRating > 0 ? teamRating.toFixed(2) : "—"}
-            <span className={cn("ml-2 text-[11px]", injuredCount > 0 ? "text-danger" : "text-faint")}>
-              {injuredCount} out
-            </span>
-          </p>
-        </div>
-      </div>
-
-      <Panel
-        title={`SQUAD REGISTER · ${squad.clubName.toUpperCase()}`}
-        right={
-          <span className="text-[10px] text-faint">
-            {players.length}/{squad.players.length} shown
-          </span>
-        }
-        className="min-h-0 flex-1"
-        bodyClassName="flex min-h-0 flex-col"
-      >
-        <div className="flex flex-wrap items-center gap-2 border-b border-line-soft px-2 py-1.5">
-          <div className="flex items-center gap-0">
-            {GROUPS.map((value) => (
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      <div className="grid min-h-0 flex-1 gap-3 xl:grid-cols-[minmax(0,0.84fr)_minmax(0,1.16fr)]">
+        <section className="flex min-h-0 flex-col gap-2">
+          <div className="panel p-2.5">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <TacticsSelect
+                label="Formation"
+                value={tactics.formation}
+                options={FORMATIONS}
+                disabled={saving}
+                onChange={(value) => startChange({ formation: value, lineup: null })}
+              />
+              <TacticsSelect
+                label="Mentality"
+                value={tactics.mentality}
+                options={[
+                  { value: "defensive", label: "Defensive" },
+                  { value: "balanced", label: "Balanced" },
+                  { value: "attacking", label: "Attacking" },
+                  { value: "overload", label: "Overload" },
+                ]}
+                disabled={saving}
+                onChange={(value) => startChange({ mentality: value })}
+              />
+              <TacticsSelect
+                label="Passing"
+                value={tactics.passing}
+                options={[
+                  { value: "short", label: "Short" },
+                  { value: "mixed", label: "Mixed" },
+                  { value: "direct", label: "Direct" },
+                ]}
+                disabled={saving}
+                onChange={(value) => startChange({ passing: value })}
+              />
+              <TacticsSelect
+                label="Pressing"
+                value={tactics.pressing}
+                options={[
+                  { value: "low", label: "Low" },
+                  { value: "normal", label: "Normal" },
+                  { value: "high", label: "High" },
+                ]}
+                disabled={saving}
+                onChange={(value) => startChange({ pressing: value })}
+              />
+            </div>
+            <div className="mt-2 flex items-center justify-between gap-2 border-t border-line pt-2">
+              <span className="text-[10px] text-faint">
+                {saving ? "Saving changes…" : `${tactics.formation} · ${tactics.mentality}`}
+              </span>
               <button
-                key={value}
                 type="button"
-                onClick={() => setGroup(value)}
+                onClick={onAutoPick}
+                disabled={saving}
+                className="h-7 rounded-md border border-emerald-400/35 bg-emerald-400/10 px-2.5 text-[10px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-45"
+              >
+                Auto-pick XI
+              </button>
+            </div>
+          </div>
+
+          <div className="panel flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="flex min-h-[180px] flex-1 flex-col gap-2 p-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-faint">
+                  Starting XI
+                </span>
+                <span className="max-w-[60%] truncate text-[10px] text-faint">
+                  {conditionLabel ?? `${squad.formation} shape`}
+                </span>
+              </div>
+              <div className="relative mx-auto aspect-[5/6] max-h-full min-h-[300px] w-full max-w-[560px] overflow-hidden rounded-lg border border-emerald-400/12 bg-ink-950">
+                <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_45%,rgba(16,185,129,0.07),transparent_58%)]" />
+                <div className="absolute inset-x-2 inset-y-2 rounded border border-emerald-400/14" />
+                <div className="absolute left-1/2 top-1/2 h-20 w-20 -translate-x-1/2 -translate-y-1/2 rounded-full border border-emerald-400/12" />
+                <div className="absolute left-1/2 top-1/2 h-px w-full -translate-y-1/2 bg-emerald-400/[0.08]" />
+                <div className="absolute left-1/2 top-0 h-[15%] w-[34%] -translate-x-1/2 border-x border-b border-emerald-400/12" />
+                <div className="absolute bottom-0 left-1/2 h-[15%] w-[48%] -translate-x-1/2 border-x border-t border-emerald-400/12" />
+                <div className="absolute bottom-0 left-1/2 h-[7%] w-[24%] -translate-x-1/2 border-x border-t border-emerald-400/18" />
+
+                {tactics.slots.map((slot) => {
+                  const position = positions.get(slot.index) ?? { x: 50, y: 50 };
+                  const player = slotPlayer(slot.index);
+                  const isSelected = selectedSlot === slot.index;
+                  const isDropTarget = dropSlot === slot.index;
+                  const fit = player ? familiarity(slot.position, player.position) : null;
+                  return (
+                    <button
+                      key={slot.index}
+                      type="button"
+                      draggable={Boolean(player)}
+                      onDragStart={(event) => {
+                        if (!player) return;
+                        setDragSource({ kind: "slot", index: slot.index });
+                        event.dataTransfer.effectAllowed = "move";
+                      }}
+                      onDragEnd={() => {
+                        setDragSource(null);
+                        setDropSlot(null);
+                      }}
+                      onDragOver={(event) => {
+                        event.preventDefault();
+                        setDropSlot(slot.index);
+                      }}
+                      onDragLeave={() => setDropSlot((value) => (value === slot.index ? null : value))}
+                      onDrop={(event) => {
+                        event.preventDefault();
+                        dropOnSlot(slot.index);
+                      }}
+                      onClick={() => onSlotClick(slot.index)}
+                      className={cn(
+                        "absolute z-10 flex w-[80px] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-0.5 rounded-lg border px-1 py-1.5 text-center transition-colors",
+                        isDropTarget
+                          ? "border-white/60 bg-white/10"
+                          : isSelected
+                            ? "border-emerald-300/70 bg-emerald-400/12"
+                            : "border-white/[0.06] bg-ink-900/90 hover:border-emerald-400/35",
+                      )}
+                      style={{ left: `${position.x}%`, top: `${position.y}%` }}
+                      title={
+                        player
+                          ? `${player.name} · ${player.positionLabel} · ${fit ?? "natural"}`
+                          : `${slot.positionLabel} · empty`
+                      }
+                    >
+                      <span className="flex items-center gap-1">
+                        <PlayerShirt
+                          player={player}
+                          club={club}
+                          selected={isSelected}
+                          slotPosition={slot.position}
+                        />
+                        {!player ? (
+                          <span className="absolute inset-0 flex items-center justify-center rounded-full text-[10px] text-faint">
+                            +
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="flex w-full items-center justify-center gap-1">
+                        <PositionBadge
+                          code={slot.position}
+                          className="h-[14px] min-w-[22px] rounded-sm px-1 text-[8px]"
+                        />
+                        <span className="max-w-[46px] truncate text-[10px] font-medium text-paper">
+                          {player ? player.name.split(" ").slice(-1)[0] : "Empty"}
+                        </span>
+                      </span>
+                      {player ? (
+                        <>
+                          <span className="flex w-full items-center gap-1">
+                            <span className="h-[3px] flex-1 overflow-hidden rounded-full bg-ink-700">
+                              <span
+                                className={cn(
+                                  "block h-full rounded-full",
+                                  player.fitness >= 80
+                                    ? "bg-emerald-500"
+                                    : player.fitness >= 60
+                                      ? "bg-lime-400"
+                                      : player.fitness >= 45
+                                        ? "bg-amber-400"
+                                        : "bg-red-500",
+                                )}
+                                style={{ width: `${Math.max(3, player.fitness)}%` }}
+                              />
+                            </span>
+                            <span className="text-[8px] tabnum text-faint">{player.fitness}</span>
+                          </span>
+                          <span className="flex items-center gap-1">
+                            <span
+                              className={cn(
+                                "inline-flex h-[13px] min-w-[15px] items-center justify-center rounded-sm border px-1 text-[8px] font-semibold tabnum",
+                                player.form >= 15
+                                  ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-300"
+                                  : player.form >= 10
+                                    ? "border-amber-400/30 bg-amber-400/10 text-amber-300"
+                                    : "border-red-400/30 bg-red-400/10 text-red-300",
+                              )}
+                            >
+                              {player.form}
+                            </span>
+                          </span>
+                        </>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+              {selectedSlotDefinition ? (
+                <div className="shrink-0 rounded-md border border-emerald-400/20 bg-emerald-400/[0.05] px-2.5 py-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] text-emerald-200/90">
+                      Best available for {selectedSlotDefinition.positionLabel}
+                    </span>
+                    <span className="text-[9px] text-faint">Click to assign</span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {orderedForSlot.map((player) => (
+                      <button
+                        key={player.id}
+                        type="button"
+                        onClick={() => assignPlayer(player.id, selectedSlotDefinition.index)}
+                        className="inline-flex items-center gap-1.5 rounded border border-line bg-ink-900 px-1.5 py-0.5 text-[10px] text-muted hover:border-emerald-400/30 hover:text-paper"
+                      >
+                        <span className="font-medium text-paper">
+                          {player.name.split(" ").slice(-1)[0]}
+                        </span>
+                        <span className="tabnum">{player.currentAbility}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </section>
+
+        <section className="panel flex min-h-0 flex-col overflow-hidden">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-3 py-2">
+            <Segmented options={GROUP_FILTERS} value={groupFilter} onChange={setGroupFilter} />
+            <div className="ml-auto flex items-center gap-2">
+              {selectedSlot !== null || selectedPlayerId !== null ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedSlot(null);
+                    setSelectedPlayerId(null);
+                  }}
+                  className="h-7 rounded-md border border-line px-2 text-[10px] text-muted hover:bg-ink-800 hover:text-paper"
+                >
+                  Clear
+                </button>
+              ) : null}
+              <Segmented
+                options={[
+                  { value: "readiness", label: "Match readiness" },
+                  { value: "contracts", label: "Contracts & value" },
+                ]}
+                value={columnView}
+                onChange={setColumnView}
+              />
+            </div>
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto">
+            <table className="w-full min-w-[500px] border-collapse text-left text-[11px]">
+              <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
+                <tr>
+                  <th className="h-8 w-9 px-2 text-center text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                    #
+                  </th>
+                  <th className="h-8 min-w-[130px] px-2 text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                    Player
+                  </th>
+                  <th className="h-8 w-10 px-1 text-center text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                    Pos
+                  </th>
+                  {columnView === "readiness" ? (
+                    <>
+                      <th className="h-8 w-9 px-1 text-center text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                        Age
+                      </th>
+                      <th className="h-8 w-[78px] px-1 text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                        Cond
+                      </th>
+                      <th className="h-8 w-9 px-1 text-center text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                        Mor
+                      </th>
+                      <th className="h-8 w-10 px-1 text-center text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                        Form
+                      </th>
+                      <th className="h-8 w-11 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                        Avg
+                      </th>
+                    </>
+                  ) : (
+                    <>
+                      <th className="h-8 w-[72px] px-1 text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                        Role
+                      </th>
+                      <th className="h-8 w-[66px] px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                        Wage
+                      </th>
+                      <th className="h-8 w-[72px] px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                        Expires
+                      </th>
+                      <th className="h-8 w-[64px] px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                        Value
+                      </th>
+                    </>
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {groups.map((group) => {
+                  const filtered =
+                    groupFilter === "ALL"
+                      ? group.players
+                      : group.players.filter((player) => player.positionGroup === groupFilter);
+                  return (
+                    <GroupRows
+                      key={group.key}
+                      label={group.label}
+                      count={filtered.length}
+                      tone={group.tone}
+                      players={filtered}
+                      columnView={columnView}
+                      selectedSlot={selectedSlotDefinition}
+                      selectedPlayerId={selectedPlayerId}
+                      compatibleIds={compatibleIds}
+                      roleById={roleById}
+                      form={squad.formation}
+                      onNavigate={onNavigate}
+                      onPlayerClick={onPlayerClick}
+                      onDragStart={(playerId) => setDragSource({ kind: "player", playerId })}
+                      onDragEnd={() => setDragSource(null)}
+                      emptyMessage={
+                        group.players.length === 0
+                          ? group.key === "reserves"
+                            ? "No reserve players"
+                            : "No players"
+                          : "No players match this filter"
+                      }
+                    />
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line px-3 py-1.5 text-[10px] text-faint">
+            <span>
+              {squad.players.length} players · {formatCompactMoney(squad.weeklyWageSpend)} p/w
+            </span>
+            <span>
+              {squad.leagueName}
+              {squad.leaguePosition ? ` · ${squad.leaguePosition}` : ""}
+            </span>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function GroupRows({
+  label,
+  count,
+  tone,
+  players,
+  columnView,
+  selectedSlot,
+  selectedPlayerId,
+  compatibleIds,
+  roleById,
+  form,
+  onNavigate,
+  onPlayerClick,
+  onDragStart,
+  onDragEnd,
+  emptyMessage,
+}: {
+  label: string;
+  count: number;
+  tone: string;
+  players: PlayerSummary[];
+  columnView: ColumnView;
+  selectedSlot: Tactics["slots"][number] | null;
+  selectedPlayerId: number | null;
+  compatibleIds: Set<number>;
+  roleById: Map<number, string>;
+  form: string;
+  onNavigate: Navigate;
+  onPlayerClick: (player: PlayerSummary) => void;
+  onDragStart: (playerId: number) => void;
+  onDragEnd: () => void;
+  emptyMessage: string;
+}) {
+  const columns = columnView === "readiness" ? 8 : 7;
+  return (
+    <>
+      <tr>
+        <td
+          colSpan={columns}
+          className="h-7 border-y border-line bg-ink-950/45 px-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-faint"
+        >
+          <span className="flex items-center gap-2">
+            <span
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                tone === "emerald"
+                  ? "bg-emerald-400"
+                  : tone === "amber"
+                    ? "bg-amber-400"
+                    : "bg-slate-500",
+              )}
+            />
+            {label}
+            <span className="font-normal normal-case tracking-normal text-faint/80">
+              {count} · {form}
+            </span>
+          </span>
+        </td>
+      </tr>
+      {players.length === 0 ? (
+        <tr>
+          <td colSpan={columns} className="px-3 py-4 text-center text-[10px] text-faint">
+            {emptyMessage}
+          </td>
+        </tr>
+      ) : (
+        players.map((player) => {
+          const compatible = selectedSlot ? compatibleIds.has(player.id) : false;
+          const outOfPosition = selectedSlot
+            ? familiarity(selectedSlot.position, player.position) === "out"
+            : false;
+          const selected = selectedPlayerId === player.id;
+          return (
+            <tr
+              key={player.id}
+              draggable={!player.injured}
+              onDragStart={() => onDragStart(player.id)}
+              onDragEnd={onDragEnd}
+              onClick={() => onPlayerClick(player)}
+              className={cn(
+                "h-[30px] cursor-pointer border-b border-line-soft/60 transition-colors",
+                selected
+                  ? "bg-emerald-400/12"
+                  : compatible
+                    ? "bg-emerald-400/[0.055] hover:bg-emerald-400/[0.09]"
+                    : "hover:bg-ink-800/60",
+                outOfPosition && "opacity-55",
+                player.injured && "opacity-50",
+              )}
+            >
+              <td
                 className={cn(
-                  "h-[24px] border px-2 text-[10px] tracking-[0.08em]",
-                  "-ml-px first:ml-0",
-                  group === value ? "segmented-active relative z-10" : "segmented",
+                  "px-2 text-center text-[10px] tabnum",
+                  player.starter ? "border-l-2 border-l-emerald-400 text-emerald-300" : "text-faint",
                 )}
               >
-                {value}
-              </button>
-            ))}
-          </div>
-          <label className="flex h-[24px] items-center gap-2 border border-line bg-ink-950 px-2 focus-within:border-mint/50">
-            <span className="text-[9px] tracking-[0.12em] text-faint">FILTER</span>
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="player / position / nation"
-              className="w-48 bg-transparent text-[11px] text-paper outline-none placeholder:text-faint"
-              aria-label="Filter squad"
-            />
-          </label>
-          <span className="ml-auto hidden text-[9px] tracking-[0.12em] text-faint lg:inline">
-            CLICK COLUMN TO SORT · CLICK A ROW TO OPEN THE PROFILE
-          </span>
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-auto">
-          <table className="w-full min-w-[1040px] border-collapse text-left text-[11px]">
-            <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
-              <tr>
-                <HeaderCell
-                  label="#"
-                  sortKey="number"
-                  active={sortKey === "number"}
-                  direction={direction}
-                  onSort={onSort}
-                  align="center"
-                  className="w-10"
+                {player.squadNumber ?? "—"}
+              </td>
+              <td className="max-w-[190px] px-2">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <EntityLink
+                    kind="player"
+                    id={player.id}
+                    label={player.name}
+                    onNavigate={onNavigate}
+                    className="truncate text-paper"
+                  />
+                  {player.injured ? (
+                    <span className="inline-flex h-[15px] items-center rounded-sm border border-red-400/30 bg-red-400/10 px-1 text-[8px] font-semibold text-red-300">
+                      INJ
+                    </span>
+                  ) : null}
+                  {compatible ? (
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" title="Fits this slot" />
+                  ) : null}
+                </div>
+              </td>
+              <td className="px-1 text-center">
+                <PositionBadge
+                  code={player.position}
+                  group={player.positionGroup}
+                  className="h-[17px] min-w-[26px] px-1 text-[9px]"
                 />
-                <HeaderCell
-                  label="Player"
-                  sortKey="name"
-                  active={sortKey === "name"}
-                  direction={direction}
-                  onSort={onSort}
-                  className="min-w-40"
-                />
-                <HeaderCell
-                  label="Pos"
-                  sortKey="position"
-                  active={sortKey === "position"}
-                  direction={direction}
-                  onSort={onSort}
-                  align="center"
-                />
-                <HeaderCell
-                  label="Age"
-                  sortKey="age"
-                  active={sortKey === "age"}
-                  direction={direction}
-                  onSort={onSort}
-                  align="center"
-                />
-                <HeaderCell
-                  label="Condition"
-                  sortKey="fitness"
-                  active={sortKey === "fitness"}
-                  direction={direction}
-                  onSort={onSort}
-                />
-                <HeaderCell
-                  label="Morale"
-                  sortKey="morale"
-                  active={sortKey === "morale"}
-                  direction={direction}
-                  onSort={onSort}
-                  align="center"
-                />
-                <HeaderCell
-                  label="Form"
-                  sortKey="form"
-                  active={sortKey === "form"}
-                  direction={direction}
-                  onSort={onSort}
-                  align="center"
-                />
-                <HeaderCell
-                  label="Apps"
-                  sortKey="apps"
-                  active={sortKey === "apps"}
-                  direction={direction}
-                  onSort={onSort}
-                  align="right"
-                />
-                <HeaderCell
-                  label="Gls"
-                  sortKey="goals"
-                  active={sortKey === "goals"}
-                  direction={direction}
-                  onSort={onSort}
-                  align="right"
-                />
-                <HeaderCell
-                  label="Ast"
-                  sortKey="assists"
-                  active={sortKey === "assists"}
-                  direction={direction}
-                  onSort={onSort}
-                  align="right"
-                />
-                <HeaderCell
-                  label="Av Rat"
-                  sortKey="rating"
-                  active={sortKey === "rating"}
-                  direction={direction}
-                  onSort={onSort}
-                  align="right"
-                />
-                <HeaderCell
-                  label="Value"
-                  sortKey="value"
-                  active={sortKey === "value"}
-                  direction={direction}
-                  onSort={onSort}
-                  align="right"
-                />
-                <th
-                  scope="col"
-                  className="h-8 px-2 text-right text-[9px] font-medium uppercase tracking-[0.12em] text-faint"
-                >
-                  Contract
-                </th>
-                <th
-                  scope="col"
-                  className="h-8 px-2 text-center text-[9px] font-medium uppercase tracking-[0.12em] text-faint"
-                >
-                  XI
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {players.map((player) => {
-                const starter = starters.has(player.id);
-                const busy = togglingPlayerId === player.id;
-                return (
-                  <tr
-                    key={player.id}
-                    className={cn(
-                      "h-[32px] cursor-pointer border-b border-line-soft/60 hover:bg-mint/[0.045]",
-                      starter && "bg-mint/[0.035]",
-                    )}
-                    onClick={() => onNavigate({ kind: "player", playerId: player.id })}
-                  >
-                    <td
-                      className={cn(
-                        "px-2 text-center text-[10px] tabnum",
-                        starter ? "border-l-2 border-l-mint text-mint" : "text-faint",
-                      )}
-                    >
-                      {player.squadNumber ?? "—"}
-                    </td>
-                    <td className="max-w-52 px-2">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <EntityLink
-                          kind="player"
-                          id={player.id}
-                          label={player.name}
-                          onNavigate={onNavigate}
-                          className="truncate"
-                        />
-                        {player.injured ? (
-                          <span
-                            className="inline-flex h-[15px] items-center border border-danger/40 bg-danger/10 px-1 text-[8px] font-semibold text-danger"
-                            title={player.injuryDays ? `Out for ${player.injuryDays} days` : "Injured"}
-                          >
-                            INJ
-                          </span>
-                        ) : null}
-                        {player.starter ? (
-                          <span className="inline-flex h-[15px] items-center border border-mint/35 bg-mint/10 px-1 text-[8px] font-semibold text-mint">
-                            XI
-                          </span>
-                        ) : null}
-                      </div>
-                    </td>
-                    <td className="px-2 text-center">
-                      <PositionBadge code={player.position} group={player.positionGroup} />
-                    </td>
-                    <td className="px-2 text-center tabnum text-muted">{player.age}</td>
-                    <td className="px-2">
-                      <ConditionBar value={player.fitness} />
-                    </td>
-                    <td className="px-2 text-center">
-                      <MoraleMeter value={player.morale} />
-                    </td>
-                    <td className="px-2 text-center">
-                      <span className="inline-flex items-center gap-1">
-                        <span className="h-[3px] w-10 overflow-hidden bg-ink-800">
-                          <span
-                            className={cn(
-                              "block h-full",
-                              player.form >= 15
-                                ? "bg-mint"
-                                : player.form >= 10
-                                  ? "bg-gold"
-                                  : "bg-danger",
-                            )}
-                            style={{ width: `${(player.form / 20) * 100}%` }}
-                          />
-                        </span>
-                        <span className="w-5 text-right tabnum text-muted">{player.form}</span>
-                      </span>
-                    </td>
-                    <td className="px-2 text-right tabnum text-muted">{player.apps}</td>
-                    <td className="px-2 text-right tabnum text-paper">{player.goals}</td>
-                    <td className="px-2 text-right tabnum text-muted">{player.assists}</td>
-                    <td className={cn("px-2 text-right tabnum", ratingClass(player.averageRating ?? 0))}>
-                      {player.averageRating && player.averageRating > 0 ? player.averageRating.toFixed(2) : "—"}
-                    </td>
-                    <td className="px-2 text-right tabnum text-gold">
-                      {formatMoney(player.value)}
-                    </td>
-                    <td className="px-2 text-right text-[10px] tabnum text-faint">
-                      {formatDate(player.contractExpires)}
-                    </td>
-                    <td className="px-2 text-center">
-                      <button
-                        type="button"
-                        disabled={player.injured || busy}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onToggleStarter(player.id);
-                        }}
-                        className={cn(
-                          "h-[21px] min-w-12 border px-1.5 text-[9px] font-semibold tracking-[0.06em]",
-                          starter
-                            ? "border-line bg-ink-800 text-muted hover:border-danger/40 hover:text-danger"
-                            : "border-mint/35 bg-mint/10 text-mint hover:bg-mint/20",
-                          (player.injured || busy) && "opacity-35",
-                        )}
-                        title={starter ? "Send to the bench" : "Pick in the starting XI"}
-                      >
-                        {busy ? "…" : starter ? "BENCH" : "START"}
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-              {players.length === 0 ? (
-                <tr>
-                  <td colSpan={14} className="px-3 py-8 text-center text-[11px] text-faint">
-                    No players match the filter.
+              </td>
+              {columnView === "readiness" ? (
+                <>
+                  <td className="px-1 text-center tabnum text-muted">{player.age}</td>
+                  <td className="px-1">
+                    <ConditionBar value={player.fitness} />
                   </td>
-                </tr>
-              ) : null}
-            </tbody>
-          </table>
-        </div>
+                  <td className="px-1 text-center">
+                    <MoraleMeter value={player.morale} />
+                  </td>
+                  <td className="px-1 text-center tabnum text-muted">{player.form}</td>
+                  <td
+                    className={cn(
+                      "px-1 text-right tabnum",
+                      ratingClass(player.averageRating ?? 0),
+                    )}
+                  >
+                    {player.averageRating && player.averageRating > 0
+                      ? player.averageRating.toFixed(2)
+                      : "—"}
+                  </td>
+                </>
+              ) : (
+                <>
+                  <td className="px-1 text-[10px] text-muted">
+                    {roleById.get(player.id) ?? "Squad player"}
+                  </td>
+                  <td className="px-1 text-right tabnum text-paper">{formatMoney(player.wage)}</td>
+                  <td className="px-1 text-right text-[10px] tabnum text-faint">
+                    {formatDate(player.contractExpires)}
+                  </td>
+                  <td className="px-1 text-right tabnum text-amber-300">
+                    {formatMoney(player.value)}
+                  </td>
+                </>
+              )}
+            </tr>
+          );
+        })
+      )}
+    </>
+  );
+}
 
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line-soft px-2 py-1.5 text-[9px] tracking-[0.08em] text-faint">
-          <span>
-            XI: {squad.formation} · {squad.players.length - squad.starters.length} on the bench ·{" "}
-            {formatCompactMoney(squad.weeklyWageSpend)} p/w
-          </span>
-          <span>
-            {squad.leagueName.toUpperCase()} ·{" "}
-            {squad.leaguePosition ? `${squad.leaguePosition}${squad.leaguePosition === 1 ? "ST" : "TH"}` : "UNPLACED"}
-            {tactics ? ` · ${tactics.mentality.toUpperCase()}` : ""}
-          </span>
-        </div>
-      </Panel>
-    </div>
+function TacticsSelect({
+  label,
+  value,
+  options,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: Array<{ value: string; label: string }>;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="flex min-w-0 flex-col gap-1">
+      <span className="text-[10px] text-faint">{label}</span>
+      <select
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+        className="h-8 w-full rounded-md border border-line bg-ink-950 px-1.5 text-[11px] text-paper outline-none focus:border-emerald-400/40 disabled:opacity-45"
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value} className="bg-ink-900">
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }

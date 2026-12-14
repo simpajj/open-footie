@@ -64,15 +64,15 @@ export function MatchScreen({
 
   if (loading) {
     return (
-      <Panel title="MATCH REPORT" className="h-full">
-        <LoadingBlock label="LOADING MATCH REPORT" />
+      <Panel title="Match report" className="h-full">
+        <LoadingBlock label="Loading match report" />
       </Panel>
     );
   }
 
   if (error || !report) {
     return (
-      <Panel title="MATCH REPORT" className="h-full">
+      <Panel title="Match report" className="h-full">
         <div className="p-3">
           <ErrorBlock message={error ?? "Match not found."} />
         </div>
@@ -88,8 +88,8 @@ export function MatchScreen({
     <div className="flex h-full min-h-0 flex-col gap-2 overflow-y-auto pr-0.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-[13px] font-semibold tracking-[0.18em] text-paper">MATCH REPORT</h1>
-          <p className="mt-0.5 text-[10px] text-faint">
+          <h1 className="text-[13px] font-semibold tracking-[0.18em] text-paper">Match report</h1>
+          <p className="mt-0.5 text-[10px] tabnum text-faint">
             {report.leagueName} · Matchday {fixture.matchday} · {formatDate(fixture.dateIso)} ·{" "}
             {report.venue}
           </p>
@@ -141,7 +141,7 @@ export function MatchScreen({
               <p className="text-2xl font-semibold tracking-[0.2em] text-faint">VS</p>
             )}
             <p className="text-[9px] tracking-[0.18em] text-faint">
-              {fixture.played ? (homeWin ? "HOME WIN" : awayWin ? "AWAY WIN" : "DRAW") : "UPCOMING"}
+              {fixture.played ? (homeWin ? "Home win" : awayWin ? "Away win" : "Draw") : "Upcoming"}
             </p>
           </div>
           <MatchTeamLink
@@ -155,7 +155,7 @@ export function MatchScreen({
           />
         </div>
         <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-1 border-t border-line-soft px-3 py-2 text-[9px] tracking-[0.1em] text-faint">
-          <span>{formatDate(fixture.dateIso)}</span>
+          <span className="tabnum">{formatDate(fixture.dateIso)}</span>
           <span>{report.venue.toUpperCase()}</span>
           <span>{report.leagueName.toUpperCase()}</span>
           <span>MATCHDAY {fixture.matchday}</span>
@@ -165,7 +165,7 @@ export function MatchScreen({
       {liveReport ? <LiveStatsPanel live={liveReport} /> : null}
 
       <div className="grid gap-2 md:grid-cols-2">
-        <Panel title="HOME FORM" bodyClassName="p-3">
+        <Panel title="Home form" bodyClassName="p-3">
           <div className="flex items-center justify-between gap-3">
             <div>
               <p className="text-[10px] text-faint">Last five</p>
@@ -179,7 +179,7 @@ export function MatchScreen({
             </div>
           </div>
           <div className="mt-3 border-t border-line-soft pt-2">
-            <p className="text-[9px] tracking-[0.14em] text-faint">TOP SCORER</p>
+            <p className="text-[9px] tracking-[0.14em] text-faint">Top scorer</p>
             {report.home.topScorer ? (
               <div className="mt-1 flex items-center justify-between gap-2 text-[11px]">
                 <EntityLink
@@ -196,7 +196,7 @@ export function MatchScreen({
           </div>
         </Panel>
 
-        <Panel title="AWAY FORM" bodyClassName="p-3">
+        <Panel title="Away form" bodyClassName="p-3">
           <div className="flex items-center justify-between gap-3">
             <div>
               <p className="text-[10px] text-faint">Last five</p>
@@ -210,7 +210,7 @@ export function MatchScreen({
             </div>
           </div>
           <div className="mt-3 border-t border-line-soft pt-2">
-            <p className="text-[9px] tracking-[0.14em] text-faint">TOP SCORER</p>
+            <p className="text-[9px] tracking-[0.14em] text-faint">Top scorer</p>
             {report.away.topScorer ? (
               <div className="mt-1 flex items-center justify-between gap-2 text-[11px]">
                 <EntityLink
@@ -228,18 +228,18 @@ export function MatchScreen({
         </Panel>
       </div>
 
-      <Panel title="HEAD TO HEAD · RECENT MEETINGS" bodyClassName="min-h-0">
+      <Panel title="Head to head · recent meetings" bodyClassName="min-h-0">
         {report.recentMeetings.length === 0 ? (
-          <EmptyState title="FIRST MEETING" body="These clubs have not met earlier in the loaded season." />
+          <EmptyState title="First meeting" body="These clubs have not met earlier in the loaded season." />
         ) : (
           <table className="w-full min-w-[560px] border-collapse text-left text-[11px]">
             <thead className="bg-ink-850">
               <tr>
-                <th className="h-8 px-2 text-[9px] font-medium tracking-[0.12em] text-faint">DATE</th>
-                <th className="h-8 px-2 text-right text-[9px] font-medium tracking-[0.12em] text-faint">HOME</th>
-                <th className="h-8 w-20 px-2 text-center text-[9px] font-medium tracking-[0.12em] text-faint">SCORE</th>
-                <th className="h-8 px-2 text-[9px] font-medium tracking-[0.12em] text-faint">AWAY</th>
-                <th className="h-8 w-16 px-2 text-right text-[9px] font-medium tracking-[0.12em] text-faint">MD</th>
+                <th className="h-8 px-2 text-[10px] font-medium tracking-[0.12em] text-faint">DATE</th>
+                <th className="h-8 px-2 text-right text-[10px] font-medium tracking-[0.12em] text-faint">HOME</th>
+                <th className="h-8 w-20 px-2 text-center text-[10px] font-medium tracking-[0.12em] text-faint">SCORE</th>
+                <th className="h-8 px-2 text-[10px] font-medium tracking-[0.12em] text-faint">AWAY</th>
+                <th className="h-8 w-16 px-2 text-right text-[10px] font-medium tracking-[0.12em] text-faint">MD</th>
               </tr>
             </thead>
             <tbody>
@@ -277,13 +277,12 @@ export function MatchScreen({
         )}
       </Panel>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[9px] tracking-[0.1em] text-faint">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-faint">
         <span>
           {fixture.played
-            ? `RESULT: ${fixture.homeName.toUpperCase()} ${fixture.homeGoals}–${fixture.awayGoals} ${fixture.awayName.toUpperCase()}`
-            : "FIXTURE PREVIEW · RESULT NOT YET PLAYED"}
+            ? `${fixture.homeName} ${fixture.homeGoals}–${fixture.awayGoals} ${fixture.awayName}`
+            : "Fixture preview · result not yet played"}
         </span>
-        <span>CLICK A CLUB OR PLAYER NAME TO FOLLOW THE LINK</span>
       </div>
     </div>
   );
@@ -340,26 +339,26 @@ function LiveStatsPanel({ live }: { live: LiveMatch }) {
     .slice(0, 5);
   const rows = [
     {
-      label: "POSSESSION",
+      label: "Possession",
       home: `${(live.stats.possessionHome ?? 50).toFixed(0)}%`,
       away: `${(live.stats.possessionAway ?? 50).toFixed(0)}%`,
     },
-    { label: "SHOTS", home: live.stats.home.shots, away: live.stats.away.shots },
+    { label: "Shots", home: live.stats.home.shots, away: live.stats.away.shots },
     {
-      label: "ON TARGET",
+      label: "On target",
       home: live.stats.home.shotsOnTarget,
       away: live.stats.away.shotsOnTarget,
     },
-    { label: "FOULS", home: live.stats.home.fouls, away: live.stats.away.fouls },
+    { label: "Fouls", home: live.stats.home.fouls, away: live.stats.away.fouls },
     {
-      label: "EXPECTED GOALS",
+      label: "Expected goals",
       home: (live.stats.home.xg ?? 0).toFixed(2),
       away: (live.stats.away.xg ?? 0).toFixed(2),
     },
   ];
   return (
     <Panel
-      title="LIVE MATCH STATISTICS · SAVED TO SQLITE"
+      title="Match statistics"
       right={<span className="text-[9px] tracking-[0.1em] text-faint">90 MINUTES</span>}
       bodyClassName="p-3"
     >

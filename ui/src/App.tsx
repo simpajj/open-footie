@@ -1,15 +1,23 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { commands } from "./bindings";
+import { CommandPalette } from "./components/CommandPalette";
 import {
-  Crest,
-  ErrorBlock,
-  Kbd,
-  LoadingBlock,
-  Panel,
-} from "./components/ui";
-import { formatMoney } from "./lib/format";
-import { useRouteHistory } from "./lib/history";
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  CalendarIcon,
+  InboxIcon,
+  MenuIcon,
+  PlayIcon,
+  SearchIcon,
+  SquadIcon,
+  TableIcon,
+  TransferIcon,
+  WalletIcon,
+} from "./components/icons";
+import { Crest, ErrorBlock, LoadingBlock, Panel } from "./components/ui";
+import { cn, daysBetween, formatMoney, ordinal } from "./lib/format";
+import { useRouteHistory, type Route } from "./lib/history";
 import type {
   AdvanceReport,
   AppStatus,
@@ -19,8 +27,10 @@ import type {
   LeagueSummary,
   LeagueTable,
   PlayerSummary,
+  SaveSummary,
   Squad,
   Tactics,
+  TransferMarket,
 } from "./lib/models";
 import { loadShortlist, saveShortlist } from "./lib/preferences";
 import { ClubScreen } from "./screens/ClubScreen";
@@ -35,17 +45,17 @@ import { NewGameScreen } from "./screens/NewGameScreen";
 import { PlayerScreen } from "./screens/PlayerScreen";
 import { SearchScreen } from "./screens/SearchScreen";
 import { SquadScreen } from "./screens/SquadScreen";
-import { TacticsScreen } from "./screens/TacticsScreen";
+import { TitleScreen } from "./screens/TitleScreen";
 
 const TAURI_AVAILABLE =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 const STOP_LABELS: Record<NonNullable<AdvanceReport["stop"]>, string> = {
-  user_match: "MATCHDAY",
-  injury_to_starter: "INJURY",
-  transfer_offer: "TRANSFER OFFER",
-  month_end: "MONTH END",
-  season_end: "SEASON END",
+  user_match: "Matchday",
+  injury_to_starter: "Injury",
+  transfer_offer: "Transfer offer",
+  month_end: "Board review",
+  season_end: "Season complete",
 };
 
 const PHASE_LABELS: Record<AppStatus["engine"]["phase"], string> = {
@@ -62,11 +72,21 @@ type TacticsChange = {
   lineup: number[] | null;
 };
 
+function isTypingTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    (target instanceof HTMLElement && target.isContentEditable)
+  );
+}
+
 export default function App() {
-  const { route, push, back, forward, canBack, canForward } = useRouteHistory({
-    kind: "squad",
+  const { route, push, reset, back, forward, canBack, canForward } = useRouteHistory({
+    kind: "title",
   });
 
+  const [careerActive, setCareerActive] = useState(false);
   const [status, setStatus] = useState<AppStatus | null>(null);
   const [squad, setSquad] = useState<Squad | null>(null);
   const [tactics, setTactics] = useState<Tactics | null>(null);
@@ -75,71 +95,34 @@ export default function App() {
   const [table, setTable] = useState<LeagueTable | null>(null);
   const [fixtures, setFixtures] = useState<Fixture[]>([]);
   const [club, setClub] = useState<Club | null>(null);
+  const [market, setMarket] = useState<TransferMarket | null>(null);
   const [allPlayers, setAllPlayers] = useState<PlayerSummary[] | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [advancing, setAdvancing] = useState(false);
   const [lastReport, setLastReport] = useState<AdvanceReport | null>(null);
-  const [togglingPlayerId, setTogglingPlayerId] = useState<number | null>(null);
   const [tacticsSaving, setTacticsSaving] = useState(false);
   const [shortlist, setShortlist] = useState<Set<number>>(loadShortlist);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [saves, setSaves] = useState<SaveSummary[]>([]);
+  const [savesLoading, setSavesLoading] = useState(true);
 
-  const loadGame = useCallback(async () => {
-    if (!TAURI_AVAILABLE) {
-      setError(
-        "Desktop bridge not detected. Launch the app with `cargo tauri dev` instead of opening the Vite URL directly.",
-      );
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const nextStatus = await commands.getAppStatus();
-      setStatus(nextStatus);
-      const [nextSquad, nextTactics, nextInbox, nextLeagues, nextClub] = await Promise.all([
-        commands.getSquad(),
-        commands.getTactics(),
-        commands.getInbox(80),
-        commands.getLeagues(),
-        commands.getClub(nextStatus.engine.clubId),
-      ]);
-      setSquad(nextSquad);
-      setTactics(nextTactics);
-      setInbox(nextInbox);
-      setLeagues(nextLeagues);
-      setClub(nextClub);
-      const leagueId =
-        nextLeagues.find((entry) => entry.isUserLeague)?.id ?? nextStatus.engine.leagueId;
-      const [nextTable, nextFixtures] = await Promise.all([
-        commands.getLeagueTable(leagueId),
-        commands.getFixtures(leagueId),
-      ]);
-      setTable(nextTable);
-      setFixtures(nextFixtures);
-      setAllPlayers(null);
-      setSearchError(null);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  const refreshGame = useCallback(async () => {
+  const refreshGame = useCallback(async (): Promise<AppStatus> => {
     const nextStatus = await commands.getAppStatus();
     setStatus(nextStatus);
-    const [nextSquad, nextTactics, nextInbox, nextTable, nextFixtures, nextClub, nextLeagues] =
+    const leagueId = nextStatus.engine.leagueId;
+    const [nextSquad, nextTactics, nextInbox, nextTable, nextFixtures, nextClub, nextLeagues, nextMarket] =
       await Promise.all([
         commands.getSquad(),
         commands.getTactics(),
         commands.getInbox(80),
-        commands.getLeagueTable(nextStatus.engine.leagueId),
-        commands.getFixtures(nextStatus.engine.leagueId),
+        commands.getLeagueTable(leagueId),
+        commands.getFixtures(leagueId),
         commands.getClub(nextStatus.engine.clubId),
         commands.getLeagues(),
+        commands.getTransferMarket().catch(() => null),
       ]);
     setSquad(nextSquad);
     setTactics(nextTactics);
@@ -148,13 +131,66 @@ export default function App() {
     setFixtures(nextFixtures);
     setClub(nextClub);
     setLeagues(nextLeagues);
+    setMarket(nextMarket);
     setAllPlayers(null);
     setSearchError(null);
+    return nextStatus;
+  }, []);
+
+  const loadSaves = useCallback(async () => {
+    if (!TAURI_AVAILABLE) {
+      setSavesLoading(false);
+      return;
+    }
+    try {
+      setSaves(await commands.listSaves());
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSavesLoading(false);
+    }
   }, []);
 
   useEffect(() => {
-    void loadGame();
-  }, [loadGame]);
+    void loadSaves();
+  }, [loadSaves]);
+
+  const loadCareer = useCallback(
+    async (saveId: number) => {
+      setLoading(true);
+      setError(null);
+      try {
+        await commands.loadGame(saveId);
+        const nextStatus = await refreshGame();
+        setLastReport(null);
+        setCareerActive(true);
+        reset(nextStatus.engine.unreadInbox > 0 ? { kind: "inbox" } : { kind: "squad" });
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [refreshGame, reset],
+  );
+
+  const startCareer = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      await refreshGame();
+      setLastReport(null);
+      setCareerActive(true);
+      reset({ kind: "inbox" });
+      await loadSaves();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      throw cause;
+    } finally {
+      setLoading(false);
+    }
+  }, [refreshGame, loadSaves, reset]);
 
   const loadSearch = useCallback(async () => {
     if (!TAURI_AVAILABLE) return;
@@ -170,15 +206,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (
-      route.kind === "search" &&
-      allPlayers === null &&
-      !searchLoading &&
-      searchError === null
-    ) {
+    if (careerActive && route.kind === "search" && allPlayers === null && !searchLoading && searchError === null) {
       void loadSearch();
     }
-  }, [route.kind, allPlayers, searchLoading, searchError, loadSearch]);
+  }, [careerActive, route.kind, allPlayers, searchLoading, searchError, loadSearch]);
 
   const advance = useCallback(async () => {
     if (advancing || loading || !status) return;
@@ -195,14 +226,75 @@ export default function App() {
     }
   }, [advancing, loading, status, refreshGame]);
 
+  const unread = inbox.filter((item) => !item.read).length;
+  const engine = status?.engine;
+  const editorEnabled = engine?.editorEnabled ?? false;
+  const inLiveMatch = route.kind === "live";
+
+  const nextFixture = useMemo(() => {
+    return [...fixtures]
+      .filter((fixture) => fixture.isUserFixture && !fixture.played)
+      .sort((first, second) => first.dateIso.localeCompare(second.dateIso))[0] ?? null;
+  }, [fixtures]);
+
+  const pendingFixture = useMemo(() => {
+    if (!engine) return null;
+    return (
+      [...fixtures]
+        .filter(
+          (fixture) =>
+            fixture.isUserFixture && !fixture.played && fixture.dateIso <= engine.dateIso,
+        )
+        .sort((first, second) => first.dateIso.localeCompare(second.dateIso))[0] ?? null
+    );
+  }, [fixtures, engine]);
+
+  const urgent = Boolean(
+    market &&
+      (market.offers.length > 0 ||
+        market.negotiations.some((negotiation) => negotiation.status === "countered")),
+  );
+
+  const continueLabel = inLiveMatch
+    ? "Matchday live"
+    : urgent
+      ? "Action required"
+      : pendingFixture
+        ? "Matchday · Kick Off"
+        : nextFixture && engine
+          ? `Continue · Next: ${nextFixture.homeClubId === engine.clubId ? nextFixture.awayName : nextFixture.homeName} (${
+              nextFixture.homeClubId === engine.clubId ? "H" : "A"
+            }) in ${daysBetween(engine.dateIso, nextFixture.dateIso)}d`
+          : "Continue";
+
+  const onContinue = () => {
+    if (inLiveMatch) return;
+    if (urgent) {
+      push({ kind: "search", tab: "centre" });
+      return;
+    }
+    if (pendingFixture) {
+      push({ kind: "live", fixtureId: pendingFixture.id });
+      return;
+    }
+    void advance();
+  };
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      const typing =
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement ||
-        target?.isContentEditable === true;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        if (!careerActive) return;
+        event.preventDefault();
+        setPaletteOpen((value) => !value);
+        return;
+      }
+      if (event.key === "Escape" && paletteOpen) {
+        event.preventDefault();
+        setPaletteOpen(false);
+        return;
+      }
+      if (!careerActive || paletteOpen) return;
+      if (isTypingTarget(event.target)) return;
 
       if (event.altKey && event.key === "ArrowLeft") {
         event.preventDefault();
@@ -214,15 +306,19 @@ export default function App() {
         forward();
         return;
       }
-      // The live screen owns Space for pause/play.
-      if (event.code === "Space" && !event.repeat && !typing && route.kind !== "live") {
+      if (
+        event.code === "Space" &&
+        !event.repeat &&
+        route.kind !== "live" &&
+        route.kind !== "new_game"
+      ) {
         event.preventDefault();
-        void advance();
+        onContinue();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [back, forward, advance, route.kind]);
+  }, [back, forward, careerActive, paletteOpen, route.kind, onContinue]);
 
   const toggleShortlist = (playerId: number) => {
     setShortlist((current) => {
@@ -254,20 +350,6 @@ export default function App() {
       .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
   };
 
-  const toggleStarter = async (playerId: number) => {
-    setTogglingPlayerId(playerId);
-    try {
-      const nextTactics = await commands.toggleStarter(playerId);
-      setTactics(nextTactics);
-      setSquad(await commands.getSquad());
-      setError(null);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setTogglingPlayerId(null);
-    }
-  };
-
   const setTacticsAndRefresh = async (change: TacticsChange) => {
     setTacticsSaving(true);
     try {
@@ -296,67 +378,137 @@ export default function App() {
     }
   };
 
-  const unread = inbox.filter((item) => !item.read).length;
-  const engine = status?.engine;
-  const editorEnabled = engine?.editorEnabled ?? false;
+  if (!TAURI_AVAILABLE) {
+    return (
+      <div className="flex h-dvh items-center justify-center bg-ink-950 p-6">
+        <Panel title="Desktop bridge" className="w-full max-w-xl">
+          <div className="p-5">
+            <ErrorBlock message={error ?? "Desktop bridge not detected."} />
+            <p className="mt-3 text-[11px] leading-relaxed text-muted">
+              Launch the desktop app with <code className="rounded bg-ink-800 px-1">cargo tauri dev</code>.
+              The Vite preview alone cannot reach the simulation.
+            </p>
+          </div>
+        </Panel>
+      </div>
+    );
+  }
+
+  if (!careerActive) {
+    if (route.kind === "new_game") {
+      return (
+        <div className="flex h-dvh flex-col overflow-hidden bg-ink-950 p-4 lg:p-6">
+          {error ? (
+            <div className="mx-auto mb-3 w-full max-w-[1180px]">
+              <ErrorBlock message={error} />
+            </div>
+          ) : null}
+          <div className="mx-auto min-h-0 w-full max-w-[1180px] flex-1">
+            <NewGameScreen
+              onStarted={startCareer}
+              onCancel={back}
+              onNavigate={push}
+            />
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div className="relative">
+        {error ? (
+          <div className="fixed inset-x-4 top-4 z-50 mx-auto max-w-xl">
+            <ErrorBlock message={error} />
+          </div>
+        ) : null}
+        <TitleScreen
+          saves={saves}
+          loading={savesLoading || loading}
+          onResume={(saveId) => void loadCareer(saveId)}
+          onNewCareer={() => push({ kind: "new_game" })}
+          onLoad={(saveId) => void loadCareer(saveId)}
+        />
+      </div>
+    );
+  }
+
   const activeKind =
-    route.kind === "player"
+    route.kind === "player" || route.kind === "tactics"
       ? "squad"
       : route.kind === "match" || route.kind === "live"
         ? "fixtures"
         : route.kind;
-  const inLiveMatch = route.kind === "live";
 
-  const navItems = [
-    { kind: "inbox" as const, label: "Inbox", code: "IN", badge: unread },
-    { kind: "squad" as const, label: "Squad", code: "SQ", badge: 0 },
-    { kind: "tactics" as const, label: "Tactics", code: "TC", badge: 0 },
-    { kind: "league" as const, label: "League Table", code: "LT", badge: 0 },
-    { kind: "fixtures" as const, label: "Fixtures", code: "FX", badge: 0 },
+  const navItems: Array<{
+    route: Route;
+    label: string;
+    active: boolean;
+    icon: typeof InboxIcon;
+    badge?: number;
+  }> = [
     {
-      kind: "search" as const,
-      label: "Transfers / Search",
-      code: "TR",
-      badge: shortlist.size,
+      route: { kind: "inbox" },
+      label: "Inbox",
+      active: activeKind === "inbox",
+      icon: InboxIcon,
+      badge: unread,
     },
-    { kind: "finances" as const, label: "Club Finances", code: "CF", badge: 0 },
-    { kind: "menu" as const, label: "Game Menu", code: "GM", badge: 0 },
+    {
+      route: { kind: "squad" },
+      label: "Squad & Tactics",
+      active: activeKind === "squad",
+      icon: SquadIcon,
+    },
+    {
+      route: { kind: "league" },
+      label: "League Table",
+      active: activeKind === "league",
+      icon: TableIcon,
+    },
+    {
+      route: { kind: "fixtures" },
+      label: "Fixtures",
+      active: activeKind === "fixtures",
+      icon: CalendarIcon,
+    },
+    {
+      route: { kind: "search" },
+      label: "Transfers",
+      active: activeKind === "search",
+      icon: TransferIcon,
+    },
+    {
+      route: { kind: "finances" },
+      label: "Club Finances",
+      active: activeKind === "finances",
+      icon: WalletIcon,
+    },
+    {
+      route: { kind: "menu" },
+      label: "Game Menu",
+      active: activeKind === "menu",
+      icon: MenuIcon,
+    },
   ];
 
   const content = (() => {
-    if (!TAURI_AVAILABLE) {
-      return (
-        <Panel title="DESKTOP BRIDGE" className="h-full">
-          <div className="p-4">
-            <ErrorBlock message={error ?? "Desktop bridge not detected."} />
-            <p className="mt-3 text-[11px] leading-relaxed text-faint">
-              Run the Tauri shell from the repository root: <code>cargo tauri dev</code>. The
-              Vite URL alone cannot reach the Rust simulation or SQLite save.
-            </p>
-          </div>
-        </Panel>
-      );
-    }
-
     if (loading && !status) {
       return (
-        <Panel title="OPENFOOTIE" className="h-full">
-          <LoadingBlock label="STARTING CAREER" />
+        <Panel title="Loading career" className="h-full">
+          <LoadingBlock label="Preparing your career" />
         </Panel>
       );
     }
-
     if (!status) {
       return (
-        <Panel title="STARTUP ERROR" className="h-full">
+        <Panel title="Startup error" className="h-full">
           <div className="p-4">
             <ErrorBlock message={error ?? "The simulation did not start."} />
             <button
               type="button"
-              onClick={() => void loadGame()}
-              className="mt-3 h-7 border border-mint/40 bg-mint/10 px-3 text-[10px] tracking-[0.12em] text-mint hover:bg-mint/20"
+              onClick={() => void startCareer()}
+              className="mt-3 h-8 rounded-md border border-emerald-400/40 bg-emerald-400/10 px-3 text-[11px] text-emerald-300 hover:bg-emerald-400/20"
             >
-              RETRY
+              Retry
             </button>
           </div>
         </Panel>
@@ -376,25 +528,17 @@ export default function App() {
           />
         );
       case "squad":
+      case "tactics":
         return (
           <SquadScreen
             squad={squad}
             tactics={tactics}
+            club={club}
             loading={loading}
-            togglingPlayerId={togglingPlayerId}
-            onNavigate={push}
-            onToggleStarter={(playerId) => void toggleStarter(playerId)}
-          />
-        );
-      case "tactics":
-        return (
-          <TacticsScreen
-            squad={squad}
-            tactics={tactics}
             saving={tacticsSaving}
+            onNavigate={push}
             onSetTactics={(change) => void setTacticsAndRefresh(change)}
             onAutoPick={() => void autoPick()}
-            onNavigate={push}
           />
         );
       case "league":
@@ -405,6 +549,7 @@ export default function App() {
             initialFixtures={fixtures}
             userLeagueId={status.engine.leagueId}
             userClubId={status.engine.clubId}
+            initialLeagueId={route.leagueId}
             editorEnabled={editorEnabled}
             onNavigate={push}
             onLeagueUpdated={() => {
@@ -431,13 +576,18 @@ export default function App() {
             loading={searchLoading}
             error={searchError}
             shortlist={shortlist}
+            market={market}
             onToggleShortlist={toggleShortlist}
             onNavigate={push}
             onRetry={() => void loadSearch()}
             userClubId={status.engine.clubId}
+            initialTab={route.tab}
+            onMarketChanged={setMarket}
             onChanged={() => {
               void loadSearch();
-              void refreshGame();
+              void refreshGame().catch((cause: unknown) =>
+                setError(cause instanceof Error ? cause.message : String(cause)),
+              );
             }}
           />
         );
@@ -449,15 +599,22 @@ export default function App() {
             status={status}
             editorEnabled={editorEnabled}
             onNavigate={push}
-            onRefresh={refreshGame}
+            onRefresh={async () => {
+              await refreshGame();
+              await loadSaves();
+            }}
+            onCareerLoaded={() => {
+              setLastReport(null);
+              reset({ kind: "inbox" });
+            }}
           />
         );
       case "new_game":
         return (
           <NewGameScreen
-            onStarted={loadGame}
+            onStarted={startCareer}
+            onCancel={back}
             onNavigate={push}
-            defaultClubId={status.engine.clubId}
           />
         );
       case "player":
@@ -466,6 +623,9 @@ export default function App() {
             playerId={route.playerId}
             editorEnabled={editorEnabled}
             shortlist={shortlist}
+            squad={squad}
+            userClubId={status.engine.clubId}
+            market={market}
             onToggleShortlist={toggleShortlist}
             onNavigate={push}
             onPlayerUpdated={() => {
@@ -473,6 +633,7 @@ export default function App() {
                 setError(cause instanceof Error ? cause.message : String(cause)),
               );
             }}
+            onMarketChanged={setMarket}
           />
         );
       case "club":
@@ -510,103 +671,153 @@ export default function App() {
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-ink-950 text-paper">
-      <header className="flex h-[58px] shrink-0 items-center gap-3 border-b border-line bg-ink-900 px-3">
-        <div className="flex min-w-0 shrink items-center gap-2.5">
+      <header
+        className="relative flex h-[60px] shrink-0 items-center gap-3 border-b border-line bg-ink-900 px-3.5 lg:px-4"
+        style={
+          club
+            ? {
+                backgroundImage: `linear-gradient(90deg, ${club.primaryColor}12, transparent 45%)`,
+              }
+            : undefined
+        }
+      >
+        {club ? (
+          <span
+            className="absolute inset-x-0 top-0 h-[3px]"
+            style={{ background: `linear-gradient(90deg, ${club.primaryColor}, ${club.secondaryColor})` }}
+          />
+        ) : null}
+        <button
+          type="button"
+          onClick={() => push({ kind: "squad" })}
+          className="flex min-w-0 shrink items-center gap-2.5 rounded-md px-1 py-1 text-left hover:bg-ink-800/60"
+          title="Open Squad & Tactics"
+        >
           <Crest
-            primary={club?.primaryColor ?? "#78f2ad"}
-            secondary={club?.secondaryColor ?? "#0c120e"}
-            size={30}
+            primary={club?.primaryColor ?? "#10b981"}
+            secondary={club?.secondaryColor ?? "#0b0f14"}
+            size={32}
             label={engine?.clubName}
           />
           <div className="min-w-0">
-            <p className="truncate text-[12px] font-semibold tracking-[0.02em] text-paper">
-              {engine?.clubName ?? "OPENFOOTIE"}
+            <p className="truncate text-[13px] font-semibold leading-tight text-paper">
+              {engine?.clubName ?? "OpenFootie"}
             </p>
-            <p className="truncate text-[9px] tracking-[0.08em] text-faint">
-              {engine?.managerName ?? "A. NEWMAN"} · {engine?.leagueName ?? "NO LEAGUE"}
+            <p className="mt-0.5 truncate text-[10px] text-muted">
+              {engine?.leagueName ?? "—"}
+              {engine?.leaguePosition ? ` · ${ordinal(engine.leaguePosition)}` : ""} ·{" "}
+              {PHASE_LABELS[engine?.phase ?? "pre_season"]}
             </p>
           </div>
-        </div>
+        </button>
 
-        <div className="hidden h-8 w-px bg-line sm:block" />
+        <div className="hidden h-8 w-px bg-line md:block" />
 
-        <div className="hidden min-w-0 items-center gap-5 sm:flex">
+        <div className="hidden min-w-0 items-center gap-6 md:flex">
           <div>
-            <p className="text-[8px] tracking-[0.16em] text-faint">DATE</p>
-            <p className="mt-0.5 whitespace-nowrap text-[12px] font-semibold tabnum text-mint">
+            <p className="text-[10px] font-medium uppercase tracking-[0.14em] text-faint">Date</p>
+            <p className="mt-0.5 whitespace-nowrap text-[12px] font-semibold tabnum text-paper">
               {engine?.date ?? "—"}
             </p>
           </div>
-          <div>
-            <p className="text-[8px] tracking-[0.16em] text-faint">SEASON</p>
-            <p className="mt-0.5 whitespace-nowrap text-[11px] tabnum text-muted">
-              {engine?.season ?? "—"}
-              <span className="ml-2 border border-line bg-ink-850 px-1.5 py-0.5 text-[8px] uppercase tracking-[0.1em] text-faint">
-                {engine ? PHASE_LABELS[engine.phase] : "—"}
-              </span>
+          <div className="hidden lg:block">
+            <p className="text-[10px] font-medium uppercase tracking-[0.14em] text-faint">
+              Balance
+            </p>
+            <p className="mt-0.5 whitespace-nowrap text-[12px] font-semibold tabnum text-emerald-300">
+              {formatMoney(club?.balance ?? squad?.balance ?? 0)}
             </p>
           </div>
-          <div className="hidden lg:block">
-            <p className="text-[8px] tracking-[0.16em] text-faint">POSITION</p>
-            <p className="mt-0.5 text-[11px] tabnum text-muted">
-              {engine?.leaguePosition ?? "—"}{" "}
-              <span className="text-faint">· {engine?.unreadInbox ?? 0} unread</span>
+          <div className="hidden xl:block">
+            <p className="text-[10px] font-medium uppercase tracking-[0.14em] text-faint">
+              Season
+            </p>
+            <p className="mt-0.5 whitespace-nowrap text-[12px] tabnum text-muted">
+              {engine?.season ?? "—"}
             </p>
           </div>
         </div>
 
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          <div className="hidden text-right md:block">
-            <p className="text-[8px] tracking-[0.16em] text-faint">BALANCE</p>
-            <p className="mt-0.5 text-[12px] font-semibold tabnum text-gold">
-              {formatMoney(club?.balance ?? squad?.balance ?? 0)}
-            </p>
-          </div>
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            className="hidden h-8 items-center gap-2 rounded-md border border-line bg-ink-850 px-2.5 text-[11px] text-muted hover:bg-ink-800 hover:text-paper sm:flex"
+            title="Command palette (⌘K)"
+          >
+            <SearchIcon size={13} />
+            <span className="hidden lg:inline">Search</span>
+            <span className="rounded border border-line bg-ink-900 px-1 py-0.5 text-[9px] text-faint">
+              ⌘K
+            </span>
+          </button>
+
           <div className="flex items-center">
             <button
               type="button"
               onClick={back}
               disabled={!canBack}
               title="Back (Alt+Left)"
-              className="flex h-8 w-8 items-center justify-center border border-line bg-ink-850 text-[13px] text-muted hover:border-mint/40 hover:text-mint disabled:opacity-30"
+              aria-label="Back"
+              className="flex h-8 w-8 items-center justify-center rounded-l-md border border-line bg-ink-850 text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-30"
             >
-              ←
+              <ArrowLeftIcon size={14} />
             </button>
             <button
               type="button"
               onClick={forward}
               disabled={!canForward}
               title="Forward (Alt+Right)"
-              className="-ml-px flex h-8 w-8 items-center justify-center border border-line bg-ink-850 text-[13px] text-muted hover:border-mint/40 hover:text-mint disabled:opacity-30"
+              aria-label="Forward"
+              className="-ml-px flex h-8 w-8 items-center justify-center rounded-r-md border border-line bg-ink-850 text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-30"
             >
-              →
+              <ArrowRightIcon size={14} />
             </button>
           </div>
+
+          {editorEnabled ? (
+            <span className="hidden h-8 items-center gap-1.5 rounded-md border border-amber-400/30 bg-amber-400/[0.08] px-2.5 text-[10px] font-medium text-amber-300 lg:inline-flex">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+              Editor
+            </span>
+          ) : null}
+
           <button
             type="button"
-            onClick={() => void advance()}
-            disabled={advancing || loading || !status || inLiveMatch}
-            className="group flex h-9 min-w-[132px] items-center justify-center gap-3 border border-mint/55 bg-mint/15 px-3 text-[11px] font-bold tracking-[0.16em] text-mint hover:bg-mint/25 disabled:opacity-50"
+            onClick={onContinue}
+            disabled={advancing || loading || inLiveMatch || !status}
+            title="Continue (Space)"
+            className={cn(
+              "group flex h-9 max-w-[320px] items-center justify-center gap-2 rounded-md border px-3 text-[11px] font-semibold transition-colors disabled:opacity-50",
+              urgent
+                ? "border-amber-400/45 bg-amber-400/10 text-amber-300 hover:bg-amber-400/20"
+                : "border-emerald-400/45 bg-emerald-400/12 text-emerald-300 hover:bg-emerald-400/20",
+            )}
           >
-            {inLiveMatch ? "MATCHDAY LIVE" : advancing ? "SIMULATING…" : "CONTINUE"}
-            <span className="border border-mint/30 px-1.5 py-0.5 text-[8px] tracking-[0.08em] text-mint/70 group-hover:border-mint/60">
-              SPACE
-            </span>
+            {advancing ? (
+              "Simulating…"
+            ) : inLiveMatch ? (
+              "Matchday live"
+            ) : (
+              <>
+                {!urgent ? <PlayIcon size={11} /> : null}
+                <span className="truncate">{continueLabel}</span>
+              </>
+            )}
           </button>
         </div>
       </header>
 
       {lastReport ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-mint/25 bg-mint/[0.055] px-3 py-1.5 text-[10px]">
-          <span className="inline-flex h-[18px] items-center border border-mint/40 bg-mint/10 px-1.5 text-[8px] font-semibold tracking-[0.12em] text-mint">
-            {lastReport.stop ? STOP_LABELS[lastReport.stop] : "CONTINUE"}
+        <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line bg-ink-900/60 px-4 py-2 text-[11px]">
+          <span className="inline-flex h-[20px] items-center rounded border border-emerald-400/35 bg-emerald-400/10 px-1.5 text-[10px] font-medium text-emerald-300">
+            {lastReport.stop ? STOP_LABELS[lastReport.stop] : "Continue"}
           </span>
           <span className="tabnum text-muted">
             {lastReport.fromDate} → {lastReport.toDate}
           </span>
           <span className="tabnum text-faint">
-            {lastReport.daysAdvanced} days · {lastReport.matchesPlayed} matches ·{" "}
-            {lastReport.goalsScored} goals
+            {lastReport.daysAdvanced} days · {lastReport.matchesPlayed} matches
           </span>
           {lastReport.userMatch ? (
             <button
@@ -614,14 +825,14 @@ export default function App() {
               onClick={() =>
                 push({ kind: "match", fixtureId: lastReport.userMatch?.fixtureId ?? 0 })
               }
-              className="entity-link text-[10px]"
+              className="entity-link font-medium text-emerald-300"
             >
-              {lastReport.userMatch.scoreline} · open report
+              {lastReport.userMatch.scoreline} · match report
             </button>
           ) : null}
-          {lastReport.pendingMatch ? (
+          {lastReport.pendingMatch && !inLiveMatch ? (
             <div className="flex items-center gap-2">
-              <span className="text-[10px] text-paper">
+              <span className="text-muted">
                 {lastReport.pendingMatch.homeName} v {lastReport.pendingMatch.awayName}
               </span>
               <button
@@ -631,9 +842,9 @@ export default function App() {
                     push({ kind: "live", fixtureId: lastReport.pendingMatch.fixtureId });
                   }
                 }}
-                className="h-6 border border-mint/50 bg-mint/15 px-2 text-[9px] font-semibold tracking-[0.1em] text-mint hover:bg-mint/25"
+                className="h-6 rounded border border-emerald-400/40 bg-emerald-400/12 px-2 text-[10px] font-medium text-emerald-300 hover:bg-emerald-400/20"
               >
-                PLAY MATCH
+                Kick off
               </button>
             </div>
           ) : null}
@@ -641,17 +852,18 @@ export default function App() {
             <button
               type="button"
               onClick={() => push({ kind: "inbox" })}
-              className="text-[10px] text-mint/80 underline underline-offset-2 hover:text-mint"
+              className="text-[11px] text-emerald-300/90 hover:text-emerald-300"
             >
-              {lastReport.newInbox.length} new inbox{" "}
+              {lastReport.newInbox.length} new{" "}
               {lastReport.newInbox.length === 1 ? "story" : "stories"}
             </button>
           ) : null}
           <button
             type="button"
             onClick={() => setLastReport(null)}
-            className="ml-auto text-[13px] leading-none text-faint hover:text-paper"
+            className="ml-auto text-[15px] leading-none text-faint hover:text-paper"
             title="Dismiss"
+            aria-label="Dismiss update"
           >
             ×
           </button>
@@ -659,48 +871,51 @@ export default function App() {
       ) : null}
 
       {error && status ? (
-        <div className="shrink-0 border-b border-danger/30 bg-danger/[0.06] px-3 py-1 text-[10px] text-danger">
+        <div className="shrink-0 border-b border-red-400/25 bg-red-400/[0.05] px-4 py-1.5 text-[11px] text-red-300">
           {error}
         </div>
       ) : null}
 
       <div className="flex min-h-0 flex-1">
-        <aside className="hidden w-[188px] shrink-0 flex-col border-r border-line bg-ink-925 md:flex">
-          <div className="border-b border-line px-3 py-2.5">
-            <p className="text-[8px] tracking-[0.22em] text-faint">MANAGER</p>
-            <p className="mt-1 truncate text-[11px] font-semibold text-paper">
-              {engine?.managerName ?? "A. NEWMAN"}
+        <aside className="hidden w-[212px] shrink-0 flex-col border-r border-line bg-ink-900 md:flex">
+          <div className="px-3 pb-2 pt-3">
+            <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-faint">Manager</p>
+            <p className="mt-1 truncate text-[12px] font-medium text-paper">
+              {engine?.managerName ?? "—"}
             </p>
-            <p className="truncate text-[9px] text-faint">
-              {engine?.clubName ?? "Unattached"}
+            <p className="truncate text-[10px] text-muted">
+              {engine?.managerNationality || "Nationality unset"} · {engine?.clubName ?? "—"}
             </p>
           </div>
 
-          <nav className="flex flex-col gap-0.5 p-1.5" aria-label="Sections">
+          <nav className="flex flex-col gap-0.5 px-2 py-1" aria-label="Sections">
             {navItems.map((item) => {
-              const active = activeKind === item.kind;
+              const Icon = item.icon;
               return (
                 <button
-                  key={item.kind}
+                  key={item.label}
                   type="button"
-                  onClick={() => push({ kind: item.kind })}
-                  className={`flex h-[30px] items-center gap-2 border px-2 text-left text-[11px] ${
-                    active
-                      ? "border-mint/35 bg-mint/10 text-mint"
-                      : "border-transparent text-muted hover:border-line hover:bg-ink-900 hover:text-paper"
-                  }`}
+                  onClick={() => push(item.route)}
+                  className={cn(
+                    "flex h-[34px] items-center gap-2.5 rounded-md px-2.5 text-left text-[12px] transition-colors",
+                    item.active
+                      ? "bg-emerald-400/10 text-emerald-200"
+                      : "text-muted hover:bg-ink-800 hover:text-paper",
+                  )}
                 >
-                  <span className={`w-5 shrink-0 text-[8px] tracking-[0.06em] ${active ? "text-mint/60" : "text-faint"}`}>
-                    {item.code}
-                  </span>
+                  <Icon
+                    size={15}
+                    className={cn("shrink-0", item.active ? "text-emerald-300" : "text-faint")}
+                  />
                   <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                  {item.badge > 0 ? (
+                  {item.badge && item.badge > 0 ? (
                     <span
-                      className={`inline-flex h-[16px] min-w-[16px] items-center justify-center border px-1 text-[8px] font-semibold tabnum ${
-                        active
-                          ? "border-mint/40 bg-mint/15 text-mint"
-                          : "border-line bg-ink-800 text-muted"
-                      }`}
+                      className={cn(
+                        "inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-semibold tabnum",
+                        item.active
+                          ? "bg-emerald-400/20 text-emerald-200"
+                          : "bg-ink-800 text-muted",
+                      )}
                     >
                       {item.badge}
                     </span>
@@ -710,66 +925,28 @@ export default function App() {
             })}
           </nav>
 
-          {editorEnabled ? (
-            <div className="mx-1.5 mt-1 border-t border-line-soft pt-2">
-              <div className="flex w-full items-center gap-2 border border-gold/45 bg-gold/10 px-2 py-1.5 text-[10px] text-gold">
-                <span className="flex h-[14px] w-[26px] items-center justify-end border border-gold/50 bg-gold/20 px-0.5">
-                  <span className="h-2 w-2 bg-gold" />
-                </span>
-                <span className="flex-1">EDITOR</span>
-                <span className="text-[8px] tracking-[0.1em]">ON</span>
-              </div>
-              <p className="mt-1 px-1 text-[8px] leading-relaxed text-faint">
-                Pencil icons open God Mode. CA/PA, hidden numbers, clubs, and leagues are editable.
-              </p>
+          <div className="mt-auto border-t border-line px-3 py-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] text-faint">Shortlist</span>
+              <span className="text-[11px] tabnum text-muted">{shortlist.size}</span>
             </div>
-          ) : null}
-
-          <div className="mt-auto border-t border-line px-3 py-2 text-[9px]">
-            <div className="flex items-center justify-between">
-              <span className="text-faint">DATABASE</span>
-              <span className={status?.database.upToDate ? "text-mint" : "text-warn"}>
-                {status?.database.upToDate ? "OK" : "—"}
+            <div className="mt-1 flex items-center justify-between gap-2">
+              <span className="text-[10px] text-faint">Editor</span>
+              <span className={cn("text-[10px]", editorEnabled ? "text-amber-300" : "text-red-300")}>
+                {editorEnabled ? "Available" : "Ironman"}
               </span>
             </div>
-            <div className="mt-1 flex items-center justify-between">
-              <span className="text-faint">SCHEMA</span>
-              <span className="tabnum text-muted">v{status?.database.schemaVersion ?? "—"}</span>
-            </div>
-            <div className="mt-1 flex items-center justify-between">
-              <span className="text-faint">SHORTLIST</span>
-              <span className="tabnum text-gold">{shortlist.size}</span>
-            </div>
-            <p className="mt-2 border-t border-line-soft pt-1.5 text-[8px] leading-relaxed tracking-[0.1em] text-faint">
-              SIM-CORE ⟂ DB ⟂ UI
-              <br />
-              TYPED IPC · SQLITE · RUST
-            </p>
           </div>
         </aside>
 
-        <main className="min-h-0 min-w-0 flex-1 overflow-hidden p-2 lg:p-3">{content}</main>
+        <main className="min-h-0 min-w-0 flex-1 overflow-hidden p-3 lg:p-4">{content}</main>
       </div>
 
-      <footer className="flex h-6 shrink-0 items-center justify-between border-t border-line bg-ink-950 px-2.5 text-[9px] text-faint">
-        <div className="flex items-center gap-3">
-          <span className="flex items-center gap-1">
-            <Kbd>SPACE</Kbd> continue
-          </span>
-          <span className="hidden items-center gap-1 sm:flex">
-            <Kbd>ALT</Kbd>+<Kbd>←</Kbd>/<Kbd>→</Kbd> history
-          </span>
-          <span className="hidden items-center gap-1 lg:flex">
-            <Kbd>CLICK</Kbd> names to follow links
-          </span>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="hidden text-faint sm:inline">
-            {engine ? `${engine.players.toLocaleString("en-GB")} players · ${engine.clubs} clubs` : "—"}
-          </span>
-          <span className="text-faint">v{status?.appVersion ?? "0.1.0"}</span>
-        </div>
-      </footer>
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onNavigate={push}
+      />
     </div>
   );
 }
