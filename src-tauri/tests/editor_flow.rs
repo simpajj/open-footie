@@ -1,0 +1,266 @@
+//! Integration coverage for the desktop editor: Ironman lock, SQLite
+//! persistence, next-match effect, and force transfers that keep lineups valid.
+
+use db::Database;
+use openfootie_lib::career_dto::AttributeView;
+use openfootie_lib::editor::{self, ClubEditorRequest, ForceTransferRequest, PlayerEditorRequest};
+use openfootie_lib::state::AppState;
+use sim_core::{Game, InjurySeverity, InjuryStatus, NewGameConfig, Player, StopReason};
+
+fn fresh_state(editor_enabled: bool) -> AppState {
+    let game = Game::new(NewGameConfig {
+        editor_enabled,
+        ..NewGameConfig::default()
+    })
+    .expect("new game");
+    AppState::new(game, Database::open_in_memory().expect("database"))
+}
+
+fn edit_request(player: &Player) -> PlayerEditorRequest {
+    PlayerEditorRequest {
+        player_id: player.id,
+        name: "Edited Star".to_string(),
+        age: 24,
+        nation_id: player.nation_id,
+        position: player.position.code().to_string(),
+        squad_number: player.squad_number,
+        wage: player.wage,
+        contract_expires_iso: player.contract_expires.to_iso(),
+        morale: 20,
+        form: 20,
+        fitness: 100,
+        attributes: AttributeView::from(sim_core::Attributes {
+            finishing: 20,
+            passing: 20,
+            dribbling: 20,
+            tackling: 1,
+            marking: 1,
+            crossing: 20,
+            goalkeeping: 1,
+            decisions: 20,
+            vision: 20,
+            composure: 20,
+            work_rate: 20,
+            leadership: 20,
+            pace: 20,
+            stamina: 20,
+            strength: 20,
+        }),
+        current_ability: 200,
+        potential: 200,
+        consistency: 20,
+        injury_proneness: 1,
+        archetype: player.archetype.code().to_string(),
+    }
+}
+
+fn next_user_match(state: &mut AppState) -> u32 {
+    for _ in 0..40 {
+        let _ = state
+            .game
+            .advance_to_matchday()
+            .expect("advance to matchday");
+        if let Some(fixture) = state.game.pending_user_fixture() {
+            return fixture.id;
+        }
+    }
+    panic!("no user match reached");
+}
+
+#[test]
+fn ironman_lock_rejects_editor_commands_without_writing() {
+    let mut state = fresh_state(false);
+    let player = state
+        .game
+        .world
+        .players_of_club(state.game.user_club_id)
+        .next()
+        .expect("squad player")
+        .clone();
+
+    let error = editor::apply_player_update(&mut state, edit_request(&player))
+        .expect_err("ironman editor write must fail");
+    assert!(error.contains("locked"), "unexpected error: {error}");
+    assert!(state.database.list_saves().expect("saves").is_empty());
+    assert_eq!(
+        state.game.world.player(player.id).expect("player").name,
+        player.name
+    );
+
+    let error = editor::apply_force_transfer(
+        &mut state,
+        ForceTransferRequest {
+            player_id: player.id,
+            to_club_id: Some(2),
+            fee: 0,
+            wage: None,
+            contract_expires_iso: None,
+            squad_number: None,
+        },
+    )
+    .expect_err("ironman transfer must fail");
+    assert!(error.contains("locked"));
+}
+
+#[test]
+fn player_edit_and_heal_persist_and_change_the_next_match_sheet() {
+    let mut state = fresh_state(true);
+    let starting_xi = state.game.user_starting_xi();
+    let player = state
+        .game
+        .world
+        .player(starting_xi[0])
+        .expect("starting player")
+        .clone();
+    state.game.injuries.insert(
+        player.id,
+        InjuryStatus {
+            player_id: player.id,
+            club_id: state.game.user_club_id,
+            severity: InjurySeverity::Minor,
+            days_remaining: 9,
+            occurred_on: state.game.date,
+        },
+    );
+
+    let profile =
+        editor::apply_player_update(&mut state, edit_request(&player)).expect("player edit");
+    assert_eq!(profile.player.name, "Edited Star");
+    assert_eq!(profile.player.current_ability, 200);
+    assert_eq!(profile.player.potential, 200);
+    assert_eq!(profile.player.attributes.finishing, 20);
+
+    let healed = editor::apply_heal_player(&mut state, player.id).expect("heal");
+    assert!(healed.injury.is_none());
+
+    let save_id = state.save_id.expect("editor action created a save slot");
+    let loaded = state.database.load_game(save_id).expect("load saved game");
+    assert!(loaded.summary.editor_enabled);
+    let persisted = loaded
+        .game
+        .world
+        .player(player.id)
+        .expect("persisted player");
+    assert_eq!(persisted.name, "Edited Star");
+    assert_eq!(persisted.attributes.finishing, 20);
+    assert_eq!(persisted.hidden.current_ability, 200);
+    assert_eq!(persisted.fitness, 100);
+    assert!(!loaded.game.injuries.contains_key(&player.id));
+
+    let user_club_id = state.game.user_club_id;
+    let club_profile = editor::apply_club_update(
+        &mut state,
+        ClubEditorRequest {
+            club_id: user_club_id,
+            name: "Renamed FC".to_string(),
+            short_name: "RFC".to_string(),
+            reputation: 20,
+            balance: 77_000_000,
+            wage_budget: 900_000,
+            stadium_name: "Editor Park".to_string(),
+            stadium_capacity: 55_000,
+            primary_color: "#112233".to_string(),
+            secondary_color: "#FFEEDD".to_string(),
+        },
+    )
+    .expect("club edit");
+    assert_eq!(club_profile.name, "Renamed FC");
+    assert_eq!(club_profile.balance, 77_000_000);
+    let loaded = state.database.load_game(save_id).expect("reload");
+    let club = loaded
+        .game
+        .world
+        .club(loaded.game.user_club_id)
+        .expect("club");
+    assert_eq!(club.name, "Renamed FC");
+    assert_eq!(club.balance, 77_000_000);
+    assert_eq!(club.colors.primary.to_hex(), "#112233");
+
+    let fixture_id = next_user_match(&mut state);
+    let setup = state
+        .game
+        .live_match_setup(fixture_id)
+        .expect("live setup for the next match");
+    let user_team = if setup.home_club_id == state.game.user_club_id {
+        &setup.config.home
+    } else {
+        &setup.config.away
+    };
+    let match_player = user_team.player(player.id).expect("edited player selected");
+    assert_eq!(match_player.attributes.finishing, 20);
+    assert_eq!(match_player.fitness, 100);
+
+    let report = state.game.advance_day().expect("play edited matchday");
+    assert_eq!(report.stop, Some(StopReason::UserMatch));
+    assert!(report.user_match.is_some());
+}
+
+#[test]
+fn force_transfer_removes_the_old_starter_and_survives_the_next_matchday() {
+    let mut state = fresh_state(true);
+    let starting_xi = state.game.user_starting_xi();
+    let player = state
+        .game
+        .world
+        .player(starting_xi[0])
+        .expect("starting player")
+        .clone();
+    state.game.user_lineup = starting_xi.clone();
+    let target_club_id = state
+        .game
+        .world
+        .clubs
+        .iter()
+        .find(|club| club.id != state.game.user_club_id)
+        .expect("target club")
+        .id;
+
+    editor::apply_force_transfer(
+        &mut state,
+        ForceTransferRequest {
+            player_id: player.id,
+            to_club_id: Some(target_club_id),
+            fee: 0,
+            wage: Some(4_000),
+            contract_expires_iso: Some("2030-06-30".to_string()),
+            squad_number: None,
+        },
+    )
+    .expect("force transfer");
+
+    assert!(!state.game.user_lineup.contains(&player.id));
+    assert!(!state.game.user_starting_xi().contains(&player.id));
+    assert_eq!(
+        state.game.world.player(player.id).expect("player").club_id,
+        Some(target_club_id)
+    );
+    assert!(state
+        .game
+        .world
+        .players_of_club(target_club_id)
+        .any(|candidate| candidate.id == player.id));
+
+    let save_id = state.save_id.expect("transfer persisted");
+    let loaded = state.database.load_game(save_id).expect("reload");
+    assert_eq!(
+        loaded.game.world.player(player.id).expect("player").club_id,
+        Some(target_club_id)
+    );
+    assert!(!loaded.game.user_lineup.contains(&player.id));
+
+    let fixture_id = next_user_match(&mut state);
+    let setup = state
+        .game
+        .live_match_setup(fixture_id)
+        .expect("lineup still builds");
+    let user_team = if setup.home_club_id == state.game.user_club_id {
+        &setup.config.home
+    } else {
+        &setup.config.away
+    };
+    assert!(user_team.player(player.id).is_none());
+    assert_eq!(user_team.starters.len(), 11);
+
+    let report = state.game.advance_day().expect("next matchday simulates");
+    assert_eq!(report.stop, Some(StopReason::UserMatch));
+}

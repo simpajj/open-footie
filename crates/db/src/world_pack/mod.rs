@@ -30,7 +30,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 pub use derive::default_hidden_attributes;
-pub use export::export_world_pack;
+pub use export::{export_world_pack, export_world_pack_from_world};
 pub use import::{import_world_pack, read_world_pack};
 pub use model::{
     parse_archetype, parse_color, parse_position, position_slug, PackAttributes, PackClub,

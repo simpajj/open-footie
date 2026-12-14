@@ -106,7 +106,8 @@ The shell is deliberately dense and keyboard-first:
 - **Header:** current date, club, balance, browser-style Back/Forward, and a
   prominent **Continue** button bound to `Spacebar`.
 - **Sidebar:** Inbox, Squad, Tactics, League Table, Fixtures, Transfers/Search,
-  Club Finances, and the In-Game Editor toggle.
+  Club Finances, and Game Menu. The Editor badge appears only on saves that allow
+  in-game edits.
 - **History:** every player, club, and match name is a link. `Alt+Left` and
   `Alt+Right` walk the navigation stack instantly.
 - **Squad:** sortable/filterable register with position badges, condition bars,
@@ -121,8 +122,18 @@ The shell is deliberately dense and keyboard-first:
   switching, and clickable match reports.
 - **Search:** a `@tanstack/react-virtual` table over 10,040 players, filtered by
   name, position, age, value, current ability, and attribute minimums.
-- **Editor:** toggling it on reveals hidden CA/PA, consistency, injury proneness,
-  plus editable attributes, ability, morale, form, and condition on player profiles.
+- **Editor:** a pencil icon on Player, Club, and League screens opens a focused
+  God Mode drawer. Player edits cover bio, contract, all visible attributes,
+  hidden CA/PA, consistency, injury proneness, morale, form, and condition, with
+  Heal Injury, 100% Fitness, Max Morale, and Force Transfer presets. Club edits
+  cover identity, finances, stadium, and colours; league edits cover name and
+  reputation. Writes are validated and persisted transactionally.
+- **Ironman:** the New Game screen has an **Allow In-Game Editor** toggle. A save
+  created with it off permanently hides editor controls and rejects every editor
+  command in Rust.
+- **World packs:** New Game can start from a validated five-file pack folder with
+  optional squad autofill and grouped validation errors. Game Menu exports the
+  active world to a pack directory and confirms the output path.
 - **Live matchday:** Continue stops at the user's kick-off instead of simulating
   it. The live screen has Slow/Normal/Fast/Very Fast speed, Full/Key
   Highlights/Instant Result commentary, Spacebar pause/play, a goal banner in

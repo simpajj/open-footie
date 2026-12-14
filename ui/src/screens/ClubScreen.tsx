@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { commands } from "../bindings";
+import type { ClubEditorRequest } from "../bindings";
 import {
   ConditionBar,
   Crest,
@@ -10,22 +11,57 @@ import {
   Metric,
   MoraleMeter,
   Panel,
+  PencilButton,
   PositionBadge,
   type Navigate,
 } from "../components/ui";
 import { cn, formatDate, formatMoney, ratingClass } from "../lib/format";
 import type { Club } from "../lib/models";
 
+type ClubEditorState = {
+  name: string;
+  shortName: string;
+  reputation: number;
+  balance: number;
+  wageBudget: number;
+  stadiumName: string;
+  stadiumCapacity: number;
+  primaryColor: string;
+  secondaryColor: string;
+};
+
+function clubEditorState(club: Club): ClubEditorState {
+  return {
+    name: club.name,
+    shortName: club.shortName,
+    reputation: club.reputation,
+    balance: club.balance,
+    wageBudget: club.wageBudget,
+    stadiumName: club.stadiumName,
+    stadiumCapacity: club.stadiumCapacity,
+    primaryColor: club.primaryColor,
+    secondaryColor: club.secondaryColor,
+  };
+}
+
 export function ClubScreen({
   clubId,
+  editorEnabled,
   onNavigate,
+  onClubUpdated,
 }: {
   clubId: number;
+  editorEnabled: boolean;
   onNavigate: Navigate;
+  onClubUpdated: () => void;
 }) {
   const [club, setClub] = useState<Club | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [editor, setEditor] = useState<ClubEditorState | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -35,7 +71,10 @@ export function ClubScreen({
     void commands
       .getClub(clubId)
       .then((next) => {
-        if (!cancelled) setClub(next);
+        if (!cancelled) {
+          setClub(next);
+          setEditor(clubEditorState(next));
+        }
       })
       .catch((cause: unknown) => {
         if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
@@ -68,6 +107,23 @@ export function ClubScreen({
 
   const starters = new Set(club.players.filter((player) => player.starter).map((player) => player.id));
 
+  const saveEditor = async () => {
+    if (!editor) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const request: ClubEditorRequest = { clubId, ...editor };
+      const next = await commands.updateClub(request);
+      setClub(next);
+      setEditor(clubEditorState(next));
+      onClubUpdated();
+    } catch (cause) {
+      setSaveError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 overflow-y-auto pr-0.5">
       <div className="flex flex-wrap items-center justify-between gap-3 border border-line bg-ink-900 px-3 py-2.5">
@@ -95,6 +151,13 @@ export function ClubScreen({
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {editorEnabled ? (
+            <PencilButton
+              label={editorOpen ? "Close editor" : "Edit club"}
+              active={editorOpen}
+              onClick={() => setEditorOpen((value) => !value)}
+            />
+          ) : null}
           <button
             type="button"
             onClick={() => onNavigate({ kind: "fixtures" })}
@@ -120,6 +183,154 @@ export function ClubScreen({
         <Metric label="AVG AGE" value={(club.averageAge ?? 0).toFixed(1)} className="border-b border-r border-line-soft" />
         <Metric label="STADIUM" value={club.stadiumCapacity.toLocaleString("en-GB")} hint={club.stadiumName} className="border-b border-line-soft" />
       </div>
+
+      {editorEnabled && editor && editorOpen ? (
+        <Panel
+          title="IN-GAME EDITOR · CLUB"
+          right={<span className="text-[9px] tracking-[0.12em] text-gold">TRANSACTIONAL SQLITE WRITE</span>}
+          bodyClassName="flex flex-col gap-2 p-2.5"
+        >
+          {saveError ? <ErrorBlock message={saveError} /> : null}
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="flex flex-col gap-1 text-[9px] tracking-[0.1em] text-faint">
+              CLUB NAME
+              <input
+                value={editor.name}
+                onChange={(event) =>
+                  setEditor((current) => (current ? { ...current, name: event.target.value } : current))
+                }
+                className="h-7 border border-line bg-ink-950 px-2 text-[11px] tracking-normal text-paper outline-none focus:border-gold/50"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-[9px] tracking-[0.1em] text-faint">
+              SHORT NAME
+              <input
+                value={editor.shortName}
+                maxLength={5}
+                onChange={(event) =>
+                  setEditor((current) => (current ? { ...current, shortName: event.target.value } : current))
+                }
+                className="h-7 border border-line bg-ink-950 px-2 text-[11px] tracking-normal text-paper outline-none focus:border-gold/50"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-[9px] tracking-[0.1em] text-faint">
+              REPUTATION (1-20)
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={editor.reputation}
+                onChange={(event) =>
+                  setEditor((current) => (current ? { ...current, reputation: Number(event.target.value) } : current))
+                }
+                className="h-7 border border-line bg-ink-950 px-2 text-right tabnum text-[11px] text-paper outline-none focus:border-gold/50"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-[9px] tracking-[0.1em] text-faint">
+              BALANCE
+              <input
+                type="number"
+                min={0}
+                value={editor.balance}
+                onChange={(event) =>
+                  setEditor((current) => (current ? { ...current, balance: Number(event.target.value) } : current))
+                }
+                className="h-7 border border-line bg-ink-950 px-2 text-right tabnum text-[11px] text-paper outline-none focus:border-gold/50"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-[9px] tracking-[0.1em] text-faint">
+              WEEKLY WAGE BUDGET
+              <input
+                type="number"
+                min={1}
+                value={editor.wageBudget}
+                onChange={(event) =>
+                  setEditor((current) => (current ? { ...current, wageBudget: Number(event.target.value) } : current))
+                }
+                className="h-7 border border-line bg-ink-950 px-2 text-right tabnum text-[11px] text-paper outline-none focus:border-gold/50"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-[9px] tracking-[0.1em] text-faint">
+              STADIUM NAME
+              <input
+                value={editor.stadiumName}
+                onChange={(event) =>
+                  setEditor((current) => (current ? { ...current, stadiumName: event.target.value } : current))
+                }
+                className="h-7 border border-line bg-ink-950 px-2 text-[11px] tracking-normal text-paper outline-none focus:border-gold/50"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-[9px] tracking-[0.1em] text-faint">
+              CAPACITY
+              <input
+                type="number"
+                min={1}
+                value={editor.stadiumCapacity}
+                onChange={(event) =>
+                  setEditor((current) => (current ? { ...current, stadiumCapacity: Number(event.target.value) } : current))
+                }
+                className="h-7 border border-line bg-ink-950 px-2 text-right tabnum text-[11px] text-paper outline-none focus:border-gold/50"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex flex-col gap-1 text-[9px] tracking-[0.1em] text-faint">
+                PRIMARY
+                <span className="flex items-center gap-1">
+                  <input
+                    type="color"
+                    value={editor.primaryColor}
+                    onChange={(event) =>
+                      setEditor((current) => (current ? { ...current, primaryColor: event.target.value.toUpperCase() } : current))
+                    }
+                    className="h-7 w-7 border border-line bg-ink-950 p-0.5"
+                  />
+                  <input
+                    value={editor.primaryColor}
+                    onChange={(event) =>
+                      setEditor((current) => (current ? { ...current, primaryColor: event.target.value } : current))
+                    }
+                    className="h-7 min-w-0 flex-1 border border-line bg-ink-950 px-1 text-[10px] tabnum text-paper outline-none focus:border-gold/50"
+                  />
+                </span>
+              </label>
+              <label className="flex flex-col gap-1 text-[9px] tracking-[0.1em] text-faint">
+                SECONDARY
+                <span className="flex items-center gap-1">
+                  <input
+                    type="color"
+                    value={editor.secondaryColor}
+                    onChange={(event) =>
+                      setEditor((current) => (current ? { ...current, secondaryColor: event.target.value.toUpperCase() } : current))
+                    }
+                    className="h-7 w-7 border border-line bg-ink-950 p-0.5"
+                  />
+                  <input
+                    value={editor.secondaryColor}
+                    onChange={(event) =>
+                      setEditor((current) => (current ? { ...current, secondaryColor: event.target.value } : current))
+                    }
+                    className="h-7 min-w-0 flex-1 border border-line bg-ink-950 px-1 text-[10px] tabnum text-paper outline-none focus:border-gold/50"
+                  />
+                </span>
+              </label>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-2">
+            <p className="text-[9px] leading-relaxed text-faint">
+              Balance is the club&apos;s spendable cash. The schema has no separate transfer-budget column.
+              Colours must be #RRGGBB; names must not be blank.
+            </p>
+            <button
+              type="button"
+              onClick={() => void saveEditor()}
+              disabled={saving}
+              className="h-7 border border-gold/50 bg-gold/15 px-3 text-[10px] font-semibold tracking-[0.1em] text-gold hover:bg-gold/25 disabled:opacity-50"
+            >
+              {saving ? "SAVING…" : "APPLY CHANGES"}
+            </button>
+          </div>
+        </Panel>
+      ) : null}
 
       <Panel
         title={`SQUAD · ${club.players.length}`}

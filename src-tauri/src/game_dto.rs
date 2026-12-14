@@ -20,6 +20,10 @@ pub struct NewGameRequest {
     pub club_id: u32,
     pub seed: u64,
     pub season_start_year: u16,
+    /// Ironman lock chosen on the New Game screen. Locked saves reject every
+    /// editor command for their whole lifetime.
+    #[serde(default = "default_editor_enabled")]
+    pub editor_enabled: bool,
 }
 
 impl Default for NewGameRequest {
@@ -29,8 +33,13 @@ impl Default for NewGameRequest {
             club_id: 1,
             seed: 42,
             season_start_year: 2025,
+            editor_enabled: true,
         }
     }
+}
+
+fn default_editor_enabled() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -45,6 +54,7 @@ pub struct GameView {
     pub date_iso: String,
     pub season: String,
     pub phase: SeasonPhase,
+    pub editor_enabled: bool,
     pub days_simulated: u32,
     pub matches_played: u32,
     pub goals_scored: u32,
@@ -67,6 +77,7 @@ impl From<&Game> for GameView {
             date_iso: game.date.to_iso(),
             season: game.season_label(),
             phase: SeasonPhase::from(game.phase()),
+            editor_enabled: game.editor_enabled,
             days_simulated: game.days_simulated,
             matches_played: game.matches_played,
             goals_scored: game.goals_scored,
@@ -355,6 +366,7 @@ pub struct SaveSummaryView {
     pub season_label: String,
     pub game_date: String,
     pub auto_save: bool,
+    pub editor_enabled: bool,
     pub updated_at: String,
 }
 
@@ -369,7 +381,38 @@ impl From<SaveSummary> for SaveSummaryView {
             season_label: summary.season_label,
             game_date: summary.game_date,
             auto_save: summary.auto_save,
+            editor_enabled: summary.editor_enabled,
             updated_at: summary.updated_at,
         }
     }
+}
+
+/// One club in a selector. Used by the New Game screen, force-transfer modal,
+/// and the packed-world preview.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClubOptionView {
+    pub id: u32,
+    pub name: String,
+    pub short_name: String,
+    pub league_id: u32,
+    pub league_name: String,
+    pub nation: String,
+    pub reputation: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NationOptionView {
+    pub id: u32,
+    pub name: String,
+    pub code: String,
+}
+
+/// Lists the current world's selector data for editor and new-game screens.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorldOptionsView {
+    pub nations: Vec<NationOptionView>,
+    pub clubs: Vec<ClubOptionView>,
 }

@@ -1,0 +1,382 @@
+//! In-game editor commands.
+//!
+//! Every write clones the live career, validates the edited graph, persists the
+//! validated snapshot through `db`, and only then swaps it into `AppState`. A
+//! failed validation or a failed SQLite write therefore leaves both the running
+//! game and the save exactly as they were.
+
+use std::sync::Mutex;
+
+use db::Database;
+use serde::{Deserialize, Serialize};
+use sim_core::{
+    CareerError, ClubEdit, Color, ForceTransfer, Game, GameDate, LeagueEdit, PlayerArchetype,
+    PlayerEdit, Position,
+};
+use specta::Type;
+use tauri::State;
+
+use crate::career_dto::{self, AttributeView, ClubView, LeagueSummaryView, PlayerProfileView};
+use crate::state::AppState;
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerEditorRequest {
+    pub player_id: u32,
+    pub name: String,
+    pub age: u8,
+    pub nation_id: u32,
+    /// Stable position code, e.g. `ST`, `DC`, `AML`.
+    pub position: String,
+    pub squad_number: Option<u8>,
+    pub wage: u32,
+    /// ISO `YYYY-MM-DD`.
+    pub contract_expires_iso: String,
+    pub morale: u8,
+    pub form: u8,
+    pub fitness: u8,
+    pub attributes: AttributeView,
+    pub current_ability: u8,
+    pub potential: u8,
+    pub consistency: u8,
+    pub injury_proneness: u8,
+    /// Stable archetype slug.
+    pub archetype: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SetMoraleRequest {
+    pub player_id: u32,
+    pub morale: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ForceTransferRequest {
+    pub player_id: u32,
+    /// `null` releases the player to free agency.
+    pub to_club_id: Option<u32>,
+    #[serde(default)]
+    pub fee: i64,
+    pub wage: Option<u32>,
+    pub contract_expires_iso: Option<String>,
+    pub squad_number: Option<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClubEditorRequest {
+    pub club_id: u32,
+    pub name: String,
+    pub short_name: String,
+    pub reputation: u8,
+    pub balance: i64,
+    pub wage_budget: u32,
+    pub stadium_name: String,
+    pub stadium_capacity: u32,
+    pub primary_color: String,
+    pub secondary_color: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LeagueEditorRequest {
+    pub league_id: u32,
+    pub name: String,
+    pub reputation: u8,
+}
+
+fn locked_error() -> String {
+    "the in-game editor is locked for this save".to_string()
+}
+
+fn parse_position(code: &str) -> Result<Position, String> {
+    Position::from_code(code).ok_or_else(|| format!("unknown position code '{code}'"))
+}
+
+fn parse_archetype(code: &str) -> Result<PlayerArchetype, String> {
+    PlayerArchetype::from_code(code).ok_or_else(|| format!("unknown player archetype '{code}'"))
+}
+
+fn parse_date(text: &str) -> Result<GameDate, String> {
+    GameDate::parse_iso(text).map_err(|error| format!("invalid contract date '{text}': {error}"))
+}
+
+fn parse_color(text: &str) -> Result<Color, String> {
+    Color::from_hex(text).ok_or_else(|| format!("'{text}' is not a valid #RRGGBB color"))
+}
+
+fn apply_editor_change<F>(state: &mut AppState, change: F) -> Result<(), String>
+where
+    F: FnOnce(&mut Game) -> Result<(), CareerError>,
+{
+    if !state.game.editor_enabled {
+        return Err(locked_error());
+    }
+    let mut next = state.game.clone();
+    change(&mut next).map_err(|error| error.to_string())?;
+    next.validate()
+        .map_err(|error| format!("editor change rejected: {error}"))?;
+    persist_game_snapshot(state, &next)?;
+    state.game = next;
+    Ok(())
+}
+
+/// Persist the current in-memory career, creating a save slot the first time an
+/// editor action (or New Game) needs one.
+pub fn persist_current_game(state: &mut AppState) -> Result<(), String> {
+    let game = state.game.clone();
+    persist_game_snapshot(state, &game)
+}
+
+fn persist_game_snapshot(state: &mut AppState, game: &Game) -> Result<(), String> {
+    let name = match state.save_name.clone() {
+        Some(name) => name,
+        None => unique_save_name(&state.database, game)?,
+    };
+    let summary = state
+        .database
+        .save_game(&name, game)
+        .map_err(|error| error.to_string())?;
+    state.save_id = Some(summary.id);
+    state.save_name = Some(summary.name);
+    Ok(())
+}
+
+fn unique_save_name(database: &Database, game: &Game) -> Result<String, String> {
+    let club_name = game
+        .world
+        .club(game.user_club_id)
+        .map_or_else(|| "Career".to_string(), |club| club.name.clone());
+    let base = format!("{} · {}", game.manager_name, club_name);
+    let existing: Vec<String> = database
+        .list_saves()
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .map(|save| save.name)
+        .collect();
+
+    for attempt in 1..=10_000u32 {
+        let suffix = if attempt == 1 {
+            String::new()
+        } else {
+            format!(" ({attempt})")
+        };
+        let candidate = truncate_save_name(&base, &suffix);
+        if !existing.iter().any(|name| name == &candidate) {
+            return Ok(candidate);
+        }
+    }
+    Err("could not allocate a unique save name".to_string())
+}
+
+fn truncate_save_name(base: &str, suffix: &str) -> String {
+    let available = 80usize.saturating_sub(suffix.chars().count());
+    let mut stem: String = base.chars().take(available).collect();
+    stem = stem.trim_end().to_string();
+    format!("{stem}{suffix}")
+}
+
+fn player_request(edit: &PlayerEditorRequest) -> Result<PlayerEdit, String> {
+    Ok(PlayerEdit {
+        player_id: edit.player_id,
+        name: edit.name.clone(),
+        age: edit.age,
+        nation_id: edit.nation_id,
+        position: parse_position(&edit.position)?,
+        squad_number: edit.squad_number,
+        wage: edit.wage,
+        contract_expires: parse_date(&edit.contract_expires_iso)?,
+        morale: edit.morale,
+        form: edit.form,
+        fitness: edit.fitness,
+        attributes: edit.attributes.into(),
+        current_ability: edit.current_ability,
+        potential: edit.potential,
+        consistency: edit.consistency,
+        injury_proneness: edit.injury_proneness,
+        archetype: parse_archetype(&edit.archetype)?,
+    })
+}
+
+pub fn apply_player_update(
+    state: &mut AppState,
+    request: PlayerEditorRequest,
+) -> Result<PlayerProfileView, String> {
+    if !state.game.editor_enabled {
+        return Err(locked_error());
+    }
+    let edit = player_request(&request)?;
+    apply_editor_change(state, |game| game.edit_player(edit))?;
+    career_dto::player_profile(&state.game, request.player_id)
+}
+
+pub fn apply_heal_player(
+    state: &mut AppState,
+    player_id: u32,
+) -> Result<PlayerProfileView, String> {
+    apply_editor_change(state, |game| game.heal_player_injury(player_id).map(|_| ()))?;
+    career_dto::player_profile(&state.game, player_id)
+}
+
+pub fn apply_restore_fitness(
+    state: &mut AppState,
+    player_id: u32,
+) -> Result<PlayerProfileView, String> {
+    apply_editor_change(state, |game| game.restore_player_fitness(player_id))?;
+    career_dto::player_profile(&state.game, player_id)
+}
+
+pub fn apply_set_morale(
+    state: &mut AppState,
+    request: SetMoraleRequest,
+) -> Result<PlayerProfileView, String> {
+    apply_editor_change(state, |game| {
+        game.set_player_morale(request.player_id, request.morale)
+    })?;
+    career_dto::player_profile(&state.game, request.player_id)
+}
+
+pub fn apply_force_transfer(
+    state: &mut AppState,
+    request: ForceTransferRequest,
+) -> Result<PlayerProfileView, String> {
+    if !state.game.editor_enabled {
+        return Err(locked_error());
+    }
+    let contract_expires = request
+        .contract_expires_iso
+        .as_deref()
+        .map(parse_date)
+        .transpose()?;
+    let transfer = ForceTransfer {
+        player_id: request.player_id,
+        to_club_id: request.to_club_id,
+        fee: request.fee,
+        wage: request.wage,
+        contract_expires,
+        squad_number: request.squad_number,
+    };
+    apply_editor_change(state, |game| game.force_transfer(transfer))?;
+    career_dto::player_profile(&state.game, request.player_id)
+}
+
+pub fn apply_club_update(
+    state: &mut AppState,
+    request: ClubEditorRequest,
+) -> Result<ClubView, String> {
+    if !state.game.editor_enabled {
+        return Err(locked_error());
+    }
+    let edit = ClubEdit {
+        club_id: request.club_id,
+        name: request.name,
+        short_name: request.short_name,
+        reputation: request.reputation,
+        balance: request.balance,
+        wage_budget: request.wage_budget,
+        stadium_name: request.stadium_name,
+        stadium_capacity: request.stadium_capacity,
+        primary_color: parse_color(&request.primary_color)?,
+        secondary_color: parse_color(&request.secondary_color)?,
+    };
+    apply_editor_change(state, |game| game.edit_club(edit))?;
+    career_dto::club_view(&state.game, request.club_id)
+}
+
+pub fn apply_league_update(
+    state: &mut AppState,
+    request: LeagueEditorRequest,
+) -> Result<LeagueSummaryView, String> {
+    if !state.game.editor_enabled {
+        return Err(locked_error());
+    }
+    let edit = LeagueEdit {
+        league_id: request.league_id,
+        name: request.name,
+        reputation: request.reputation,
+    };
+    apply_editor_change(state, |game| game.edit_league(edit))?;
+    career_dto::leagues(&state.game)
+        .into_iter()
+        .find(|league| league.id == request.league_id)
+        .ok_or_else(|| format!("league {} does not exist", request.league_id))
+}
+
+#[tauri::command]
+pub fn update_player(
+    state: State<'_, Mutex<AppState>>,
+    request: PlayerEditorRequest,
+) -> Result<PlayerProfileView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    apply_player_update(&mut state, request)
+}
+
+#[tauri::command]
+pub fn heal_player_injury(
+    state: State<'_, Mutex<AppState>>,
+    player_id: u32,
+) -> Result<PlayerProfileView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    apply_heal_player(&mut state, player_id)
+}
+
+#[tauri::command]
+pub fn restore_player_fitness(
+    state: State<'_, Mutex<AppState>>,
+    player_id: u32,
+) -> Result<PlayerProfileView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    apply_restore_fitness(&mut state, player_id)
+}
+
+#[tauri::command]
+pub fn set_player_morale(
+    state: State<'_, Mutex<AppState>>,
+    request: SetMoraleRequest,
+) -> Result<PlayerProfileView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    apply_set_morale(&mut state, request)
+}
+
+#[tauri::command]
+pub fn force_transfer_player(
+    state: State<'_, Mutex<AppState>>,
+    request: ForceTransferRequest,
+) -> Result<PlayerProfileView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    apply_force_transfer(&mut state, request)
+}
+
+#[tauri::command]
+pub fn update_club(
+    state: State<'_, Mutex<AppState>>,
+    request: ClubEditorRequest,
+) -> Result<ClubView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    apply_club_update(&mut state, request)
+}
+
+#[tauri::command]
+pub fn update_league(
+    state: State<'_, Mutex<AppState>>,
+    request: LeagueEditorRequest,
+) -> Result<LeagueSummaryView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    apply_league_update(&mut state, request)
+}

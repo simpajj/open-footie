@@ -89,6 +89,7 @@ pub struct PlayerSummaryView {
     pub club_name: String,
     pub club_short: String,
     pub nation: String,
+    pub nation_id: u32,
     pub position: String,
     pub position_label: String,
     pub position_group: String,
@@ -315,18 +316,6 @@ pub struct ClubView {
     pub players: Vec<PlayerSummaryView>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct PlayerEditRequest {
-    pub player_id: u32,
-    pub attributes: AttributeView,
-    pub current_ability: u8,
-    pub potential: u8,
-    pub morale: u8,
-    pub form: u8,
-    pub fitness: u8,
-}
-
 fn starter_set(game: &Game) -> HashSet<u32> {
     game.user_starting_xi().into_iter().collect()
 }
@@ -410,6 +399,7 @@ fn summary(game: &Game, player: &Player, starters: &HashSet<u32>) -> PlayerSumma
         club_name: club_name(game, player.club_id),
         club_short: club_short(game, player.club_id),
         nation: nation_name(game, player.nation_id),
+        nation_id: player.nation_id,
         position: player.position.code().to_string(),
         position_label: player.position.label().to_string(),
         position_group: position_group(player.position).to_string(),
@@ -927,44 +917,6 @@ pub fn club_view(game: &Game, club_id: u32) -> Result<ClubView, String> {
     })
 }
 
-pub fn apply_player_edit(
-    game: &mut Game,
-    request: &PlayerEditRequest,
-) -> Result<PlayerProfileView, String> {
-    let attributes: Attributes = request.attributes.into();
-    if let Some((name, value)) = attributes.first_invalid() {
-        return Err(format!("{name} must be 1-20, found {value}"));
-    }
-    if !(1..=200).contains(&request.current_ability) {
-        return Err("current ability must be 1-200".to_string());
-    }
-    if !(1..=200).contains(&request.potential) {
-        return Err("potential must be 1-200".to_string());
-    }
-    if request.potential < request.current_ability {
-        return Err("potential cannot be below current ability".to_string());
-    }
-    if !(1..=20).contains(&request.morale) || !(1..=20).contains(&request.form) {
-        return Err("morale and form must be 1-20".to_string());
-    }
-    if request.fitness > 100 {
-        return Err("fitness must be 0-100".to_string());
-    }
-    let player = game
-        .world
-        .players
-        .iter_mut()
-        .find(|player| player.id == request.player_id)
-        .ok_or_else(|| format!("player {} does not exist", request.player_id))?;
-    player.attributes = attributes;
-    player.hidden.current_ability = request.current_ability;
-    player.hidden.potential = request.potential;
-    player.morale = request.morale;
-    player.form = request.form;
-    player.fitness = request.fitness;
-    player_profile(game, request.player_id)
-}
-
 /// The league table is already a DTO in `game_dto`; this helper just keeps the
 /// command layer free of repeated lookup code.
 pub fn league_table(game: &Game, league_id: u32) -> Result<sim_core::LeagueTable, String> {
@@ -1081,37 +1033,6 @@ mod tests {
         assert_eq!(changed.passing, "direct");
         assert_eq!(changed.pressing, "high");
         assert!(changed.slots.iter().all(|slot| slot.player_id.is_some()));
-    }
-
-    #[test]
-    fn editor_write_validates_and_persists() {
-        let mut game = game();
-        let player = game
-            .world
-            .players_of_club(game.user_club_id)
-            .next()
-            .expect("squad player")
-            .clone();
-        let request = PlayerEditRequest {
-            player_id: player.id,
-            attributes: AttributeView::from(player.attributes),
-            current_ability: 190,
-            potential: 200,
-            morale: 20,
-            form: 20,
-            fitness: 100,
-        };
-        let profile = apply_player_edit(&mut game, &request).expect("editor write");
-        assert_eq!(profile.player.current_ability, 190);
-        assert_eq!(profile.player.potential, 200);
-        assert_eq!(profile.player.morale, 20);
-
-        let invalid = PlayerEditRequest {
-            potential: 100,
-            current_ability: 190,
-            ..request
-        };
-        assert!(apply_player_edit(&mut game, &invalid).is_err());
     }
 
     #[test]

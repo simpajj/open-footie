@@ -11,7 +11,9 @@ export type Route =
   | { kind: "player"; playerId: number }
   | { kind: "club"; clubId: number }
   | { kind: "match"; fixtureId: number }
-  | { kind: "live"; fixtureId: number };
+  | { kind: "live"; fixtureId: number }
+  | { kind: "menu" }
+  | { kind: "new_game" };
 
 type HistoryState = {
   entries: Route[];
