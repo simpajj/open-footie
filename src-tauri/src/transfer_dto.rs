@@ -142,12 +142,12 @@ pub fn market_view(game: &Game) -> TransferMarketView {
     let user_club = game.user_club();
     let weekly_wage_spend = game
         .world
-        .players_of_club(game.user_club_id)
+        .senior_players_of_club(game.user_club_id)
         .map(|player| player.wage)
         .sum();
     let user_listed = game
         .world
-        .players_of_club(game.user_club_id)
+        .senior_players_of_club(game.user_club_id)
         .filter(|player| game.transfer_list.contains(&player.id))
         .map(|player| player.id)
         .collect();

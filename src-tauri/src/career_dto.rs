@@ -124,6 +124,14 @@ pub struct PlayerSummaryView {
     pub injury_days: Option<u16>,
     pub starter: bool,
     pub attributes: AttributeView,
+    /// `senior` or `academy`.
+    pub squad_tier: String,
+    pub youth_apps: u16,
+    pub youth_starts: u16,
+    pub youth_goals: u16,
+    pub youth_assists: u16,
+    pub youth_average_rating: f64,
+    pub youth_clean_sheets: u16,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -347,8 +355,9 @@ fn position_group(position: Position) -> &'static str {
     }
 }
 
-fn summary(game: &Game, player: &Player, starters: &HashSet<u32>) -> PlayerSummaryView {
+pub(crate) fn summary(game: &Game, player: &Player, starters: &HashSet<u32>) -> PlayerSummaryView {
     let stats = game.player_stats.get(&player.id);
+    let youth = game.academy_stats.get(&player.id);
     let injury = game.injuries.get(&player.id);
     let knowledge = game.player_knowledge(player.id);
     let (
@@ -435,6 +444,13 @@ fn summary(game: &Game, player: &Player, starters: &HashSet<u32>) -> PlayerSumma
         injury_days: injury.map(|injury| injury.days_remaining),
         starter: starters.contains(&player.id),
         attributes: AttributeView::from(player.attributes),
+        squad_tier: player.squad_tier.code().to_string(),
+        youth_apps: youth.map_or(0, |line| line.apps),
+        youth_starts: youth.map_or(0, |line| line.starts),
+        youth_goals: youth.map_or(0, |line| line.goals),
+        youth_assists: youth.map_or(0, |line| line.assists),
+        youth_average_rating: youth.map_or(0.0, |line| line.average_rating()),
+        youth_clean_sheets: youth.map_or(0, |line| line.clean_sheets),
     }
 }
 
@@ -442,7 +458,7 @@ pub fn squad_view(game: &Game) -> SquadView {
     let starters = starter_set(game);
     let mut players: Vec<PlayerSummaryView> = game
         .world
-        .players_of_club(game.user_club_id)
+        .senior_players_of_club(game.user_club_id)
         .map(|player| summary(game, player, &starters))
         .collect();
     players.sort_by(|first, second| {
@@ -567,7 +583,7 @@ pub fn tactics_view(game: &Game) -> TacticsView {
     let starter_ids: HashSet<u32> = starters.iter().copied().collect();
     let mut bench: Vec<u32> = game
         .world
-        .players_of_club(game.user_club_id)
+        .senior_players_of_club(game.user_club_id)
         .filter(|player| !starter_ids.contains(&player.id))
         .map(|player| player.id)
         .collect();
@@ -871,7 +887,7 @@ pub fn club_view(game: &Game, club_id: u32) -> Result<ClubView, String> {
     let starters = starter_set(game);
     let mut players: Vec<PlayerSummaryView> = game
         .world
-        .players_of_club(club_id)
+        .senior_players_of_club(club_id)
         .map(|player| summary(game, player, &starters))
         .collect();
     players.sort_by(|first, second| {
@@ -947,8 +963,8 @@ mod tests {
         let game =
             Game::new_with_free_agents(NewGameConfig::default(), 7_400).expect("scouting game");
         assert_eq!(game.world.clubs.len(), 120);
-        assert_eq!(game.world.players.len(), 10_040);
-        assert_eq!(all_players(&game).len(), 10_040);
+        assert!(game.world.players.len() > 10_040);
+        assert_eq!(all_players(&game).len(), game.world.players.len());
         assert_eq!(squad_view(&game).players.len(), 22);
         assert_eq!(
             fixtures(&game, game.user_league_id())

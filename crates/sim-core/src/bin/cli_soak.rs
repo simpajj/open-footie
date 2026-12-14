@@ -490,6 +490,10 @@ fn print_phase7_checks(summaries: &[SeasonSummary], reports: &[SeasonEconomyRepo
         latest.age_21_and_under_percent, latest.age_22_to_29_percent, latest.age_30_plus_percent
     );
     println!(
+        "  Senior CA          S1 {:.1} -> S10 {:.1} · max {}",
+        first.average_senior_ability, latest.average_senior_ability, latest.max_senior_ability
+    );
+    println!(
         "  Season 10 market   {:.2} transfers/club · P90 fee {} · record {}",
         latest.transfers_per_club,
         money_compact(latest.p90_fee),
@@ -706,6 +710,19 @@ fn print_economy_summary(reports: &[SeasonEconomyReport]) {
             money_compact(tier.min),
             money_compact(tier.median),
             money_compact(tier.max)
+        );
+    }
+    println!("  Club building");
+    for report in reports {
+        println!(
+            "    {}  facility spend {:>7} · upkeep {:>6} · staff {:>3} ({:>5}/wk) · academy {:>3} · avg senior CA {:.1}",
+            report.season_label,
+            money_compact(report.facility_investment),
+            money_compact(report.facility_upkeep),
+            report.staff_count,
+            money_compact(report.staff_wage_bill),
+            report.academy_players,
+            report.average_senior_ability
         );
     }
     println!("  AI squad-building sanity");

@@ -10,13 +10,14 @@ use std::sync::Mutex;
 use db::Database;
 use serde::{Deserialize, Serialize};
 use sim_core::{
-    CareerError, ClubEdit, Color, ForceTransfer, Game, GameDate, LeagueEdit, PlayerArchetype,
-    PlayerEdit, Position,
+    CareerError, ClubEdit, Color, FacilityEdit, ForceTransfer, Game, GameDate, LeagueEdit,
+    PlayerArchetype, PlayerEdit, Position, StaffEdit,
 };
 use specta::Type;
 use tauri::State;
 
 use crate::career_dto::{self, AttributeView, ClubView, LeagueSummaryView, PlayerProfileView};
+use crate::operations_dto::{self, ClubOperationsView, FacilityEditorRequest, StaffEditorRequest};
 use crate::state::AppState;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -302,6 +303,70 @@ pub fn apply_league_update(
         .into_iter()
         .find(|league| league.id == request.league_id)
         .ok_or_else(|| format!("league {} does not exist", request.league_id))
+}
+
+pub fn apply_facility_update(
+    state: &mut AppState,
+    request: FacilityEditorRequest,
+) -> Result<ClubOperationsView, String> {
+    if !state.game.editor_enabled {
+        return Err(locked_error());
+    }
+    apply_editor_change(state, |game| {
+        game.edit_facilities(FacilityEdit {
+            club_id: request.club_id,
+            training_level: request.training_level,
+            youth_level: request.youth_level,
+        })
+    })?;
+    operations_dto::club_operations(&state.game, request.club_id)
+}
+
+pub fn apply_staff_update(
+    state: &mut AppState,
+    request: StaffEditorRequest,
+) -> Result<ClubOperationsView, String> {
+    if !state.game.editor_enabled {
+        return Err(locked_error());
+    }
+    let contract_expiry = parse_date(&request.contract_expires_iso)?;
+    let club_id = request.club_id.unwrap_or(state.game.user_club_id);
+    apply_editor_change(state, |game| {
+        game.edit_staff(StaffEdit {
+            staff_id: request.staff_id,
+            name: request.name.clone(),
+            age: request.age,
+            nationality_id: request.nationality_id,
+            role: request.role.parse(),
+            rating: request.rating,
+            wage_weekly: request.wage_weekly,
+            contract_expiry,
+            club_id: request.club_id,
+        })
+    })?;
+    operations_dto::club_operations(&state.game, club_id)
+}
+
+#[tauri::command]
+pub fn update_facility_levels(
+    state: State<'_, Mutex<AppState>>,
+    request: FacilityEditorRequest,
+) -> Result<ClubOperationsView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    apply_facility_update(&mut state, request)
+}
+
+#[tauri::command]
+pub fn update_staff(
+    state: State<'_, Mutex<AppState>>,
+    request: StaffEditorRequest,
+) -> Result<ClubOperationsView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    apply_staff_update(&mut state, request)
 }
 
 #[tauri::command]
