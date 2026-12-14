@@ -75,10 +75,16 @@ function AttributePanel({
   title,
   fields,
   values,
+  low,
+  high,
+  exact,
 }: {
   title: string;
   fields: Array<[keyof Attributes, string]>;
   values: Attributes;
+  low: Attributes;
+  high: Attributes;
+  exact: boolean;
 }) {
   return (
     <Panel title={title} bodyClassName="py-1">
@@ -86,7 +92,13 @@ function AttributePanel({
         {fields.map(([key, label]) => (
           <div key={key} className="flex h-[25px] items-center justify-between gap-3 px-2.5">
             <span className="text-[10px] text-muted">{label}</span>
-            <AttributeValue value={values[key]} bar />
+            {exact ? (
+              <AttributeValue value={values[key]} bar />
+            ) : (
+              <span className="tabnum text-[10px] text-faint">
+                {low[key]}–{high[key]}
+              </span>
+            )}
           </div>
         ))}
       </div>
@@ -163,6 +175,8 @@ export function PlayerScreen({
 
   const player = profile.player;
   const attributes = player.attributes;
+  const attributesLow = player.attributesLow;
+  const attributesHigh = player.attributesHigh;
 
   const saveEditor = async () => {
     if (!editor) return;
@@ -210,6 +224,22 @@ export function PlayerScreen({
                   TIRED
                 </span>
               ) : null}
+              <span
+                className={cn(
+                  "inline-flex h-[18px] items-center border px-1.5 text-[9px] font-semibold tracking-[0.08em]",
+                  player.scouted
+                    ? "border-mint/35 bg-mint/10 text-mint"
+                    : player.scoutStatus === "scouting"
+                      ? "border-info/35 bg-info/10 text-info"
+                      : "border-warn/40 bg-warn/10 text-warn",
+                )}
+              >
+                {player.scouted
+                  ? "FULLY SCOUTED"
+                  : player.scoutStatus === "scouting"
+                    ? `SCOUTING · ${player.scoutingDaysRemaining ?? 0}D`
+                    : "ATTRIBUTE RANGES"}
+              </span>
             </div>
             <p className="mt-0.5 text-[10px] text-faint">
               {player.positionLabel} · {player.age} years · {player.nation}
@@ -359,7 +389,11 @@ export function PlayerScreen({
             <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px] text-faint">
               <span>POTENTIAL</span>
               <span className={cn("tabnum", attributeClass(Math.round(player.potential / 10)))}>
-                {editorEnabled ? player.potential : "SCOUTED"}
+                {editorEnabled
+                  ? player.potential
+                  : player.scouted
+                    ? player.potential
+                    : `${player.abilityLow}–${player.abilityHigh} estimated`}
               </span>
               <span className="ml-auto">
                 CONSISTENCY {editorEnabled ? profile.consistency : "—"} · INJURY PRONE{" "}
@@ -370,9 +404,30 @@ export function PlayerScreen({
         </div>
 
         <div className="grid gap-2 md:grid-cols-3">
-          <AttributePanel title="TECHNICAL" fields={TECHNICAL} values={attributes} />
-          <AttributePanel title="MENTAL" fields={MENTAL} values={attributes} />
-          <AttributePanel title="PHYSICAL" fields={PHYSICAL} values={attributes} />
+          <AttributePanel
+            title="TECHNICAL"
+            fields={TECHNICAL}
+            values={attributes}
+            low={attributesLow}
+            high={attributesHigh}
+            exact={player.scouted}
+          />
+          <AttributePanel
+            title="MENTAL"
+            fields={MENTAL}
+            values={attributes}
+            low={attributesLow}
+            high={attributesHigh}
+            exact={player.scouted}
+          />
+          <AttributePanel
+            title="PHYSICAL"
+            fields={PHYSICAL}
+            values={attributes}
+            low={attributesLow}
+            high={attributesHigh}
+            exact={player.scouted}
+          />
           <Panel title="ATTRIBUTE KEY" className="md:col-span-3" bodyClassName="flex flex-wrap items-center gap-4 px-2.5 py-2 text-[9px]">
             <span className="flex items-center gap-1.5">
               <span className="h-2 w-2 bg-[#3d5145]" /> <span className="text-faint">1–9</span>

@@ -11,7 +11,10 @@ const KIND_LABEL: Record<InboxItem["kind"], string> = {
   injury_report: "INJURY",
   board_update: "BOARD",
   transfer_bid: "TRANSFER",
+  transfer_news: "TRANSFER",
+  scouting_report: "SCOUT",
   season_review: "SEASON",
+  season_awards: "AWARDS",
 };
 
 const KIND_TONE: Record<InboxItem["kind"], string> = {
@@ -21,7 +24,10 @@ const KIND_TONE: Record<InboxItem["kind"], string> = {
   injury_report: "border-danger/35 bg-danger/10 text-danger",
   board_update: "border-line bg-ink-800 text-muted",
   transfer_bid: "border-warn/35 bg-warn/10 text-warn",
+  transfer_news: "border-warn/35 bg-warn/10 text-warn",
+  scouting_report: "border-info/35 bg-info/10 text-info",
   season_review: "border-gold/35 bg-gold/10 text-gold",
+  season_awards: "border-gold/35 bg-gold/10 text-gold",
 };
 
 export function InboxScreen({

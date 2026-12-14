@@ -11,7 +11,10 @@
 use std::process::ExitCode;
 use std::time::Instant;
 
-use sim_core::{generate_world, season_soak, Game, NewGameConfig, SeasonSummary, WorldGenConfig};
+use sim_core::{
+    generate_world, season_soak, Game, NewGameConfig, SeasonEconomyReport, SeasonSummary,
+    WorldGenConfig,
+};
 
 fn main() -> ExitCode {
     match run() {
@@ -158,6 +161,16 @@ fn run_multi_season(seed: u64, seasons: u8) -> Result<(), String> {
     let mut rating_max = 1.0f64;
     let mut ratings_seen = 0u64;
     let mut days = 0u32;
+    let mut printed_reports = 0usize;
+
+    println!("OpenFootie {seasons}-season career soak");
+    println!("  seed          {seed}");
+    println!("  seasons       {seasons}");
+    println!();
+    println!("TRANSFER & ECONOMY REPORT — PER SEASON");
+    println!(
+        "  Season   Trns  /club  Paid  Free  List%   MedFee   P90Fee   Record   F/V med  F/V p90  Spend/Cash  Neg  Wage%  Squads     Flags  Age    <=21  22-29  30+   Up/Same/Down  PingPong"
+    );
 
     while game.season_summaries.len() < usize::from(seasons) {
         let report = game.advance_day().map_err(|error| error.to_string())?;
@@ -184,6 +197,11 @@ fn run_multi_season(seed: u64, seasons: u8) -> Result<(), String> {
             rating_max = rating_max.max(average);
             ratings_seen += u64::from(stats.rating_count);
         }
+        while printed_reports < game.economy_reports.len() {
+            let economy = &game.economy_reports[printed_reports];
+            println!("  {}", compact_economy_row(economy));
+            printed_reports += 1;
+        }
     }
 
     let summaries: &[SeasonSummary] = &game.season_summaries;
@@ -206,8 +224,8 @@ fn run_multi_season(seed: u64, seasons: u8) -> Result<(), String> {
 
     let best_scorer = summaries
         .iter()
-        .filter_map(|season| season.top_scorer.as_ref())
-        .max_by_key(|scorer| scorer.goals);
+        .filter_map(|season| season.awards.golden_boot.as_ref())
+        .max_by_key(|winner| winner.goals);
 
     if !(2.0..=3.5).contains(&average_goals) {
         return Err(format!(
@@ -228,10 +246,60 @@ fn run_multi_season(seed: u64, seasons: u8) -> Result<(), String> {
         ));
     }
 
+    println!();
+    println!("MATCH-ENGINE CALIBRATION — PER SEASON");
+    println!("  Season   Matches  Goals/game  Home%  Draw%  Away%  TopPts  BottomPts  TopScorer");
+    for summary in summaries {
+        let season_matches = f64::from(summary.matches.max(1));
+        println!(
+            "  {:<8} {:>7}  {:>10.2}  {:>5.1}  {:>5.1}  {:>5.1}  {:>6}  {:>9}  {}",
+            summary.season_label,
+            summary.matches,
+            f64::from(summary.goals) / season_matches,
+            100.0 * f64::from(summary.home_wins) / season_matches,
+            100.0 * f64::from(summary.draws) / season_matches,
+            100.0 * f64::from(summary.away_wins) / season_matches,
+            summary.top_points,
+            summary.bottom_points,
+            summary.awards.golden_boot.as_ref().map_or_else(
+                || "—".to_string(),
+                |winner| format!("{} ({}, {})", winner.name, winner.club_name, winner.goals)
+            )
+        );
+    }
+
+    print_economy_summary(&game.economy_reports);
+
+    println!();
+    println!("OFF-SEASON AWARDS — PER SEASON");
+    println!("  Season   Golden Boot                         Player of the Season                  Manager of the Season");
+    for summary in summaries {
+        let awards = &summary.awards;
+        let player_line = |winner: Option<&sim_core::AwardWinner>| {
+            winner.map_or_else(
+                || "—".to_string(),
+                |winner| format!("{} ({}) · {}", winner.name, winner.club_name, winner.detail),
+            )
+        };
+        let manager_line = |winner: Option<&sim_core::AwardWinner>| {
+            winner.map_or_else(
+                || "—".to_string(),
+                |winner| format!("{} · {}", winner.name, winner.detail),
+            )
+        };
+        println!(
+            "  {:<8} {:<44} {:<46} {}",
+            summary.season_label,
+            player_line(awards.golden_boot.as_ref()),
+            player_line(awards.player_of_season.as_ref()),
+            manager_line(awards.manager_of_season.as_ref())
+        );
+    }
+
+    print_phase7_checks(summaries, &game.economy_reports);
+
     let elapsed = started.elapsed();
-    println!("OpenFootie {seasons}-season career soak");
-    println!("  seed          {seed}");
-    println!("  seasons       {seasons}");
+    println!();
     println!(
         "  matches       {matches} ({} per season)",
         matches / u32::from(seasons)
@@ -249,9 +317,9 @@ fn run_multi_season(seed: u64, seasons: u8) -> Result<(), String> {
         f64::from(bottom_points) / season_count
     );
     match best_scorer {
-        Some(scorer) => println!(
+        Some(winner) => println!(
             "  top scorer    {} ({}) — {} goals in one season",
-            scorer.player_name, scorer.club_name, scorer.goals
+            winner.name, winner.club_name, winner.goals
         ),
         None => println!("  top scorer    none"),
     }
@@ -260,6 +328,572 @@ fn run_multi_season(seed: u64, seasons: u8) -> Result<(), String> {
     println!("  elapsed       {:.1} ms", elapsed.as_secs_f64() * 1_000.0);
     println!("soak: OK");
     Ok(())
+}
+
+fn print_phase7_checks(summaries: &[SeasonSummary], reports: &[SeasonEconomyReport]) {
+    let Some(latest) = reports.last() else {
+        return;
+    };
+    let Some(first) = reports.first() else {
+        return;
+    };
+    let Some(latest_summary) = summaries.last() else {
+        return;
+    };
+    let tier_one = latest.tier_balances.iter().find(|tier| tier.tier == 1);
+    let tier_two = latest.tier_balances.iter().find(|tier| tier.tier == 2);
+    let negative_percent =
+        100.0 * f64::from(latest.negative_clubs) / f64::from(latest.clubs.max(1));
+    let squad_flags: u32 = reports.iter().map(red_flag_count).sum();
+    let market_ok = reports
+        .iter()
+        .all(|report| report.transfers_per_club >= 2.0);
+    let goals_ok = (2.7..=2.8)
+        .contains(&(f64::from(latest_summary.goals) / f64::from(latest_summary.matches.max(1))));
+    let home_percent =
+        100.0 * f64::from(latest_summary.home_wins) / f64::from(latest_summary.matches.max(1));
+    let draw_percent =
+        100.0 * f64::from(latest_summary.draws) / f64::from(latest_summary.matches.max(1));
+    let away_percent =
+        100.0 * f64::from(latest_summary.away_wins) / f64::from(latest_summary.matches.max(1));
+    let distribution_ok = (39.0..=47.0).contains(&home_percent)
+        && (22.0..=28.0).contains(&draw_percent)
+        && (28.0..=35.0).contains(&away_percent);
+    let p90_floor = (first.p90_fee as f64 * 0.75) as i64;
+    let record_floor = (first.record_fee as f64 * 0.75) as i64;
+    let fees_ok = latest.p90_fee >= p90_floor && latest.record_fee >= record_floor;
+    let tier_one_max_ok = tier_one.is_none_or(|tier| tier.max < 350_000_000);
+    let age_ok = (18.0..=25.0).contains(&latest.age_21_and_under_percent)
+        && (48.0..=58.0).contains(&latest.age_22_to_29_percent)
+        && (18.0..=26.0).contains(&latest.age_30_plus_percent);
+    let checks = [
+        (
+            "Goals/game",
+            f64::from(latest_summary.goals) / f64::from(latest_summary.matches.max(1)),
+            goals_ok,
+            "2.70-2.80",
+        ),
+        (
+            "Home share",
+            home_percent,
+            (39.0..=47.0).contains(&home_percent),
+            "39-47%",
+        ),
+        (
+            "Draw share",
+            draw_percent,
+            (22.0..=28.0).contains(&draw_percent),
+            "22-28%",
+        ),
+        (
+            "Away share",
+            away_percent,
+            (28.0..=35.0).contains(&away_percent),
+            "28-35%",
+        ),
+        (
+            "Age <=21",
+            latest.age_21_and_under_percent,
+            (18.0..=25.0).contains(&latest.age_21_and_under_percent),
+            "18-25%",
+        ),
+        (
+            "Age 22-29",
+            latest.age_22_to_29_percent,
+            (48.0..=58.0).contains(&latest.age_22_to_29_percent),
+            "48-58%",
+        ),
+        (
+            "Age 30+",
+            latest.age_30_plus_percent,
+            (18.0..=26.0).contains(&latest.age_30_plus_percent),
+            "18-26%",
+        ),
+        (
+            "Neg. clubs",
+            negative_percent,
+            negative_percent < 10.0,
+            "<10%",
+        ),
+        (
+            "Market /club",
+            latest.transfers_per_club,
+            market_ok,
+            ">=2.0 all seasons",
+        ),
+        (
+            "Squad flags",
+            f64::from(squad_flags),
+            squad_flags == 0 && latest.squad_min >= 16,
+            "0 flags",
+        ),
+        (
+            "Tier 1 max cash",
+            tier_one.map_or(0.0, |tier| tier.max as f64),
+            tier_one_max_ok,
+            "<350M",
+        ),
+        (
+            "P90+record fees",
+            latest.p90_fee as f64,
+            fees_ok,
+            ">=75% of S1",
+        ),
+        (
+            "Age distribution",
+            f64::from(latest.age_22_to_29_percent),
+            age_ok,
+            "all three buckets",
+        ),
+        (
+            "Distribution H/D/A",
+            home_percent,
+            distribution_ok,
+            "all three shares",
+        ),
+    ];
+    println!();
+    println!("PHASE 7 SANITY CHECK");
+    for (label, value, ok, target) in checks {
+        let value = if label.contains("cash") || label.contains("fees") {
+            money_compact(value as i64)
+        } else if label == "Squad flags" {
+            format!("{value:.0}")
+        } else if label.contains("Age")
+            || label.contains("share")
+            || label.contains("club")
+            || label == "Neg. clubs"
+        {
+            format!("{value:.1}")
+        } else {
+            format!("{value:.2}")
+        };
+        println!(
+            "  {:<18} {:>12}  {:<4}  target {}",
+            label,
+            value,
+            if ok { "PASS" } else { "FAIL" },
+            target
+        );
+    }
+    println!(
+        "  Tier 1 median      {:>12}",
+        money_compact(tier_one.map_or(0, |tier| tier.median))
+    );
+    println!(
+        "  Tier 2 median      {:>12}",
+        money_compact(tier_two.map_or(0, |tier| tier.median))
+    );
+    println!(
+        "  Season 10 age      <=21 {:.1}% · 22-29 {:.1}% · 30+ {:.1}%",
+        latest.age_21_and_under_percent, latest.age_22_to_29_percent, latest.age_30_plus_percent
+    );
+    println!(
+        "  Season 10 market   {:.2} transfers/club · P90 fee {} · record {}",
+        latest.transfers_per_club,
+        money_compact(latest.p90_fee),
+        money_compact(latest.record_fee)
+    );
+}
+
+fn compact_economy_row(report: &SeasonEconomyReport) -> String {
+    let flags = red_flag_count(report);
+    format!(
+        "{:<8} {:>4}  {:>5.2}  {:>4}  {:>4}  {:>5.1}  {:>7}  {:>7}  {:>7}  {:>6.2}  {:>7.2}  {:>10.1}%  {:>3}  {:>5.1}  {:>2}/{:<4.1}/{:<2}  {:>5}  {:>4.1}  {:>4.1}%  {:>4.1}%  {:>4.1}%  {:>2}/{:<2}/{:<2}  {:>3.0}%",
+        report.season_label,
+        report.transfers,
+        report.transfers_per_club,
+        report.paid_transfers,
+        report.free_signings,
+        report.listed_move_percent,
+        money_compact(report.median_fee),
+        money_compact(report.p90_fee),
+        money_compact(report.record_fee),
+        report.median_fee_value_ratio,
+        report.p90_fee_value_ratio,
+        report.spend_to_cash_percent,
+        report.negative_clubs,
+        report.wage_utilisation_percent,
+        report.squad_min,
+        report.squad_average,
+        report.squad_max,
+        flags,
+        report.average_age,
+        report.age_21_and_under_percent,
+        report.age_22_to_29_percent,
+        report.age_30_plus_percent,
+        report.tier_moves_up,
+        report.tier_moves_same,
+        report.tier_moves_down,
+        ping_pong_percent(report),
+    )
+}
+
+fn red_flag_count(report: &SeasonEconomyReport) -> u32 {
+    report.clubs_under_two_gks
+        + report.clubs_over_four_gks
+        + report.clubs_without_defenders
+        + report.clubs_without_midfielders
+        + report.clubs_without_forwards
+        + u32::from(report.squad_min < 16)
+}
+
+fn ping_pong_percent(report: &SeasonEconomyReport) -> f64 {
+    if report.transfers == 0 {
+        0.0
+    } else {
+        100.0 * f64::from(report.ping_pong_transfers) / f64::from(report.transfers)
+    }
+}
+
+fn money_compact(value: i64) -> String {
+    if value >= 1_000_000 {
+        format!("{:.1}M", value as f64 / 1_000_000.0)
+    } else if value >= 1_000 {
+        format!("{}K", value / 1_000)
+    } else {
+        value.to_string()
+    }
+}
+
+fn print_economy_summary(reports: &[SeasonEconomyReport]) {
+    if reports.is_empty() {
+        return;
+    }
+    let clubs_per_season = reports.iter().map(|report| report.clubs).max().unwrap_or(0);
+    let seasons = reports.len() as f64;
+    let total_transfers: u32 = reports.iter().map(|report| report.transfers).sum();
+    let total_paid: u32 = reports.iter().map(|report| report.paid_transfers).sum();
+    let total_free: u32 = reports.iter().map(|report| report.free_signings).sum();
+    let total_spend: i64 = reports.iter().map(|report| report.total_spend).sum();
+    let total_listed: u32 = reports.iter().map(|report| report.listed_players).sum();
+    let total_listed_moved: u32 = reports.iter().map(|report| report.listed_moved).sum();
+    let total_ping_pong: u32 = reports
+        .iter()
+        .map(|report| report.ping_pong_transfers)
+        .sum();
+    let total_up: u32 = reports.iter().map(|report| report.tier_moves_up).sum();
+    let total_same: u32 = reports.iter().map(|report| report.tier_moves_same).sum();
+    let total_down: u32 = reports.iter().map(|report| report.tier_moves_down).sum();
+    let first = reports.first().expect("checked non-empty");
+    let last = reports.last().expect("checked non-empty");
+    let avg_per_club_per_season = if clubs_per_season == 0 {
+        0.0
+    } else {
+        total_transfers as f64 / (f64::from(clubs_per_season) * seasons)
+    };
+    let listed_percent = if total_listed == 0 {
+        0.0
+    } else {
+        100.0 * f64::from(total_listed_moved) / f64::from(total_listed)
+    };
+    let ping_pong_share = if total_transfers == 0 {
+        0.0
+    } else {
+        100.0 * f64::from(total_ping_pong) / f64::from(total_transfers)
+    };
+    let median_fv: Vec<f64> = reports
+        .iter()
+        .map(|report| report.median_fee_value_ratio)
+        .collect();
+    let p90_fv: Vec<f64> = reports
+        .iter()
+        .map(|report| report.p90_fee_value_ratio)
+        .collect();
+    let wage_values: Vec<f64> = reports
+        .iter()
+        .map(|report| report.wage_utilisation_percent)
+        .collect();
+    let negative_series: Vec<String> = reports
+        .iter()
+        .map(|report| report.negative_clubs.to_string())
+        .collect();
+    let record_by_season: Vec<String> = reports
+        .iter()
+        .map(|report| money_compact(report.record_fee))
+        .collect();
+    let all_time_record = reports
+        .iter()
+        .map(|report| report.record_fee)
+        .max()
+        .unwrap_or(0);
+
+    println!();
+    println!(
+        "TRANSFER & ECONOMY REPORT — ACROSS {} SEASONS",
+        reports.len()
+    );
+    println!("  Market volume");
+    println!(
+        "    Total transfers             {total_transfers} ({:.1} per season · {:.2} per club per season)",
+        total_transfers as f64 / seasons,
+        avg_per_club_per_season
+    );
+    println!(
+        "    Paid / free-agent           {total_paid} / {total_free} ({:.1}% free)",
+        if total_transfers == 0 {
+            0.0
+        } else {
+            100.0 * f64::from(total_free) / f64::from(total_transfers)
+        }
+    );
+    println!(
+        "    Transfer-listed moved       {total_listed_moved}/{total_listed} ({listed_percent:.1}%)"
+    );
+    println!("  Fees, values & inflation");
+    println!(
+        "    Median fee by season        {}",
+        reports
+            .iter()
+            .map(|report| money_compact(report.median_fee))
+            .collect::<Vec<_>>()
+            .join(" / ")
+    );
+    println!(
+        "    P90 fee by season           {}",
+        reports
+            .iter()
+            .map(|report| money_compact(report.p90_fee))
+            .collect::<Vec<_>>()
+            .join(" / ")
+    );
+    println!(
+        "    Record fee by season        {}",
+        record_by_season.join(" / ")
+    );
+    println!(
+        "    All-time record fee         {}",
+        money_compact(all_time_record)
+    );
+    println!(
+        "    Fee/value median range      {:.2}–{:.2} (avg {:.2})",
+        median_fv.iter().copied().fold(f64::MAX, f64::min),
+        median_fv.iter().copied().fold(f64::MIN, f64::max),
+        median_fv.iter().sum::<f64>() / seasons
+    );
+    println!(
+        "    Fee/value p90 range         {:.2}–{:.2} (avg {:.2})",
+        p90_fv.iter().copied().fold(f64::MAX, f64::min),
+        p90_fv.iter().copied().fold(f64::MIN, f64::max),
+        p90_fv.iter().sum::<f64>() / seasons
+    );
+    println!(
+        "    Total spend / cash          {} / {} ({:.1}% of season-10 cash)",
+        money_compact(total_spend),
+        money_compact(last.total_cash),
+        if last.total_cash <= 0 {
+            0.0
+        } else {
+            100.0 * total_spend as f64 / last.total_cash as f64
+        }
+    );
+    println!("  Financial health");
+    println!(
+        "    Negative clubs by season    {}",
+        negative_series.join(" / ")
+    );
+    println!(
+        "    Wage utilisation range      {:.1}%–{:.1}% (avg {:.1}%)",
+        wage_values.iter().copied().fold(f64::MAX, f64::min),
+        wage_values.iter().copied().fold(f64::MIN, f64::max),
+        wage_values.iter().sum::<f64>() / seasons
+    );
+    for tier in &last.tier_balances {
+        println!(
+            "    Tier {} balances             min {} · median {} · max {}",
+            tier.tier,
+            money_compact(tier.min),
+            money_compact(tier.median),
+            money_compact(tier.max)
+        );
+    }
+    println!("  AI squad-building sanity");
+    for report in reports {
+        println!(
+            "    {}                  squads {:>2}/{:<4.1}/{:<2} · GK<2 {} · GK>4 {} · DEF0 {} · MID0 {} · FWD0 {}",
+            report.season_label,
+            report.squad_min,
+            report.squad_average,
+            report.squad_max,
+            report.clubs_under_two_gks,
+            report.clubs_over_four_gks,
+            report.clubs_without_defenders,
+            report.clubs_without_midfielders,
+            report.clubs_without_forwards
+        );
+    }
+    println!(
+        "    Age S1 -> S{}              avg {:.1} -> {:.1} · <=21 {:.1}% -> {:.1}% · 22-29 {:.1}% -> {:.1}% · 30+ {:.1}% -> {:.1}%",
+        reports.len(),
+        first.average_age,
+        last.average_age,
+        first.age_21_and_under_percent,
+        last.age_21_and_under_percent,
+        first.age_22_to_29_percent,
+        last.age_22_to_29_percent,
+        first.age_30_plus_percent,
+        last.age_30_plus_percent
+    );
+    println!("  Movement & churn");
+    println!(
+        "    Tier movement               up {total_up} / same {total_same} / down {total_down}"
+    );
+    println!(
+        "    Ping-pong churn             {total_ping_pong}/{total_transfers} ({ping_pong_share:.1}%)"
+    );
+    println!(
+        "  Sample headline deals — final season ({})",
+        last.season_label
+    );
+    if last.top_deals.is_empty() {
+        println!("    no paid transfers were recorded");
+    } else {
+        for deal in last.top_deals.iter().take(5) {
+            println!(
+                "    {} ({}, {}, CA {}) | {} -> {} | {} fee vs {} value ({:.2}x)",
+                deal.player_name,
+                deal.age,
+                deal.position.code(),
+                deal.current_ability,
+                deal.from_club_name,
+                deal.to_club_name,
+                money_compact(deal.fee),
+                money_compact(deal.value),
+                if deal.value <= 0 {
+                    0.0
+                } else {
+                    deal.fee as f64 / deal.value as f64
+                }
+            );
+        }
+        let mut strikers = 0;
+        let mut attacking_mids = 0;
+        let mut midfielders = 0;
+        let mut defenders = 0;
+        let mut goalkeepers = 0;
+        for deal in last.top_deals.iter().take(10) {
+            match deal.position.group() {
+                sim_core::PositionGroup::Goalkeeper => goalkeepers += 1,
+                sim_core::PositionGroup::Defence => defenders += 1,
+                sim_core::PositionGroup::Midfield => {
+                    if deal.position == sim_core::Position::AttackingMidfielder {
+                        attacking_mids += 1;
+                    } else {
+                        midfielders += 1;
+                    }
+                }
+                sim_core::PositionGroup::Attack => {
+                    if deal.position == sim_core::Position::Striker {
+                        strikers += 1;
+                    } else {
+                        attacking_mids += 1;
+                    }
+                }
+            }
+        }
+        println!(
+            "    Top-10 mix: ST {strikers} · AM/W {attacking_mids} · CM/DM {midfielders} · DEF {defenders} · GK {goalkeepers}"
+        );
+        let best_defender = last
+            .top_deals
+            .iter()
+            .find(|deal| deal.position.group() == sim_core::PositionGroup::Defence);
+        let best_midfielder = last.top_deals.iter().find(|deal| {
+            matches!(
+                deal.position,
+                sim_core::Position::CentreMidfielder
+                    | sim_core::Position::DefensiveMidfielder
+                    | sim_core::Position::AttackingMidfielder
+            )
+        });
+        if let Some(deal) = best_defender {
+            println!(
+                "    Best defensive deal: {} ({}, {}) | {} -> {} | {} vs {} value",
+                deal.player_name,
+                deal.age,
+                deal.position.code(),
+                deal.from_club_name,
+                deal.to_club_name,
+                money_compact(deal.fee),
+                money_compact(deal.value)
+            );
+        }
+        if let Some(deal) = best_midfielder {
+            println!(
+                "    Best midfield deal: {} ({}, {}) | {} -> {} | {} vs {} value",
+                deal.player_name,
+                deal.age,
+                deal.position.code(),
+                deal.from_club_name,
+                deal.to_club_name,
+                money_compact(deal.fee),
+                money_compact(deal.value)
+            );
+        }
+    }
+
+    let mut flags = Vec::new();
+    if !(2.0..=6.0).contains(&avg_per_club_per_season) {
+        flags.push(format!(
+            "market activity {avg_per_club_per_season:.2} signings per club per season is outside 2–6"
+        ));
+    }
+    for report in reports {
+        if report.median_fee_value_ratio > 0.0
+            && !(0.85..=1.35).contains(&report.median_fee_value_ratio)
+            && report.paid_transfers >= 5
+        {
+            flags.push(format!(
+                "{} median fee/value {:.2} is outside 0.85–1.35",
+                report.season_label, report.median_fee_value_ratio
+            ));
+        }
+        if ping_pong_percent(report) > 5.0 {
+            flags.push(format!(
+                "{} ping-pong churn {:.1}% exceeds 5%",
+                report.season_label,
+                ping_pong_percent(report)
+            ));
+        }
+        if report.squad_min < 16
+            || report.clubs_under_two_gks > 0
+            || report.clubs_without_defenders > 0
+            || report.clubs_without_midfielders > 0
+            || report.clubs_without_forwards > 0
+        {
+            flags.push(format!(
+                "{} has broken squads (min {}, GK<2 {}, DEF0 {}, MID0 {}, FWD0 {})",
+                report.season_label,
+                report.squad_min,
+                report.clubs_under_two_gks,
+                report.clubs_without_defenders,
+                report.clubs_without_midfielders,
+                report.clubs_without_forwards
+            ));
+        }
+        if report.negative_clubs * 10 > report.clubs {
+            flags.push(format!(
+                "{} has {} clubs in negative balance ({:.0}% of the league)",
+                report.season_label,
+                report.negative_clubs,
+                100.0 * f64::from(report.negative_clubs) / f64::from(report.clubs.max(1))
+            ));
+        }
+        if report.clubs_over_four_gks * 10 > report.clubs {
+            flags.push(format!(
+                "{} has {} clubs carrying more than four goalkeepers",
+                report.season_label, report.clubs_over_four_gks
+            ));
+        }
+    }
+    if flags.is_empty() {
+        println!("  Sanity flags                none");
+    } else {
+        println!("  Sanity flags");
+        for flag in flags {
+            println!("    FLAG {flag}");
+        }
+    }
 }
 
 fn print_help() {

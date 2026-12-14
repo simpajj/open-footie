@@ -9,6 +9,7 @@ pub mod game_dto;
 pub mod live_dto;
 pub mod state;
 pub mod status;
+pub mod transfer_dto;
 pub mod world_pack_dto;
 
 use std::path::PathBuf;
@@ -50,6 +51,12 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_squad,
             commands::get_player,
             commands::get_all_players,
+            commands::get_transfer_market,
+            commands::submit_transfer_bid,
+            commands::accept_transfer_counter,
+            commands::respond_transfer_offer,
+            commands::set_transfer_listed,
+            commands::start_scouting,
             commands::get_tactics,
             commands::set_tactics,
             commands::toggle_starter,
@@ -162,6 +169,12 @@ mod tests {
             "getSquad",
             "getPlayer",
             "getAllPlayers",
+            "getTransferMarket",
+            "submitTransferBid",
+            "acceptTransferCounter",
+            "respondTransferOffer",
+            "setTransferListed",
+            "startScouting",
             "getTactics",
             "setTactics",
             "toggleStarter",
