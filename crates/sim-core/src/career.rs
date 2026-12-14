@@ -152,6 +152,33 @@ impl MatchSummary {
     }
 }
 
+/// Metadata and team sheets for the user's next interactively played match.
+///
+/// The live session is built from this snapshot. It never mutates the career
+/// until [`Game::commit_live_match`] folds the finished report back in.
+#[derive(Debug, Clone)]
+pub struct LiveMatchSetup {
+    pub fixture_id: FixtureId,
+    pub league_id: LeagueId,
+    pub league_name: String,
+    pub matchday: u16,
+    pub season_start_year: u16,
+    pub date: GameDate,
+    pub venue_name: String,
+    pub home_club_id: ClubId,
+    pub away_club_id: ClubId,
+    pub home_name: String,
+    pub away_name: String,
+    pub home_short: String,
+    pub away_short: String,
+    pub home_primary: String,
+    pub home_secondary: String,
+    pub away_primary: String,
+    pub away_secondary: String,
+    pub user_side: TeamSide,
+    pub config: MatchConfig,
+}
+
 /// An injury that keeps a player out for a number of days.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InjuryStatus {
@@ -448,6 +475,99 @@ impl Game {
         self.injuries.contains_key(&player_id)
     }
 
+    /// The user's unplayed fixture on the current date, if kick-off is pending.
+    pub fn pending_user_fixture(&self) -> Option<&Fixture> {
+        self.world.fixtures.iter().find(|fixture| {
+            fixture.date == self.date
+                && fixture.result.is_none()
+                && (fixture.home_club_id == self.user_club_id
+                    || fixture.away_club_id == self.user_club_id)
+        })
+    }
+
+    /// Whether the UI can offer an interactive kick-off for this fixture.
+    pub fn live_match_available(&self, fixture_id: FixtureId) -> bool {
+        self.pending_user_fixture()
+            .is_some_and(|fixture| fixture.id == fixture_id)
+    }
+
+    /// Prepare the user's match for a live `MatchSession` without committing it.
+    ///
+    /// The seed and team sheets match the instant `advance_day` path exactly, so
+    /// a live match with no interventions produces the same result as an instant
+    /// simulation.
+    pub fn live_match_setup(&self, fixture_id: FixtureId) -> Result<LiveMatchSetup, CareerError> {
+        let fixture = self
+            .world
+            .fixtures
+            .iter()
+            .find(|fixture| fixture.id == fixture_id)
+            .ok_or_else(|| {
+                CareerError::InvalidState(format!("fixture {fixture_id} does not exist"))
+            })?;
+        if fixture.result.is_some() {
+            return Err(CareerError::InvalidState(format!(
+                "fixture {fixture_id} has already been played"
+            )));
+        }
+        if fixture.date != self.date {
+            return Err(CareerError::InvalidState(format!(
+                "fixture {fixture_id} is scheduled for {}, not {}",
+                fixture.date.to_iso(),
+                self.date.to_iso()
+            )));
+        }
+        let user_side = if fixture.home_club_id == self.user_club_id {
+            TeamSide::Home
+        } else if fixture.away_club_id == self.user_club_id {
+            TeamSide::Away
+        } else {
+            return Err(CareerError::InvalidState(format!(
+                "fixture {fixture_id} does not involve the user's club"
+            )));
+        };
+
+        let home_team = self.build_team(fixture.home_club_id)?;
+        let away_team = self.build_team(fixture.away_club_id)?;
+        let home_club = self.world.club(fixture.home_club_id);
+        let away_club = self.world.club(fixture.away_club_id);
+        let league = self.world.league(fixture.league_id);
+        let seed = match_seed(self.seed, fixture.id, fixture.season_start_year);
+        let colours = |club: Option<&Club>| -> (String, String) {
+            club.map_or_else(
+                || ("#78F2AD".to_string(), "#0C120E".to_string()),
+                |club| (club.colors.primary.to_hex(), club.colors.secondary.to_hex()),
+            )
+        };
+        let (home_primary, home_secondary) = colours(home_club);
+        let (away_primary, away_secondary) = colours(away_club);
+
+        Ok(LiveMatchSetup {
+            fixture_id: fixture.id,
+            league_id: fixture.league_id,
+            league_name: league.map_or_else(|| "League".to_string(), |league| league.name.clone()),
+            matchday: fixture.matchday,
+            season_start_year: fixture.season_start_year,
+            date: fixture.date,
+            venue_name: home_club.map_or_else(
+                || "Home ground".to_string(),
+                |club| club.stadium.name.clone(),
+            ),
+            home_club_id: fixture.home_club_id,
+            away_club_id: fixture.away_club_id,
+            home_name: home_team.name.clone(),
+            away_name: away_team.name.clone(),
+            home_short: home_club.map_or_else(|| "HOM".to_string(), |club| club.short_name.clone()),
+            away_short: away_club.map_or_else(|| "AWY".to_string(), |club| club.short_name.clone()),
+            home_primary,
+            home_secondary,
+            away_primary,
+            away_secondary,
+            user_side,
+            config: MatchConfig::new(seed, home_team, away_team),
+        })
+    }
+
     // ----- The calendar ----------------------------------------------------
 
     /// Continue until the next actionable stop.
@@ -515,9 +635,101 @@ impl Game {
         }
     }
 
+    /// Continue to the user's next kick-off.
+    ///
+    /// Unlike [`Game::advance_day`], the user's fixture is left unplayed and the
+    /// stop carries `user_match: None` so the UI can start a live session. Every
+    /// other fixture on that date is simulated and committed, so the league table
+    /// is current before kick-off. If the current date already has an unplayed
+    /// user fixture, this returns immediately without advancing the clock.
+    pub fn advance_to_matchday(&mut self) -> Result<AdvanceReport, CareerError> {
+        let from = self.date;
+        let inbox_start = self.next_inbox_id;
+        let mut days_advanced = 0u32;
+        let mut matches_played = 0u32;
+        let mut goals_scored = 0u32;
+        let mut month_changed = false;
+        let mut season_changed = false;
+
+        if self.pending_user_fixture().is_some() {
+            return Ok(AdvanceReport {
+                from,
+                to: self.date,
+                days_advanced: 0,
+                matches_played: 0,
+                goals_scored: 0,
+                stop: Some(StopReason::UserMatch),
+                user_match: None,
+                new_inbox: Vec::new(),
+                month_changed: false,
+                season_changed: false,
+            });
+        }
+
+        loop {
+            if days_advanced >= MAX_DAYS_PER_CONTINUE {
+                let new_inbox = self
+                    .inbox
+                    .iter()
+                    .filter(|item| item.id >= inbox_start)
+                    .cloned()
+                    .collect();
+                return Ok(AdvanceReport {
+                    from,
+                    to: self.date,
+                    days_advanced,
+                    matches_played,
+                    goals_scored,
+                    stop: None,
+                    user_match: None,
+                    new_inbox,
+                    month_changed,
+                    season_changed,
+                });
+            }
+
+            let day = self.step_day_with_mode(true)?;
+            days_advanced += 1;
+            matches_played += day.matches_played;
+            goals_scored += day.goals_scored;
+            month_changed |= day.month_changed;
+            season_changed |= day.season_changed;
+
+            if let Some(stop) = day.stop {
+                let new_inbox = self
+                    .inbox
+                    .iter()
+                    .filter(|item| item.id >= inbox_start)
+                    .cloned()
+                    .collect();
+                return Ok(AdvanceReport {
+                    from,
+                    to: day.to,
+                    days_advanced,
+                    matches_played,
+                    goals_scored,
+                    stop: Some(stop),
+                    user_match: day.user_match,
+                    new_inbox,
+                    month_changed,
+                    season_changed,
+                });
+            }
+        }
+    }
+
     /// Advance exactly one day, simulating whatever is scheduled and returning
     /// any stop reason the day produced.
     pub fn step_day(&mut self) -> Result<DayReport, CareerError> {
+        self.step_day_with_mode(false)
+    }
+
+    /// Step a day, optionally leaving the user's fixture unplayed.
+    ///
+    /// The live-match flow needs the matchday's background results committed so
+    /// tables and player fitness are ready before kick-off, but the user's own
+    /// fixture must stay open for the interactive session.
+    fn step_day_with_mode(&mut self, defer_user_match: bool) -> Result<DayReport, CareerError> {
         let from = self.date;
         let to = from.add_days(1);
         self.date = to;
@@ -531,7 +743,7 @@ impl Game {
 
         self.recover_players();
 
-        let fixtures_today: Vec<usize> = self
+        let mut fixtures_today: Vec<usize> = self
             .world
             .fixtures
             .iter()
@@ -539,14 +751,28 @@ impl Game {
             .filter(|(_, fixture)| fixture.date == self.date && fixture.result.is_none())
             .map(|(index, _)| index)
             .collect();
-        let user_fixture_index = fixtures_today.iter().copied().find(|index| {
-            let fixture = &self.world.fixtures[*index];
+        let is_user_fixture = |fixture: &Fixture| {
             fixture.home_club_id == self.user_club_id || fixture.away_club_id == self.user_club_id
-        });
+        };
+        let deferred_user_match = defer_user_match
+            && fixtures_today
+                .iter()
+                .any(|index| is_user_fixture(&self.world.fixtures[*index]));
+        if deferred_user_match {
+            fixtures_today.retain(|index| !is_user_fixture(&self.world.fixtures[*index]));
+        }
+        let user_fixture_index = if deferred_user_match {
+            None
+        } else {
+            fixtures_today
+                .iter()
+                .copied()
+                .find(|index| is_user_fixture(&self.world.fixtures[*index]))
+        };
 
         if !fixtures_today.is_empty() {
             self.simulate_day(&fixtures_today, user_fixture_index, &mut report)?;
-        } else {
+        } else if !deferred_user_match {
             self.maybe_training_injury(&mut report);
         }
 
@@ -559,7 +785,7 @@ impl Game {
             self.add_board_update(&mut report);
         }
 
-        report.stop = if report.user_match.is_some() {
+        report.stop = if report.user_match.is_some() || deferred_user_match {
             Some(StopReason::UserMatch)
         } else if report.injury_to_starter {
             Some(StopReason::InjuryToStarter)
@@ -672,6 +898,96 @@ impl Game {
             home_team,
             away_team,
         })
+    }
+
+    /// Fold a finished live match into the career exactly like an instant one.
+    ///
+    /// The caller passes the same team sheets that built the live session, so
+    /// ratings, fitness, form, injuries, debut detection, tables, stats, inbox,
+    /// and season counters all follow the existing commit path. `final_tactics`
+    /// persists the manager's in-match instructions for the next fixture.
+    pub fn commit_live_match(
+        &mut self,
+        fixture_id: FixtureId,
+        report: MatchReport,
+        home_team: MatchTeam,
+        away_team: MatchTeam,
+        final_tactics: Option<Tactics>,
+    ) -> Result<DayReport, CareerError> {
+        if !report.finished || report.minute < 90 {
+            return Err(CareerError::InvalidState(
+                "a live match can only be committed after full time".to_string(),
+            ));
+        }
+        let fixture_index = self
+            .world
+            .fixtures
+            .iter()
+            .position(|fixture| fixture.id == fixture_id)
+            .ok_or_else(|| {
+                CareerError::InvalidState(format!("fixture {fixture_id} does not exist"))
+            })?;
+        let fixture = &self.world.fixtures[fixture_index];
+        if fixture.result.is_some() {
+            return Err(CareerError::InvalidState(format!(
+                "fixture {fixture_id} has already been played"
+            )));
+        }
+        if fixture.date != self.date {
+            return Err(CareerError::InvalidState(format!(
+                "fixture {fixture_id} is scheduled for {}, not {}",
+                fixture.date.to_iso(),
+                self.date.to_iso()
+            )));
+        }
+        let is_user_fixture =
+            fixture.home_club_id == self.user_club_id || fixture.away_club_id == self.user_club_id;
+        if !is_user_fixture {
+            return Err(CareerError::InvalidState(format!(
+                "fixture {fixture_id} does not involve the user's club"
+            )));
+        }
+        if report.home_club_id != fixture.home_club_id
+            || report.away_club_id != fixture.away_club_id
+        {
+            return Err(CareerError::InvalidState(
+                "the live report does not match the scheduled fixture".to_string(),
+            ));
+        }
+
+        if let Some(tactics) = final_tactics {
+            self.user_tactics = tactics;
+        }
+
+        let player_index: HashMap<PlayerId, usize> = self
+            .world
+            .players
+            .iter()
+            .enumerate()
+            .map(|(index, player)| (player.id, index))
+            .collect();
+        let match_news = (fixture_id, report.clone());
+        let played = PlayedFixture {
+            fixture_index,
+            fixture_id,
+            league_id: fixture.league_id,
+            home_club_id: fixture.home_club_id,
+            away_club_id: fixture.away_club_id,
+            report,
+            home_team,
+            away_team,
+        };
+
+        let mut day = DayReport::new(self.date, self.date);
+        let ratings = self.commit_match(played, &player_index, &mut day)?;
+        let summary = self.match_summary(fixture_id).ok_or_else(|| {
+            CareerError::InvalidState(format!("fixture {fixture_id} did not commit a result"))
+        })?;
+        day.user_match = Some(summary.clone());
+        self.add_user_match_report(fixture_id, &match_news.1, &ratings, &summary, &mut day);
+        self.add_league_roundup(&summary, &mut day);
+        day.stop = Some(StopReason::UserMatch);
+        Ok(day)
     }
 
     fn build_team(&self, club_id: ClubId) -> Result<MatchTeam, CareerError> {
@@ -1945,6 +2261,16 @@ mod tests {
         panic!("no user matchday within twenty Continue clicks");
     }
 
+    fn advance_to_pending_match(game: &mut Game) -> AdvanceReport {
+        for _ in 0..20 {
+            let report = game.advance_to_matchday().expect("continue to matchday");
+            if report.stop == Some(StopReason::UserMatch) && game.pending_user_fixture().is_some() {
+                return report;
+            }
+        }
+        panic!("no pending user matchday within twenty Continue clicks");
+    }
+
     #[test]
     fn a_new_game_has_a_full_world_and_empty_tables() {
         let game = game();
@@ -1988,6 +2314,85 @@ mod tests {
             .count();
         assert_eq!(played_in_user_league, 60);
         game.validate().expect("advanced game is valid");
+    }
+
+    #[test]
+    fn live_matchday_defers_the_user_fixture_but_still_plays_the_round() {
+        let mut game = game();
+        let report = advance_to_pending_match(&mut game);
+        assert_eq!(report.to.to_iso(), "2025-08-09");
+        assert_eq!(report.stop, Some(StopReason::UserMatch));
+        assert!(
+            report.user_match.is_none(),
+            "the user fixture is still open"
+        );
+
+        let fixture_id = game.pending_user_fixture().expect("pending fixture").id;
+        assert!(game.live_match_available(fixture_id));
+        let played_that_day = game
+            .world
+            .fixtures
+            .iter()
+            .filter(|fixture| fixture.date.to_iso() == "2025-08-09" && fixture.result.is_some())
+            .count();
+        assert_eq!(played_that_day, 59, "background matches are committed");
+
+        let again = game.advance_to_matchday().expect("already pending");
+        assert_eq!(again.days_advanced, 0);
+        assert_eq!(again.stop, Some(StopReason::UserMatch));
+
+        let setup = game.live_match_setup(fixture_id).expect("live match setup");
+        assert!(setup.user_side == TeamSide::Home || setup.user_side == TeamSide::Away);
+        assert_eq!(setup.fixture_id, fixture_id);
+    }
+
+    #[test]
+    fn live_and_instant_matches_produce_the_same_result() {
+        let mut live = game();
+        let mut instant = game();
+
+        let instant_report = advance_until_user_match(&mut instant);
+        let _pending = advance_to_pending_match(&mut live);
+        let fixture_id = live.pending_user_fixture().expect("pending fixture").id;
+        let setup = live.live_match_setup(fixture_id).expect("live match setup");
+        let report = simulate_match(setup.config.clone()).expect("live match simulates");
+        let day = live
+            .commit_live_match(
+                fixture_id,
+                report.clone(),
+                setup.config.home.clone(),
+                setup.config.away.clone(),
+                Some(live.user_tactics),
+            )
+            .expect("live match commits");
+
+        let instant_summary = instant_report.user_match.expect("instant user match");
+        let live_summary = day.user_match.expect("live user match");
+        assert_eq!(live_summary.home_goals, instant_summary.home_goals);
+        assert_eq!(live_summary.away_goals, instant_summary.away_goals);
+        assert_eq!(
+            report.score(),
+            (instant_summary.home_goals, instant_summary.away_goals)
+        );
+        assert_eq!(live.matches_played, instant.matches_played);
+        assert_eq!(live.date, instant.date);
+        assert_eq!(live.tables, instant.tables);
+        assert_eq!(live.player_stats, instant.player_stats);
+        assert_eq!(
+            live.world
+                .fixtures
+                .iter()
+                .map(|fixture| fixture.result)
+                .collect::<Vec<_>>(),
+            instant
+                .world
+                .fixtures
+                .iter()
+                .map(|fixture| fixture.result)
+                .collect::<Vec<_>>()
+        );
+        assert!(live.pending_user_fixture().is_none());
+        live.validate().expect("live-committed game is valid");
     }
 
     #[test]

@@ -6,6 +6,8 @@
 
 use std::collections::HashMap;
 
+use serde::{Deserialize, Serialize};
+
 use crate::attributes::{Position, PositionGroup};
 use crate::rng::SplitMix64;
 use crate::{ClubId, PlayerId};
@@ -21,7 +23,7 @@ use super::MatchError;
 
 const MATCH_MINUTES: u8 = 90;
 const SECOND_HALF: u8 = 46;
-const SUBSTITUTIONS_ALLOWED: u8 = 3;
+const SUBSTITUTIONS_ALLOWED: u8 = 5;
 
 /// Everything the engine needs to kick off.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +46,28 @@ pub fn simulate_match(config: MatchConfig) -> Result<MatchReport, MatchError> {
         session.core.step_minute();
     }
     Ok(session.into_report())
+}
+
+/// One player's live state as the match ticker and touchline need it.
+///
+/// This is deliberately a read-only snapshot. It never feeds back into the
+/// simulation, so polling it cannot change the seeded event stream.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MatchPlayerState {
+    pub player_id: PlayerId,
+    pub name: String,
+    pub position: Position,
+    /// `true` for the eleven currently on the pitch; substitutes are included
+    /// with `false` so a UI can offer them without a second data source.
+    pub on_pitch: bool,
+    /// `true` only while the player is still available on the bench. A player
+    /// who has already come off is neither on the pitch nor selectable again.
+    pub on_bench: bool,
+    /// Remaining stamina, 0–100.
+    pub stamina: f32,
+    pub yellow_cards: u8,
+    pub sent_off: bool,
+    pub injured: bool,
 }
 
 /// A resumable match.
@@ -109,6 +133,48 @@ impl MatchSession {
 
     pub fn is_paused(&self) -> bool {
         self.paused
+    }
+
+    /// Where the ball currently is, expressed from the home team's point of view.
+    pub fn ball_zone(&self) -> Zone {
+        self.core.ball_zone
+    }
+
+    /// Which side currently has the ball.
+    pub fn possession(&self) -> TeamSide {
+        self.core.possession
+    }
+
+    /// A team's instructions after any in-match changes.
+    pub fn tactics(&self, side: TeamSide) -> Tactics {
+        self.core.team(side).tactics
+    }
+
+    /// How many substitutions a side still has. Phase 6 raises the old three
+    /// to the modern five; the engine itself is unchanged apart from the limit.
+    pub fn substitutions_left(&self, side: TeamSide) -> u8 {
+        self.core.team(side).substitutions_left
+    }
+
+    /// The full squad with live stamina, cards, and pitch status. Safe to poll
+    /// between ticks; this only clones state.
+    pub fn player_states(&self, side: TeamSide) -> Vec<MatchPlayerState> {
+        let team = self.core.team(side);
+        team.players
+            .iter()
+            .enumerate()
+            .map(|(index, player)| MatchPlayerState {
+                player_id: player.id,
+                name: player.name.clone(),
+                position: player.position,
+                on_pitch: team.lineup.contains(&index),
+                on_bench: team.bench.contains(&index),
+                stamina: player.stamina.clamp(0.0, 100.0),
+                yellow_cards: player.yellow,
+                sent_off: player.sent_off,
+                injured: player.injured,
+            })
+            .collect()
     }
 
     pub fn pause(&mut self) {
@@ -1716,6 +1782,7 @@ fn pick_role_shooter(
 #[derive(Debug, Clone)]
 struct RuntimePlayer {
     id: PlayerId,
+    name: String,
     position: Position,
     attributes: crate::attributes::Attributes,
     form: u8,
@@ -1732,6 +1799,7 @@ impl RuntimePlayer {
     fn from_match_player(player: &MatchPlayer) -> Self {
         Self {
             id: player.id,
+            name: player.name.clone(),
             position: player.position,
             attributes: player.attributes,
             form: player.form,
@@ -2128,6 +2196,77 @@ mod tests {
             .is_err());
     }
 
+    #[test]
+    fn player_states_track_pitch_and_stamina_without_touching_the_rng() {
+        let tactics = Tactics::default();
+        let home = team(12, tactics, 1);
+        let bench = home.bench();
+        let player_on = bench[0];
+        let player_off = home.starters[6];
+        let config = MatchConfig::new(77, home, team(12, tactics, 2));
+        let mut session = MatchSession::new(config.clone()).expect("session");
+
+        let before = session.player_states(TeamSide::Home);
+        assert_eq!(before.len(), 16);
+        assert_eq!(before.iter().filter(|player| player.on_pitch).count(), 11);
+        assert_eq!(before.iter().filter(|player| player.on_bench).count(), 5);
+        assert!(before
+            .iter()
+            .filter(|player| player.on_pitch)
+            .all(|player| player.stamina <= 100.0));
+
+        session.advance_to(30).expect("thirty minutes");
+        let after = session.player_states(TeamSide::Home);
+        assert!(after
+            .iter()
+            .filter(|player| player.on_pitch)
+            .any(|player| player.stamina < 100.0));
+        assert!(session.ball_zone().is_valid());
+        assert!(session.substitutions_left(TeamSide::Home) == 5);
+
+        // Polling state must not consume the session RNG. A clone that never
+        // polls and the polled session finish with identical reports.
+        let mut untouched = MatchSession::new(config).expect("session");
+        untouched.advance_to(30).expect("thirty minutes");
+        assert_eq!(untouched.report().events, session.report().events);
+
+        session.pause();
+        session
+            .substitute(TeamSide::Home, player_off, player_on)
+            .expect("substitution");
+        let swapped = session.player_states(TeamSide::Home);
+        assert!(swapped
+            .iter()
+            .any(|player| player.player_id == player_off && !player.on_pitch && !player.on_bench));
+        assert!(swapped
+            .iter()
+            .any(|player| player.player_id == player_on && player.on_pitch));
+        assert_eq!(swapped.iter().filter(|player| player.on_bench).count(), 4);
+    }
+
+    #[test]
+    fn five_substitutions_are_allowed_but_not_six() {
+        let tactics = Tactics::default();
+        let home = team(12, tactics, 1);
+        let bench = home.bench();
+        let mut session =
+            MatchSession::new(MatchConfig::new(9, home.clone(), team(12, tactics, 2)))
+                .expect("session");
+        session.advance_to(1).expect("minute one");
+
+        for index in 0..5 {
+            let player_off = home.starters[index + 5];
+            let player_on = bench[index];
+            session
+                .substitute(TeamSide::Home, player_off, player_on)
+                .expect("five substitutions are allowed");
+        }
+        assert_eq!(session.substitutions_left(TeamSide::Home), 0);
+        assert!(session
+            .substitute(TeamSide::Home, home.starters[1], bench[0])
+            .is_err());
+    }
+
     fn test_attributes(value: u8) -> crate::attributes::Attributes {
         crate::attributes::Attributes {
             finishing: value,
@@ -2151,6 +2290,7 @@ mod tests {
     fn runtime_player(stamina: f32) -> RuntimePlayer {
         RuntimePlayer {
             id: 1,
+            name: "Test Player".to_string(),
             position: Position::Striker,
             attributes: test_attributes(14),
             form: 10,

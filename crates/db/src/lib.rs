@@ -12,9 +12,11 @@ use std::time::Duration;
 use rusqlite::{params, Connection};
 
 mod game_store;
+mod live_store;
 mod world_store;
 
 pub use game_store::{LoadedGame, SaveSummary};
+pub use live_store::LiveMatchRecord;
 pub use world_store::write_world_file;
 
 /// A single forward-only schema migration.
@@ -46,6 +48,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 4,
         name: "career_saves",
         sql: include_str!("../migrations/0004_career_saves.sql"),
+    },
+    Migration {
+        version: 5,
+        name: "live_match_reports",
+        sql: include_str!("../migrations/0005_live_match_reports.sql"),
     },
 ];
 
@@ -126,6 +133,9 @@ pub enum DbError {
 
     #[error("corrupt save data: {0}")]
     CorruptSave(String),
+
+    #[error("corrupt live match data: {0}")]
+    CorruptLiveMatch(String),
 }
 
 /// A migrated SQLite database ready for repository use.
@@ -285,6 +295,7 @@ mod tests {
         assert!(table_exists(&database, "players"));
         assert!(table_exists(&database, "fixtures"));
         assert!(table_exists(&database, "game_saves"));
+        assert!(table_exists(&database, "live_match_reports"));
 
         let history: i64 = database
             .connection()

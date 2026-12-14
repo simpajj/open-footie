@@ -25,7 +25,7 @@ pub use event::{
     CardReason, EventContext, InjurySeverity, MatchEvent, MatchReport, MatchStats, Score, StatTag,
     TeamMatchStats, TeamSide,
 };
-pub use sim::{simulate_match, MatchConfig, MatchSession};
+pub use sim::{simulate_match, MatchConfig, MatchPlayerState, MatchSession};
 pub use soak::{
     season_soak, PositionalGoalShare, ScorerTally, SeasonSoakReport, ShotRoleShare,
     TacticalMatrixReport,

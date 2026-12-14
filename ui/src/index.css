@@ -155,4 +155,38 @@ input[type="number"]::-webkit-outer-spin-button {
     fill: none;
     stroke-width: 1;
   }
+
+  .goal-flash {
+    animation: goal-flash 4.4s ease-out both;
+  }
+}
+
+@keyframes goal-flash {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  8% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  16% {
+    opacity: 0.72;
+  }
+  24% {
+    opacity: 1;
+  }
+  36% {
+    opacity: 0.82;
+  }
+  48% {
+    opacity: 1;
+  }
+  78% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.99);
+  }
 }

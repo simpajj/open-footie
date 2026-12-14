@@ -1,0 +1,580 @@
+//! Live matchday DTOs.
+//!
+//! `sim-core` returns structured events and read-only player snapshots. This
+//! module flattens them into the compact, camelCase shapes React needs for the
+//! ticker, pitch indicator, stats, and touchline controls.
+
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+use sim_core::stats::rate_match;
+use sim_core::{
+    LiveMatchSetup, MatchEvent, MatchPlayerState, MatchReport, MatchSession, MatchTeam, Mentality,
+    PassingStyle, Position, PositionGroup, Pressing, Tactics, TeamSide,
+};
+
+use specta::Type;
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LivePlayerView {
+    pub id: u32,
+    pub name: String,
+    pub position: String,
+    pub position_label: String,
+    pub position_group: String,
+    pub on_pitch: bool,
+    pub on_bench: bool,
+    pub stamina: f32,
+    /// `None` for an unused substitute.
+    pub rating: Option<f64>,
+    pub yellow_cards: u8,
+    pub sent_off: bool,
+    pub injured: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveTeamView {
+    pub club_id: u32,
+    pub name: String,
+    pub short_name: String,
+    pub primary_color: String,
+    pub secondary_color: String,
+    pub score: u8,
+    pub is_user: bool,
+    pub players: Vec<LivePlayerView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveTeamStatsView {
+    pub shots: u16,
+    pub shots_on_target: u16,
+    pub fouls: u16,
+    pub xg: f32,
+    pub saves: u16,
+    pub yellow_cards: u16,
+    pub red_cards: u16,
+    pub passes: u16,
+    pub pass_completion: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveStatsView {
+    pub possession_home: f32,
+    pub possession_away: f32,
+    pub home: LiveTeamStatsView,
+    pub away: LiveTeamStatsView,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveBallView {
+    /// 0 is the home goal line, 4 is the away goal line.
+    pub zone_length: u8,
+    /// 0 left, 1 centre, 2 right from the home side's view.
+    pub zone_lane: u8,
+    /// `home` or `away`.
+    pub possession: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveEventView {
+    pub id: u32,
+    pub minute: u8,
+    pub kind: String,
+    pub side: Option<String>,
+    pub zone_length: u8,
+    pub zone_lane: u8,
+    pub tags: Vec<String>,
+    pub actor_id: Option<u32>,
+    pub actor_name: Option<String>,
+    /// Secondary player: pass target, assist, substitute on, or shooter for a save.
+    pub partner_id: Option<u32>,
+    pub partner_name: Option<String>,
+    /// Opponent involved: interceptor or tackler.
+    pub opponent_id: Option<u32>,
+    pub opponent_name: Option<String>,
+    pub completed: Option<bool>,
+    pub score_home: Option<u8>,
+    pub score_away: Option<u8>,
+    pub xg: Option<f32>,
+    pub reason: Option<String>,
+    pub severity: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveTacticsView {
+    pub formation: String,
+    pub mentality: String,
+    pub passing: String,
+    pub pressing: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveMatchView {
+    pub fixture_id: u32,
+    pub league_name: String,
+    pub matchday: u16,
+    pub date_iso: String,
+    pub venue: String,
+    pub minute: u8,
+    pub finished: bool,
+    pub paused: bool,
+    pub committed: bool,
+    pub user_side: String,
+    pub max_substitutions: u8,
+    pub substitutions_left: u8,
+    pub home: LiveTeamView,
+    pub away: LiveTeamView,
+    pub stats: LiveStatsView,
+    pub ball: LiveBallView,
+    pub events: Vec<LiveEventView>,
+    pub user_tactics: LiveTacticsView,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveTacticsRequest {
+    pub mentality: String,
+    pub passing: String,
+    pub pressing: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveSubstitutionRequest {
+    pub player_off: u32,
+    pub player_on: u32,
+}
+
+/// Build the complete live snapshot. Read-only: calling this never advances the
+/// seeded session, so the UI can poll it without changing calibration.
+pub fn live_match_view(
+    setup: &LiveMatchSetup,
+    session: &MatchSession,
+    paused: bool,
+    committed: bool,
+) -> LiveMatchView {
+    let report = session.report();
+    live_match_view_from_report(setup, session, &report, paused, committed)
+}
+
+fn live_match_view_from_report(
+    setup: &LiveMatchSetup,
+    session: &MatchSession,
+    report: &MatchReport,
+    paused: bool,
+    committed: bool,
+) -> LiveMatchView {
+    let home_ratings = ratings_by_player(report, &setup.config.home, &setup.config.away, true);
+    let away_ratings = ratings_by_player(report, &setup.config.home, &setup.config.away, false);
+    let home_states = session.player_states(TeamSide::Home);
+    let away_states = session.player_states(TeamSide::Away);
+    let names = player_names(&setup.config.home, &setup.config.away);
+    let user_side = setup.user_side;
+
+    LiveMatchView {
+        fixture_id: setup.fixture_id,
+        league_name: setup.league_name.clone(),
+        matchday: setup.matchday,
+        date_iso: setup.date.to_iso(),
+        venue: setup.venue_name.clone(),
+        minute: report.minute,
+        finished: report.finished,
+        paused,
+        committed,
+        user_side: side_code(user_side).to_string(),
+        max_substitutions: 5,
+        substitutions_left: session.substitutions_left(user_side),
+        home: LiveTeamView {
+            club_id: setup.home_club_id,
+            name: setup.home_name.clone(),
+            short_name: setup.home_short.clone(),
+            primary_color: setup.home_primary.clone(),
+            secondary_color: setup.home_secondary.clone(),
+            score: report.home_goals,
+            is_user: user_side == TeamSide::Home,
+            players: player_views(home_states, &home_ratings),
+        },
+        away: LiveTeamView {
+            club_id: setup.away_club_id,
+            name: setup.away_name.clone(),
+            short_name: setup.away_short.clone(),
+            primary_color: setup.away_primary.clone(),
+            secondary_color: setup.away_secondary.clone(),
+            score: report.away_goals,
+            is_user: user_side == TeamSide::Away,
+            players: player_views(away_states, &away_ratings),
+        },
+        stats: stats_view(report),
+        ball: LiveBallView {
+            zone_length: session.ball_zone().length,
+            zone_lane: session.ball_zone().lane,
+            possession: side_code(session.possession()).to_string(),
+        },
+        events: report
+            .events
+            .iter()
+            .enumerate()
+            .map(|(index, event)| event_view(index as u32, event, &names))
+            .collect(),
+        user_tactics: tactics_view(session.tactics(user_side)),
+    }
+}
+
+fn player_views(states: Vec<MatchPlayerState>, ratings: &HashMap<u32, f64>) -> Vec<LivePlayerView> {
+    let mut views: Vec<LivePlayerView> = states
+        .into_iter()
+        .map(|state| LivePlayerView {
+            id: state.player_id,
+            name: state.name,
+            position: state.position.code().to_string(),
+            position_label: state.position.label().to_string(),
+            position_group: position_group(state.position).to_string(),
+            on_pitch: state.on_pitch,
+            on_bench: state.on_bench,
+            stamina: (state.stamina * 10.0).round() / 10.0,
+            rating: ratings.get(&state.player_id).copied(),
+            yellow_cards: state.yellow_cards,
+            sent_off: state.sent_off,
+            injured: state.injured,
+        })
+        .collect();
+    views.sort_by(|first, second| {
+        second
+            .on_pitch
+            .cmp(&first.on_pitch)
+            .then_with(|| first.name.cmp(&second.name))
+    });
+    views
+}
+
+/// Join the partial match report's ratings to one side. `rate_match` already
+/// handles substitutions; unused substitutes simply have no rating yet.
+fn ratings_by_player(
+    report: &MatchReport,
+    home: &MatchTeam,
+    away: &MatchTeam,
+    home_side: bool,
+) -> HashMap<u32, f64> {
+    let club_id = if home_side {
+        report.home_club_id
+    } else {
+        report.away_club_id
+    };
+    rate_match(report, home, away)
+        .into_iter()
+        .filter(|line| line.club_id == club_id)
+        .map(|line| (line.player_id, line.rating))
+        .collect()
+}
+
+fn stats_view(report: &MatchReport) -> LiveStatsView {
+    let home = &report.stats.home;
+    let away = &report.stats.away;
+    LiveStatsView {
+        possession_home: (report.stats.home_possession_percent() * 10.0).round() / 10.0,
+        possession_away: ((100.0 - report.stats.home_possession_percent()) * 10.0).round() / 10.0,
+        home: LiveTeamStatsView {
+            shots: home.shots,
+            shots_on_target: home.shots_on_target,
+            fouls: home.fouls,
+            xg: round_two(home.xg),
+            saves: home.saves,
+            yellow_cards: home.yellow_cards,
+            red_cards: home.red_cards,
+            passes: home.passes,
+            pass_completion: round_two(home.pass_completion_percent()),
+        },
+        away: LiveTeamStatsView {
+            shots: away.shots,
+            shots_on_target: away.shots_on_target,
+            fouls: away.fouls,
+            xg: round_two(away.xg),
+            saves: away.saves,
+            yellow_cards: away.yellow_cards,
+            red_cards: away.red_cards,
+            passes: away.passes,
+            pass_completion: round_two(away.pass_completion_percent()),
+        },
+    }
+}
+
+fn event_view(id: u32, event: &MatchEvent, names: &HashMap<u32, String>) -> LiveEventView {
+    let mut view = LiveEventView {
+        id,
+        minute: event.minute(),
+        kind: event.kind().to_string(),
+        side: event.side().map(|side| side_code(side).to_string()),
+        zone_length: event.zone().length,
+        zone_lane: event.zone().lane,
+        tags: event
+            .tags()
+            .iter()
+            .map(|tag| tag_code(*tag).to_string())
+            .collect(),
+        actor_id: event.actor(),
+        actor_name: event.actor().and_then(|player| names.get(&player).cloned()),
+        partner_id: None,
+        partner_name: None,
+        opponent_id: None,
+        opponent_name: None,
+        completed: None,
+        score_home: None,
+        score_away: None,
+        xg: None,
+        reason: None,
+        severity: None,
+    };
+
+    match event {
+        MatchEvent::Pass {
+            to,
+            completed,
+            interceptor,
+            ..
+        } => {
+            view.partner_id = Some(*to);
+            view.partner_name = names.get(to).cloned();
+            view.completed = Some(*completed);
+            if let Some(interceptor) = interceptor {
+                view.opponent_id = Some(*interceptor);
+                view.opponent_name = names.get(interceptor).cloned();
+            }
+        }
+        MatchEvent::Dribble {
+            completed, tackler, ..
+        } => {
+            view.completed = Some(*completed);
+            if let Some(tackler) = tackler {
+                view.opponent_id = Some(*tackler);
+                view.opponent_name = names.get(tackler).cloned();
+            }
+        }
+        MatchEvent::ShotOnTarget { xg, .. }
+        | MatchEvent::ShotOffTarget { xg, .. }
+        | MatchEvent::Woodwork { xg, .. } => {
+            view.xg = Some(round_two(*xg));
+        }
+        MatchEvent::Save { shooter, xg, .. } => {
+            view.partner_id = Some(*shooter);
+            view.partner_name = names.get(shooter).cloned();
+            view.xg = Some(round_two(*xg));
+        }
+        MatchEvent::Goal {
+            assist, score, xg, ..
+        } => {
+            if let Some(assist) = assist {
+                view.partner_id = Some(*assist);
+                view.partner_name = names.get(assist).cloned();
+            }
+            view.score_home = Some(score.0);
+            view.score_away = Some(score.1);
+            view.xg = Some(round_two(*xg));
+        }
+        MatchEvent::YellowCard { reason, .. } | MatchEvent::RedCard { reason, .. } => {
+            view.reason = Some(reason.label().to_string());
+        }
+        MatchEvent::Injury { severity, .. } => {
+            view.severity = Some(severity.label().to_string());
+        }
+        MatchEvent::Substitution { player_on, .. } => {
+            view.partner_id = Some(*player_on);
+            view.partner_name = names.get(player_on).cloned();
+        }
+        MatchEvent::FullTime {
+            home_goals,
+            away_goals,
+            ..
+        } => {
+            view.score_home = Some(*home_goals);
+            view.score_away = Some(*away_goals);
+        }
+        MatchEvent::KickOff { .. } | MatchEvent::HighlightStart { .. } => {}
+    }
+    view
+}
+
+fn player_names(home: &MatchTeam, away: &MatchTeam) -> HashMap<u32, String> {
+    home.players
+        .iter()
+        .chain(away.players.iter())
+        .map(|player| (player.id, player.name.clone()))
+        .collect()
+}
+
+pub fn side_code(side: TeamSide) -> &'static str {
+    match side {
+        TeamSide::Home => "home",
+        TeamSide::Away => "away",
+    }
+}
+
+fn tag_code(tag: sim_core::StatTag) -> &'static str {
+    use sim_core::StatTag;
+    match tag {
+        StatTag::KeyPass => "key_pass",
+        StatTag::BigChance => "big_chance",
+        StatTag::CounterAttack => "counter_attack",
+        StatTag::ThroughBall => "through_ball",
+        StatTag::LongBall => "long_ball",
+        StatTag::SoloRun => "solo_run",
+        StatTag::Header => "header",
+        StatTag::SetPiece => "set_piece",
+        StatTag::LongRange => "long_range",
+        StatTag::Interception => "interception",
+        StatTag::TackleWon => "tackle_won",
+        StatTag::Error => "error",
+        StatTag::Foul => "foul",
+    }
+}
+
+fn position_group(position: Position) -> &'static str {
+    match position.group() {
+        PositionGroup::Goalkeeper => "GK",
+        PositionGroup::Defence => "DEF",
+        PositionGroup::Midfield => "MID",
+        PositionGroup::Attack => "ATT",
+    }
+}
+
+fn tactics_view(tactics: Tactics) -> LiveTacticsView {
+    LiveTacticsView {
+        formation: tactics.formation.code().to_string(),
+        mentality: mentality_code(tactics.mentality).to_string(),
+        passing: passing_code(tactics.passing).to_string(),
+        pressing: pressing_code(tactics.pressing).to_string(),
+    }
+}
+
+pub fn parse_live_tactics(
+    current: Tactics,
+    request: &LiveTacticsRequest,
+) -> Result<Tactics, String> {
+    let mentality = match request.mentality.as_str() {
+        "defensive" => Mentality::Defensive,
+        "balanced" => Mentality::Balanced,
+        "attacking" => Mentality::Attacking,
+        "overload" => Mentality::Overload,
+        other => return Err(format!("unsupported mentality {other}")),
+    };
+    let passing = match request.passing.as_str() {
+        "short" => PassingStyle::Short,
+        "mixed" => PassingStyle::Mixed,
+        "direct" => PassingStyle::Direct,
+        other => return Err(format!("unsupported passing style {other}")),
+    };
+    let pressing = match request.pressing.as_str() {
+        "low" => Pressing::Low,
+        "normal" => Pressing::Normal,
+        "high" => Pressing::High,
+        other => return Err(format!("unsupported pressing style {other}")),
+    };
+    Ok(Tactics::new(
+        current.formation,
+        mentality,
+        passing,
+        pressing,
+    ))
+}
+
+fn mentality_code(value: Mentality) -> &'static str {
+    match value {
+        Mentality::Defensive => "defensive",
+        Mentality::Balanced => "balanced",
+        Mentality::Attacking => "attacking",
+        Mentality::Overload => "overload",
+    }
+}
+
+fn passing_code(value: PassingStyle) -> &'static str {
+    match value {
+        PassingStyle::Short => "short",
+        PassingStyle::Mixed => "mixed",
+        PassingStyle::Direct => "direct",
+    }
+}
+
+fn pressing_code(value: Pressing) -> &'static str {
+    match value {
+        Pressing::Low => "low",
+        Pressing::Normal => "normal",
+        Pressing::High => "high",
+    }
+}
+
+fn round_two(value: f32) -> f32 {
+    (value * 100.0).round() / 100.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sim_core::{simulate_match, MatchConfig, MatchTeam};
+
+    #[test]
+    fn live_view_has_names_stats_and_player_ratings() {
+        let home = MatchTeam::uniform(1, "Ashford", 14, Tactics::default());
+        let away = MatchTeam::uniform(2, "Bramley", 12, Tactics::default());
+        let config = MatchConfig::new(42, home.clone(), away.clone());
+        let report = simulate_match(config.clone()).expect("match");
+        let session = MatchSession::new(config).expect("session");
+
+        // Reuse the finished report through a fresh session advanced to full time.
+        let mut session = session;
+        session.advance_to(90).expect("full match");
+        let setup = LiveMatchSetup {
+            fixture_id: 10,
+            league_id: 1,
+            league_name: "Albion Premier Division".to_string(),
+            matchday: 1,
+            season_start_year: 2025,
+            date: sim_core::GameDate::new(2025, 8, 9).expect("date"),
+            venue_name: "Ashford Park".to_string(),
+            home_club_id: 1,
+            away_club_id: 2,
+            home_name: "Ashford".to_string(),
+            away_name: "Bramley".to_string(),
+            home_short: "ASH".to_string(),
+            away_short: "BRA".to_string(),
+            home_primary: "#112233".to_string(),
+            home_secondary: "#FFFFFF".to_string(),
+            away_primary: "#AA0000".to_string(),
+            away_secondary: "#000000".to_string(),
+            user_side: TeamSide::Home,
+            config: MatchConfig::new(42, home, away),
+        };
+        let view = live_match_view(&setup, &session, false, true);
+        assert_eq!(view.home.name, "Ashford");
+        assert_eq!(
+            view.home.score, report.home_goals,
+            "view score matches report"
+        );
+        assert_eq!(
+            view.home
+                .players
+                .iter()
+                .filter(|player| player.on_pitch)
+                .count(),
+            11
+        );
+        assert!(view
+            .home
+            .players
+            .iter()
+            .filter(|player| player.on_pitch)
+            .all(|player| player
+                .rating
+                .is_some_and(|rating| (1.0..=10.0).contains(&rating))));
+        assert!(!view.events.is_empty());
+        assert!((view.stats.possession_home + view.stats.possession_away - 100.0).abs() < 0.1);
+        assert_eq!(view.max_substitutions, 5);
+        assert!(view.finished);
+    }
+}

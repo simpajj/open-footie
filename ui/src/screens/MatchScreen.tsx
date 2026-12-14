@@ -10,8 +10,8 @@ import {
   Panel,
   type Navigate,
 } from "../components/ui";
-import { cn, formatDate, ordinal } from "../lib/format";
-import type { MatchReport } from "../lib/models";
+import { cn, formatDate, ordinal, ratingClass } from "../lib/format";
+import type { LiveMatch, MatchReport } from "../lib/models";
 
 export function MatchScreen({
   fixtureId,
@@ -21,6 +21,7 @@ export function MatchScreen({
   onNavigate: Navigate;
 }) {
   const [report, setReport] = useState<MatchReport | null>(null);
+  const [liveReport, setLiveReport] = useState<LiveMatch | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -39,6 +40,22 @@ export function MatchScreen({
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fixtureId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLiveReport(null);
+    void commands
+      .getLiveMatchReport(fixtureId)
+      .then((next) => {
+        if (!cancelled) setLiveReport(next);
+      })
+      .catch(() => {
+        // A missing archive is normal for matches simulated in the background.
       });
     return () => {
       cancelled = true;
@@ -82,6 +99,15 @@ export function MatchScreen({
             <span className="inline-flex h-7 items-center border border-mint/40 bg-mint/10 px-2 text-[9px] font-semibold tracking-[0.1em] text-mint">
               YOUR MATCH
             </span>
+          ) : null}
+          {report.liveAvailable ? (
+            <button
+              type="button"
+              onClick={() => onNavigate({ kind: "live", fixtureId })}
+              className="h-7 border border-mint/60 bg-mint/15 px-3 text-[10px] font-semibold tracking-[0.12em] text-mint hover:bg-mint/25"
+            >
+              PLAY MATCH
+            </button>
           ) : null}
           <button
             type="button"
@@ -135,6 +161,8 @@ export function MatchScreen({
           <span>MATCHDAY {fixture.matchday}</span>
         </div>
       </Panel>
+
+      {liveReport ? <LiveStatsPanel live={liveReport} /> : null}
 
       <div className="grid gap-2 md:grid-cols-2">
         <Panel title="HOME FORM" bodyClassName="p-3">
@@ -297,6 +325,87 @@ function MatchTeamLink({
         {position ? `${position}${position === 1 ? "ST" : position === 2 ? "ND" : position === 3 ? "RD" : "TH"} in the table` : "Unplaced"}
       </span>
       <FormPills results={form} empty="No form" />
+    </div>
+  );
+}
+
+function LiveStatsPanel({ live }: { live: LiveMatch }) {
+  const homeRatings = [...live.home.players]
+    .filter((player) => player.rating !== null)
+    .sort((first, second) => (second.rating ?? 0) - (first.rating ?? 0))
+    .slice(0, 5);
+  const awayRatings = [...live.away.players]
+    .filter((player) => player.rating !== null)
+    .sort((first, second) => (second.rating ?? 0) - (first.rating ?? 0))
+    .slice(0, 5);
+  const rows = [
+    {
+      label: "POSSESSION",
+      home: `${(live.stats.possessionHome ?? 50).toFixed(0)}%`,
+      away: `${(live.stats.possessionAway ?? 50).toFixed(0)}%`,
+    },
+    { label: "SHOTS", home: live.stats.home.shots, away: live.stats.away.shots },
+    {
+      label: "ON TARGET",
+      home: live.stats.home.shotsOnTarget,
+      away: live.stats.away.shotsOnTarget,
+    },
+    { label: "FOULS", home: live.stats.home.fouls, away: live.stats.away.fouls },
+    {
+      label: "EXPECTED GOALS",
+      home: (live.stats.home.xg ?? 0).toFixed(2),
+      away: (live.stats.away.xg ?? 0).toFixed(2),
+    },
+  ];
+  return (
+    <Panel
+      title="LIVE MATCH STATISTICS · SAVED TO SQLITE"
+      right={<span className="text-[9px] tracking-[0.1em] text-faint">90 MINUTES</span>}
+      bodyClassName="p-3"
+    >
+      <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <div className="flex flex-col gap-1">
+          {rows.map((row) => (
+            <div
+              key={row.label}
+              className="flex h-[24px] items-center justify-between border-b border-line-soft/60 text-[10px]"
+            >
+              <span className="w-12 tabnum text-paper">{row.home}</span>
+              <span className="tracking-[0.1em] text-faint">{row.label}</span>
+              <span className="w-12 text-right tabnum text-paper">{row.away}</span>
+            </div>
+          ))}
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <RatingTop team={live.home.name} players={homeRatings} />
+          <RatingTop team={live.away.name} players={awayRatings} />
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
+function RatingTop({
+  team,
+  players,
+}: {
+  team: string;
+  players: LiveMatch["home"]["players"];
+}) {
+  return (
+    <div className="min-w-0">
+      <p className="truncate text-[8px] tracking-[0.12em] text-faint">{team.toUpperCase()}</p>
+      <div className="mt-1 divide-y divide-line-soft/50">
+        {players.map((player) => (
+          <div key={player.id} className="flex h-[21px] items-center gap-1 text-[9px]">
+            <span className="min-w-0 flex-1 truncate text-muted">{player.name}</span>
+            <span className="text-[8px] tabnum text-faint">{player.position}</span>
+            <span className={cn("w-7 text-right tabnum", ratingClass(player.rating ?? 0))}>
+              {player.rating == null ? "—" : player.rating.toFixed(1)}
+            </span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

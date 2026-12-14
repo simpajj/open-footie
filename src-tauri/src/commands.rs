@@ -6,8 +6,8 @@
 
 use std::sync::Mutex;
 
-use db::LoadedGame;
-use sim_core::{Game, NewGameConfig};
+use db::{LiveMatchRecord, LoadedGame};
+use sim_core::{Game, MatchResult, MatchSession, NewGameConfig};
 use tauri::State;
 
 use crate::career_dto::{
@@ -15,15 +15,58 @@ use crate::career_dto::{
     PlayerProfileView, PlayerSummaryView, SquadView, TacticsRequest, TacticsView,
 };
 use crate::game_dto::{
-    AdvanceReportView, GameView, InboxItemView, LeagueTableView, NewGameRequest, SaveSummaryView,
+    AdvanceReportView, GameView, InboxItemView, LeagueTableView, NewGameRequest,
+    PendingFixtureView, SaveSummaryView,
 };
-use crate::state::AppState;
+use crate::live_dto::{self, LiveMatchView, LiveSubstitutionRequest, LiveTacticsRequest};
+use crate::state::{AppState, LiveMatchState};
 use crate::status::{build_status, AppStatus};
 
 /// Extra unattached players generated for the desktop scouting database. The
 /// 120 clubs keep their normal 22-man squads, so the search screen has 10,040
 /// real, inspectable players while headless soaks stay compact at 2,680.
 pub const UI_FREE_AGENTS: usize = 7_400;
+
+fn pending_fixture_view(game: &Game) -> Option<PendingFixtureView> {
+    let fixture = game.pending_user_fixture()?;
+    Some(PendingFixtureView {
+        fixture_id: fixture.id,
+        matchday: fixture.matchday,
+        date_iso: fixture.date.to_iso(),
+        home_club_id: fixture.home_club_id,
+        home_name: club_name(game, fixture.home_club_id),
+        home_short: club_short(game, fixture.home_club_id),
+        away_club_id: fixture.away_club_id,
+        away_name: club_name(game, fixture.away_club_id),
+        away_short: club_short(game, fixture.away_club_id),
+        league_name: game
+            .world
+            .league(fixture.league_id)
+            .map_or_else(|| "League".to_string(), |league| league.name.clone()),
+    })
+}
+
+fn club_name(game: &Game, club_id: u32) -> String {
+    game.world
+        .club(club_id)
+        .map_or_else(|| "Club".to_string(), |club| club.name.clone())
+}
+
+fn club_short(game: &Game, club_id: u32) -> String {
+    game.world
+        .club(club_id)
+        .map_or_else(|| "CLB".to_string(), |club| club.short_name.clone())
+}
+
+fn live_view(live: &LiveMatchState) -> LiveMatchView {
+    live_dto::live_match_view(&live.setup, &live.session, live.paused, live.committed)
+}
+
+fn require_live(live_match: &Option<LiveMatchState>) -> Result<&LiveMatchState, String> {
+    live_match
+        .as_ref()
+        .ok_or_else(|| "no live match is in progress".to_string())
+}
 
 /// Return the simulation and database status.
 #[tauri::command]
@@ -56,6 +99,11 @@ pub fn new_game(
     state.game = game;
     state.save_id = None;
     state.save_name = None;
+    state.live_match = None;
+    state
+        .database
+        .clear_live_match_reports()
+        .map_err(|error| error.to_string())?;
     Ok(GameView::from(&state.game))
 }
 
@@ -72,6 +120,7 @@ pub fn load_game(state: State<'_, Mutex<AppState>>, save_id: i64) -> Result<Game
     state.game = game;
     state.save_id = Some(summary.id);
     state.save_name = Some(summary.name);
+    state.live_match = None;
     Ok(GameView::from(&state.game))
 }
 
@@ -121,7 +170,341 @@ pub fn advance_day(state: State<'_, Mutex<AppState>>) -> Result<AdvanceReportVie
         };
         (report, auto_saved)
     };
-    Ok(AdvanceReportView::from_report(report, auto_saved))
+    Ok(AdvanceReportView::from_report(report, auto_saved, None))
+}
+
+/// Advance to the user's next kick-off without playing it. Background fixtures
+/// on the matchday are committed, but the user's fixture stays open so the live
+/// session can own it. This is the header Continue used by the matchday UI;
+/// `advance_day` remains the instant-simulation path.
+#[tauri::command]
+pub fn advance_to_matchday(state: State<'_, Mutex<AppState>>) -> Result<AdvanceReportView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    let (report, auto_saved, pending_match) = {
+        let AppState {
+            game,
+            database,
+            auto_save_enabled,
+            ..
+        } = &mut *state;
+        let report = game
+            .advance_to_matchday()
+            .map_err(|error| error.to_string())?;
+        let pending_match = pending_fixture_view(game);
+
+        let auto_saved = if *auto_save_enabled && report.month_changed {
+            let summary = database
+                .auto_save_game(game)
+                .map_err(|error| error.to_string())?;
+            Some(SaveSummaryView::from(summary))
+        } else {
+            None
+        };
+        (report, auto_saved, pending_match)
+    };
+    Ok(AdvanceReportView::from_report(
+        report,
+        auto_saved,
+        pending_match,
+    ))
+}
+
+/// Start, or re-open, the live session for the user's pending fixture.
+#[tauri::command]
+pub fn start_live_match(
+    state: State<'_, Mutex<AppState>>,
+    fixture_id: u32,
+) -> Result<LiveMatchView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+
+    if let Some(live) = &state.live_match {
+        if live.setup.fixture_id == fixture_id {
+            return Ok(live_view(live));
+        }
+        if !live.committed {
+            return Err(
+                "another live match is still in progress; finish it before kick-off".to_string(),
+            );
+        }
+    }
+
+    let setup = state
+        .game
+        .live_match_setup(fixture_id)
+        .map_err(|error| error.to_string())?;
+    let session = MatchSession::new(setup.config.clone()).map_err(|error| error.to_string())?;
+    state.live_match = Some(LiveMatchState {
+        setup,
+        session,
+        paused: false,
+        committed: false,
+    });
+    Ok(live_view(
+        state.live_match.as_ref().expect("live match was just set"),
+    ))
+}
+
+/// The current live snapshot, if a session exists.
+#[tauri::command]
+pub fn get_live_match_state(
+    state: State<'_, Mutex<AppState>>,
+) -> Result<Option<LiveMatchView>, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    Ok(state.live_match.as_ref().map(live_view))
+}
+
+/// Pause the match before tactics or substitutions.
+#[tauri::command]
+pub fn pause_live_match(state: State<'_, Mutex<AppState>>) -> Result<LiveMatchView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    let live = require_live(&state.live_match)?;
+    if !live.committed {
+        state.live_match.as_mut().expect("checked above").paused = true;
+    }
+    Ok(live_view(state.live_match.as_ref().expect("checked above")))
+}
+
+/// Resume from a pause or half-time.
+#[tauri::command]
+pub fn resume_live_match(state: State<'_, Mutex<AppState>>) -> Result<LiveMatchView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    let live = state
+        .live_match
+        .as_mut()
+        .ok_or_else(|| "no live match is in progress".to_string())?;
+    if !live.committed && !live.session.is_finished() {
+        live.paused = false;
+    }
+    Ok(live_view(live))
+}
+
+/// Advance the live match by a number of minutes without crossing half-time.
+/// Crossing minute 45 always stops for the interval, so a fast ticker cannot
+/// skip the window where the manager is allowed to intervene.
+#[tauri::command]
+pub fn advance_live_match(
+    state: State<'_, Mutex<AppState>>,
+    minutes: u8,
+) -> Result<LiveMatchView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    let finished = {
+        let live = state
+            .live_match
+            .as_mut()
+            .ok_or_else(|| "no live match is in progress".to_string())?;
+        if live.committed || live.session.is_finished() {
+            return Ok(live_view(live));
+        }
+        if live.paused {
+            return Err("the match is paused; press play to continue".to_string());
+        }
+        let before = live.session.minute();
+        let requested = before.saturating_add(minutes.clamp(1, 90)).min(90);
+        let target = if before < 45 && requested > 45 {
+            45
+        } else {
+            requested
+        };
+        live.session
+            .advance_to(target)
+            .map_err(|error| error.to_string())?;
+        if live.session.minute() >= 45 && before < 45 {
+            live.paused = true;
+        }
+        live.session.is_finished()
+    };
+
+    if finished {
+        commit_live(&mut state)
+    } else {
+        Ok(live_view(
+            state.live_match.as_ref().expect("live match checked above"),
+        ))
+    }
+}
+
+/// Change mentality, passing, or pressing at a pause or half-time.
+#[tauri::command]
+pub fn set_live_tactics(
+    state: State<'_, Mutex<AppState>>,
+    request: LiveTacticsRequest,
+) -> Result<LiveMatchView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    let live = state
+        .live_match
+        .as_mut()
+        .ok_or_else(|| "no live match is in progress".to_string())?;
+    if live.committed {
+        return Err("the match is already finished".to_string());
+    }
+    if !live.paused {
+        return Err("pause the match before changing tactics".to_string());
+    }
+    let current = live.session.tactics(live.setup.user_side);
+    let tactics = live_dto::parse_live_tactics(current, &request)?;
+    live.session
+        .apply_tactics(live.setup.user_side, tactics)
+        .map_err(|error| error.to_string())?;
+    Ok(live_view(live))
+}
+
+/// Make one of the five allowed substitutions while paused.
+#[tauri::command]
+pub fn substitute_live(
+    state: State<'_, Mutex<AppState>>,
+    request: LiveSubstitutionRequest,
+) -> Result<LiveMatchView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    let live = state
+        .live_match
+        .as_mut()
+        .ok_or_else(|| "no live match is in progress".to_string())?;
+    if live.committed {
+        return Err("the match is already finished".to_string());
+    }
+    if !live.paused {
+        return Err("pause the match before making a substitution".to_string());
+    }
+    live.session
+        .substitute(live.setup.user_side, request.player_off, request.player_on)
+        .map_err(|error| error.to_string())?;
+    Ok(live_view(live))
+}
+
+/// Simulate the remainder in one call and commit the final numbers.
+#[tauri::command]
+pub fn instant_result_live_match(
+    state: State<'_, Mutex<AppState>>,
+) -> Result<LiveMatchView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    let finished = {
+        let live = state
+            .live_match
+            .as_mut()
+            .ok_or_else(|| "no live match is in progress".to_string())?;
+        if live.committed {
+            return Ok(live_view(live));
+        }
+        live.paused = false;
+        live.session.resume();
+        live.session
+            .advance_to(90)
+            .map_err(|error| error.to_string())?;
+        live.paused = true;
+        live.session.is_finished()
+    };
+    if finished {
+        commit_live(&mut state)
+    } else {
+        Err("the match did not reach full time".to_string())
+    }
+}
+
+/// Read a finished live snapshot persisted in SQLite.
+#[tauri::command]
+pub fn get_live_match_report(
+    state: State<'_, Mutex<AppState>>,
+    fixture_id: u32,
+) -> Result<Option<LiveMatchView>, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    let record = state
+        .database
+        .load_live_match_report(fixture_id)
+        .map_err(|error| error.to_string())?;
+    let Some(record) = record else {
+        return Ok(None);
+    };
+    // An archive is only valid for the current timeline. Guards against a save
+    // that was rolled back, or another career that reused deterministic ids.
+    let current = state.game.world.fixtures.iter().find(|fixture| {
+        fixture.id == fixture_id
+            && fixture.season_start_year == record.season_start_year
+            && fixture.date.to_iso() == record.match_date
+            && fixture.home_club_id == record.home_club_id
+            && fixture.away_club_id == record.away_club_id
+            && fixture.result
+                == Some(MatchResult {
+                    home_goals: record.home_goals,
+                    away_goals: record.away_goals,
+                })
+    });
+    if current.is_none() {
+        return Ok(None);
+    }
+    serde_json::from_str(&record.payload_json)
+        .map(Some)
+        .map_err(|error| format!("corrupt live report: {error}"))
+}
+
+fn commit_live(state: &mut AppState) -> Result<LiveMatchView, String> {
+    let AppState {
+        game,
+        database,
+        live_match,
+        ..
+    } = state;
+    let live = live_match
+        .as_mut()
+        .ok_or_else(|| "no live match is in progress".to_string())?;
+    if live.committed {
+        return Ok(live_view(live));
+    }
+    let report = live.session.report();
+    if !report.finished {
+        return Err("the match has not reached full time".to_string());
+    }
+    let setup = &live.setup;
+    let final_tactics = live.session.tactics(setup.user_side);
+    game.commit_live_match(
+        setup.fixture_id,
+        report,
+        setup.config.home.clone(),
+        setup.config.away.clone(),
+        Some(final_tactics),
+    )
+    .map_err(|error| error.to_string())?;
+    live.committed = true;
+
+    let view = live_view(live);
+    let record = LiveMatchRecord {
+        fixture_id: setup.fixture_id,
+        season_start_year: setup.season_start_year,
+        match_date: setup.date.to_iso(),
+        home_club_id: setup.home_club_id,
+        away_club_id: setup.away_club_id,
+        home_goals: view.home.score,
+        away_goals: view.away.score,
+        seed: setup.config.seed,
+        payload_json: serde_json::to_string(&view)
+            .map_err(|error| format!("could not serialise the live report: {error}"))?,
+        created_at: String::new(),
+        updated_at: String::new(),
+    };
+    let snapshot = database.save_live_match_report(&record);
+    let saved = database.auto_save_game(game);
+    snapshot.map_err(|error| error.to_string())?;
+    saved.map_err(|error| error.to_string())?;
+    Ok(view)
 }
 
 /// The newest inbox items, newest first.
@@ -324,6 +707,7 @@ pub fn update_player(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use db::Database;
 
     #[test]
     fn new_game_request_has_a_playable_default() {
@@ -343,5 +727,64 @@ mod tests {
         assert_eq!(view.league_id, game.user_league_id());
         assert_eq!(view.user_position, Some(1));
         assert_eq!(view.unread_inbox, 0);
+    }
+
+    #[test]
+    fn a_finished_live_match_archives_stats_and_auto_saves() {
+        let mut game = Game::new(NewGameConfig::default()).expect("new game");
+        for _ in 0..20 {
+            game.advance_to_matchday().expect("continue");
+            if game.pending_user_fixture().is_some() {
+                break;
+            }
+        }
+        let fixture_id = game
+            .pending_user_fixture()
+            .expect("pending user fixture")
+            .id;
+        let setup = game.live_match_setup(fixture_id).expect("live match setup");
+        let mut session = MatchSession::new(setup.config.clone()).expect("session");
+        session.advance_to(90).expect("full match");
+
+        let mut state = AppState::new(game, Database::open_in_memory().expect("database"));
+        state.live_match = Some(LiveMatchState {
+            setup,
+            session,
+            paused: false,
+            committed: false,
+        });
+        let view = commit_live(&mut state).expect("commit live match");
+
+        assert!(view.finished && view.committed);
+        assert_eq!(view.minute, 90);
+        assert_eq!(
+            view.events.last().map(|event| event.kind.as_str()),
+            Some("full_time")
+        );
+        assert_eq!(
+            view.home
+                .players
+                .iter()
+                .filter(|player| player.on_pitch)
+                .count(),
+            11
+        );
+
+        let record = state
+            .database
+            .load_live_match_report(fixture_id)
+            .expect("load live record")
+            .expect("live record exists");
+        assert_eq!(record.home_goals, view.home.score);
+        assert_eq!(record.away_goals, view.away.score);
+        let stored: LiveMatchView =
+            serde_json::from_str(&record.payload_json).expect("stored payload parses");
+        assert_eq!(stored.fixture_id, fixture_id);
+        assert!((stored.stats.possession_home + stored.stats.possession_away - 100.0).abs() < 0.1);
+
+        let saves = state.database.list_saves().expect("saves list");
+        assert!(saves.iter().any(|save| save.auto_save));
+        assert!(state.game.pending_user_fixture().is_none());
+        assert!(state.live_match.as_ref().is_some_and(|live| live.committed));
     }
 }
