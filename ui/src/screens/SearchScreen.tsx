@@ -1,6 +1,8 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+
+import { commands } from "../bindings";
 
 import {
   EmptyState,
@@ -12,7 +14,7 @@ import {
   type Navigate,
 } from "../components/ui";
 import { cn, formatCompactMoney, formatMoney } from "../lib/format";
-import type { PlayerSummary } from "../lib/models";
+import type { PlayerSummary, TransferMarket } from "../lib/models";
 
 type SortKey = "name" | "age" | "ability" | "value" | "rating" | "goals";
 type SortDirection = "asc" | "desc";
@@ -35,7 +37,15 @@ const POSITION_OPTIONS = [
 ] as const;
 
 const GRID_TEMPLATE =
-  "38px minmax(150px, 1.7fr) 40px 34px minmax(120px, 1.2fr) 36px 32px 32px 32px 32px 68px 42px 28px";
+  "38px minmax(150px, 1.7fr) 40px 34px minmax(120px, 1.2fr) 44px 32px 32px 32px 32px 68px 42px 28px 48px";
+
+const ROLE_OPTIONS = [
+  ["key_player", "Key player"],
+  ["first_team", "First team"],
+  ["rotation", "Rotation"],
+  ["backup", "Backup"],
+  ["prospect", "Prospect"],
+] as const;
 
 export function SearchScreen({
   players,
@@ -45,6 +55,8 @@ export function SearchScreen({
   onToggleShortlist,
   onNavigate,
   onRetry,
+  userClubId,
+  onChanged,
 }: {
   players: PlayerSummary[] | null;
   loading: boolean;
@@ -53,6 +65,8 @@ export function SearchScreen({
   onToggleShortlist: (playerId: number) => void;
   onNavigate: Navigate;
   onRetry: () => void;
+  userClubId: number;
+  onChanged: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [position, setPosition] = useState("");
@@ -69,8 +83,58 @@ export function SearchScreen({
   const [shortlistOnly, setShortlistOnly] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>("ability");
   const [direction, setDirection] = useState<SortDirection>("desc");
+  const [transferListedOnly, setTransferListedOnly] = useState(false);
+  const [market, setMarket] = useState<TransferMarket | null>(null);
+  const [marketError, setMarketError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<PlayerSummary | null>(null);
+  const [bidOpen, setBidOpen] = useState(false);
+  const [bidFee, setBidFee] = useState("0");
+  const [bidWage, setBidWage] = useState("0");
+  const [bidYears, setBidYears] = useState("3");
+  const [bidRole, setBidRole] = useState("rotation");
+  const [savingAction, setSavingAction] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  const refreshMarket = () => {
+    void commands
+      .getTransferMarket()
+      .then((next) => {
+        setMarket(next);
+        setMarketError(null);
+      })
+      .catch((cause: unknown) =>
+        setMarketError(cause instanceof Error ? cause.message : String(cause)),
+      );
+  };
+
+  useEffect(() => {
+    refreshMarket();
+  }, []);
+
+  const openPlayer = (player: PlayerSummary) => {
+    setSelected(player);
+    setBidOpen(false);
+    setBidFee(player.clubId === null ? "0" : String(player.value));
+    setBidWage(String(Math.max(500, Math.round(player.wage * 1.1))));
+    setBidYears("3");
+    setBidRole(player.age <= 21 ? "prospect" : "rotation");
+    setMarketError(null);
+  };
+
+  const runAction = async (action: () => Promise<unknown>) => {
+    setSavingAction(true);
+    setMarketError(null);
+    try {
+      await action();
+      refreshMarket();
+      onChanged();
+    } catch (cause) {
+      setMarketError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSavingAction(false);
+    }
+  };
 
   const rows = useMemo(() => {
     if (!players) return [];
@@ -96,6 +160,7 @@ export function SearchScreen({
       if (player.attributes.goalkeeping < goalkeepingFloor) return false;
       if (freeAgentsOnly && player.clubId !== null) return false;
       if (shortlistOnly && !shortlist.has(player.id)) return false;
+      if (transferListedOnly && !player.transferListed) return false;
       if (position) {
         if (["GK", "DEF", "MID", "ATT"].includes(position)) {
           if (player.positionGroup !== position) return false;
@@ -152,6 +217,7 @@ export function SearchScreen({
     minGoalkeeping,
     freeAgentsOnly,
     shortlistOnly,
+    transferListedOnly,
     shortlist,
     sortKey,
     direction,
@@ -202,6 +268,7 @@ export function SearchScreen({
     minGoalkeeping !== "0",
     freeAgentsOnly,
     shortlistOnly,
+    transferListedOnly,
   ].filter(Boolean).length;
 
   const virtualRows = virtualizer.getVirtualItems();
@@ -245,6 +312,237 @@ export function SearchScreen({
             RETRY INDEX
           </button>
         </div>
+      ) : null}
+
+      {market ? (
+        <Panel
+          title="TRANSFER MARKET"
+          bodyClassName="px-2.5 py-1.5"
+          right={
+            <span className="text-[9px] tracking-[0.08em] text-faint">
+              {market.windowOpen ? "WINDOW OPEN" : "WINDOW CLOSED"} · {market.listedCount} LISTED ·{" "}
+              {market.freeAgentCount} FREE AGENTS
+            </span>
+          }
+        >
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-muted">
+            <span>
+              BALANCE <span className="tabnum text-gold">{formatMoney(market.balance)}</span>
+            </span>
+            <span>
+              WAGES <span className="tabnum text-paper">{formatMoney(market.weeklyWageSpend)}</span>
+              <span className="text-faint"> / {formatMoney(market.wageBudget)}</span>
+            </span>
+            {market.scouting.length > 0 ? (
+              <span className="text-info">
+                SCOUTING: {market.scouting.map((brief) => `${brief.playerName} (${brief.daysRemaining}d)`).join(" · ")}
+              </span>
+            ) : null}
+          </div>
+
+          {market.offers.length > 0 ? (
+            <div className="mt-1.5 space-y-1 border-t border-line-soft pt-1.5">
+              {market.offers.map((offer) => (
+                <div key={offer.id} className="flex flex-wrap items-center gap-2 text-[10px]">
+                  <span className="border border-warn/40 bg-warn/10 px-1.5 py-0.5 text-[8px] tracking-[0.08em] text-warn">
+                    INCOMING BID
+                  </span>
+                  <EntityLink
+                    kind="player"
+                    id={offer.playerId}
+                    label={offer.playerName}
+                    onNavigate={onNavigate}
+                  />
+                  <span className="text-faint">from {offer.fromClubName}</span>
+                  <span className="tabnum text-gold">{formatMoney(offer.fee)}</span>
+                  <span className="text-faint">expires {offer.expiresOn}</span>
+                  <button
+                    type="button"
+                    disabled={savingAction}
+                    onClick={() => void runAction(() => commands.respondTransferOffer({ offerId: offer.id, accept: true }))}
+                    className="h-[21px] border border-mint/40 bg-mint/10 px-2 text-[8px] tracking-[0.08em] text-mint hover:bg-mint/20 disabled:opacity-40"
+                  >
+                    ACCEPT
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingAction}
+                    onClick={() => void runAction(() => commands.respondTransferOffer({ offerId: offer.id, accept: false }))}
+                    className="h-[21px] border border-line px-2 text-[8px] tracking-[0.08em] text-muted hover:text-danger disabled:opacity-40"
+                  >
+                    REJECT
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          {market.negotiations.length > 0 ? (
+            <div className="mt-1.5 space-y-1 border-t border-line-soft pt-1.5">
+              {market.negotiations.map((negotiation) => (
+                <div key={negotiation.id} className="flex flex-wrap items-center gap-2 text-[10px]">
+                  <span className="border border-line bg-ink-850 px-1.5 py-0.5 text-[8px] tracking-[0.08em] text-muted">
+                    {negotiation.statusLabel.toUpperCase()}
+                  </span>
+                  <EntityLink
+                    kind="player"
+                    id={negotiation.playerId}
+                    label={negotiation.playerName}
+                    onNavigate={onNavigate}
+                  />
+                  <span className="text-faint">{negotiation.fromClubName}</span>
+                  <span className="tabnum text-gold">{formatMoney(negotiation.fee)}</span>
+                  <span className="text-muted">{negotiation.message}</span>
+                  {negotiation.status === "countered" ? (
+                    <button
+                      type="button"
+                      disabled={savingAction}
+                      onClick={() => void runAction(() => commands.acceptTransferCounter(negotiation.id))}
+                      className="h-[21px] border border-gold/45 bg-gold/10 px-2 text-[8px] tracking-[0.08em] text-gold hover:bg-gold/20 disabled:opacity-40"
+                    >
+                      ACCEPT COUNTER
+                    </button>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          {selected ? (
+            <div className="mt-1.5 border-t border-line-soft pt-1.5">
+              <div className="flex flex-wrap items-center gap-2 text-[10px]">
+                <span className="border border-mint/35 bg-mint/10 px-1.5 py-0.5 text-[8px] tracking-[0.08em] text-mint">
+                  ACTION
+                </span>
+                <EntityLink kind="player" id={selected.id} label={selected.name} onNavigate={onNavigate} />
+                <span className="text-faint">
+                  {selected.clubName} · {selected.positionLabel} · {selected.age} · CA{" "}
+                  {selected.scouted ? selected.currentAbility : `${selected.abilityLow}-${selected.abilityHigh}`}
+                </span>
+                <span className="tabnum text-gold">{formatMoney(selected.value)}</span>
+                {selected.scoutStatus !== "known" ? (
+                  <button
+                    type="button"
+                    disabled={savingAction || selected.scoutStatus === "scouting"}
+                    onClick={() => void runAction(() => commands.startScouting({ playerId: selected.id }))}
+                    className="h-[21px] border border-info/40 bg-info/10 px-2 text-[8px] tracking-[0.08em] text-info hover:bg-info/20 disabled:opacity-40"
+                  >
+                    {selected.scoutStatus === "scouting"
+                      ? `SCOUTING ${selected.scoutingDaysRemaining ?? 0}d`
+                      : "SCOUT 3-7 DAYS"}
+                  </button>
+                ) : null}
+                {selected.clubId === userClubId ? (
+                  <button
+                    type="button"
+                    disabled={savingAction}
+                    onClick={() =>
+                      void runAction(() =>
+                        commands.setTransferListed({
+                          playerId: selected.id,
+                          listed: !selected.transferListed,
+                        }),
+                      )
+                    }
+                    className="h-[21px] border border-warn/40 bg-warn/10 px-2 text-[8px] tracking-[0.08em] text-warn hover:bg-warn/20 disabled:opacity-40"
+                  >
+                    {selected.transferListed ? "REMOVE FROM LIST" : "TRANSFER LIST"}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={
+                      savingAction ||
+                      (selected.clubId !== null && !market.windowOpen) ||
+                      selected.currentAbility === 0
+                    }
+                    onClick={() => setBidOpen((open) => !open)}
+                    className="h-[21px] border border-mint/40 bg-mint/10 px-2 text-[8px] tracking-[0.08em] text-mint hover:bg-mint/20 disabled:opacity-40"
+                  >
+                    {selected.clubId === null ? "SIGN FREE AGENT" : "MAKE A BID"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelected(null);
+                    setBidOpen(false);
+                  }}
+                  className="ml-auto text-[12px] leading-none text-faint hover:text-paper"
+                >
+                  ×
+                </button>
+              </div>
+              {bidOpen ? (
+                <div className="mt-1.5 grid grid-cols-2 gap-1.5 border border-line bg-ink-950 p-2 sm:grid-cols-5">
+                  <MarketField label="FEE">
+                    <input
+                      type="number"
+                      min={0}
+                      disabled={selected.clubId === null}
+                      value={selected.clubId === null ? "0" : bidFee}
+                      onChange={(event) => setBidFee(event.target.value)}
+                      className="w-full bg-transparent tabnum text-[11px] text-paper outline-none disabled:text-faint"
+                    />
+                  </MarketField>
+                  <MarketField label="WEEKLY WAGE">
+                    <input
+                      type="number"
+                      min={500}
+                      value={bidWage}
+                      onChange={(event) => setBidWage(event.target.value)}
+                      className="w-full bg-transparent tabnum text-[11px] text-paper outline-none"
+                    />
+                  </MarketField>
+                  <MarketField label="CONTRACT YEARS">
+                    <input
+                      type="number"
+                      min={1}
+                      max={5}
+                      value={bidYears}
+                      onChange={(event) => setBidYears(event.target.value)}
+                      className="w-full bg-transparent tabnum text-[11px] text-paper outline-none"
+                    />
+                  </MarketField>
+                  <MarketField label="SQUAD ROLE">
+                    <select
+                      value={bidRole}
+                      onChange={(event) => setBidRole(event.target.value)}
+                      className="w-full bg-transparent text-[11px] text-paper outline-none"
+                    >
+                      {ROLE_OPTIONS.map(([value, label]) => (
+                        <option key={value} value={value} className="bg-ink-900">
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </MarketField>
+                  <div className="flex items-end">
+                    <button
+                      type="button"
+                      disabled={savingAction}
+                      onClick={() =>
+                        void runAction(() =>
+                          commands.submitTransferBid({
+                            playerId: selected.id,
+                            fee: selected.clubId === null ? 0 : Number(bidFee) || 0,
+                            wage: Number(bidWage) || 0,
+                            contractYears: Math.max(1, Math.min(5, Number(bidYears) || 1)),
+                            role: bidRole,
+                          }),
+                        )
+                      }
+                      className="h-[26px] w-full border border-mint/50 bg-mint/15 px-2 text-[9px] font-semibold tracking-[0.08em] text-mint hover:bg-mint/25 disabled:opacity-40"
+                    >
+                      SEND BID
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          {marketError ? <div className="mt-1 text-[10px] text-danger">{marketError}</div> : null}
+        </Panel>
       ) : null}
 
       <Panel title="SCOUTING FILTERS" bodyClassName="px-2 py-1.5">
@@ -320,6 +618,11 @@ export function SearchScreen({
               onChange={() => setFreeAgentsOnly((value) => !value)}
             />
             <Toggle
+              label="TRANSFER LISTED"
+              checked={transferListedOnly}
+              onChange={() => setTransferListedOnly((value) => !value)}
+            />
+            <Toggle
               label="SHORTLIST"
               checked={shortlistOnly}
               onChange={() => setShortlistOnly((value) => !value)}
@@ -362,6 +665,7 @@ export function SearchScreen({
           <SortCell label="VALUE" active={sortKey === "value"} direction={direction} onClick={() => onSort("value")} align="right" />
           <SortCell label="RAT" active={sortKey === "rating"} direction={direction} onClick={() => onSort("rating")} align="right" />
           <span className="px-1 py-2 text-center">★</span>
+          <span className="px-1 py-2 text-center">ACT</span>
         </div>
 
         <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
@@ -425,11 +729,21 @@ export function SearchScreen({
                         <span className="text-faint">Free agent</span>
                       )}
                     </span>
-                    <span className="px-1 text-right tabnum text-paper">{player.currentAbility}</span>
-                    <span className="px-1 text-right tabnum text-muted">{player.attributes.finishing}</span>
-                    <span className="px-1 text-right tabnum text-muted">{player.attributes.passing}</span>
-                    <span className="px-1 text-right tabnum text-muted">{player.attributes.tackling}</span>
-                    <span className="px-1 text-right tabnum text-muted">{player.attributes.pace}</span>
+                    <span className="px-1 text-right tabnum text-paper">
+                      {player.scouted ? player.currentAbility : `${player.abilityLow}-${player.abilityHigh}`}
+                    </span>
+                    <span className="px-1 text-right tabnum text-muted">
+                      {player.scouted ? player.attributes.finishing : `${player.attributesLow.finishing}-${player.attributesHigh.finishing}`}
+                    </span>
+                    <span className="px-1 text-right tabnum text-muted">
+                      {player.scouted ? player.attributes.passing : `${player.attributesLow.passing}-${player.attributesHigh.passing}`}
+                    </span>
+                    <span className="px-1 text-right tabnum text-muted">
+                      {player.scouted ? player.attributes.tackling : `${player.attributesLow.tackling}-${player.attributesHigh.tackling}`}
+                    </span>
+                    <span className="px-1 text-right tabnum text-muted">
+                      {player.scouted ? player.attributes.pace : `${player.attributesLow.pace}-${player.attributesHigh.pace}`}
+                    </span>
                     <span className="px-2 text-right tabnum text-gold">{formatCompactMoney(player.value)}</span>
                     <span className="px-2 text-right tabnum text-muted">
                       {player.averageRating && player.averageRating > 0 ? player.averageRating.toFixed(1) : "—"}
@@ -452,6 +766,19 @@ export function SearchScreen({
                         {shortlisted ? "★" : "☆"}
                       </button>
                     </span>
+                    <span className="text-center">
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          openPlayer(player);
+                        }}
+                        className="h-[18px] w-[38px] border border-line bg-ink-850 text-[8px] tracking-[0.06em] text-muted hover:border-mint/40 hover:text-mint"
+                        title="Open transfer actions"
+                      >
+                        {player.transferListed ? "LISTED" : "ACT"}
+                      </button>
+                    </span>
                   </div>
                 );
               })}
@@ -471,6 +798,15 @@ export function SearchScreen({
         </div>
       </Panel>
     </div>
+  );
+}
+
+function MarketField({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="flex min-w-0 flex-col gap-0.5 border border-line bg-ink-900 px-1.5 py-1 focus-within:border-mint/45">
+      <span className="text-[8px] tracking-[0.1em] text-faint">{label}</span>
+      {children}
+    </label>
   );
 }
 

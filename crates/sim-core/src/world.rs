@@ -394,9 +394,11 @@ impl World {
                 )));
             }
             check_scale("club reputation", club.reputation, 1, 20)?;
-            if club.balance < 0 {
+            // A career can legitimately run a club into debt. World-pack imports
+            // still reject negative balances in their own validator.
+            if club.balance < -1_000_000_000_000 {
                 return Err(WorldError::Invalid(format!(
-                    "club {} has a negative balance",
+                    "club {} has an implausible balance",
                     club.id
                 )));
             }
@@ -522,7 +524,13 @@ impl World {
                     fixture.id, fixture.away_club_id
                 ))
             })?;
-            if home.league_id != league.id || away.league_id != league.id {
+            // Historical fixtures keep the division they were played in. Once
+            // promotion and relegation move a club, only current-season fixtures
+            // must agree with today's league membership.
+            let current_season_fixture = fixture.season_start_year >= self.season_start_year;
+            if current_season_fixture
+                && (home.league_id != league.id || away.league_id != league.id)
+            {
                 return Err(WorldError::Invalid(format!(
                     "fixture {} mixes clubs from another league",
                     fixture.id

@@ -384,6 +384,353 @@ fn build_player(
     }
 }
 
+/// Add a small youth intake to every club. Two or three teenagers arrive each
+/// summer; most are squad filler, a few are real prospects, and roughly one in
+/// two hundred is a generational wonderkid.
+pub(crate) fn generate_youth_intake(
+    world: &mut World,
+    rng: &mut SplitMix64,
+    season_start_year: u16,
+    total: usize,
+) -> Vec<PlayerId> {
+    if total == 0 {
+        return Vec::new();
+    }
+    // Spread the intake across the clubs with the smallest squads first, so
+    // annual turnover roughly replaces retirements without overloading anyone.
+    let mut clubs = world.clubs.clone();
+    clubs.sort_by_key(|club| (world.players_of_club(club.id).count(), club.id));
+    let mut used_names: Vec<HashSet<String>> = world
+        .nations
+        .iter()
+        .map(|nation| {
+            world
+                .players
+                .iter()
+                .filter(|player| player.nation_id == nation.id)
+                .map(|player| player.name.clone())
+                .collect()
+        })
+        .collect();
+    let mut next_id = world
+        .players
+        .iter()
+        .map(|player| player.id)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+    let mut added = Vec::with_capacity(total);
+
+    for index in 0..total {
+        let club = &clubs[index % clubs.len()];
+        let nation_index = (club.nation_id.saturating_sub(1)) as usize;
+        if nation_index >= NATION_BLUEPRINTS.len() {
+            continue;
+        }
+        let blueprint = &NATION_BLUEPRINTS[nation_index];
+        let mut squad_numbers: HashSet<u8> = world
+            .players_of_club(club.id)
+            .filter_map(|player| player.squad_number)
+            .collect();
+        let slot = index / clubs.len();
+        let mut position = YOUTH_POSITIONS[(club.id as usize + slot) % YOUTH_POSITIONS.len()];
+        if position == Position::Goalkeeper {
+            let goalkeepers = world
+                .players_of_club(club.id)
+                .filter(|player| player.position == Position::Goalkeeper)
+                .count();
+            if goalkeepers >= 3 {
+                position = Position::CentreMidfielder;
+            }
+        }
+        // Most regens arrive at 19, with a smaller 18-year-old stream. Starting
+        // one year older keeps the <=21 bucket from swallowing the prime group
+        // while still leaving a full decade of development before 30.
+        let age = if rng.chance(20) { 18 } else { 19 };
+        let roll = rng.range_u16(0, 999);
+        let prodigy = roll < 7;
+        let target_ability = if prodigy {
+            rng.range_u16(126, 135) as u8
+        } else {
+            rng.range_u16(75, 115) as u8
+        };
+        let base = 4 + rng.range_i32(0, 2) as i16;
+        let mut attributes = base_attributes(position, base, rng);
+        let archetype = if prodigy {
+            PlayerArchetype::Wonderkid
+        } else {
+            PlayerArchetype::AcademyGraduate
+        };
+        apply_archetype(&mut attributes, position, archetype, rng);
+        adjust_ability(&mut attributes, position, target_ability, rng);
+        let current_ability = attributes.position_ability(position);
+        let potential: u8 = if prodigy {
+            rng.range_u16(188, 200) as u8
+        } else {
+            youth_potential(current_ability, roll, rng)
+        };
+        let squad_number = (1..=99u8).find(|number| !squad_numbers.contains(number));
+        if let Some(number) = squad_number {
+            squad_numbers.insert(number);
+        }
+        let name = generate_name(blueprint, &mut used_names[nation_index], rng);
+        let wage = (u32::from(current_ability) * 8 + rng.range_u32(250, 750)).max(500);
+        let years = rng.range_u16(3, 5);
+        let contract_expires = GameDate::new(season_start_year.saturating_add(years), 6, 30)
+            .expect("youth contract expiry is valid");
+        world.players.push(Player {
+            id: next_id,
+            club_id: Some(club.id),
+            nation_id: club.nation_id,
+            name,
+            age,
+            position,
+            squad_number,
+            attributes,
+            hidden: HiddenAttributes {
+                current_ability,
+                potential: potential.max(current_ability),
+                consistency: rng.range_u8(7, 14),
+                injury_proneness: rng.range_u8(3, 12),
+            },
+            morale: rng.range_u8(10, 18),
+            form: 10,
+            fitness: 100,
+            wage,
+            contract_expires,
+            archetype,
+        });
+        added.push(next_id);
+        next_id = next_id.saturating_add(1);
+    }
+    added
+}
+
+fn youth_key_indices(position: Position) -> &'static [usize] {
+    match position.group() {
+        PositionGroup::Goalkeeper => &[6, 7, 9, 11, 13],
+        PositionGroup::Defence => &[3, 4, 14, 7, 12, 13],
+        PositionGroup::Midfield => &[1, 8, 13, 10, 7, 2],
+        PositionGroup::Attack => &[0, 2, 12, 9, 1],
+    }
+}
+
+fn attribute_at_mut(attributes: &mut Attributes, index: usize) -> &mut u8 {
+    match index {
+        0 => &mut attributes.finishing,
+        1 => &mut attributes.passing,
+        2 => &mut attributes.dribbling,
+        3 => &mut attributes.tackling,
+        4 => &mut attributes.marking,
+        5 => &mut attributes.crossing,
+        6 => &mut attributes.goalkeeping,
+        7 => &mut attributes.decisions,
+        8 => &mut attributes.vision,
+        9 => &mut attributes.composure,
+        10 => &mut attributes.work_rate,
+        11 => &mut attributes.leadership,
+        12 => &mut attributes.pace,
+        13 => &mut attributes.stamina,
+        _ => &mut attributes.strength,
+    }
+}
+
+fn adjust_ability(
+    attributes: &mut Attributes,
+    position: Position,
+    target: u8,
+    rng: &mut SplitMix64,
+) {
+    let keys = youth_key_indices(position);
+    let mut guard = 0;
+    while attributes.position_ability(position) < target && guard < 512 {
+        guard += 1;
+        let index = keys[rng.range_usize(0, keys.len() - 1)];
+        let value = attribute_at_mut(attributes, index);
+        if *value < 20 {
+            *value += 1;
+        }
+    }
+    while attributes.position_ability(position) > target && guard < 1_024 {
+        guard += 1;
+        let index = keys[rng.range_usize(0, keys.len() - 1)];
+        let value = attribute_at_mut(attributes, index);
+        if *value > 1 {
+            *value -= 1;
+        }
+    }
+    // Fallback across every attribute for extreme low/high rolls.
+    let mut guard = 0;
+    while attributes.position_ability(position) < target && guard < 2_048 {
+        guard += 1;
+        let index = rng.range_usize(0, 14);
+        let value = attribute_at_mut(attributes, index);
+        if *value < 20 {
+            *value += 1;
+        }
+    }
+    let mut guard = 0;
+    while attributes.position_ability(position) > target && guard < 2_048 {
+        guard += 1;
+        let index = rng.range_usize(0, 14);
+        let value = attribute_at_mut(attributes, index);
+        if *value > 1 {
+            *value -= 1;
+        }
+    }
+}
+
+fn youth_potential(current_ability: u8, roll: u16, rng: &mut SplitMix64) -> u8 {
+    let target = if roll < 5 {
+        rng.range_u16(190, 200)
+    } else if roll < 55 {
+        rng.range_u16(172, 190)
+    } else if roll < 220 {
+        rng.range_u16(148, 172)
+    } else if roll < 520 {
+        rng.range_u16(126, 148)
+    } else {
+        rng.range_u16(96, 126)
+    };
+    target.max(u16::from(current_ability)).min(200) as u8
+}
+
+/// Add one emergency academy call-up at a specific position. This is the safety
+/// net that guarantees every club can field a goalkeeper and a full squad even
+/// after a brutal retirement summer.
+pub(crate) fn generate_emergency_player(
+    world: &mut World,
+    rng: &mut SplitMix64,
+    club_id: ClubId,
+    position: Position,
+    season_start_year: u16,
+) -> Option<PlayerId> {
+    let club = world.club(club_id)?.clone();
+    let nation_index = (club.nation_id.saturating_sub(1)) as usize;
+    if nation_index >= NATION_BLUEPRINTS.len() {
+        return None;
+    }
+    let blueprint = &NATION_BLUEPRINTS[nation_index];
+    let mut used_names: HashSet<String> = world
+        .players
+        .iter()
+        .filter(|player| player.nation_id == club.nation_id)
+        .map(|player| player.name.clone())
+        .collect();
+    let mut squad_numbers: HashSet<u8> = world
+        .players_of_club(club_id)
+        .filter_map(|player| player.squad_number)
+        .collect();
+    let age = rng.range_u8(18, 24);
+    let base = 3 + i16::from(club.reputation) / 4;
+    let mut attributes = base_attributes(position, base, rng);
+    apply_archetype(&mut attributes, position, PlayerArchetype::SquadPlayer, rng);
+    let current_ability = attributes.position_ability(position);
+    let potential = (u16::from(current_ability) + rng.range_u16(5, 35)).min(200) as u8;
+    let squad_number = (1..=99u8).find(|number| !squad_numbers.contains(number));
+    if let Some(number) = squad_number {
+        squad_numbers.insert(number);
+    }
+    let name = generate_name(blueprint, &mut used_names, rng);
+    let id = world
+        .players
+        .iter()
+        .map(|player| player.id)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+    let wage = (u32::from(current_ability) * 8 + rng.range_u32(300, 800)).max(500);
+    let contract_expires = GameDate::new(season_start_year.saturating_add(2), 6, 30)
+        .expect("emergency contract expiry is valid");
+    world.players.push(Player {
+        id,
+        club_id: Some(club_id),
+        nation_id: club.nation_id,
+        name,
+        age,
+        position,
+        squad_number,
+        attributes,
+        hidden: HiddenAttributes {
+            current_ability,
+            potential: potential.max(current_ability),
+            consistency: rng.range_u8(7, 14),
+            injury_proneness: rng.range_u8(3, 12),
+        },
+        morale: rng.range_u8(9, 16),
+        form: 10,
+        fitness: 100,
+        wage,
+        contract_expires,
+        archetype: PlayerArchetype::AcademyGraduate,
+    });
+    Some(id)
+}
+
+/// Replenish the unattached pool. Free agents remain signable at any time and
+/// keep the market moving even when every club is up against its budget.
+pub(crate) fn generate_free_agents(
+    world: &mut World,
+    rng: &mut SplitMix64,
+    season_start_year: u16,
+    count: usize,
+) -> Vec<PlayerId> {
+    let mut used_names: Vec<HashSet<String>> = world
+        .nations
+        .iter()
+        .map(|nation| {
+            world
+                .players
+                .iter()
+                .filter(|player| player.nation_id == nation.id)
+                .map(|player| player.name.clone())
+                .collect()
+        })
+        .collect();
+    let mut next_id = world
+        .players
+        .iter()
+        .map(|player| player.id)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+    let mut added = Vec::new();
+
+    for index in 0..count {
+        let nation_index = index % NATION_BLUEPRINTS.len();
+        let blueprint = &NATION_BLUEPRINTS[nation_index];
+        let position = FREE_AGENT_POSITIONS[index % FREE_AGENT_POSITIONS.len()];
+        let archetype = match index % 12 {
+            0 => PlayerArchetype::Wonderkid,
+            1 => PlayerArchetype::Poacher,
+            2 => PlayerArchetype::CultHero,
+            3 | 4 => PlayerArchetype::FreeAgentBargain,
+            _ => PlayerArchetype::SquadPlayer,
+        };
+        let base_reputation = 8 + rng.range_u8(0, 8);
+        let player = build_player(
+            PlayerDraft {
+                id: next_id,
+                club_id: None,
+                nation_id: nation_index as NationId + 1,
+                blueprint,
+                squad_number: None,
+                position,
+                archetype,
+                base_reputation,
+                season_start_year,
+                name: None,
+            },
+            &mut used_names[nation_index],
+            rng,
+        );
+        world.players.push(player);
+        added.push(next_id);
+        next_id = next_id.saturating_add(1);
+    }
+    added
+}
+
 fn age_for(
     archetype: PlayerArchetype,
     position: Position,
@@ -755,16 +1102,39 @@ fn generate_extra_name(used: &mut HashSet<String>, rng: &mut SplitMix64) -> Stri
         }
     }
 
-    let blueprint = &NATION_BLUEPRINTS[rng.range_usize(0, NATION_BLUEPRINTS.len() - 1)];
-    let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
-    let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
-    for initial in b'A'..=b'Z' {
-        let name = format!("{first} {}. {last}", initial as char);
+    // Middle initials and double-barrelled surnames grow the name space enough
+    // for a 10,000-player world without ever resorting to "Danny Hunt 2".
+    for _ in 0..1_024 {
+        let blueprint = &NATION_BLUEPRINTS[rng.range_usize(0, NATION_BLUEPRINTS.len() - 1)];
+        let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
+        let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
+        let initial = (b'A' + rng.range_u8(0, 25)) as char;
+        let name = if rng.chance(55) {
+            format!("{first} {initial}. {last}")
+        } else {
+            let second = (b'A' + rng.range_u8(0, 25)) as char;
+            format!("{first} {initial}. {second}. {last}")
+        };
         if used.insert(name.clone()) {
             return name;
         }
     }
-    let name = format!("{first} {last} {}", used.len() + 1);
+
+    let blueprint = &NATION_BLUEPRINTS[rng.range_usize(0, NATION_BLUEPRINTS.len() - 1)];
+    let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
+    let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
+    for _ in 0..512 {
+        let second = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
+        let name = format!("{first} {last}-{second}");
+        if used.insert(name.clone()) {
+            return name;
+        }
+    }
+    let second = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
+    let mut name = format!("{first} {last}-{second}");
+    while used.contains(&name) {
+        name.push_str(" Jr.");
+    }
     used.insert(name.clone());
     name
 }
@@ -774,7 +1144,7 @@ fn generate_name(
     used: &mut HashSet<String>,
     rng: &mut SplitMix64,
 ) -> String {
-    for _ in 0..96 {
+    for _ in 0..128 {
         let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
         let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
         let name = format!("{first} {last}");
@@ -783,17 +1153,38 @@ fn generate_name(
         }
     }
 
-    // Very late in a nation's player pool, fall back to a numbered name rather
-    // than risk an infinite retry loop.
-    let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
-    let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
-    for number in 2..=999 {
-        let name = format!("{first} {last} {number}");
+    // Once the direct first-last space is used up, middle initials keep names
+    // readable and unique. A nation has roughly 3,500 players, so two initials
+    // provide ample headroom.
+    for _ in 0..1_024 {
+        let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
+        let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
+        let initial = (b'A' + rng.range_u8(0, 25)) as char;
+        let name = if rng.chance(55) {
+            format!("{first} {initial}. {last}")
+        } else {
+            let second = (b'A' + rng.range_u8(0, 25)) as char;
+            format!("{first} {initial}. {second}. {last}")
+        };
         if used.insert(name.clone()) {
             return name;
         }
     }
-    let name = format!("{first} {last} {}", used.len() + 1);
+
+    let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
+    let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
+    for _ in 0..512 {
+        let second = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
+        let name = format!("{first} {last}-{second}");
+        if used.insert(name.clone()) {
+            return name;
+        }
+    }
+    let second = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
+    let mut name = format!("{first} {last}-{second}");
+    while used.contains(&name) {
+        name.push_str(" Jr.");
+    }
     used.insert(name.clone());
     name
 }
@@ -852,6 +1243,19 @@ const SQUAD_TEMPLATE: [Position; PLAYERS_PER_CLUB] = [
     Position::RightWing,
     Position::Striker,
     Position::Striker,
+];
+
+const YOUTH_POSITIONS: [Position; 10] = [
+    Position::CentreBack,
+    Position::CentreMidfielder,
+    Position::Striker,
+    Position::LeftBack,
+    Position::RightWing,
+    Position::Goalkeeper,
+    Position::AttackingMidfielder,
+    Position::DefensiveMidfielder,
+    Position::RightBack,
+    Position::LeftWing,
 ];
 
 const FREE_AGENT_POSITIONS: [Position; 10] = [
@@ -1202,6 +1606,60 @@ mod tests {
                 .filter(|player| player.position == Position::Goalkeeper)
                 .count();
             assert_eq!(goalkeepers, 3);
+        }
+    }
+
+    #[test]
+    fn youth_intake_ages_abilities_and_names_are_sane() {
+        let mut world = world();
+        let mut rng = SplitMix64::new(99);
+        let ids = generate_youth_intake(&mut world, &mut rng, 2026, 24);
+        assert_eq!(ids.len(), 24);
+        for id in ids {
+            let player = world.player(id).expect("generated youth");
+            assert!(player.age == 18 || player.age == 19);
+            assert!(
+                (75..=135).contains(&player.hidden.current_ability),
+                "{} CA {} age {} pos {}",
+                player.name,
+                player.hidden.current_ability,
+                player.age,
+                player.position.code()
+            );
+            assert!(player.hidden.potential >= player.hidden.current_ability);
+            assert!(player.hidden.potential >= 96);
+            assert!(
+                player.name.split_whitespace().last().is_none_or(|token| {
+                    !token.chars().all(|character| character.is_ascii_digit())
+                }),
+                "numeric regen name: {}",
+                player.name
+            );
+        }
+    }
+
+    #[test]
+    fn deep_name_pools_do_not_use_numeric_suffixes() {
+        let world = generate_world_with_free_agents(&WorldGenConfig::default(), 7_400);
+        let mut seen = HashSet::new();
+        for player in &world.players {
+            assert!(
+                player.name.split_whitespace().last().is_none_or(|token| {
+                    !token.chars().all(|character| character.is_ascii_digit())
+                }),
+                "numeric name: {}",
+                player.name
+            );
+            assert!(!player.name.trim().is_empty());
+            // Names may repeat across nations, but a single nation's club pool
+            // should never collide once middle initials are in use.
+            if player.club_id.is_some() {
+                assert!(
+                    seen.insert((player.nation_id, player.name.clone())),
+                    "duplicate nation name: {}",
+                    player.name
+                );
+            }
         }
     }
 

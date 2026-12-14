@@ -18,6 +18,9 @@ import type {
   SquadView_Serialize,
   TacticsSlotView_Serialize,
   TacticsView_Serialize,
+  TransferMarketView_Serialize,
+  TransferNegotiationView_Serialize,
+  TransferOfferView,
 } from "../bindings";
 
 export type AppStatus = AppStatus_Serialize;
@@ -39,6 +42,9 @@ export type LiveTeam = LiveTeamView_Serialize;
 export type LivePlayer = LivePlayerView_Serialize;
 export type LiveEvent = LiveEventView_Serialize;
 export type PendingFixture = PendingFixtureView;
+export type TransferMarket = TransferMarketView_Serialize;
+export type TransferNegotiation = TransferNegotiationView_Serialize;
+export type TransferOffer = TransferOfferView;
 
 export type PlayerMap = Map<number, PlayerSummary>;
 export type ClubMap = Map<number, Club>;

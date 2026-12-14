@@ -99,6 +99,17 @@ pub struct PlayerSummaryView {
     pub fitness: u8,
     pub current_ability: u8,
     pub potential: u8,
+    /// Exact (true) or a deterministic estimate (false).
+    pub scouted: bool,
+    /// `known`, `scouting`, or `unknown` for players outside the user's league.
+    pub scout_status: String,
+    pub scouting_days_remaining: Option<u16>,
+    pub ability_low: u8,
+    pub ability_high: u8,
+    /// Attribute bands. They collapse to the same value once scouted.
+    pub attributes_low: AttributeView,
+    pub attributes_high: AttributeView,
+    pub transfer_listed: bool,
     pub value: i64,
     pub wage: u32,
     pub contract_expires: String,
@@ -347,20 +358,51 @@ fn position_group(position: Position) -> &'static str {
     }
 }
 
-/// A simple transfer-value estimate. It is deliberately deterministic and
-/// transparent: the UI can explain it as "ability, age, and potential".
-pub fn estimate_value(player: &Player) -> i64 {
-    let ability = f64::from(player.hidden.current_ability);
-    let potential = f64::from(player.hidden.potential);
-    let age_factor = (1.0 - (f64::from(player.age) - 25.0).abs() * 0.055).max(0.35);
-    let potential_factor = 1.0 + (potential - ability).max(0.0) / 400.0;
-    let raw = (ability - 60.0).max(1.0).powi(2) * 720.0 * age_factor * potential_factor;
-    (raw / 5_000.0).round() as i64 * 5_000
-}
-
 fn summary(game: &Game, player: &Player, starters: &HashSet<u32>) -> PlayerSummaryView {
     let stats = game.player_stats.get(&player.id);
     let injury = game.injuries.get(&player.id);
+    let knowledge = game.player_knowledge(player.id);
+    let (
+        scouted,
+        scout_status,
+        scouting_days_remaining,
+        ability_low,
+        ability_high,
+        attributes_low,
+        attributes_high,
+    ) = match knowledge {
+        Some(knowledge) if knowledge.fully_scouted => (
+            true,
+            "known".to_string(),
+            None,
+            player.hidden.current_ability,
+            player.hidden.current_ability,
+            AttributeView::from(player.attributes),
+            AttributeView::from(player.attributes),
+        ),
+        Some(knowledge) => (
+            false,
+            if knowledge.days_remaining.is_some() {
+                "scouting".to_string()
+            } else {
+                "unknown".to_string()
+            },
+            knowledge.days_remaining,
+            knowledge.ability_low,
+            knowledge.ability_high,
+            AttributeView::from(knowledge.attributes_low),
+            AttributeView::from(knowledge.attributes_high),
+        ),
+        None => (
+            false,
+            "unknown".to_string(),
+            None,
+            1,
+            200,
+            AttributeView::from(player.attributes),
+            AttributeView::from(player.attributes),
+        ),
+    };
     PlayerSummaryView {
         id: player.id,
         name: player.name.clone(),
@@ -376,9 +418,21 @@ fn summary(game: &Game, player: &Player, starters: &HashSet<u32>) -> PlayerSumma
         morale: player.morale,
         form: player.form,
         fitness: player.fitness,
-        current_ability: player.hidden.current_ability,
+        current_ability: if scouted {
+            player.hidden.current_ability
+        } else {
+            (ability_low / 2).saturating_add(ability_high / 2)
+        },
         potential: player.hidden.potential,
-        value: estimate_value(player),
+        scouted,
+        scout_status,
+        scouting_days_remaining,
+        ability_low,
+        ability_high,
+        attributes_low,
+        attributes_high,
+        transfer_listed: game.transfer_list.contains(&player.id),
+        value: sim_core::player_value(player),
         wage: player.wage,
         contract_expires: player.contract_expires.to_iso(),
         apps: stats.map_or(0, |line| line.apps),
@@ -952,10 +1006,10 @@ mod tests {
         );
 
         let mut game = game;
-        let month = game.advance_day().expect("month end");
-        assert_eq!(month.stop, Some(StopReason::MonthEnd));
+        // July can stop for a transfer bid before the month-end board update.
+        let _ = game.advance_day().expect("continue");
         let mut reached_match = false;
-        for _ in 0..10 {
+        for _ in 0..12 {
             let report = game.advance_day().expect("continue");
             if report.stop == Some(StopReason::UserMatch) {
                 assert!(report.user_match.is_some());
@@ -964,6 +1018,23 @@ mod tests {
             }
         }
         assert!(reached_match, "the deep pool must still reach matchdays");
+    }
+
+    #[test]
+    fn scouting_ranges_cross_the_ipc_boundary() {
+        let game = game();
+        let squad = squad_view(&game);
+        assert!(squad.players.iter().all(|player| player.scouted));
+
+        let players = all_players(&game);
+        let foreign = players
+            .iter()
+            .find(|player| player.club_id.is_some() && !player.scouted)
+            .expect("a player outside the user league");
+        assert_eq!(foreign.scout_status, "unknown");
+        assert!(foreign.ability_low < foreign.ability_high);
+        assert!(foreign.attributes_low.finishing <= foreign.attributes_high.finishing);
+        assert!(!foreign.transfer_listed || foreign.club_id.is_some());
     }
 
     #[test]
