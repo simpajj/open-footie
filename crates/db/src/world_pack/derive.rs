@@ -146,6 +146,7 @@ pub(crate) fn fill_minimum_squads(pack: &mut WorldPackFiles) -> usize {
                         .unwrap_or_else(|_| "2099-06-30".to_string()),
                 ),
                 archetype: Some(PlayerArchetype::AcademyGraduate.code().to_string()),
+                squad_tier: Some(sim_core::SquadTier::Senior.code().to_string()),
             });
             appended += 1;
         }

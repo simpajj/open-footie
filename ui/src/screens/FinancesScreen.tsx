@@ -20,10 +20,12 @@ export function FinancesScreen({
   club,
   loading,
   onNavigate,
+  embedded = false,
 }: {
   club: Club | null;
   loading: boolean;
   onNavigate: Navigate;
+  embedded?: boolean;
 }) {
   const [summary, setSummary] = useState<ClubFinanceSummary | null>(null);
   const [summaryError, setSummaryError] = useState<string | null>(null);
@@ -71,6 +73,7 @@ export function FinancesScreen({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto pr-0.5">
+      {!embedded ? (
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <Crest
@@ -98,6 +101,7 @@ export function FinancesScreen({
           Club profile
         </button>
       </div>
+      ) : null}
 
       <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-line bg-ink-850 md:grid-cols-3 xl:grid-cols-6">
         <Metric label="Cash balance" value={formatMoney(club.balance)} tone="text-emerald-300" className="border-b border-r border-line" />

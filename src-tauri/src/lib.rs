@@ -9,6 +9,7 @@ pub mod editor;
 pub mod game_dto;
 pub mod live_dto;
 pub mod native;
+pub mod operations_dto;
 pub mod preview;
 pub mod startup;
 pub mod state;
@@ -77,6 +78,14 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::search_world,
             commands::get_league_leaders,
             commands::get_club_finance_summary,
+            commands::get_club_operations,
+            commands::get_available_staff,
+            commands::hire_staff,
+            commands::release_staff,
+            commands::start_facility_upgrade,
+            commands::get_academy_squad,
+            commands::promote_academy_player,
+            commands::release_academy_player,
             commands::list_saves,
             native::pick_directory,
             editor::update_player,
@@ -86,6 +95,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             editor::force_transfer_player,
             editor::update_club,
             editor::update_league,
+            editor::update_facility_levels,
+            editor::update_staff,
             commands::export_world_pack,
             commands::import_world_pack,
             world_pack_commands::inspect_world_pack,
@@ -153,7 +164,7 @@ mod tests {
         assert_eq!(status.engine.season, "2025/26");
         assert_eq!(status.engine.phase, SeasonPhase::PreSeason);
         assert_eq!(status.engine.clubs, 120);
-        assert_eq!(status.engine.players, 2_680);
+        assert!(status.engine.players > 3_000);
         assert_eq!(status.engine.goals_per_match, 0.0);
         assert_eq!(status.engine.club_id, game.user_club_id);
         assert_eq!(status.engine.league_position, Some(1));
@@ -211,6 +222,14 @@ mod tests {
             "searchWorld",
             "getLeagueLeaders",
             "getClubFinanceSummary",
+            "getClubOperations",
+            "getAvailableStaff",
+            "hireStaff",
+            "releaseStaff",
+            "startFacilityUpgrade",
+            "getAcademySquad",
+            "promoteAcademyPlayer",
+            "releaseAcademyPlayer",
             "listSaves",
             "pickDirectory",
             "updatePlayer",
@@ -220,6 +239,8 @@ mod tests {
             "forceTransferPlayer",
             "updateClub",
             "updateLeague",
+            "updateFacilityLevels",
+            "updateStaff",
             "exportWorldPack",
             "importWorldPack",
             "inspectWorldPack",

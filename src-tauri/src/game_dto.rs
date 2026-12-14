@@ -232,6 +232,9 @@ pub enum InboxKindView {
     ScoutingReport,
     SeasonReview,
     SeasonAwards,
+    FacilityUpdate,
+    AcademyUpdate,
+    StaffNews,
 }
 
 impl From<InboxKind> for InboxKindView {
@@ -247,6 +250,9 @@ impl From<InboxKind> for InboxKindView {
             InboxKind::ScoutingReport => Self::ScoutingReport,
             InboxKind::SeasonReview => Self::SeasonReview,
             InboxKind::SeasonAwards => Self::SeasonAwards,
+            InboxKind::FacilityUpdate => Self::FacilityUpdate,
+            InboxKind::AcademyUpdate => Self::AcademyUpdate,
+            InboxKind::StaffNews => Self::StaffNews,
         }
     }
 }

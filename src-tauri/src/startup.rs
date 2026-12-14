@@ -62,7 +62,7 @@ pub fn seed_welcome_inbox(game: &mut Game) {
     let expectation = board_expectation(club.reputation, average);
     let weekly_wages: u32 = game
         .world
-        .players_of_club(club.id)
+        .senior_players_of_club(club.id)
         .map(|player| player.wage)
         .sum();
     let headroom = club.wage_budget.saturating_sub(weekly_wages);
@@ -85,7 +85,7 @@ pub fn seed_welcome_inbox(game: &mut Game) {
         vec![InboxEntity::club(club.id, club.name.clone())],
     );
 
-    let mut players: Vec<_> = game.world.players_of_club(club.id).collect();
+    let mut players: Vec<_> = game.world.senior_players_of_club(club.id).collect();
     players.sort_by(|first, second| {
         second
             .hidden

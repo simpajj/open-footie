@@ -174,7 +174,7 @@ impl SquadShape {
         };
         let mut ability_sum = 0u32;
         let mut age_sum = 0u32;
-        for player in world.players_of_club(club_id) {
+        for player in world.senior_players_of_club(club_id) {
             shape.size += 1;
             shape.wage_bill = shape.wage_bill.saturating_add(player.wage);
             ability_sum += u32::from(player.hidden.current_ability);
@@ -357,6 +357,24 @@ pub struct SeasonEconomyReport {
     pub tier_moves_down: u32,
     pub ping_pong_transfers: u32,
     pub top_deals: Vec<DealLine>,
+    /// Facility construction cash committed during the season (AI and user).
+    #[serde(default)]
+    pub facility_investment: i64,
+    /// Weekly facility upkeep accumulated through the season.
+    #[serde(default)]
+    pub facility_upkeep: i64,
+    /// Current weekly staff wage bill across every club at snapshot time.
+    #[serde(default)]
+    pub staff_wage_bill: i64,
+    #[serde(default)]
+    pub staff_count: u32,
+    #[serde(default)]
+    pub academy_players: u32,
+    /// Senior-player current ability average, used to spot attribute inflation.
+    #[serde(default)]
+    pub average_senior_ability: f64,
+    #[serde(default)]
+    pub max_senior_ability: u8,
 }
 
 impl SeasonEconomyReport {

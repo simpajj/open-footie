@@ -98,7 +98,7 @@ impl MatchTeam {
             .club(club_id)
             .ok_or(MatchError::UnknownClub { club_id })?;
         let players: Vec<MatchPlayer> = world
-            .players_of_club(club_id)
+            .senior_players_of_club(club_id)
             .map(|player| MatchPlayer {
                 id: player.id,
                 name: player.name.clone(),
