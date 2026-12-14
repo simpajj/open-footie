@@ -432,6 +432,11 @@ export default function App() {
             onToggleShortlist={toggleShortlist}
             onNavigate={push}
             onRetry={() => void loadSearch()}
+            userClubId={status.engine.clubId}
+            onChanged={() => {
+              void loadSearch();
+              void refreshGame();
+            }}
           />
         );
       case "finances":

@@ -722,7 +722,9 @@ mod tests {
     #[test]
     fn invalid_world_is_rejected_before_writing() {
         let mut world = generate_world(&WorldGenConfig::default());
-        world.clubs[0].balance = -1;
+        // Careers may carry a club into debt, so use a genuinely broken graph
+        // for the rejection test.
+        world.clubs[0].name.clear();
         let mut database = Database::open_in_memory().expect("in-memory database");
 
         let error = database

@@ -21,7 +21,10 @@ pub enum InboxKind {
     InjuryReport,
     BoardUpdate,
     TransferBid,
+    TransferNews,
+    ScoutingReport,
     SeasonReview,
+    SeasonAwards,
 }
 
 /// Which screen an entity id belongs to.
