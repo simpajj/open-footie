@@ -15,7 +15,7 @@ use std::fmt;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::attributes::PlayerArchetype;
+use crate::attributes::{PlayerArchetype, PositionGroup};
 use crate::inbox::{InboxEntity, InboxItem, InboxKind, MAX_INBOX_ITEMS};
 use crate::market::{
     contract_demand, in_transfer_window, percentile_f64, percentile_i64, player_value, wage_bills,
@@ -3465,30 +3465,114 @@ impl Game {
                 goals: scorer.goals,
             });
 
-        let player_of_season = self
+        SeasonAwards {
+            golden_boot,
+            player_of_season: self.player_of_season_award(),
+            manager_of_season: self.manager_of_season_award(),
+        }
+    }
+
+    /// Player of the Season: the best average match rating, measured against
+    /// the player's positional peers.
+    ///
+    /// Match ratings reward goals far more than clean sheets or tackles, so a
+    /// raw average-rating table is a striker table: across ten soak seasons the
+    /// best striker averages about 7.4 while the best keeper averages about
+    /// 6.6. The award instead ranks players by how many standard deviations
+    /// their average rating sits above the norm for their position group, which
+    /// keeps the average rating as the primary signal while letting keepers,
+    /// defenders, and midfielders win it on merit. Goals, assists, and clean
+    /// sheets only nudge near-ties: the bonus is capped at 0.05 rating points,
+    /// or half a standard deviation.
+    fn player_of_season_award(&self) -> Option<AwardWinner> {
+        const MIN_APPS: u16 = 25;
+        const MAX_TIEBREAK: f64 = 0.05;
+        const MIN_SPREAD: f64 = 0.01;
+        let qualified: Vec<(PlayerId, PositionGroup, f64)> = self
             .player_stats
             .values()
-            .filter(|stats| stats.minutes >= 900 && stats.rating_count > 0)
+            .filter(|stats| stats.apps >= MIN_APPS && stats.rating_count > 0)
             .filter_map(|stats| {
                 let player = self.world.player(stats.player_id)?;
-                let score = stats.average_rating() * 100.0
-                    + f64::from(stats.goals) * 1.6
-                    + f64::from(stats.assists) * 0.8;
+                let rating = stats.average_rating();
+                (rating > 0.0).then_some((stats.player_id, player.position.group(), rating))
+            })
+            .collect();
+        if qualified.is_empty() {
+            return None;
+        }
+
+        // Sum, sum of squares, count: enough for a mean and population spread.
+        let mut group_stats: BTreeMap<PositionGroup, (f64, f64, u32)> = BTreeMap::new();
+        let mut total = (0.0_f64, 0.0_f64, 0_u32);
+        for (_, group, rating) in &qualified {
+            let entry = group_stats.entry(*group).or_insert((0.0, 0.0, 0));
+            entry.0 += rating;
+            entry.1 += rating * rating;
+            entry.2 = entry.2.saturating_add(1);
+            total.0 += rating;
+            total.1 += rating * rating;
+            total.2 = total.2.saturating_add(1);
+        }
+        let mean_spread = |(sum, squares, count): (f64, f64, u32)| -> (f64, f64) {
+            let n = f64::from(count.max(1));
+            let mean = sum / n;
+            let variance = (squares / n - mean * mean).max(0.0);
+            (mean, variance.sqrt().max(MIN_SPREAD))
+        };
+        let overall = mean_spread(total);
+        let baseline = |group: PositionGroup| -> (f64, f64) {
+            match group_stats.get(&group) {
+                Some(stats) if stats.2 >= 3 => mean_spread(*stats),
+                _ => overall,
+            }
+        };
+
+        qualified
+            .into_iter()
+            .filter_map(|(player_id, group, rating)| {
+                let stats = self.player_stats.get(&player_id)?;
+                let player = self.world.player(player_id)?;
+                let (group_mean, group_spread) = baseline(group);
+                let deviations = (rating - group_mean) / group_spread;
+                let appearances = f64::from(stats.apps.max(1));
+                let clean_sheets =
+                    if matches!(group, PositionGroup::Goalkeeper | PositionGroup::Defence) {
+                        stats.clean_sheets
+                    } else {
+                        0
+                    };
+                let contributions = f64::from(stats.goals)
+                    + f64::from(stats.assists) * 0.6
+                    + f64::from(clean_sheets) * 1.2;
+                let tiebreak =
+                    ((contributions / appearances).clamp(0.0, 1.25) * 0.04).min(MAX_TIEBREAK);
+                let mut detail = format!(
+                    "{:.2} avg · {:+.1}σ {} · {}g {}a",
+                    rating,
+                    deviations,
+                    position_group_code(group),
+                    stats.goals,
+                    stats.assists
+                );
+                if matches!(group, PositionGroup::Goalkeeper | PositionGroup::Defence) {
+                    detail.push_str(&format!(" · {}cs", stats.clean_sheets));
+                }
                 let club_name = stats
                     .club_id
                     .and_then(|club_id| self.world.club(club_id))
                     .map_or_else(|| "Free agent".to_string(), |club| club.name.clone());
                 Some((
-                    score,
-                    stats.player_id,
-                    player.name.clone(),
-                    club_name,
-                    format!(
-                        "{:.2} average · {} goals · {} assists",
-                        stats.average_rating(),
-                        stats.goals,
-                        stats.assists
-                    ),
+                    deviations * 0.1 + tiebreak,
+                    (contributions * 10.0).round() as u32,
+                    player_id,
+                    AwardWinner {
+                        id: player_id,
+                        name: player.name.clone(),
+                        club_name,
+                        detail,
+                        goals: stats.goals,
+                    },
                 ))
             })
             .max_by(|first, second| {
@@ -3496,61 +3580,71 @@ impl Game {
                     .0
                     .partial_cmp(&second.0)
                     .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| first.1.cmp(&second.1))
+                    .then_with(|| second.2.cmp(&first.2))
             })
-            .map(|(_, id, name, club_name, detail)| AwardWinner {
-                id,
-                name,
-                club_name,
-                detail,
-                goals: stats_by_player_goals(&self.player_stats, id),
-            });
+            .map(|(_, _, _, award)| award)
+    }
 
-        let mut manager_best: Option<(i32, AwardWinner)> = None;
+    /// Manager of the Season: points, plus an explicit reward for beating the
+    /// club's resource rank, plus a title bonus.
+    ///
+    /// Resource rank uses the wage budget (the best available read on where a
+    /// club was expected to finish), with reputation as the tie-break. Weighting
+    /// places at 10 points each means a side that finishes well above its budget
+    /// can beat a champion that was always expected to win.
+    fn manager_of_season_award(&self) -> Option<AwardWinner> {
+        const TITLE_BONUS: f64 = 20.0;
+        const PLACES_WEIGHT: f64 = 10.0;
+        let mut best: Option<(f64, AwardWinner)> = None;
         for (league_id, table) in &self.tables {
             let Some(league) = self.world.league(*league_id) else {
                 continue;
             };
-            let mut reputation_order: Vec<ClubId> = self
+            let mut resources: Vec<ClubId> = self
                 .world
                 .clubs_in_league(*league_id)
-                .map(|club| (club.id, club.reputation))
-                .collect::<Vec<_>>()
-                .into_iter()
-                .map(|(id, _)| id)
+                .map(|club| club.id)
                 .collect();
-            reputation_order.sort_by_key(|club_id| {
-                std::cmp::Reverse(self.world.club(*club_id).map_or(0, |club| club.reputation))
-            });
+            let weight = |club_id: ClubId| -> (u32, u8) {
+                self.world
+                    .club(club_id)
+                    .map_or((0, 0), |club| (club.wage_budget, club.reputation))
+            };
+            resources.sort_by(|first, second| weight(*second).cmp(&weight(*first)));
             for row in &table.rows {
-                let expected = reputation_order
+                let expected = resources
                     .iter()
                     .position(|club_id| *club_id == row.club_id)
                     .map_or(row.position, |index| index as u16 + 1);
                 let overperformance = i32::from(expected) - i32::from(row.position);
-                let score = i32::from(row.points) + overperformance * 6;
+                let title_bonus = if row.position == 1 { TITLE_BONUS } else { 0.0 };
+                let score = f64::from(row.points)
+                    + f64::from(overperformance) * PLACES_WEIGHT
+                    + title_bonus;
                 let award = AwardWinner {
                     id: row.club_id,
                     name: row.club_name.clone(),
                     club_name: row.club_name.clone(),
                     detail: format!(
-                        "{}: {} with {} points",
+                        "{}: {} with {} points · expected {} · {:+} places",
                         league.name,
                         ordinal(row.position),
-                        row.points
+                        row.points,
+                        ordinal(expected),
+                        overperformance
                     ),
                     goals: 0,
                 };
-                if manager_best.as_ref().is_none_or(|(best, _)| score > *best) {
-                    manager_best = Some((score, award));
+                if best
+                    .as_ref()
+                    .is_none_or(|(best_score, _)| score > *best_score)
+                {
+                    best = Some((score, award));
                 }
             }
         }
-
-        SeasonAwards {
-            golden_boot,
-            player_of_season,
-            manager_of_season: manager_best.map(|(_, award)| award),
-        }
+        best.map(|(_, award)| award)
     }
 
     fn add_season_awards(&mut self, awards: &SeasonAwards, report: &mut DayReport) {
@@ -4505,11 +4599,14 @@ fn round_fee(value: f64) -> i64 {
     ((value / 5_000.0).round() as i64) * 5_000
 }
 
-fn stats_by_player_goals(
-    stats: &BTreeMap<PlayerId, PlayerSeasonStats>,
-    player_id: PlayerId,
-) -> u16 {
-    stats.get(&player_id).map_or(0, |line| line.goals)
+/// Short position-group code used in award details.
+fn position_group_code(group: PositionGroup) -> &'static str {
+    match group {
+        PositionGroup::Goalkeeper => "GK",
+        PositionGroup::Defence => "DEF",
+        PositionGroup::Midfield => "MID",
+        PositionGroup::Attack => "FWD",
+    }
 }
 
 fn release_bucket(player: &Player) -> u8 {
@@ -5158,6 +5255,134 @@ mod tests {
             }
         }
         game.validate().expect("market state is valid");
+    }
+
+    fn group_players(game: &Game, group: PositionGroup, count: usize) -> Vec<PlayerId> {
+        game.world
+            .players
+            .iter()
+            .filter(|player| player.club_id.is_some() && player.position.group() == group)
+            .take(count)
+            .map(|player| player.id)
+            .collect()
+    }
+
+    fn seed_season_line(
+        game: &mut Game,
+        player_id: PlayerId,
+        apps: u16,
+        rating: f64,
+        goals: u16,
+        assists: u16,
+        clean_sheets: u16,
+    ) {
+        let club_id = game
+            .world
+            .player(player_id)
+            .and_then(|player| player.club_id);
+        let mut line = PlayerSeasonStats::new(player_id, club_id);
+        line.apps = apps;
+        line.starts = apps;
+        line.minutes = apps.saturating_mul(90);
+        line.goals = goals;
+        line.assists = assists;
+        line.rating_count = apps;
+        line.rating_total = rating * f64::from(apps);
+        line.clean_sheets = clean_sheets;
+        game.player_stats.insert(player_id, line);
+    }
+
+    #[test]
+    fn player_of_the_season_compares_players_with_positional_peers() {
+        let mut game = game();
+        game.player_stats.clear();
+        let keepers = group_players(&game, PositionGroup::Goalkeeper, 5);
+        assert_eq!(keepers.len(), 5);
+        for (index, player_id) in keepers.iter().enumerate() {
+            let rating = if index == 0 { 7.10 } else { 6.60 };
+            let sheets = if index == 0 { 22 } else { 8 };
+            seed_season_line(&mut game, *player_id, 34, rating, 0, 1, sheets);
+        }
+        let strikers = group_players(&game, PositionGroup::Attack, 6);
+        assert_eq!(strikers.len(), 6);
+        for (index, player_id) in strikers.iter().enumerate() {
+            // Striker ratings spread widely, so even the top scorer sits close
+            // to his peers in standard deviations.
+            let rating = 7.0 + f64::from(u8::try_from(index).expect("index")) * 0.1;
+            let goals = if index == 5 { 30 } else { 12 };
+            seed_season_line(&mut game, *player_id, 34, rating, goals, 4, 0);
+        }
+
+        let winner = game.player_of_season_award().expect("a winner");
+        assert_eq!(
+            winner.id, keepers[0],
+            "the dominant keeper should beat a crowded striker leaderboard"
+        );
+        assert!(winner.detail.contains("GK"), "{}", winner.detail);
+        assert_eq!(winner.goals, 0);
+    }
+
+    #[test]
+    fn player_of_the_season_ignores_cameos() {
+        let mut game = game();
+        game.player_stats.clear();
+        let keepers = group_players(&game, PositionGroup::Goalkeeper, 4);
+        assert_eq!(keepers.len(), 4);
+        for (index, player_id) in keepers.iter().enumerate() {
+            let apps = if index == 0 { 24 } else { 34 };
+            let rating = if index == 0 { 9.5 } else { 6.60 };
+            seed_season_line(&mut game, *player_id, apps, rating, 0, 0, 0);
+        }
+        let midfielders = group_players(&game, PositionGroup::Midfield, 4);
+        assert_eq!(midfielders.len(), 4);
+        for player_id in &midfielders {
+            seed_season_line(&mut game, *player_id, 32, 6.90, 4, 6, 0);
+        }
+
+        let winner = game.player_of_season_award().expect("a winner");
+        assert_ne!(
+            winner.id, keepers[0],
+            "a 24-appearance cameo must not be eligible"
+        );
+        assert!(midfielders.contains(&winner.id));
+    }
+
+    #[test]
+    fn manager_of_the_season_rewards_league_overperformance() {
+        let mut game = game();
+        let league = game.world.leagues[0].id;
+        let mut ranking: Vec<(u32, ClubId)> = game
+            .world
+            .clubs_in_league(league)
+            .map(|club| (club.wage_budget, club.id))
+            .collect();
+        ranking.sort_unstable();
+        let underdog = ranking[0].1;
+        let champion = ranking[ranking.len() - 1].1;
+
+        let mut table = game.league_table(league).expect("league table").clone();
+        for row in &mut table.rows {
+            if row.club_id == underdog {
+                row.position = 3;
+                row.points = 70;
+            } else if row.club_id == champion {
+                row.position = 1;
+                row.points = 80;
+            } else {
+                row.position = 10;
+                row.points = 20;
+            }
+        }
+        game.tables.clear();
+        game.tables.insert(league, table);
+
+        let winner = game.manager_of_season_award().expect("a winner");
+        assert_eq!(
+            winner.id, underdog,
+            "the overachieving underdog should beat the champion"
+        );
+        assert!(winner.detail.contains("expected"), "{}", winner.detail);
+        assert!(winner.detail.contains("+"), "{}", winner.detail);
     }
 
     #[test]
