@@ -288,7 +288,7 @@ fn run_multi_season(seed: u64, seasons: u8) -> Result<(), String> {
             )
         };
         println!(
-            "  {:<8} {:<38} {:<38} {}",
+            "  {:<8} {:<44} {:<46} {}",
             summary.season_label,
             player_line(awards.golden_boot.as_ref()),
             player_line(awards.player_of_season.as_ref()),

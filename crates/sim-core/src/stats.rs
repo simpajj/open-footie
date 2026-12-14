@@ -260,6 +260,10 @@ pub struct PlayerSeasonStats {
     pub minutes: u16,
     pub rating_total: f64,
     pub rating_count: u16,
+    /// Appearances where the player's side conceded nothing. Shown in the
+    /// season awards and used to break keeper/defender ties.
+    #[serde(default)]
+    pub clean_sheets: u16,
 }
 
 impl PlayerSeasonStats {
@@ -274,6 +278,7 @@ impl PlayerSeasonStats {
             minutes: 0,
             rating_total: 0.0,
             rating_count: 0,
+            clean_sheets: 0,
         }
     }
 
@@ -300,6 +305,8 @@ pub struct PlayerMatchRating {
     pub minutes: u16,
     pub goals: u16,
     pub assists: u16,
+    /// Goals the player's own side conceded in that match.
+    pub conceded: u8,
     pub rating: f64,
 }
 
@@ -311,6 +318,7 @@ struct RatingLine {
     minutes: u16,
     goals: u16,
     assists: u16,
+    conceded: u8,
     rating: f64,
 }
 
@@ -338,6 +346,7 @@ pub fn rate_match(
                 minutes: 90,
                 goals: 0,
                 assists: 0,
+                conceded: 0,
                 rating: 6.0,
             });
         }
@@ -440,6 +449,7 @@ pub fn rate_match(
                     minutes: 90u16.saturating_sub(u16::from(ctx.minute)),
                     goals: 0,
                     assists: 0,
+                    conceded: 0,
                     rating: 6.0,
                 });
             }
@@ -460,6 +470,7 @@ pub fn rate_match(
         } else {
             report.home_goals
         };
+        line.conceded = conceded.min(255) as u8;
         let team = if is_home { home_team } else { away_team };
         let position = team.player(line.player_id).map(|player| player.position);
         if matches!(
@@ -488,6 +499,7 @@ pub fn rate_match(
             minutes: line.minutes,
             goals: line.goals,
             assists: line.assists,
+            conceded: line.conceded,
             rating: line.rating,
         })
         .collect()
@@ -521,6 +533,9 @@ pub fn record_match_stats(
         entry.minutes = entry.minutes.saturating_add(rating.minutes);
         entry.rating_total += rating.rating;
         entry.rating_count = entry.rating_count.saturating_add(1);
+        if rating.conceded == 0 {
+            entry.clean_sheets = entry.clean_sheets.saturating_add(1);
+        }
     }
 }
 
@@ -670,6 +685,7 @@ mod tests {
                 minutes: 90,
                 goals: 1,
                 assists: 0,
+                conceded: 1,
                 rating: 7.4,
             },
             PlayerMatchRating {
@@ -679,6 +695,7 @@ mod tests {
                 minutes: 70,
                 goals: 0,
                 assists: 1,
+                conceded: 0,
                 rating: 6.6,
             },
         ];
