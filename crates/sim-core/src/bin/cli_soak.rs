@@ -154,6 +154,7 @@ fn run_multi_season(seed: u64, seasons: u8) -> Result<(), String> {
         manager_name: "Soak Manager".to_string(),
         user_club_id: 1,
         season_start_year: 2025,
+        editor_enabled: true,
     })
     .map_err(|error| error.to_string())?;
 

@@ -19,6 +19,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub mod attributes;
 pub mod career;
+pub mod editor;
 pub mod generator;
 pub mod inbox;
 pub mod market;
@@ -35,6 +36,7 @@ pub use career::{
     TransferNegotiation, TransferNegotiationStatus, TransferOffer, TransferTerms,
     CAREER_FORMAT_VERSION,
 };
+pub use editor::{available_squad_numbers, ClubEdit, ForceTransfer, LeagueEdit, PlayerEdit};
 pub use generator::{
     generate_world, generate_world_with_free_agents, WorldGenConfig, CLUBS_PER_DIVISION,
     DIVISIONS_PER_NATION, FREE_AGENTS, NATIONS, PLAYERS_PER_CLUB,

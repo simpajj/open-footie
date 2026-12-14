@@ -8,6 +8,7 @@ import {
   FormPills,
   LoadingBlock,
   Panel,
+  PencilButton,
   type Navigate,
 } from "../components/ui";
 import { cn, sortLabel } from "../lib/format";
@@ -40,20 +41,29 @@ export function LeagueScreen({
   initialFixtures,
   userLeagueId,
   userClubId,
+  editorEnabled,
   onNavigate,
+  onLeagueUpdated,
 }: {
   leagues: LeagueSummary[];
   initialTable: LeagueTable | null;
   initialFixtures: Fixture[];
   userLeagueId: number;
   userClubId: number;
+  editorEnabled: boolean;
   onNavigate: Navigate;
+  onLeagueUpdated: () => void;
 }) {
   const [leagueId, setLeagueId] = useState(userLeagueId);
   const [table, setTable] = useState<LeagueTable | null>(initialTable);
   const [fixtures, setFixtures] = useState<Fixture[]>(initialFixtures);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editorName, setEditorName] = useState("");
+  const [editorReputation, setEditorReputation] = useState(10);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     if (leagueId === userLeagueId) {
@@ -92,6 +102,33 @@ export function LeagueScreen({
   const promotionSpots = league?.promotionSpots ?? 0;
   const relegationSpots = league?.relegationSpots ?? 0;
 
+  useEffect(() => {
+    if (!league) return;
+    setEditorName(league.name);
+    setEditorReputation(league.reputation);
+  }, [league?.id, league?.name, league?.reputation]);
+
+  const saveLeague = async () => {
+    if (!league) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const next = await commands.updateLeague({
+        leagueId: league.id,
+        name: editorName,
+        reputation: editorReputation,
+      });
+      setEditorName(next.name);
+      setEditorReputation(next.reputation);
+      setTable((current) => (current ? { ...current, leagueName: next.name } : current));
+      onLeagueUpdated();
+    } catch (cause) {
+      setSaveError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
       <div className="flex flex-wrap items-end justify-between gap-2">
@@ -102,6 +139,13 @@ export function LeagueScreen({
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {editorEnabled && league ? (
+            <PencilButton
+              label={editorOpen ? "Close editor" : "Edit league"}
+              active={editorOpen}
+              onClick={() => setEditorOpen((value) => !value)}
+            />
+          ) : null}
           <label className="flex items-center gap-2 text-[9px] tracking-[0.12em] text-faint">
             DIVISION
             <select
@@ -120,6 +164,51 @@ export function LeagueScreen({
       </div>
 
       {error ? <ErrorBlock message={error} /> : null}
+
+      {editorEnabled && league && editorOpen ? (
+        <Panel
+          title="IN-GAME EDITOR · LEAGUE"
+          right={<span className="text-[9px] tracking-[0.12em] text-gold">TRANSACTIONAL SQLITE WRITE</span>}
+          bodyClassName="flex flex-col gap-2 p-2.5"
+        >
+          {saveError ? <ErrorBlock message={saveError} /> : null}
+          <div className="grid gap-2 sm:grid-cols-3">
+            <label className="flex flex-col gap-1 text-[9px] tracking-[0.1em] text-faint sm:col-span-2">
+              LEAGUE NAME
+              <input
+                value={editorName}
+                onChange={(event) => setEditorName(event.target.value)}
+                className="h-7 border border-line bg-ink-950 px-2 text-[11px] tracking-normal text-paper outline-none focus:border-gold/50"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-[9px] tracking-[0.1em] text-faint">
+              REPUTATION (1-20)
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={editorReputation}
+                onChange={(event) => setEditorReputation(Number(event.target.value))}
+                className="h-7 border border-line bg-ink-950 px-2 text-right tabnum text-[11px] text-paper outline-none focus:border-gold/50"
+              />
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-2">
+            <p className="text-[9px] leading-relaxed text-faint">
+              Prize money is not a column in the version-1 schema, so only the persisted name and
+              reputation are editable here.
+            </p>
+            <button
+              type="button"
+              onClick={() => void saveLeague()}
+              disabled={saving}
+              className="h-7 border border-gold/50 bg-gold/15 px-3 text-[10px] font-semibold tracking-[0.1em] text-gold hover:bg-gold/25 disabled:opacity-50"
+            >
+              {saving ? "SAVING…" : "APPLY CHANGES"}
+            </button>
+          </div>
+        </Panel>
+      ) : null}
 
       <Panel
         title={`STANDINGS${league ? ` · ${league.name.toUpperCase()}` : ""}`}

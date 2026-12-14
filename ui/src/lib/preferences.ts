@@ -1,5 +1,4 @@
 const SHORTLIST_KEY = "openfootie.shortlist.v1";
-const EDITOR_KEY = "openfootie.editor.v1";
 
 export function loadShortlist(): Set<number> {
   try {
@@ -21,21 +20,5 @@ export function saveShortlist(ids: Set<number>): void {
   } catch {
     // Local storage can be unavailable in hardened webviews; the in-memory
     // shortlist still works for the session.
-  }
-}
-
-export function loadEditorEnabled(): boolean {
-  try {
-    return window.localStorage.getItem(EDITOR_KEY) === "on";
-  } catch {
-    return false;
-  }
-}
-
-export function saveEditorEnabled(enabled: boolean): void {
-  try {
-    window.localStorage.setItem(EDITOR_KEY, enabled ? "on" : "off");
-  } catch {
-    // Ignore storage failures.
   }
 }

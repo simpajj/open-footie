@@ -9,7 +9,7 @@ export const commands = {
 	/** Return the simulation and database status. */
 	getAppStatus: (options?: InvokeOptions) => __TAURI_INVOKE<AppStatus_Serialize>("get_app_status", undefined, options),
 	/** Generate a fresh world and start a career. */
-	newGame: (request: NewGameRequest, options?: InvokeOptions) => __TAURI_INVOKE<GameView_Serialize>("new_game", { request }, options),
+	newGame: (request: NewGameRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<GameView_Serialize>("new_game", { request }, options),
 	/** Load a career by save id. */
 	loadGame: (saveId: number, options?: InvokeOptions) => __TAURI_INVOKE<GameView_Serialize>("load_game", { saveId }, options),
 	/** Save the live career under a name. Reusing a name updates the same slot. */
@@ -87,8 +87,17 @@ export const commands = {
 	markInboxRead: (itemId: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("mark_inbox_read", { itemId }, options),
 	/** Mark every inbox story as read and return the number that changed. */
 	markAllInboxRead: (options?: InvokeOptions) => __TAURI_INVOKE<number>("mark_all_inbox_read", undefined, options),
-	/** In-game editor write. Only reachable when the editor toggle is on. */
-	updatePlayer: (request: PlayerEditRequest, options?: InvokeOptions) => __TAURI_INVOKE<PlayerProfileView_Serialize>("update_player", { request }, options),
+	/** Selector data for New Game and the force-transfer drawer. */
+	getWorldOptions: (options?: InvokeOptions) => __TAURI_INVOKE<WorldOptionsView>("get_world_options", undefined, options),
+	/** All SQLite career slots, newest first, for the save menu. */
+	listSaves: (options?: InvokeOptions) => __TAURI_INVOKE<SaveSummaryView[]>("list_saves", undefined, options),
+	updatePlayer: (request: PlayerEditorRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PlayerProfileView_Serialize>("update_player", { request }, options),
+	healPlayerInjury: (playerId: number, options?: InvokeOptions) => __TAURI_INVOKE<PlayerProfileView_Serialize>("heal_player_injury", { playerId }, options),
+	restorePlayerFitness: (playerId: number, options?: InvokeOptions) => __TAURI_INVOKE<PlayerProfileView_Serialize>("restore_player_fitness", { playerId }, options),
+	setPlayerMorale: (request: SetMoraleRequest, options?: InvokeOptions) => __TAURI_INVOKE<PlayerProfileView_Serialize>("set_player_morale", { request }, options),
+	forceTransferPlayer: (request: ForceTransferRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PlayerProfileView_Serialize>("force_transfer_player", { request }, options),
+	updateClub: (request: ClubEditorRequest, options?: InvokeOptions) => __TAURI_INVOKE<ClubView_Serialize>("update_club", { request }, options),
+	updateLeague: (request: LeagueEditorRequest, options?: InvokeOptions) => __TAURI_INVOKE<LeagueSummaryView>("update_league", { request }, options),
 	/**
 	 * Export a world (or the latest career save) from `db_path` to a five-file
 	 * JSON pack directory.
@@ -101,6 +110,12 @@ export const commands = {
 	 * so the caller can open it as a new world or carry on with the current game.
 	 */
 	importWorldPack: (request: ImportWorldPackRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<WorldPackImportView>("import_world_pack", { request }, options),
+	/** Inspect a world pack without importing it. */
+	inspectWorldPack: (request: InspectWorldPackRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<WorldPackPreviewView_Serialize>("inspect_world_pack", { request }, options),
+	/** Start a new career from a validated world pack. */
+	newGameFromWorldPack: (request: NewGameFromWorldPackRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<GameView_Serialize>("new_game_from_world_pack", { request }, options),
+	/** Export the active in-memory world to a five-file pack directory. */
+	exportCurrentWorldPack: (request: ExportCurrentWorldPackRequest, options?: InvokeOptions) => __TAURI_INVOKE<WorldPackExportView>("export_current_world_pack", { request }, options),
 };
 
 /** Built-in Tauri events */
@@ -211,6 +226,33 @@ export type AttributeView = {
 	strength: number,
 };
 
+export type ClubEditorRequest = {
+	clubId: number,
+	name: string,
+	shortName: string,
+	reputation: number,
+	balance: number,
+	wageBudget: number,
+	stadiumName: string,
+	stadiumCapacity: number,
+	primaryColor: string,
+	secondaryColor: string,
+};
+
+/**
+ *  One club in a selector. Used by the New Game screen, force-transfer modal,
+ *  and the packed-world preview.
+ */
+export type ClubOptionView = {
+	id: number,
+	name: string,
+	shortName: string,
+	leagueId: number,
+	leagueName: string,
+	nation: string,
+	reputation: number,
+};
+
 export type ClubRefView = ClubRefView_Serialize | ClubRefView_Deserialize;
 
 export type ClubRefView_Deserialize = {
@@ -314,6 +356,7 @@ export type EngineStatus_Deserialize = {
 	dateIso: string,
 	season: string,
 	phase: SeasonPhase,
+	editorEnabled: boolean,
 	clubs: number,
 	players: number,
 	daysSimulated: number,
@@ -336,6 +379,7 @@ export type EngineStatus_Serialize = {
 	dateIso: string,
 	season: string,
 	phase: SeasonPhase,
+	editorEnabled: boolean,
 	clubs: number,
 	players: number,
 	daysSimulated: number,
@@ -352,6 +396,11 @@ export type EngineStatus_Serialize = {
 };
 
 export type EntityKindView = "player" | "club" | "match";
+
+export type ExportCurrentWorldPackRequest = {
+	/**  Directory that receives the five JSON files. */
+	outDir: string,
+};
 
 export type ExportWorldPackRequest = {
 	/**  SQLite save database to read. A world or the latest career save is used. */
@@ -400,6 +449,28 @@ export type FixtureView_Serialize = {
 	isUserFixture: boolean,
 };
 
+export type ForceTransferRequest = ForceTransferRequest_Serialize | ForceTransferRequest_Deserialize;
+
+export type ForceTransferRequest_Deserialize = {
+	playerId: number,
+	/**  `null` releases the player to free agency. */
+	toClubId?: number | null,
+	fee?: number,
+	wage?: number | null,
+	contractExpiresIso?: string | null,
+	squadNumber?: number | null,
+};
+
+export type ForceTransferRequest_Serialize = {
+	playerId: number,
+	/**  `null` releases the player to free agency. */
+	toClubId: number | null,
+	fee: number,
+	wage: number | null,
+	contractExpiresIso: string | null,
+	squadNumber: number | null,
+};
+
 export type GameView = GameView_Serialize | GameView_Deserialize;
 
 export type GameView_Deserialize = {
@@ -412,6 +483,7 @@ export type GameView_Deserialize = {
 	dateIso: string,
 	season: string,
 	phase: SeasonPhase,
+	editorEnabled: boolean,
 	daysSimulated: number,
 	matchesPlayed: number,
 	goalsScored: number,
@@ -430,6 +502,7 @@ export type GameView_Serialize = {
 	dateIso: string,
 	season: string,
 	phase: SeasonPhase,
+	editorEnabled: boolean,
 	daysSimulated: number,
 	matchesPlayed: number,
 	goalsScored: number,
@@ -480,6 +553,39 @@ export type InjuryView = {
 	severity: string,
 	label: string,
 	daysRemaining: number,
+};
+
+/**
+ *  Directory containing a five-file pack plus the autofill switch. The command
+ *  always returns a preview, even when validation fails, so every structured
+ *  issue can be shown at once.
+ */
+export type InspectWorldPackRequest = InspectWorldPackRequest_Serialize | InspectWorldPackRequest_Deserialize;
+
+/**
+ *  Directory containing a five-file pack plus the autofill switch. The command
+ *  always returns a preview, even when validation fails, so every structured
+ *  issue can be shown at once.
+ */
+export type InspectWorldPackRequest_Deserialize = {
+	packDir: string,
+	allowAutofill?: boolean,
+};
+
+/**
+ *  Directory containing a five-file pack plus the autofill switch. The command
+ *  always returns a preview, even when validation fails, so every structured
+ *  issue can be shown at once.
+ */
+export type InspectWorldPackRequest_Serialize = {
+	packDir: string,
+	allowAutofill: boolean,
+};
+
+export type LeagueEditorRequest = {
+	leagueId: number,
+	name: string,
+	reputation: number,
 };
 
 export type LeagueSummaryView = {
@@ -774,11 +880,68 @@ export type MatchSummaryView = {
 	scoreline: string,
 };
 
-export type NewGameRequest = {
+export type NationOptionView = {
+	id: number,
+	name: string,
+	code: string,
+};
+
+/**
+ *  Start a career directly from a validated pack. The pack is imported into an
+ *  isolated scratch database first, then its world becomes the live career.
+ */
+export type NewGameFromWorldPackRequest = NewGameFromWorldPackRequest_Serialize | NewGameFromWorldPackRequest_Deserialize;
+
+/**
+ *  Start a career directly from a validated pack. The pack is imported into an
+ *  isolated scratch database first, then its world becomes the live career.
+ */
+export type NewGameFromWorldPackRequest_Deserialize = {
+	packDir: string,
+	managerName: string,
+	/**  Club id from the preview list, which is the pack file-array position. */
+	clubId: number,
+	allowAutofill?: boolean,
+	editorEnabled?: boolean,
+};
+
+/**
+ *  Start a career directly from a validated pack. The pack is imported into an
+ *  isolated scratch database first, then its world becomes the live career.
+ */
+export type NewGameFromWorldPackRequest_Serialize = {
+	packDir: string,
+	managerName: string,
+	/**  Club id from the preview list, which is the pack file-array position. */
+	clubId: number,
+	allowAutofill: boolean,
+	editorEnabled: boolean,
+};
+
+export type NewGameRequest = NewGameRequest_Serialize | NewGameRequest_Deserialize;
+
+export type NewGameRequest_Deserialize = {
 	managerName: string,
 	clubId: number,
 	seed: number,
 	seasonStartYear: number,
+	/**
+	 *  Ironman lock chosen on the New Game screen. Locked saves reject every
+	 *  editor command for their whole lifetime.
+	 */
+	editorEnabled?: boolean,
+};
+
+export type NewGameRequest_Serialize = {
+	managerName: string,
+	clubId: number,
+	seed: number,
+	seasonStartYear: number,
+	/**
+	 *  Ironman lock chosen on the New Game screen. Locked saves reject every
+	 *  editor command for their whole lifetime.
+	 */
+	editorEnabled: boolean,
 };
 
 export type PendingFixtureView = {
@@ -794,14 +957,52 @@ export type PendingFixtureView = {
 	leagueName: string,
 };
 
-export type PlayerEditRequest = {
+export type PlayerEditorRequest = PlayerEditorRequest_Serialize | PlayerEditorRequest_Deserialize;
+
+export type PlayerEditorRequest_Deserialize = {
 	playerId: number,
-	attributes: AttributeView,
-	currentAbility: number,
-	potential: number,
+	name: string,
+	age: number,
+	nationId: number,
+	/**  Stable position code, e.g. `ST`, `DC`, `AML`. */
+	position: string,
+	squadNumber?: number | null,
+	wage: number,
+	/**  ISO `YYYY-MM-DD`. */
+	contractExpiresIso: string,
 	morale: number,
 	form: number,
 	fitness: number,
+	attributes: AttributeView,
+	currentAbility: number,
+	potential: number,
+	consistency: number,
+	injuryProneness: number,
+	/**  Stable archetype slug. */
+	archetype: string,
+};
+
+export type PlayerEditorRequest_Serialize = {
+	playerId: number,
+	name: string,
+	age: number,
+	nationId: number,
+	/**  Stable position code, e.g. `ST`, `DC`, `AML`. */
+	position: string,
+	squadNumber: number | null,
+	wage: number,
+	/**  ISO `YYYY-MM-DD`. */
+	contractExpiresIso: string,
+	morale: number,
+	form: number,
+	fitness: number,
+	attributes: AttributeView,
+	currentAbility: number,
+	potential: number,
+	consistency: number,
+	injuryProneness: number,
+	/**  Stable archetype slug. */
+	archetype: string,
 };
 
 export type PlayerProfileView = PlayerProfileView_Serialize | PlayerProfileView_Deserialize;
@@ -835,6 +1036,7 @@ export type PlayerSummaryView_Deserialize = {
 	clubName: string,
 	clubShort: string,
 	nation: string,
+	nationId: number,
 	position: string,
 	positionLabel: string,
 	positionGroup: string,
@@ -878,6 +1080,7 @@ export type PlayerSummaryView_Serialize = {
 	clubName: string,
 	clubShort: string,
 	nation: string,
+	nationId: number,
 	position: string,
 	positionLabel: string,
 	positionGroup: string,
@@ -923,6 +1126,7 @@ export type SaveSummaryView = {
 	seasonLabel: string,
 	gameDate: string,
 	autoSave: boolean,
+	editorEnabled: boolean,
 	updatedAt: string,
 };
 
@@ -942,6 +1146,11 @@ export type ScoutRequest = {
  *  TypeScript is a union rather than an untyped string.
  */
 export type SeasonPhase = "pre_season" | "league" | "off_season";
+
+export type SetMoraleRequest = {
+	playerId: number,
+	morale: number,
+};
 
 export type SquadView = SquadView_Serialize | SquadView_Deserialize;
 
@@ -1165,6 +1374,12 @@ export type TransferOfferView = {
 	expiresOn: string,
 };
 
+/**  Lists the current world's selector data for editor and new-game screens. */
+export type WorldOptionsView = {
+	nations: NationOptionView[],
+	clubs: ClubOptionView[],
+};
+
 export type WorldPackExportView = {
 	outDir: string,
 	packId: string,
@@ -1191,6 +1406,52 @@ export type WorldPackImportView = {
 	autofilledPlayers: number,
 	fixtures: number,
 	worldId: number,
+};
+
+export type WorldPackIssueView = WorldPackIssueView_Serialize | WorldPackIssueView_Deserialize;
+
+export type WorldPackIssueView_Deserialize = {
+	/**  `manifest.json`, `nations.json`, and so on. */
+	file: string,
+	entityId?: string | null,
+	field?: string | null,
+	message: string,
+};
+
+export type WorldPackIssueView_Serialize = {
+	/**  `manifest.json`, `nations.json`, and so on. */
+	file: string,
+	entityId: string | null,
+	field: string | null,
+	message: string,
+};
+
+export type WorldPackPreviewView = WorldPackPreviewView_Serialize | WorldPackPreviewView_Deserialize;
+
+export type WorldPackPreviewView_Deserialize = {
+	valid: boolean,
+	packId?: string | null,
+	worldName?: string | null,
+	seasonStartYear?: number | null,
+	nations: number,
+	leagues: number,
+	clubs: number,
+	players: number,
+	clubOptions: ClubOptionView[],
+	issues: WorldPackIssueView_Deserialize[],
+};
+
+export type WorldPackPreviewView_Serialize = {
+	valid: boolean,
+	packId: string | null,
+	worldName: string | null,
+	seasonStartYear: number | null,
+	nations: number,
+	leagues: number,
+	clubs: number,
+	players: number,
+	clubOptions: ClubOptionView[],
+	issues: WorldPackIssueView_Serialize[],
 };
 
 /* Tauri Specta runtime */
