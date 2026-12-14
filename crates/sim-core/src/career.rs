@@ -60,6 +60,10 @@ pub struct NewGameConfig {
     pub manager_name: String,
     pub user_club_id: ClubId,
     pub season_start_year: u16,
+    /// Saved with the career. Once `false`, the in-game editor is locked for
+    /// the rest of that save's life.
+    #[serde(default = "default_editor_enabled")]
+    pub editor_enabled: bool,
 }
 
 impl Default for NewGameConfig {
@@ -69,8 +73,13 @@ impl Default for NewGameConfig {
             manager_name: "A. Newman".to_string(),
             user_club_id: 1,
             season_start_year: 2025,
+            editor_enabled: true,
         }
     }
+}
+
+fn default_editor_enabled() -> bool {
+    true
 }
 
 /// Errors raised by the career loop.
@@ -374,6 +383,10 @@ pub struct Game {
     pub seed: u64,
     pub manager_name: String,
     pub user_club_id: ClubId,
+    /// Ironman lock. New saves default to `true`; older payloads without the
+    /// field are treated as editable so they keep working.
+    #[serde(default = "default_editor_enabled")]
+    pub editor_enabled: bool,
     #[serde(default)]
     pub user_tactics: Tactics,
     /// Explicit starting XI in formation-slot order. Empty means the engine
@@ -436,10 +449,7 @@ impl Game {
         config: NewGameConfig,
         free_agents: usize,
     ) -> Result<Self, CareerError> {
-        let manager_name = config.manager_name.trim();
-        if manager_name.is_empty() {
-            return Err(CareerError::InvalidManagerName);
-        }
+        let manager_name = validate_manager_name(&config.manager_name)?;
         let season_start_year = config.season_start_year.max(1);
         let world = crate::generate_world_with_free_agents(
             &WorldGenConfig {
@@ -449,22 +459,67 @@ impl Game {
             },
             free_agents,
         );
-        if world.club(config.user_club_id).is_none() {
+        Self::from_world_with_seed(
+            world,
+            manager_name,
+            config.user_club_id,
+            config.seed,
+            config.editor_enabled,
+        )
+    }
+
+    /// Start a career from an existing world, used by the world-pack importer.
+    /// The career starts on 1 July of the world's season; fixtures are already
+    /// part of the supplied world.
+    pub fn from_world(
+        world: World,
+        manager_name: &str,
+        user_club_id: ClubId,
+        editor_enabled: bool,
+    ) -> Result<Self, CareerError> {
+        let seed = world.seed;
+        let manager_name = validate_manager_name(manager_name)?;
+        Self::from_world_with_seed(world, manager_name, user_club_id, seed, editor_enabled)
+    }
+
+    fn from_world_with_seed(
+        world: World,
+        manager_name: &str,
+        user_club_id: ClubId,
+        seed: u64,
+        editor_enabled: bool,
+    ) -> Result<Self, CareerError> {
+        world
+            .validate()
+            .map_err(|error| CareerError::InvalidState(error.to_string()))?;
+        if world.club(user_club_id).is_none() {
             return Err(CareerError::UnknownClub {
-                club_id: config.user_club_id,
+                club_id: user_club_id,
             });
         }
 
-        let date = GameDate::new(season_start_year, 7, 1)
+        let season_start_year = world.season_start_year;
+        let opening_day = GameDate::new(season_start_year, 7, 1)
             .map_err(|error| CareerError::InvalidState(error.to_string()))?;
+        // Packs may start their fixture calendar before July. Starting the
+        // career on the earlier date keeps those opening fixtures playable
+        // instead of leaving them stranded in the past.
+        let date = world
+            .fixtures
+            .iter()
+            .filter(|fixture| fixture.season_start_year == season_start_year)
+            .map(|fixture| fixture.date)
+            .min()
+            .map_or(opening_day, |first_fixture| first_fixture.min(opening_day));
         let season_label = Season::new(season_start_year).label();
         let tables = build_tables(&world, &season_label);
         let game = Self {
             format_version: CAREER_FORMAT_VERSION,
             world,
-            seed: config.seed,
+            seed,
             manager_name: manager_name.to_string(),
-            user_club_id: config.user_club_id,
+            user_club_id,
+            editor_enabled,
             user_tactics: Tactics::default(),
             user_lineup: Vec::new(),
             date,
@@ -497,7 +552,7 @@ impl Game {
             season_listed_moved: BTreeSet::new(),
             economy_reports: Vec::new(),
             season_summaries: Vec::new(),
-            rng: SplitMix64::new(config.seed ^ 0xC0DE_CAFE_1234_5678),
+            rng: SplitMix64::new(seed ^ 0xC0DE_CAFE_1234_5678),
         };
         game.validate()?;
         Ok(game)
@@ -4593,6 +4648,14 @@ fn role_for_ai_target(shape: &SquadShape, player: &Player) -> SquadRole {
     } else {
         SquadRole::Rotation
     }
+}
+
+fn validate_manager_name(name: &str) -> Result<&str, CareerError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(CareerError::InvalidManagerName);
+    }
+    Ok(name)
 }
 
 fn round_fee(value: f64) -> i64 {

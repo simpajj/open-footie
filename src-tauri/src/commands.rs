@@ -11,13 +11,15 @@ use sim_core::{Game, MatchResult, MatchSession, NewGameConfig};
 use tauri::State;
 
 use crate::career_dto::{
-    self, ClubView, FixtureView, LeagueSummaryView, MatchReportView, PlayerEditRequest,
-    PlayerProfileView, PlayerSummaryView, SquadView, TacticsRequest, TacticsView,
+    self, ClubView, FixtureView, LeagueSummaryView, MatchReportView, PlayerProfileView,
+    PlayerSummaryView, SquadView, TacticsRequest, TacticsView,
 };
+use crate::editor::persist_current_game;
 use crate::game_dto::{
     AdvanceReportView, GameView, InboxItemView, LeagueTableView, NewGameRequest,
     PendingFixtureView, SaveSummaryView,
 };
+use crate::game_dto::{ClubOptionView, NationOptionView, WorldOptionsView};
 use crate::live_dto::{self, LiveMatchView, LiveSubstitutionRequest, LiveTacticsRequest};
 use crate::state::{AppState, LiveMatchState};
 use crate::status::{build_status, AppStatus};
@@ -99,6 +101,7 @@ pub fn new_game(
             manager_name: request.manager_name,
             user_club_id: request.club_id,
             season_start_year: request.season_start_year,
+            editor_enabled: request.editor_enabled,
         },
         UI_FREE_AGENTS,
     )
@@ -111,6 +114,9 @@ pub fn new_game(
         .database
         .clear_live_match_reports()
         .map_err(|error| error.to_string())?;
+    // A new career gets a real SQLite slot immediately, so editor writes and
+    // world-pack export work before the manager presses Save for the first time.
+    persist_current_game(&mut state)?;
     Ok(GameView::from(&state.game))
 }
 
@@ -797,16 +803,68 @@ pub fn mark_all_inbox_read(state: State<'_, Mutex<AppState>>) -> Result<u32, Str
     Ok(changed)
 }
 
-/// In-game editor write. Only reachable when the editor toggle is on.
+/// Selector data for New Game and the force-transfer drawer.
 #[tauri::command]
-pub fn update_player(
-    state: State<'_, Mutex<AppState>>,
-    request: PlayerEditRequest,
-) -> Result<PlayerProfileView, String> {
-    let mut state = state
+pub fn get_world_options(state: State<'_, Mutex<AppState>>) -> Result<WorldOptionsView, String> {
+    let state = state
         .lock()
         .map_err(|_| "application state is unavailable".to_string())?;
-    career_dto::apply_player_edit(&mut state.game, &request)
+    let mut clubs: Vec<ClubOptionView> = state
+        .game
+        .world
+        .clubs
+        .iter()
+        .map(|club| ClubOptionView {
+            id: club.id,
+            name: club.name.clone(),
+            short_name: club.short_name.clone(),
+            league_id: club.league_id,
+            league_name: state
+                .game
+                .world
+                .league(club.league_id)
+                .map_or_else(|| "League".to_string(), |league| league.name.clone()),
+            nation: state
+                .game
+                .world
+                .nation(club.nation_id)
+                .map_or_else(|| "Unknown".to_string(), |nation| nation.name.clone()),
+            reputation: club.reputation,
+        })
+        .collect();
+    clubs.sort_by(|first, second| {
+        first
+            .nation
+            .cmp(&second.nation)
+            .then_with(|| first.league_name.cmp(&second.league_name))
+            .then_with(|| first.name.cmp(&second.name))
+    });
+    let mut nations: Vec<NationOptionView> = state
+        .game
+        .world
+        .nations
+        .iter()
+        .map(|nation| NationOptionView {
+            id: nation.id,
+            name: nation.name.clone(),
+            code: nation.code.clone(),
+        })
+        .collect();
+    nations.sort_by(|first, second| first.name.cmp(&second.name));
+    Ok(WorldOptionsView { nations, clubs })
+}
+
+/// All SQLite career slots, newest first, for the save menu.
+#[tauri::command]
+pub fn list_saves(state: State<'_, Mutex<AppState>>) -> Result<Vec<SaveSummaryView>, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state
+        .database
+        .list_saves()
+        .map(|saves| saves.into_iter().map(SaveSummaryView::from).collect())
+        .map_err(|error| error.to_string())
 }
 
 /// Export a world (or the latest career save) from `db_path` to a five-file

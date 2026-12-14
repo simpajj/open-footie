@@ -1,0 +1,795 @@
+//! In-game editor domain writes.
+//!
+//! The editor is deliberately still a `sim-core` concern: every operation
+//! validates the same invariants the generator and world importer guarantee,
+//! then mutates the plain `Game` graph. SQLite persistence and Tauri DTOs live
+//! above this module.
+//!
+//! All writes are gated by [`Game::editor_enabled`]. A save created with the
+//! editor locked has no path back to editing, even if a caller bypasses the UI.
+
+use std::collections::HashSet;
+
+use crate::attributes::{Attributes, MAX_ABILITY, MAX_ATTRIBUTE, MIN_ATTRIBUTE};
+use crate::market::{player_value, TransferKind, TransferRecord};
+use crate::{CareerError, ClubId, Color, Game, GameDate, PlayerArchetype, PlayerId, Position};
+
+/// Full replacement for the editable player fields.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayerEdit {
+    pub player_id: PlayerId,
+    pub name: String,
+    pub age: u8,
+    pub nation_id: u32,
+    pub position: Position,
+    pub squad_number: Option<u8>,
+    pub wage: u32,
+    pub contract_expires: GameDate,
+    pub morale: u8,
+    pub form: u8,
+    pub fitness: u8,
+    pub attributes: Attributes,
+    pub current_ability: u8,
+    pub potential: u8,
+    pub consistency: u8,
+    pub injury_proneness: u8,
+    pub archetype: PlayerArchetype,
+}
+
+/// A force-transfer request. `to_club_id: None` releases the player.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForceTransfer {
+    pub player_id: PlayerId,
+    pub to_club_id: Option<ClubId>,
+    pub fee: i64,
+    pub wage: Option<u32>,
+    pub contract_expires: Option<GameDate>,
+    pub squad_number: Option<u8>,
+}
+
+/// Editable club identity, finances, stadium, and colours.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClubEdit {
+    pub club_id: ClubId,
+    pub name: String,
+    pub short_name: String,
+    pub reputation: u8,
+    pub balance: i64,
+    pub wage_budget: u32,
+    pub stadium_name: String,
+    pub stadium_capacity: u32,
+    pub primary_color: Color,
+    pub secondary_color: Color,
+}
+
+/// Lightweight league identity edit. The schema has no prize-money column, so
+/// only persisted fields are exposed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeagueEdit {
+    pub league_id: u32,
+    pub name: String,
+    pub reputation: u8,
+}
+
+impl Game {
+    /// Reject every editor write when the save was created in ironman mode.
+    pub fn require_editor(&self) -> Result<(), CareerError> {
+        if self.editor_enabled {
+            Ok(())
+        } else {
+            Err(CareerError::InvalidState(
+                "the in-game editor is locked for this save".to_string(),
+            ))
+        }
+    }
+
+    /// Apply a full player edit after validating every range and reference.
+    pub fn edit_player(&mut self, edit: PlayerEdit) -> Result<(), CareerError> {
+        self.require_editor()?;
+
+        let name = edit.name.trim();
+        if name.is_empty() {
+            return Err(CareerError::InvalidState(
+                "a player name cannot be empty".to_string(),
+            ));
+        }
+        if !(14..=50).contains(&edit.age) {
+            return Err(CareerError::InvalidState(format!(
+                "age {} is outside 14..=50",
+                edit.age
+            )));
+        }
+        if !(1..=20).contains(&edit.morale) || !(1..=20).contains(&edit.form) {
+            return Err(CareerError::InvalidState(
+                "morale and form must be 1-20".to_string(),
+            ));
+        }
+        if edit.fitness > 100 {
+            return Err(CareerError::InvalidState(
+                "fitness must be 0-100".to_string(),
+            ));
+        }
+        if edit.wage == 0 {
+            return Err(CareerError::InvalidState(
+                "a player must have a wage above zero".to_string(),
+            ));
+        }
+        if let Some((name, value)) = edit.attributes.first_invalid() {
+            return Err(CareerError::InvalidState(format!(
+                "{name} {value} is outside {MIN_ATTRIBUTE}..={MAX_ATTRIBUTE}"
+            )));
+        }
+        if !(1..=MAX_ABILITY).contains(&edit.current_ability) {
+            return Err(CareerError::InvalidState(format!(
+                "current ability {} is outside 1..={MAX_ABILITY}",
+                edit.current_ability
+            )));
+        }
+        if !(1..=MAX_ABILITY).contains(&edit.potential) {
+            return Err(CareerError::InvalidState(format!(
+                "potential {} is outside 1..={MAX_ABILITY}",
+                edit.potential
+            )));
+        }
+        if edit.potential < edit.current_ability {
+            return Err(CareerError::InvalidState(
+                "potential cannot be below current ability".to_string(),
+            ));
+        }
+        if !(1..=MAX_ATTRIBUTE).contains(&edit.consistency)
+            || !(1..=MAX_ATTRIBUTE).contains(&edit.injury_proneness)
+        {
+            return Err(CareerError::InvalidState(
+                "consistency and injury proneness must be 1-20".to_string(),
+            ));
+        }
+        if self.world.nation(edit.nation_id).is_none() {
+            return Err(CareerError::InvalidState(format!(
+                "nation {} does not exist",
+                edit.nation_id
+            )));
+        }
+
+        let index = self
+            .world
+            .players
+            .iter()
+            .position(|player| player.id == edit.player_id)
+            .ok_or_else(|| {
+                CareerError::InvalidState(format!("player {} does not exist", edit.player_id))
+            })?;
+        let club_id = self.world.players[index].club_id;
+        if let (Some(club_id), Some(_)) = (club_id, Some(self.world.players[index].position)) {
+            if self.world.players[index].position == Position::Goalkeeper
+                && edit.position != Position::Goalkeeper
+                && self
+                    .world
+                    .players_of_club(club_id)
+                    .filter(|candidate| {
+                        candidate.id != edit.player_id && candidate.position == Position::Goalkeeper
+                    })
+                    .count()
+                    == 0
+            {
+                return Err(CareerError::InvalidState(
+                    "a club must keep at least one goalkeeper".to_string(),
+                ));
+            }
+        }
+
+        if let Some(number) = edit.squad_number {
+            if !(1..=99).contains(&number) {
+                return Err(CareerError::InvalidState(
+                    "squad number must be 1-99".to_string(),
+                ));
+            }
+            if self.world.players.iter().any(|candidate| {
+                candidate.id != edit.player_id
+                    && candidate.club_id == club_id
+                    && candidate.squad_number == Some(number)
+            }) {
+                return Err(CareerError::InvalidState(format!(
+                    "squad number {number} is already used at this club"
+                )));
+            }
+        }
+
+        let player = &mut self.world.players[index];
+        player.name = name.to_string();
+        player.age = edit.age;
+        player.nation_id = edit.nation_id;
+        player.position = edit.position;
+        player.squad_number = edit.squad_number;
+        player.wage = edit.wage;
+        player.contract_expires = edit.contract_expires;
+        player.morale = edit.morale;
+        player.form = edit.form;
+        player.fitness = edit.fitness;
+        player.attributes = edit.attributes;
+        player.hidden.current_ability = edit.current_ability;
+        player.hidden.potential = edit.potential;
+        player.hidden.consistency = edit.consistency;
+        player.hidden.injury_proneness = edit.injury_proneness;
+        player.archetype = edit.archetype;
+        Ok(())
+    }
+
+    /// Remove an injury record. Idempotent: a fit player stays fit.
+    pub fn heal_player_injury(&mut self, player_id: PlayerId) -> Result<bool, CareerError> {
+        self.require_editor()?;
+        self.player_mut(player_id)?;
+        Ok(self.injuries.remove(&player_id).is_some())
+    }
+
+    /// Restore condition to 100%.
+    pub fn restore_player_fitness(&mut self, player_id: PlayerId) -> Result<(), CareerError> {
+        self.require_editor()?;
+        self.player_mut(player_id)?.fitness = 100;
+        Ok(())
+    }
+
+    /// Set morale on the 1-20 CM scale.
+    pub fn set_player_morale(
+        &mut self,
+        player_id: PlayerId,
+        morale: u8,
+    ) -> Result<(), CareerError> {
+        self.require_editor()?;
+        if !(1..=20).contains(&morale) {
+            return Err(CareerError::InvalidState("morale must be 1-20".to_string()));
+        }
+        self.player_mut(player_id)?.morale = morale;
+        Ok(())
+    }
+
+    /// Move a player instantly, bypassing the transfer window but not the
+    /// domain invariants. The source club must retain a fieldable eleven.
+    pub fn force_transfer(&mut self, request: ForceTransfer) -> Result<(), CareerError> {
+        self.require_editor()?;
+        if request.fee < 0 {
+            return Err(CareerError::InvalidState(
+                "a transfer fee cannot be negative".to_string(),
+            ));
+        }
+        if let Some(wage) = request.wage {
+            if wage == 0 {
+                return Err(CareerError::InvalidState(
+                    "a wage must be above zero".to_string(),
+                ));
+            }
+        }
+        if let Some(number) = request.squad_number {
+            if !(1..=99).contains(&number) {
+                return Err(CareerError::InvalidState(
+                    "squad number must be 1-99".to_string(),
+                ));
+            }
+        }
+
+        let index = self
+            .world
+            .players
+            .iter()
+            .position(|player| player.id == request.player_id)
+            .ok_or_else(|| {
+                CareerError::InvalidState(format!("player {} does not exist", request.player_id))
+            })?;
+        let player = self.world.players[index].clone();
+        let from_club_id = player.club_id;
+        if from_club_id == request.to_club_id {
+            return Err(CareerError::InvalidState(
+                "a player cannot transfer to his own club".to_string(),
+            ));
+        }
+        if request.to_club_id.is_none() && request.fee > 0 {
+            return Err(CareerError::InvalidState(
+                "releasing a player to free agency cannot involve a fee".to_string(),
+            ));
+        }
+        if from_club_id.is_none() && request.fee > 0 {
+            return Err(CareerError::InvalidState(
+                "a free agent cannot command a transfer fee".to_string(),
+            ));
+        }
+
+        if let Some(from_club_id) = from_club_id {
+            let squad_size = self.world.players_of_club(from_club_id).count();
+            if squad_size <= 11 {
+                return Err(CareerError::InvalidState(format!(
+                    "club {from_club_id} would be left with fewer than 11 players"
+                )));
+            }
+            if player.position == Position::Goalkeeper
+                && self
+                    .world
+                    .players_of_club(from_club_id)
+                    .filter(|candidate| {
+                        candidate.id != player.id && candidate.position == Position::Goalkeeper
+                    })
+                    .count()
+                    == 0
+            {
+                return Err(CareerError::InvalidState(format!(
+                    "club {from_club_id} would be left without a goalkeeper"
+                )));
+            }
+        }
+
+        let to_club = match request.to_club_id {
+            Some(club_id) => {
+                let club = self
+                    .world
+                    .club(club_id)
+                    .ok_or(CareerError::UnknownClub { club_id })?;
+                Some((club.id, club.name.clone(), club.balance))
+            }
+            None => None,
+        };
+        if request.fee > 0 {
+            if let Some((_, club_name, balance)) = &to_club {
+                if *balance < request.fee {
+                    return Err(CareerError::InvalidState(format!(
+                        "{} cannot afford the {fee} fee",
+                        club_name,
+                        fee = request.fee
+                    )));
+                }
+            }
+        }
+
+        let squad_number = request
+            .to_club_id
+            .map(|club_id| {
+                request.squad_number.or_else(|| {
+                    (1..=99u8).find(|number| {
+                        !self.world.players.iter().any(|candidate| {
+                            candidate.id != request.player_id
+                                && candidate.club_id == Some(club_id)
+                                && candidate.squad_number == Some(*number)
+                        })
+                    })
+                })
+            })
+            .flatten();
+
+        if let (Some(club_id), Some(number)) = (request.to_club_id, squad_number) {
+            if self.world.players.iter().any(|candidate| {
+                candidate.id != request.player_id
+                    && candidate.club_id == Some(club_id)
+                    && candidate.squad_number == Some(number)
+            }) {
+                return Err(CareerError::InvalidState(format!(
+                    "squad number {number} is already used at the destination club"
+                )));
+            }
+        }
+
+        let value = player_value(&player);
+        let was_listed = self.transfer_list.contains(&request.player_id);
+        let from_tier = from_club_id
+            .and_then(|club_id| self.world.club(club_id))
+            .and_then(|club| self.world.league(club.league_id))
+            .map(|league| league.tier);
+        let to_tier = request
+            .to_club_id
+            .and_then(|club_id| self.world.club(club_id))
+            .and_then(|club| self.world.league(club.league_id))
+            .map_or(0, |league| league.tier);
+
+        if let Some(club_id) = from_club_id {
+            if let Some(club) = self.world.clubs.iter_mut().find(|club| club.id == club_id) {
+                club.balance = club.balance.saturating_add(request.fee);
+            }
+        }
+        if let Some(club_id) = request.to_club_id {
+            if let Some(club) = self.world.clubs.iter_mut().find(|club| club.id == club_id) {
+                club.balance = club.balance.saturating_sub(request.fee);
+            }
+        }
+
+        let player = &mut self.world.players[index];
+        player.club_id = request.to_club_id;
+        player.squad_number = squad_number;
+        if let Some(wage) = request.wage {
+            player.wage = wage;
+        }
+        if let Some(expires) = request.contract_expires {
+            player.contract_expires = expires;
+        }
+
+        if from_club_id == Some(self.user_club_id) {
+            self.user_lineup.retain(|id| *id != request.player_id);
+            if self.user_lineup.len() != 11 {
+                self.user_lineup.clear();
+            }
+        }
+
+        if let Some(injury) = self.injuries.get_mut(&request.player_id) {
+            match request.to_club_id {
+                Some(club_id) => injury.club_id = club_id,
+                None => {
+                    self.injuries.remove(&request.player_id);
+                }
+            }
+        }
+
+        self.transfer_list.remove(&request.player_id);
+        if was_listed {
+            self.season_listed_moved.insert(request.player_id);
+        }
+        self.transfer_offers
+            .retain(|offer| offer.player_id != request.player_id);
+        self.transfer_negotiations
+            .retain(|negotiation| negotiation.player_id != request.player_id);
+
+        if let Some((to_club_id, to_club_name, _)) = &to_club {
+            self.transfer_history.push(TransferRecord {
+                player_id: player.id,
+                player_name: player.name.clone(),
+                age: player.age,
+                position: player.position,
+                current_ability: player.hidden.current_ability,
+                season_start_year: self.season_start_year,
+                date: self.date,
+                from_club_id,
+                from_club_name: from_club_id
+                    .and_then(|id| self.world.club(id))
+                    .map_or_else(|| "Free agent".to_string(), |club| club.name.clone()),
+                from_tier,
+                to_club_id: *to_club_id,
+                to_club_name: to_club_name.clone(),
+                to_tier,
+                fee: request.fee,
+                value,
+                kind: if from_club_id.is_none() || request.fee == 0 {
+                    TransferKind::Free
+                } else {
+                    TransferKind::Paid
+                },
+                was_listed,
+            });
+        }
+        Ok(())
+    }
+
+    /// Update a club and keep its league-table identity in sync.
+    pub fn edit_club(&mut self, edit: ClubEdit) -> Result<(), CareerError> {
+        self.require_editor()?;
+        let name = edit.name.trim();
+        let short_name = edit.short_name.trim();
+        let stadium_name = edit.stadium_name.trim();
+        if name.is_empty() || short_name.is_empty() {
+            return Err(CareerError::InvalidState(
+                "club name and short name cannot be empty".to_string(),
+            ));
+        }
+        if !(1..=20).contains(&edit.reputation) {
+            return Err(CareerError::InvalidState(
+                "club reputation must be 1-20".to_string(),
+            ));
+        }
+        if edit.balance < 0 {
+            return Err(CareerError::InvalidState(
+                "club balance cannot be negative in the persisted schema".to_string(),
+            ));
+        }
+        if edit.wage_budget == 0 {
+            return Err(CareerError::InvalidState(
+                "a club must have a wage budget above zero".to_string(),
+            ));
+        }
+        if stadium_name.is_empty() || edit.stadium_capacity == 0 {
+            return Err(CareerError::InvalidState(
+                "a stadium needs a name and capacity above zero".to_string(),
+            ));
+        }
+
+        let club = self
+            .world
+            .clubs
+            .iter_mut()
+            .find(|club| club.id == edit.club_id)
+            .ok_or(CareerError::UnknownClub {
+                club_id: edit.club_id,
+            })?;
+        club.name = name.to_string();
+        club.short_name = short_name.to_string();
+        club.reputation = edit.reputation;
+        club.balance = edit.balance;
+        club.wage_budget = edit.wage_budget;
+        club.stadium.name = stadium_name.to_string();
+        club.stadium.capacity = edit.stadium_capacity;
+        club.colors.primary = edit.primary_color;
+        club.colors.secondary = edit.secondary_color;
+
+        for table in self.tables.values_mut() {
+            for row in &mut table.rows {
+                if row.club_id == edit.club_id {
+                    row.club_name = name.to_string();
+                    row.short_name = short_name.to_string();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Update league identity and the current table header.
+    pub fn edit_league(&mut self, edit: LeagueEdit) -> Result<(), CareerError> {
+        self.require_editor()?;
+        let name = edit.name.trim();
+        if name.is_empty() {
+            return Err(CareerError::InvalidState(
+                "a league name cannot be empty".to_string(),
+            ));
+        }
+        if !(1..=20).contains(&edit.reputation) {
+            return Err(CareerError::InvalidState(
+                "league reputation must be 1-20".to_string(),
+            ));
+        }
+        let league = self
+            .world
+            .leagues
+            .iter_mut()
+            .find(|league| league.id == edit.league_id)
+            .ok_or(CareerError::UnknownLeague {
+                league_id: edit.league_id,
+            })?;
+        league.name = name.to_string();
+        league.reputation = edit.reputation;
+        if let Some(table) = self.tables.get_mut(&edit.league_id) {
+            table.league_name = name.to_string();
+        }
+        Ok(())
+    }
+
+    fn player_mut(&mut self, player_id: PlayerId) -> Result<&mut crate::Player, CareerError> {
+        self.world
+            .players
+            .iter_mut()
+            .find(|player| player.id == player_id)
+            .ok_or_else(|| CareerError::InvalidState(format!("player {player_id} does not exist")))
+    }
+}
+
+/// Validate a squad number against a club's existing register.
+pub fn available_squad_numbers(game: &Game, club_id: ClubId) -> HashSet<u8> {
+    let used: HashSet<u8> = game
+        .world
+        .players_of_club(club_id)
+        .filter_map(|player| player.squad_number)
+        .collect();
+    (1..=99u8).filter(|number| !used.contains(number)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{NewGameConfig, WorldGenConfig};
+
+    fn game() -> Game {
+        Game::new(NewGameConfig::default()).expect("new game")
+    }
+
+    #[test]
+    fn locked_saves_reject_every_editor_write() {
+        let mut game = Game::new(NewGameConfig {
+            editor_enabled: false,
+            ..NewGameConfig::default()
+        })
+        .expect("locked game");
+        let player = game
+            .world
+            .players_of_club(game.user_club_id)
+            .next()
+            .expect("squad player")
+            .clone();
+
+        let error = game
+            .restore_player_fitness(player.id)
+            .expect_err("locked editor must fail");
+        assert!(error.to_string().contains("locked"));
+
+        let error = game
+            .force_transfer(ForceTransfer {
+                player_id: player.id,
+                to_club_id: Some(2),
+                fee: 0,
+                wage: None,
+                contract_expires: None,
+                squad_number: None,
+            })
+            .expect_err("locked transfer must fail");
+        assert!(error.to_string().contains("locked"));
+    }
+
+    #[test]
+    fn editing_a_player_validates_bounds_and_duplicate_numbers() {
+        let mut game = game();
+        let squad: Vec<_> = game
+            .world
+            .players_of_club(game.user_club_id)
+            .cloned()
+            .collect();
+        let player = &squad[0];
+        let edit = PlayerEdit {
+            player_id: player.id,
+            name: "Edited Player".to_string(),
+            age: 24,
+            nation_id: player.nation_id,
+            position: Position::Striker,
+            squad_number: player.squad_number,
+            wage: player.wage,
+            contract_expires: player.contract_expires,
+            morale: 20,
+            form: 20,
+            fitness: 100,
+            attributes: Attributes {
+                finishing: 20,
+                passing: 20,
+                dribbling: 20,
+                tackling: 1,
+                marking: 1,
+                crossing: 20,
+                goalkeeping: 1,
+                decisions: 20,
+                vision: 20,
+                composure: 20,
+                work_rate: 20,
+                leadership: 20,
+                pace: 20,
+                stamina: 20,
+                strength: 20,
+            },
+            current_ability: 200,
+            potential: 200,
+            consistency: 20,
+            injury_proneness: 1,
+            archetype: PlayerArchetype::Star,
+        };
+        game.edit_player(edit.clone()).expect("valid edit");
+        let edited = game.world.player(player.id).expect("edited player");
+        assert_eq!(edited.name, "Edited Player");
+        assert_eq!(edited.attributes.finishing, 20);
+        assert_eq!(edited.hidden.current_ability, 200);
+        assert_eq!(edited.fitness, 100);
+
+        let duplicate = PlayerEdit {
+            squad_number: squad[1].squad_number,
+            ..edit
+        };
+        assert!(game.edit_player(duplicate).is_err());
+    }
+
+    #[test]
+    fn force_transfer_clears_the_old_xi_and_keeps_squads_fieldable() {
+        let mut game = game();
+        let starting_xi = game.user_starting_xi();
+        let player = game
+            .world
+            .player(starting_xi[0])
+            .expect("squad player")
+            .clone();
+        game.user_lineup = starting_xi;
+        let target_club = game
+            .world
+            .clubs
+            .iter()
+            .find(|club| club.id != game.user_club_id && club.league_id == game.user_league_id())
+            .expect("target club")
+            .id;
+        assert!(game.user_starting_xi().contains(&player.id));
+
+        game.force_transfer(ForceTransfer {
+            player_id: player.id,
+            to_club_id: Some(target_club),
+            fee: 0,
+            wage: Some(2_000),
+            contract_expires: Some(GameDate::new(2029, 6, 30).expect("date")),
+            squad_number: None,
+        })
+        .expect("force transfer");
+
+        let moved = game.world.player(player.id).expect("player still exists");
+        assert_eq!(moved.club_id, Some(target_club));
+        assert_eq!(moved.wage, 2_000);
+        assert!(!game.user_lineup.contains(&player.id));
+        assert!(game.user_starting_xi().len() == 11);
+        assert!(game
+            .world
+            .players_of_club(target_club)
+            .any(|p| p.id == player.id));
+        assert!(game.world.validate().is_ok());
+
+        game.force_transfer(ForceTransfer {
+            player_id: player.id,
+            to_club_id: None,
+            fee: 0,
+            wage: None,
+            contract_expires: None,
+            squad_number: None,
+        })
+        .expect("release to free agents");
+        assert!(game
+            .world
+            .player(player.id)
+            .expect("player")
+            .club_id
+            .is_none());
+    }
+
+    #[test]
+    fn club_and_league_edits_update_identity_and_validate_ranges() {
+        let mut game = game();
+        let club = game.world.club(game.user_club_id).expect("club").clone();
+        game.edit_club(ClubEdit {
+            club_id: club.id,
+            name: "Renamed United".to_string(),
+            short_name: "REN".to_string(),
+            reputation: 20,
+            balance: 42_000_000,
+            wage_budget: 500_000,
+            stadium_name: "The New Ground".to_string(),
+            stadium_capacity: 60_000,
+            primary_color: Color::rgb(1, 2, 3),
+            secondary_color: Color::from_hex("#FFFFFF").expect("white"),
+        })
+        .expect("club edit");
+        assert_eq!(game.user_club().name, "Renamed United");
+        let row = game
+            .user_table()
+            .rows
+            .iter()
+            .find(|row| row.club_id == club.id)
+            .expect("club table row");
+        assert_eq!(row.club_name, "Renamed United");
+
+        let league_id = game.user_league_id();
+        game.edit_league(LeagueEdit {
+            league_id,
+            name: "Premier Elite".to_string(),
+            reputation: 20,
+        })
+        .expect("league edit");
+        assert_eq!(
+            game.world.league(league_id).expect("league").name,
+            "Premier Elite"
+        );
+        assert_eq!(
+            game.league_table(league_id).expect("table").league_name,
+            "Premier Elite"
+        );
+
+        let invalid = ClubEdit {
+            club_id: club.id,
+            balance: -1,
+            ..ClubEdit {
+                club_id: club.id,
+                name: club.name.clone(),
+                short_name: club.short_name.clone(),
+                reputation: 10,
+                balance: 0,
+                wage_budget: 1,
+                stadium_name: club.stadium.name.clone(),
+                stadium_capacity: club.stadium.capacity,
+                primary_color: club.colors.primary,
+                secondary_color: club.colors.secondary,
+            }
+        };
+        assert!(game.edit_club(invalid).is_err());
+    }
+
+    #[test]
+    fn world_seeded_constructor_starts_from_the_pack_club() {
+        let world = crate::generate_world(&WorldGenConfig::default());
+        let club_id = world.clubs[4].id;
+        let game = Game::from_world(world.clone(), "Pack Manager", club_id, true).expect("game");
+        assert_eq!(game.user_club_id, club_id);
+        assert_eq!(game.world.season_start_year, world.season_start_year);
+        assert!(game.editor_enabled);
+        assert_eq!(
+            game.user_table().rows.len(),
+            world.clubs_in_league(world.clubs[4].league_id).count()
+        );
+    }
+}
