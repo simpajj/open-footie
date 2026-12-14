@@ -104,7 +104,9 @@ soaks and CLI world generation remain compact.
 The shell is deliberately dense and keyboard-first:
 
 - **Header:** current date, club, balance, browser-style Back/Forward, and a
-  prominent **Continue** button bound to `Spacebar`.
+  prominent **Continue** button bound to `Spacebar`. Multi-day Continue runs on a
+  background worker that streams a live date and stage into an understated
+  Processing overlay with a cooperative **Stop** button.
 - **Sidebar:** Inbox, Squad, Tactics, League Table, Fixtures, Transfers/Search,
   Club Finances, and Game Menu. The Editor badge appears only on saves that allow
   in-game edits.
@@ -134,12 +136,18 @@ The shell is deliberately dense and keyboard-first:
 - **World packs:** New Game can start from a validated five-file pack folder with
   optional squad autofill and grouped validation errors. Game Menu exports the
   active world to a pack directory and confirms the output path.
-- **Live matchday:** Continue stops at the user's kick-off instead of simulating
-  it. The live screen has Slow/Normal/Fast/Very Fast speed, Full/Key
-  Highlights/Instant Result commentary, Spacebar pause/play, a goal banner in
-  club colours, a 5x3 pitch-zone view, live stats, and 1.0-10.0 player ratings
-  with stamina. Paused or half-time changes to mentality, passing, and pressing
-  take effect on the next minute, and up to five substitutions are available.
+- **Pre-match:** Continue or **Matchday · Kick Off** opens a team-sheet screen,
+  not the clock. It carries crests, competition, matchday, stadium, table
+  positions, last-five form, both projected XIs, a Squad & Tactics shortcut, a
+  primary **Kick Off**, and a confirmed **Instant Result**.
+- **Live matchday:** the live screen has Slow/Normal/Fast/Very Fast speed,
+  Full/Key Highlights commentary, and Spacebar pause/play. A full-width
+  commentary banner uses the possessing club's kit colours with contrast-safe
+  text and pulses in the scorer's colours after a goal. Scorers and minutes sit
+  under the scoreboard, the pitch zone is a compact three-zone momentum strip,
+  and the Match Events feed keeps only key moments. The tabbed Touchline panel
+  covers My Team, Opposition, and live tactics; substitutions can be made at any
+  minute (the clock pauses automatically) with up to five changes per side.
 
 The desktop scouting pool is generated with the same seeded club and fixture RNG.
 Only the extra unattached players differ, so the match soak remains identical.

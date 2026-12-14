@@ -35,7 +35,7 @@ pub use career::{
     AdvanceReport, CareerError, DayReport, Game, InjuryStatus, LiveMatchSetup, MatchSummary,
     NewGameConfig, PlayerKnowledge, ScoutAssignment, SeasonSummary, StopReason,
     TransferNegotiation, TransferNegotiationStatus, TransferOffer, TransferTerms,
-    CAREER_FORMAT_VERSION,
+    CAREER_FORMAT_VERSION, MAX_DAYS_PER_CONTINUE,
 };
 pub use editor::{
     available_squad_numbers, ClubEdit, FacilityEdit, ForceTransfer, LeagueEdit, PlayerEdit,

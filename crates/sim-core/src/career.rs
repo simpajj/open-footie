@@ -49,7 +49,7 @@ pub const CAREER_FORMAT_VERSION: u32 = 1;
 
 /// A lifetime cap on how far one Continue click may run. Monthly stops mean a
 /// healthy calendar never gets close, but a corrupt fixture list should not hang.
-const MAX_DAYS_PER_CONTINUE: u32 = 400;
+pub const MAX_DAYS_PER_CONTINUE: u32 = 400;
 
 const KNOCK_DAYS: u16 = 5;
 const MINOR_DAYS: u16 = 14;
@@ -1818,6 +1818,16 @@ impl Game {
     /// any stop reason the day produced.
     pub fn step_day(&mut self) -> Result<DayReport, CareerError> {
         self.step_day_with_mode(false)
+    }
+
+    /// Advance one day while leaving the user's fixture unplayed.
+    ///
+    /// The background worker uses this to drive Continue day by day so it can
+    /// publish progress and honour cancellation between days. The semantics match
+    /// [`Game::advance_to_matchday`]: every other fixture is committed, but the
+    /// user's kick-off stays open for the live session.
+    pub fn step_day_deferring_user_match(&mut self) -> Result<DayReport, CareerError> {
+        self.step_day_with_mode(true)
     }
 
     /// Step a day, optionally leaving the user's fixture unplayed.

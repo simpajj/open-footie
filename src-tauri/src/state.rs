@@ -1,5 +1,57 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use db::Database;
 use sim_core::{Game, LiveMatchSetup, MatchSession};
+
+/// Cooperative control shared by the Continue worker and the Stop button.
+///
+/// Cancellation is checked between days, never mid-day. That keeps the calendar,
+/// tables, and SQLite snapshot on a day boundary when the manager stops.
+#[derive(Debug, Default)]
+pub struct AdvanceControl {
+    running: AtomicBool,
+    cancel: AtomicBool,
+}
+
+impl AdvanceControl {
+    /// Claim the single Continue worker slot. Returns `false` when one is already
+    /// running so two clicks cannot interleave two calendars.
+    pub fn try_start(&self) -> bool {
+        if self
+            .running
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return false;
+        }
+        self.cancel.store(false, Ordering::SeqCst);
+        true
+    }
+
+    /// Release the slot after a run, successful or not.
+    pub fn finish(&self) {
+        self.cancel.store(false, Ordering::SeqCst);
+        self.running.store(false, Ordering::SeqCst);
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+
+    /// Ask the worker to stop after the current day. Returns `false` when no
+    /// worker is active so the UI can ignore stale Stop clicks.
+    pub fn request_cancel(&self) -> bool {
+        if !self.is_running() {
+            return false;
+        }
+        self.cancel.store(true, Ordering::SeqCst);
+        true
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst)
+    }
+}
 
 /// The live match currently being played, if any.
 ///
