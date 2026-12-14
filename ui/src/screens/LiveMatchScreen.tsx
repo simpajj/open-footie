@@ -22,16 +22,16 @@ import type { LiveMatch, LivePlayer, LiveTeam } from "../lib/models";
 type Speed = "slow" | "normal" | "fast" | "veryFast";
 
 const SPEEDS: Record<Speed, { label: string; interval: number; minutes: number }> = {
-  slow: { label: "SLOW", interval: 820, minutes: 1 },
-  normal: { label: "NORMAL", interval: 380, minutes: 1 },
-  fast: { label: "FAST", interval: 200, minutes: 2 },
-  veryFast: { label: "VERY FAST", interval: 90, minutes: 4 },
+  slow: { label: "Slow", interval: 820, minutes: 1 },
+  normal: { label: "Normal", interval: 380, minutes: 1 },
+  fast: { label: "Fast", interval: 200, minutes: 2 },
+  veryFast: { label: "Very fast", interval: 90, minutes: 4 },
 };
 
 const MODES: Array<{ value: CommentaryMode; label: string; hint: string }> = [
-  { value: "full", label: "FULL", hint: "Every pass, shot, and challenge" },
-  { value: "highlights", label: "KEY HIGHLIGHTS", hint: "Chances, cards, and substitutions" },
-  { value: "instant", label: "INSTANT RESULT", hint: "Simulate the rest immediately" },
+  { value: "full", label: "Full", hint: "Every pass, shot, and challenge" },
+  { value: "highlights", label: "Key highlights", hint: "Chances, cards, and substitutions" },
+  { value: "instant", label: "Instant result", hint: "Simulate the rest immediately" },
 ];
 
 const TONE_CLASS: Record<CommentaryTone, string> = {
@@ -265,15 +265,15 @@ export function LiveMatchScreen({
 
   if (loading && !live) {
     return (
-      <Panel title="MATCHDAY" className="h-full">
-        <LoadingBlock label="BUILDING THE TEAM SHEETS" />
+      <Panel title="Matchday" className="h-full">
+        <LoadingBlock label="Building the team sheets" />
       </Panel>
     );
   }
 
   if (!live) {
     return (
-      <Panel title="MATCHDAY" className="h-full">
+      <Panel title="Matchday" className="h-full">
         <div className="p-4">
           <ErrorBlock message={error ?? "The live match could not start."} />
           <div className="mt-3 flex gap-2">
@@ -345,10 +345,10 @@ export function LiveMatchScreen({
       <div className="grid min-h-0 flex-1 gap-2 xl:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)]">
         <Panel
           className="min-h-[320px]"
-          title={`COMMENTARY · ${MODES.find((entry) => entry.value === mode)?.label ?? ""}`}
+          title={`Commentary · ${MODES.find((entry) => entry.value === mode)?.label ?? ""}`}
           right={
             <span className="text-[9px] tracking-[0.1em] text-faint">
-              {mode === "full" ? "EVERY EVENT" : mode === "highlights" ? "KEY MOMENTS" : "RESULT ONLY"}
+              {mode === "full" ? "Every event" : mode === "highlights" ? "Key moments" : "Result only"}
             </span>
           }
           bodyClassName="min-h-0 overflow-y-auto"
@@ -393,14 +393,14 @@ export function LiveMatchScreen({
         </Panel>
 
         <div className="flex min-h-0 flex-col gap-2">
-          <Panel title="PITCH ZONE" bodyClassName="p-2.5">
+          <Panel title="Pitch zone" bodyClassName="p-2.5">
             <PitchZone live={live} />
           </Panel>
-          <Panel title="MATCH STATS" bodyClassName="p-2.5">
+          <Panel title="Match stats" bodyClassName="p-2.5">
             <MatchStats live={live} />
           </Panel>
           <Panel
-            title={`PLAYER RATINGS · ${userTeam.shortName} v ${opponent.shortName}`}
+            title={`Player ratings · ${userTeam.shortName} v ${opponent.shortName}`}
             className="min-h-[220px]"
             bodyClassName="min-h-0 overflow-y-auto"
           >
@@ -413,16 +413,16 @@ export function LiveMatchScreen({
       </div>
 
       <Panel
-        title="TOUCHLINE"
+        title="Touchline"
         right={
           <span className="text-[9px] tracking-[0.1em] text-faint">
             {scoreLocked
-              ? "MATCH COMPLETE"
+              ? "Match complete"
               : live.paused
                 ? live.minute === 45
-                  ? "HALF TIME — CHANGES ALLOWED"
-                  : "PAUSED — CHANGES APPLY NEXT MINUTE"
-                : "PRESS SPACE TO PAUSE"}
+                  ? "Half time — changes allowed"
+                  : "Paused — changes apply next minute"
+                : "Press Space to pause"}
           </span>
         }
         bodyClassName="p-2.5"
@@ -431,7 +431,7 @@ export function LiveMatchScreen({
           <div className="flex flex-col gap-2">
             <TacticsControls live={live} busy={touchlineBusy} onChange={setLiveTactics} />
             <div className="flex items-center justify-between border-t border-line-soft pt-2 text-[10px]">
-              <span className="tracking-[0.12em] text-faint">SUBSTITUTIONS</span>
+              <span className="tracking-[0.12em] text-faint">Substitutions</span>
               <span className="tabnum text-muted">
                 {live.maxSubstitutions - live.substitutionsLeft} / {live.maxSubstitutions} used
               </span>
@@ -460,7 +460,7 @@ export function LiveMatchScreen({
               FULL TIME · {live.home.name} {live.home.score}–{live.away.score} {live.away.name}
             </p>
             <p className="mt-0.5 text-[9px] text-faint">
-              Result, player ratings, and match stats are committed and saved to SQLite.
+              Result, player ratings, and match stats are final.
             </p>
           </div>
           <div className="flex gap-2">
@@ -490,12 +490,12 @@ export function LiveMatchScreen({
 
 function Scoreboard({ live }: { live: LiveMatch }) {
   const status = live.finished
-    ? "FULL TIME"
+    ? "Full time"
     : live.minute === 45
-      ? "HALF TIME"
+      ? "Half time"
       : live.paused
-        ? "PAUSED"
-        : "LIVE";
+        ? "Paused"
+        : "Live";
   return (
     <Panel bodyClassName="p-0">
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 py-3">
@@ -529,7 +529,7 @@ function Scoreboard({ live }: { live: LiveMatch }) {
       <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 border-t border-line-soft px-3 py-1.5 text-[9px] tracking-[0.1em] text-faint">
         <span>{live.leagueName.toUpperCase()}</span>
         <span>MATCHDAY {live.matchday}</span>
-        <span>{formatDate(live.dateIso).toUpperCase()}</span>
+        <span className="tabnum">{formatDate(live.dateIso)}</span>
         <span>{live.venue.toUpperCase()}</span>
       </div>
     </Panel>
@@ -548,7 +548,7 @@ function TeamHeader({ team, side }: { team: LiveTeam; side: "home" | "away" }) {
       <div className={cn("min-w-0", side === "away" && "order-first")}>
         <p className="truncate text-sm font-semibold text-paper">{team.name}</p>
         <p className="text-[9px] tracking-[0.1em] text-faint">
-          {team.isUser ? "YOUR CLUB" : "OPPOSITION"}
+          {team.isUser ? "Your club" : "Opposition"}
         </p>
       </div>
       <Crest
@@ -593,12 +593,12 @@ function ControlBar({
             : "border-gold/45 bg-gold/10 text-gold",
         )}
       >
-        {locked ? "FULL TIME" : live.paused ? "▶ PLAY" : "❚❚ PAUSE"}
+        {locked ? "Full time" : live.paused ? "▶ Play" : "❚❚ Pause"}
         <span className="text-[8px] tracking-[0.08em] opacity-70">SPACE</span>
       </button>
 
       <Segmented
-        label="SPEED"
+        label="Speed"
         values={(["slow", "normal", "fast", "veryFast"] as const).map((value) => ({
           value,
           label: SPEEDS[value].label,
@@ -607,7 +607,7 @@ function ControlBar({
         onChange={(value) => onSpeed(value as Speed)}
       />
       <Segmented
-        label="COMMENTARY"
+        label="Commentary"
         values={MODES.map((entry) => ({ value: entry.value, label: entry.label }))}
         active={mode}
         onChange={(value) => onMode(value as CommentaryMode)}
@@ -618,7 +618,7 @@ function ControlBar({
         disabled={locked}
         className="ml-auto h-7 border border-line bg-ink-850 px-2.5 text-[9px] tracking-[0.1em] text-muted hover:border-gold/40 hover:text-gold disabled:opacity-40"
       >
-        SIMULATE TO FULL TIME
+        Simulate to full time
       </button>
     </div>
   );
@@ -661,12 +661,12 @@ function PitchZone({ live }: { live: LiveMatch }) {
   const length = Math.max(0, Math.min(4, live.ball.zoneLength));
   const lane = Math.max(0, Math.min(2, live.ball.zoneLane));
   const possessionTeam = live.ball.possession === "home" ? live.home : live.away;
-  const third = length <= 1 ? "HOME THIRD" : length === 2 ? "MIDDLE THIRD" : "AWAY THIRD";
+  const third = length <= 1 ? "Home third" : length === 2 ? "Middle third" : "Away third";
   const marker = 8 + (length / 4) * 84;
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="relative h-[148px] overflow-hidden border border-[#3d5a46] bg-[#0b2215]">
+      <div className="relative h-[148px] overflow-hidden rounded-md border border-emerald-400/15 bg-ink-950">
         <div className="absolute inset-y-2 left-2 w-6 border border-line/70" />
         <div className="absolute inset-y-2 right-2 w-6 border border-line/70" />
         <div className="absolute left-1/2 top-0 h-full w-px bg-line/50" />
@@ -700,9 +700,9 @@ function PitchZone({ live }: { live: LiveMatch }) {
       </div>
       <div>
         <div className="flex items-center justify-between text-[8px] tracking-[0.12em] text-faint">
-          <span>OWN THIRD</span>
+          <span>Own third</span>
           <span className="text-muted">{third}</span>
-          <span>ATTACKING THIRD</span>
+          <span>Attacking third</span>
         </div>
         <div className="relative mt-1 h-[8px] bg-ink-800">
           <div className="absolute inset-y-0 left-0 w-1/3 border-r border-ink-950 bg-white/5" />
@@ -721,24 +721,24 @@ function MatchStats({ live }: { live: LiveMatch }) {
   return (
     <div className="flex flex-col gap-1">
       <StatRow
-        label="POSSESSION"
+        label="Possession"
         home={`${(live.stats.possessionHome ?? 50).toFixed(0)}%`}
         away={`${(live.stats.possessionAway ?? 50).toFixed(0)}%`}
         homeShare={(live.stats.possessionHome ?? 50) / 100}
       />
-      <StatRow label="SHOTS" home={live.stats.home.shots} away={live.stats.away.shots} />
+      <StatRow label="Shots" home={live.stats.home.shots} away={live.stats.away.shots} />
       <StatRow
-        label="ON TARGET"
+        label="On target"
         home={live.stats.home.shotsOnTarget}
         away={live.stats.away.shotsOnTarget}
       />
-      <StatRow label="FOULS" home={live.stats.home.fouls} away={live.stats.away.fouls} />
+      <StatRow label="Fouls" home={live.stats.home.fouls} away={live.stats.away.fouls} />
       <StatRow
-        label="EXPECTED GOALS"
+        label="Expected goals"
         home={(live.stats.home.xg ?? 0).toFixed(2)}
         away={(live.stats.away.xg ?? 0).toFixed(2)}
       />
-      <StatRow label="SAVES" home={live.stats.home.saves} away={live.stats.away.saves} />
+      <StatRow label="Saves" home={live.stats.home.saves} away={live.stats.away.saves} />
     </div>
   );
 }
@@ -760,7 +760,7 @@ function StatRow({
   const share = homeShare ?? (total === 0 ? 0.5 : numericHome / total);
   return (
     <div>
-      <div className="flex items-center justify-between text-[9px]">
+      <div className="flex items-center justify-between text-[10px]">
         <span className="w-9 text-left tabnum text-paper">{home}</span>
         <span className="tracking-[0.1em] text-faint">{label}</span>
         <span className="w-9 text-right tabnum text-paper">{away}</span>
@@ -804,7 +804,7 @@ function PlayerRatingRow({ player }: { player: LivePlayer }) {
       <span className="min-w-0 flex-1 truncate text-paper/90">
         {player.name}
         {player.yellowCards > 0 ? <span className="ml-1 text-gold">■</span> : null}
-        {player.sentOff ? <span className="ml-1 text-danger">OFF</span> : null}
+        {player.sentOff ? <span className="ml-1 text-danger">Off</span> : null}
         {player.injured ? <span className="ml-1 text-danger">+</span> : null}
       </span>
       <ConditionBar value={Math.round(player.stamina ?? 0)} showValue={false} className="scale-90" />
@@ -828,19 +828,19 @@ function TacticsControls({
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between">
-        <span className="text-[9px] tracking-[0.12em] text-faint">IN-MATCH INSTRUCTIONS</span>
+        <span className="text-[9px] tracking-[0.12em] text-faint">In-match instructions</span>
         <span className="text-[9px] tabnum text-muted">{live.userTactics.formation}</span>
       </div>
       <div className={cn("flex flex-col gap-1.5", locked && "opacity-50")}>
         {(
           [
-            ["MENTALITY", "mentality", MENTALITIES, live.userTactics.mentality],
-            ["PASSING", "passing", PASSING, live.userTactics.passing],
-            ["PRESSING", "pressing", PRESSING, live.userTactics.pressing],
+            ["Mentality", "mentality", MENTALITIES, live.userTactics.mentality],
+            ["Passing", "passing", PASSING, live.userTactics.passing],
+            ["Pressing", "pressing", PRESSING, live.userTactics.pressing],
           ] as const
         ).map(([label, key, values, active]) => (
           <div key={key} className="flex items-center gap-2">
-            <span className="w-[62px] shrink-0 text-[8px] tracking-[0.12em] text-faint">{label}</span>
+            <span className="w-[62px] shrink-0 text-[10px] text-faint">{label}</span>
             <div className="flex min-w-0 flex-wrap items-center">
               {values.map((value) => (
                 <button
@@ -849,7 +849,7 @@ function TacticsControls({
                   disabled={locked}
                   onClick={() => onChange({ [key]: value })}
                   className={cn(
-                    "-ml-px h-6 border px-2 text-[8px] uppercase tracking-[0.06em] first:ml-0",
+                    "-ml-px h-6 border px-2 text-[10px] capitalize first:ml-0",
                     active === value ? "segmented-active relative z-10" : "segmented",
                   )}
                 >
@@ -888,14 +888,14 @@ function SubstitutionDesk({
   return (
     <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
       <SubList
-        title="ON THE PITCH"
+        title="On the pitch"
         players={onPitch}
         selected={selectedOff}
         onSelect={(id) => onSelectOff(selectedOff === id ? null : id)}
         disabled={disabled}
       />
       <SubList
-        title="BENCH"
+        title="Bench"
         players={bench}
         selected={selectedOn}
         onSelect={(id) => onSelectOn(selectedOn === id ? null : id)}
@@ -906,11 +906,11 @@ function SubstitutionDesk({
         <p className="text-[8px] tracking-[0.08em] text-faint">
           {disabled
             ? live.finished
-              ? "MATCH COMPLETE"
+              ? "Match complete"
               : live.substitutionsLeft === 0
-                ? "ALL SUBSTITUTIONS USED"
-                : "PAUSE TO CHANGE"
-            : `${live.substitutionsLeft} SUBSTITUTION${live.substitutionsLeft === 1 ? "" : "S"} LEFT`}
+                ? "All substitutions used"
+                : "Pause to change"
+            : `${live.substitutionsLeft} substitution${live.substitutionsLeft === 1 ? "" : "s"} left`}
         </p>
         <button
           type="button"
@@ -918,7 +918,7 @@ function SubstitutionDesk({
           disabled={disabled || selectedOff === null || selectedOn === null}
           className="h-7 min-w-[104px] border border-mint/45 bg-mint/10 px-2 text-[9px] font-semibold tracking-[0.1em] text-mint hover:bg-mint/20 disabled:opacity-40"
         >
-          MAKE SUBSTITUTION
+          Make substitution
         </button>
       </div>
     </div>

@@ -1,0 +1,730 @@
+//! Derived presentation data for the club picker, command palette, division
+//! leaders, and season cash-flow summary.
+//!
+//! Everything here is read-only. The simulation state is never mutated, and the
+//! money figures are clearly labelled estimates on the frontend.
+
+use std::collections::HashMap;
+
+use db::WorldPackFiles;
+use sim_core::{Club, Game, Player, Position, PositionGroup};
+
+use crate::game_dto::{
+    ClubFinanceSummaryView, ClubOptionView, ClubPreviewPlayerView, FinanceLineView,
+    LeagueLeaderView, LeagueLeadersView, NationOptionView, WorldOptionsView, WorldSearchResultView,
+};
+
+fn position_group_code(position: Position) -> &'static str {
+    match position.group() {
+        PositionGroup::Goalkeeper => "GK",
+        PositionGroup::Defence => "DEF",
+        PositionGroup::Midfield => "MID",
+        PositionGroup::Attack => "ATT",
+    }
+}
+
+fn pack_position(value: &str) -> Position {
+    let canonical = value.to_ascii_lowercase();
+    match canonical.as_str() {
+        "goalkeeper" | "gk" => Position::Goalkeeper,
+        "centre_back" | "centre-back" | "dc" => Position::CentreBack,
+        "left_back" | "left-back" | "dl" => Position::LeftBack,
+        "right_back" | "right-back" | "dr" => Position::RightBack,
+        "defensive_midfielder" | "defensive-midfielder" | "dm" => Position::DefensiveMidfielder,
+        "centre_midfielder" | "centre-midfielder" | "mc" => Position::CentreMidfielder,
+        "attacking_midfielder" | "attacking-midfielder" | "am" => Position::AttackingMidfielder,
+        "left_wing" | "left-wing" | "aml" => Position::LeftWing,
+        "right_wing" | "right-wing" | "amr" => Position::RightWing,
+        _ => Position::Striker,
+    }
+}
+
+/// A plain-English board target for the club picker. It is presentation copy,
+/// not a stored simulation rule.
+pub fn board_expectation(reputation: u8, league_average: f32) -> &'static str {
+    let reputation = f32::from(reputation);
+    if reputation >= league_average + 3.0 {
+        "Challenge at the top"
+    } else if reputation >= league_average + 1.0 {
+        "Push for the top half"
+    } else if reputation >= league_average - 1.0 {
+        "Establish mid-table"
+    } else {
+        "Battle for survival"
+    }
+}
+
+fn league_averages(clubs: impl Iterator<Item = (u32, u8)>) -> HashMap<u32, f32> {
+    let mut totals: HashMap<u32, (f32, u32)> = HashMap::new();
+    for (league_id, reputation) in clubs {
+        let entry = totals.entry(league_id).or_insert((0.0, 0));
+        entry.0 += f32::from(reputation);
+        entry.1 += 1;
+    }
+    totals
+        .into_iter()
+        .map(|(league_id, (total, count))| {
+            (
+                league_id,
+                if count == 0 {
+                    0.0
+                } else {
+                    total / count as f32
+                },
+            )
+        })
+        .collect()
+}
+
+fn world_top_players(game: &Game, club_id: u32) -> Vec<ClubPreviewPlayerView> {
+    let mut players: Vec<&Player> = game.world.players_of_club(club_id).collect();
+    players.sort_by(|first, second| {
+        second
+            .hidden
+            .current_ability
+            .cmp(&first.hidden.current_ability)
+            .then_with(|| first.name.cmp(&second.name))
+    });
+    players
+        .into_iter()
+        .take(3)
+        .map(|player| ClubPreviewPlayerView {
+            id: player.id,
+            name: player.name.clone(),
+            position: player.position.code().to_string(),
+            position_group: position_group_code(player.position).to_string(),
+            current_ability: player.hidden.current_ability,
+        })
+        .collect()
+}
+
+/// All selector clubs for the live world, enriched with picker preview data.
+pub fn world_club_options(game: &Game) -> Vec<ClubOptionView> {
+    let averages = league_averages(
+        game.world
+            .clubs
+            .iter()
+            .map(|club| (club.league_id, club.reputation)),
+    );
+    let mut options: Vec<ClubOptionView> = game
+        .world
+        .clubs
+        .iter()
+        .map(|club| {
+            let league_name = game
+                .world
+                .league(club.league_id)
+                .map_or_else(|| "League".to_string(), |league| league.name.clone());
+            let nation = game
+                .world
+                .nation(club.nation_id)
+                .map_or_else(|| "Unknown".to_string(), |nation| nation.name.clone());
+            ClubOptionView {
+                id: club.id,
+                name: club.name.clone(),
+                short_name: club.short_name.clone(),
+                league_id: club.league_id,
+                league_name,
+                nation,
+                reputation: club.reputation,
+                primary_color: club.colors.primary.to_hex(),
+                secondary_color: club.colors.secondary.to_hex(),
+                stadium_name: club.stadium.name.clone(),
+                stadium_capacity: club.stadium.capacity,
+                balance: club.balance,
+                wage_budget: club.wage_budget,
+                board_expectation: board_expectation(
+                    club.reputation,
+                    averages.get(&club.league_id).copied().unwrap_or(10.0),
+                )
+                .to_string(),
+                top_players: world_top_players(game, club.id),
+            }
+        })
+        .collect();
+    options.sort_by(|first, second| {
+        first
+            .nation
+            .cmp(&second.nation)
+            .then_with(|| first.league_name.cmp(&second.league_name))
+            .then_with(|| second.reputation.cmp(&first.reputation))
+            .then_with(|| first.name.cmp(&second.name))
+    });
+    options
+}
+
+fn pack_player_score(position: Position, attributes: &db::PackAttributes) -> u8 {
+    let values = match position.group() {
+        PositionGroup::Goalkeeper => [
+            attributes.goalkeeping,
+            attributes.decisions,
+            attributes.composure,
+            attributes.strength,
+            attributes.leadership,
+        ],
+        PositionGroup::Defence => [
+            attributes.tackling,
+            attributes.marking,
+            attributes.strength,
+            attributes.decisions,
+            attributes.pace,
+        ],
+        PositionGroup::Midfield => [
+            attributes.passing,
+            attributes.vision,
+            attributes.stamina,
+            attributes.decisions,
+            attributes.dribbling,
+        ],
+        PositionGroup::Attack => [
+            attributes.finishing,
+            attributes.dribbling,
+            attributes.pace,
+            attributes.composure,
+            attributes.crossing,
+        ],
+    };
+    let total: i64 = values.iter().sum();
+    u8::try_from((total / values.len() as i64).clamp(1, 20)).unwrap_or(1)
+}
+
+/// Selector clubs for a world pack that has not been imported yet. Numeric ids
+/// match the importer's file-order mapping so profile links work immediately.
+pub fn pack_club_options(pack: &WorldPackFiles) -> Vec<ClubOptionView> {
+    let nation_names: HashMap<&str, &str> = pack
+        .nations
+        .iter()
+        .map(|nation| (nation.id.as_str(), nation.name.as_str()))
+        .collect();
+    let league_names: HashMap<&str, &str> = pack
+        .leagues
+        .iter()
+        .map(|league| (league.id.as_str(), league.name.as_str()))
+        .collect();
+    let league_ids: HashMap<&str, u32> = pack
+        .leagues
+        .iter()
+        .enumerate()
+        .map(|(index, league)| {
+            (
+                league.id.as_str(),
+                u32::try_from(index + 1).unwrap_or(u32::MAX),
+            )
+        })
+        .collect();
+    let averages = league_averages(pack.clubs.iter().filter_map(|club| {
+        let league_id = league_ids.get(club.league_id.as_str()).copied()?;
+        Some((
+            league_id,
+            u8::try_from(club.reputation).unwrap_or(1).clamp(1, 20),
+        ))
+    }));
+
+    let mut top_by_club: HashMap<&str, Vec<(u8, u32, String, String, String)>> = HashMap::new();
+    for (index, player) in pack.players.iter().enumerate() {
+        let Some(club_id) = player.club_id.as_deref() else {
+            continue;
+        };
+        let position = pack_position(&player.position);
+        let score = pack_player_score(position, &player.attributes);
+        top_by_club.entry(club_id).or_default().push((
+            score,
+            u32::try_from(index + 1).unwrap_or(u32::MAX),
+            player.name.clone(),
+            position.code().to_string(),
+            position_group_code(position).to_string(),
+        ));
+    }
+
+    let mut options: Vec<ClubOptionView> = pack
+        .clubs
+        .iter()
+        .enumerate()
+        .map(|(index, club)| {
+            let mut top = top_by_club.remove(club.id.as_str()).unwrap_or_default();
+            top.sort_by(|first, second| {
+                second.0.cmp(&first.0).then_with(|| first.2.cmp(&second.2))
+            });
+            let top_players = top
+                .into_iter()
+                .take(3)
+                .map(
+                    |(score, id, name, position, position_group)| ClubPreviewPlayerView {
+                        id,
+                        name,
+                        position,
+                        position_group,
+                        current_ability: score,
+                    },
+                )
+                .collect();
+            let reputation = u8::try_from(club.reputation).unwrap_or(1).clamp(1, 20);
+            ClubOptionView {
+                id: u32::try_from(index + 1).unwrap_or(u32::MAX),
+                name: club.name.clone(),
+                short_name: club.short_name.clone(),
+                league_id: league_ids
+                    .get(club.league_id.as_str())
+                    .copied()
+                    .unwrap_or(0),
+                league_name: league_names
+                    .get(club.league_id.as_str())
+                    .copied()
+                    .unwrap_or("League")
+                    .to_string(),
+                nation: nation_names
+                    .get(club.nation_id.as_str())
+                    .copied()
+                    .unwrap_or("Unknown")
+                    .to_string(),
+                reputation,
+                primary_color: club.colors.primary.clone(),
+                secondary_color: club.colors.secondary.clone(),
+                stadium_name: club.stadium.name.clone(),
+                stadium_capacity: u32::try_from(club.stadium.capacity).unwrap_or(0),
+                balance: club.balance,
+                wage_budget: u32::try_from(club.wage_budget).unwrap_or(0),
+                board_expectation: board_expectation(
+                    reputation,
+                    averages
+                        .get(&index_league_id(&league_ids, club.league_id.as_str()))
+                        .copied()
+                        .unwrap_or(10.0),
+                )
+                .to_string(),
+                top_players,
+            }
+        })
+        .collect();
+    options.sort_by(|first, second| {
+        first
+            .nation
+            .cmp(&second.nation)
+            .then_with(|| first.league_name.cmp(&second.league_name))
+            .then_with(|| second.reputation.cmp(&first.reputation))
+            .then_with(|| first.name.cmp(&second.name))
+    });
+    options
+}
+
+fn index_league_id(league_ids: &HashMap<&str, u32>, slug: &str) -> u32 {
+    league_ids.get(slug).copied().unwrap_or(0)
+}
+
+/// Club and nation selectors for the live world.
+pub fn world_options(game: &Game) -> WorldOptionsView {
+    let clubs = world_club_options(game);
+    let mut nations: Vec<NationOptionView> = game
+        .world
+        .nations
+        .iter()
+        .map(|nation| NationOptionView {
+            id: nation.id,
+            name: nation.name.clone(),
+            code: nation.code.clone(),
+        })
+        .collect();
+    nations.sort_by(|first, second| first.name.cmp(&second.name));
+    WorldOptionsView { nations, clubs }
+}
+
+/// Fast name search used by the global command palette. Results are sectioned
+/// by entity kind but ranked globally so a prefix match always wins.
+pub fn search_world(game: &Game, query: &str, limit: u32) -> Vec<WorldSearchResultView> {
+    let needle = query.trim().to_ascii_lowercase();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let limit = limit.clamp(1, 50) as usize;
+    let mut results: Vec<(u8, WorldSearchResultView)> = Vec::new();
+
+    for player in &game.world.players {
+        if results.len() > 400 {
+            break;
+        }
+        let club_name = player
+            .club_id
+            .and_then(|club_id| game.world.club(club_id))
+            .map_or_else(|| "Free agent".to_string(), |club| club.name.clone());
+        let haystack = format!("{} {} {}", player.name, club_name, player.position.code());
+        let haystack = haystack.to_ascii_lowercase();
+        if !haystack.contains(&needle) {
+            continue;
+        }
+        let score = if player.name.to_ascii_lowercase().starts_with(&needle) {
+            0
+        } else if club_name.to_ascii_lowercase().starts_with(&needle) {
+            1
+        } else {
+            2
+        };
+        results.push((
+            score,
+            WorldSearchResultView {
+                kind: "player".to_string(),
+                id: player.id,
+                label: player.name.clone(),
+                sublabel: format!("{} · {}", club_name, player.position.code()),
+                badge: player.position.code().to_string(),
+            },
+        ));
+    }
+
+    for club in &game.world.clubs {
+        let league_name = game
+            .world
+            .league(club.league_id)
+            .map_or_else(|| "League".to_string(), |league| league.name.clone());
+        let haystack =
+            format!("{} {} {}", club.name, club.short_name, league_name).to_ascii_lowercase();
+        if !haystack.contains(&needle) {
+            continue;
+        }
+        let score = if club.name.to_ascii_lowercase().starts_with(&needle) {
+            0
+        } else if club.short_name.to_ascii_lowercase().starts_with(&needle) {
+            1
+        } else {
+            2
+        };
+        results.push((
+            score,
+            WorldSearchResultView {
+                kind: "club".to_string(),
+                id: club.id,
+                label: club.name.clone(),
+                sublabel: league_name,
+                badge: club.short_name.clone(),
+            },
+        ));
+    }
+
+    for league in &game.world.leagues {
+        let nation = game
+            .world
+            .nation(league.nation_id)
+            .map_or_else(|| "Unknown".to_string(), |nation| nation.name.clone());
+        let haystack = format!("{} {}", league.name, nation).to_ascii_lowercase();
+        if !haystack.contains(&needle) {
+            continue;
+        }
+        let score = if league.name.to_ascii_lowercase().starts_with(&needle) {
+            0
+        } else {
+            2
+        };
+        results.push((
+            score,
+            WorldSearchResultView {
+                kind: "league".to_string(),
+                id: league.id,
+                label: league.name.clone(),
+                sublabel: nation,
+                badge: format!("T{}", league.tier),
+            },
+        ));
+    }
+
+    results.sort_by(|first, second| {
+        first
+            .0
+            .cmp(&second.0)
+            .then_with(|| first.1.kind.cmp(&second.1.kind))
+            .then_with(|| first.1.label.cmp(&second.1.label))
+    });
+    results
+        .into_iter()
+        .take(limit)
+        .map(|(_, result)| result)
+        .collect()
+}
+
+fn leader_from_stats(
+    game: &Game,
+    stats: &sim_core::PlayerSeasonStats,
+    value: f64,
+    secondary: String,
+) -> Option<LeagueLeaderView> {
+    let player = game.world.player(stats.player_id)?;
+    let club = player
+        .club_id
+        .and_then(|club_id| game.world.club(club_id))?;
+    Some(LeagueLeaderView {
+        player_id: player.id,
+        player_name: player.name.clone(),
+        club_id: club.id,
+        club_name: club.name.clone(),
+        position: player.position.code().to_string(),
+        position_group: position_group_code(player.position).to_string(),
+        value,
+        secondary,
+    })
+}
+
+/// Top scorers, assisters, and rated players for one division.
+pub fn league_leaders(game: &Game, league_id: u32, limit: u32) -> Option<LeagueLeadersView> {
+    let league = game.world.league(league_id)?;
+    let limit = limit.clamp(1, 10) as usize;
+    let league_name = league.name.clone();
+    let season_label = game.season_label();
+    let mut scorers: Vec<LeagueLeaderView> = Vec::new();
+    let mut assists: Vec<LeagueLeaderView> = Vec::new();
+    let mut rated: Vec<LeagueLeaderView> = Vec::new();
+
+    for stats in game.player_stats.values() {
+        let Some(player) = game.world.player(stats.player_id) else {
+            continue;
+        };
+        let Some(club_id) = player.club_id else {
+            continue;
+        };
+        let Some(club) = game.world.club(club_id) else {
+            continue;
+        };
+        if club.league_id != league_id {
+            continue;
+        }
+        if stats.apps == 0 {
+            continue;
+        }
+        if let Some(leader) = leader_from_stats(
+            game,
+            stats,
+            f64::from(stats.goals),
+            format!("{} assists · {} apps", stats.assists, stats.apps),
+        ) {
+            if stats.goals > 0 {
+                scorers.push(leader);
+            }
+        }
+        if let Some(leader) = leader_from_stats(
+            game,
+            stats,
+            f64::from(stats.assists),
+            format!("{} goals · {} apps", stats.goals, stats.apps),
+        ) {
+            if stats.assists > 0 {
+                assists.push(leader);
+            }
+        }
+        if stats.rating_count > 0 {
+            if let Some(leader) = leader_from_stats(
+                game,
+                stats,
+                stats.average_rating(),
+                format!("{} apps", stats.apps),
+            ) {
+                rated.push(leader);
+            }
+        }
+    }
+
+    scorers.sort_by(|first, second| {
+        second
+            .value
+            .partial_cmp(&first.value)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| first.player_name.cmp(&second.player_name))
+    });
+    assists.sort_by(|first, second| {
+        second
+            .value
+            .partial_cmp(&first.value)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| first.player_name.cmp(&second.player_name))
+    });
+    rated.sort_by(|first, second| {
+        second
+            .value
+            .partial_cmp(&first.value)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| first.player_name.cmp(&second.player_name))
+    });
+    scorers.truncate(limit);
+    assists.truncate(limit);
+    rated.truncate(limit);
+
+    Some(LeagueLeadersView {
+        league_id,
+        league_name,
+        season_label,
+        top_scorers: scorers,
+        top_assists: assists,
+        top_rated: rated,
+    })
+}
+
+fn transfer_totals(game: &Game, club_id: u32) -> (i64, i64) {
+    let mut incoming = 0i64;
+    let mut outgoing = 0i64;
+    for record in &game.transfer_history {
+        if record.season_start_year != game.season_start_year {
+            continue;
+        }
+        if record.to_club_id == club_id {
+            outgoing = outgoing.saturating_add(record.fee);
+        }
+        if record.from_club_id == Some(club_id) {
+            incoming = incoming.saturating_add(record.fee);
+        }
+    }
+    (incoming, outgoing)
+}
+
+/// Season-to-date cash-flow estimate for the finances screen. The inputs are
+/// existing simulation numbers; the split is presentation and is labelled as an
+/// estimate in the UI.
+pub fn finance_summary(game: &Game, club: &Club) -> ClubFinanceSummaryView {
+    let weeks_elapsed = (game.days_simulated / 7).max(1);
+    let home_matches_played = game
+        .world
+        .fixtures
+        .iter()
+        .filter(|fixture| {
+            fixture.season_start_year == game.season_start_year
+                && fixture.home_club_id == club.id
+                && fixture.result.is_some()
+        })
+        .count() as u32;
+    let weekly_wage_spend: i64 = game
+        .world
+        .players_of_club(club.id)
+        .map(|player| i64::from(player.wage))
+        .sum();
+    let (transfer_income, transfer_spend) = transfer_totals(game, club.id);
+    let ticket_price = i64::from(club.reputation.clamp(1, 20)) + 12;
+    let matchday_income = i64::from(home_matches_played)
+        .saturating_mul(i64::from(club.stadium.capacity))
+        .saturating_mul(ticket_price);
+    let commercial_income = i64::from(club.reputation)
+        .saturating_mul(180_000)
+        .saturating_mul(i64::from(weeks_elapsed))
+        / 52;
+    let wage_spend = weekly_wage_spend.saturating_mul(i64::from(weeks_elapsed));
+    let matchday_cost = i64::from(home_matches_played)
+        .saturating_mul(i64::from(club.stadium.capacity))
+        .saturating_mul(3);
+    let operations = i64::from(club.reputation)
+        .saturating_mul(35_000)
+        .saturating_mul(i64::from(weeks_elapsed))
+        / 52;
+
+    let income = vec![
+        FinanceLineView {
+            label: "Matchday".to_string(),
+            amount: matchday_income,
+            hint: format!("{home_matches_played} home games · est. gate"),
+        },
+        FinanceLineView {
+            label: "Commercial".to_string(),
+            amount: commercial_income,
+            hint: "Sponsors and matchday hospitality".to_string(),
+        },
+        FinanceLineView {
+            label: "Transfers in".to_string(),
+            amount: transfer_income,
+            hint: "Fees received this season".to_string(),
+        },
+    ];
+    let expenditure = vec![
+        FinanceLineView {
+            label: "Wages".to_string(),
+            amount: wage_spend,
+            hint: format!("{} weeks at the current bill", weeks_elapsed),
+        },
+        FinanceLineView {
+            label: "Transfers out".to_string(),
+            amount: transfer_spend,
+            hint: "Fees paid this season".to_string(),
+        },
+        FinanceLineView {
+            label: "Matchday costs".to_string(),
+            amount: matchday_cost,
+            hint: "Stewarding, pitch, and staff".to_string(),
+        },
+        FinanceLineView {
+            label: "Operations".to_string(),
+            amount: operations,
+            hint: "Academy, travel, and administration".to_string(),
+        },
+    ];
+    let total_income = income.iter().map(|line| line.amount).sum();
+    let total_expenditure = expenditure.iter().map(|line| line.amount).sum();
+
+    ClubFinanceSummaryView {
+        season_label: game.season_label(),
+        weeks_elapsed,
+        home_matches_played,
+        income,
+        expenditure,
+        total_income,
+        total_expenditure,
+        net: total_income - total_expenditure,
+        annual_wage_bill: weekly_wage_spend.saturating_mul(52),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sim_core::{Game, NewGameConfig};
+
+    fn game() -> Game {
+        Game::new(NewGameConfig::default()).expect("new game")
+    }
+
+    #[test]
+    fn club_options_carry_picker_previews() {
+        let game = game();
+        let options = world_club_options(&game);
+        assert_eq!(options.len(), game.world.clubs.len());
+        let option = options.first().expect("club option");
+        assert!(option.primary_color.starts_with('#'));
+        assert!(!option.stadium_name.is_empty());
+        assert!(option.stadium_capacity > 0);
+        assert!(option.top_players.len() <= 3);
+        assert!(!option.board_expectation.is_empty());
+    }
+
+    #[test]
+    fn palette_search_ranks_players_and_clubs() {
+        let game = game();
+        let club = game.user_club();
+        let results = search_world(&game, &club.name, 10);
+        assert!(!results.is_empty());
+        assert!(results.iter().any(|entry| entry.kind == "club"));
+        let player_stem: String = game
+            .world
+            .players_of_club(game.user_club_id)
+            .next()
+            .expect("squad player")
+            .name
+            .chars()
+            .take(4)
+            .collect();
+        assert!(search_world(&game, &player_stem, 10)
+            .iter()
+            .any(|entry| entry.kind == "player"));
+        assert!(search_world(&game, "  ", 10).is_empty());
+    }
+
+    #[test]
+    fn finance_summary_is_non_negative_and_labelled() {
+        let game = game();
+        let summary = finance_summary(&game, game.user_club());
+        assert!(summary.total_income >= 0);
+        assert!(summary.annual_wage_bill > 0);
+        assert_eq!(summary.income.len(), 3);
+        assert!(summary.expenditure.len() >= 3);
+    }
+
+    #[test]
+    fn league_leaders_only_use_the_requested_division() {
+        let game = game();
+        let leaders = league_leaders(&game, game.user_league_id(), 5).expect("league");
+        assert_eq!(leaders.league_id, game.user_league_id());
+        assert!(leaders.top_scorers.len() <= 5);
+        assert!(leaders.top_assists.len() <= 5);
+        assert!(leaders.top_rated.len() <= 5);
+    }
+}

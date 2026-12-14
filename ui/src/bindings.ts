@@ -89,8 +89,22 @@ export const commands = {
 	markAllInboxRead: (options?: InvokeOptions) => __TAURI_INVOKE<number>("mark_all_inbox_read", undefined, options),
 	/** Selector data for New Game and the force-transfer drawer. */
 	getWorldOptions: (options?: InvokeOptions) => __TAURI_INVOKE<WorldOptionsView>("get_world_options", undefined, options),
+	/**
+	 * Club previews for a procedural world that has not started yet. The preview
+	 * world is generated from the chosen seed so club colours, stadiums, and
+	 * budgets match the career exactly when it begins.
+	 */
+	getWorldOptionsForSeed: (seed: number, seasonStartYear: number, options?: InvokeOptions) => __TAURI_INVOKE<WorldOptionsView>("get_world_options_for_seed", { seed, seasonStartYear }, options),
+	/** Player, club, and league name search for the global command palette. */
+	searchWorld: (query: string, limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<WorldSearchResultView[]>("search_world", { query, limit }, options),
+	/** Top scorers, assisters, and rated players for one division. */
+	getLeagueLeaders: (leagueId: number, options?: InvokeOptions) => __TAURI_INVOKE<LeagueLeadersView>("get_league_leaders", { leagueId }, options),
+	/** Season-to-date cash-flow estimate for the club finances screen. */
+	getClubFinanceSummary: (clubId: number, options?: InvokeOptions) => __TAURI_INVOKE<ClubFinanceSummaryView>("get_club_finance_summary", { clubId }, options),
 	/** All SQLite career slots, newest first, for the save menu. */
 	listSaves: (options?: InvokeOptions) => __TAURI_INVOKE<SaveSummaryView[]>("list_saves", undefined, options),
+	/** Open the OS folder picker. `Ok(None)` means the manager cancelled. */
+	pickDirectory: (title: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_directory", { title }, options),
 	updatePlayer: (request: PlayerEditorRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PlayerProfileView_Serialize>("update_player", { request }, options),
 	healPlayerInjury: (playerId: number, options?: InvokeOptions) => __TAURI_INVOKE<PlayerProfileView_Serialize>("heal_player_injury", { playerId }, options),
 	restorePlayerFitness: (playerId: number, options?: InvokeOptions) => __TAURI_INVOKE<PlayerProfileView_Serialize>("restore_player_fitness", { playerId }, options),
@@ -239,9 +253,22 @@ export type ClubEditorRequest = {
 	secondaryColor: string,
 };
 
+export type ClubFinanceSummaryView = {
+	seasonLabel: string,
+	weeksElapsed: number,
+	homeMatchesPlayed: number,
+	income: FinanceLineView[],
+	expenditure: FinanceLineView[],
+	totalIncome: number,
+	totalExpenditure: number,
+	net: number,
+	annualWageBill: number,
+};
+
 /**
  *  One club in a selector. Used by the New Game screen, force-transfer modal,
- *  and the packed-world preview.
+ *  and the packed-world preview. The preview fields make the three-pane club
+ *  picker useful without loading a whole club payload per selection.
  */
 export type ClubOptionView = {
 	id: number,
@@ -251,6 +278,26 @@ export type ClubOptionView = {
 	leagueName: string,
 	nation: string,
 	reputation: number,
+	primaryColor: string,
+	secondaryColor: string,
+	stadiumName: string,
+	stadiumCapacity: number,
+	balance: number,
+	wageBudget: number,
+	boardExpectation: string,
+	topPlayers: ClubPreviewPlayerView[],
+};
+
+/**
+ *  A headline player inside the club picker. Mirrors the numeric ids used by
+ *  the imported world so the profile link works immediately after kick-off.
+ */
+export type ClubPreviewPlayerView = {
+	id: number,
+	name: string,
+	position: string,
+	positionGroup: string,
+	currentAbility: number,
 };
 
 export type ClubRefView = ClubRefView_Serialize | ClubRefView_Deserialize;
@@ -364,6 +411,7 @@ export type EngineStatus_Deserialize = {
 	goalsScored: number,
 	goalsPerMatch: number | null,
 	managerName: string,
+	managerNationality: string,
 	clubId: number,
 	clubName: string,
 	leagueId: number,
@@ -387,6 +435,7 @@ export type EngineStatus_Serialize = {
 	goalsScored: number,
 	goalsPerMatch: number | null,
 	managerName: string,
+	managerNationality: string,
 	clubId: number,
 	clubName: string,
 	leagueId: number,
@@ -407,6 +456,13 @@ export type ExportWorldPackRequest = {
 	dbPath: string,
 	/**  Directory that receives the five JSON files. */
 	outDir: string,
+};
+
+/**  One line of the season-to-date cash-flow estimate. */
+export type FinanceLineView = {
+	label: string,
+	amount: number,
+	hint: string,
 };
 
 export type FixtureView = FixtureView_Serialize | FixtureView_Deserialize;
@@ -475,6 +531,7 @@ export type GameView = GameView_Serialize | GameView_Deserialize;
 
 export type GameView_Deserialize = {
 	managerName: string,
+	managerNationality: string,
 	clubId: number,
 	clubName: string,
 	leagueId: number,
@@ -494,6 +551,7 @@ export type GameView_Deserialize = {
 
 export type GameView_Serialize = {
 	managerName: string,
+	managerNationality: string,
 	clubId: number,
 	clubName: string,
 	leagueId: number,
@@ -586,6 +644,27 @@ export type LeagueEditorRequest = {
 	leagueId: number,
 	name: string,
 	reputation: number,
+};
+
+/**  A league scoring/assists/rating leader for the Division Summary panel. */
+export type LeagueLeaderView = {
+	playerId: number,
+	playerName: string,
+	clubId: number,
+	clubName: string,
+	position: string,
+	positionGroup: string,
+	value: number | null,
+	secondary: string,
+};
+
+export type LeagueLeadersView = {
+	leagueId: number,
+	leagueName: string,
+	seasonLabel: string,
+	topScorers: LeagueLeaderView[],
+	topAssists: LeagueLeaderView[],
+	topRated: LeagueLeaderView[],
 };
 
 export type LeagueSummaryView = {
@@ -899,6 +978,7 @@ export type NewGameFromWorldPackRequest = NewGameFromWorldPackRequest_Serialize 
 export type NewGameFromWorldPackRequest_Deserialize = {
 	packDir: string,
 	managerName: string,
+	managerNationality?: string,
 	/**  Club id from the preview list, which is the pack file-array position. */
 	clubId: number,
 	allowAutofill?: boolean,
@@ -912,6 +992,7 @@ export type NewGameFromWorldPackRequest_Deserialize = {
 export type NewGameFromWorldPackRequest_Serialize = {
 	packDir: string,
 	managerName: string,
+	managerNationality: string,
 	/**  Club id from the preview list, which is the pack file-array position. */
 	clubId: number,
 	allowAutofill: boolean,
@@ -922,6 +1003,8 @@ export type NewGameRequest = NewGameRequest_Serialize | NewGameRequest_Deseriali
 
 export type NewGameRequest_Deserialize = {
 	managerName: string,
+	/**  Manager nationality shown in the shell. Presentation metadata only. */
+	managerNationality?: string,
 	clubId: number,
 	seed: number,
 	seasonStartYear: number,
@@ -934,6 +1017,8 @@ export type NewGameRequest_Deserialize = {
 
 export type NewGameRequest_Serialize = {
 	managerName: string,
+	/**  Manager nationality shown in the shell. Presentation metadata only. */
+	managerNationality: string,
 	clubId: number,
 	seed: number,
 	seasonStartYear: number,
@@ -1452,6 +1537,17 @@ export type WorldPackPreviewView_Serialize = {
 	players: number,
 	clubOptions: ClubOptionView[],
 	issues: WorldPackIssueView_Serialize[],
+};
+
+/**  One row in the command palette world search. */
+export type WorldSearchResultView = {
+	/**  `player`, `club`, or `league`. */
+	kind: string,
+	id: number,
+	label: string,
+	sublabel: string,
+	/**  Short context chip: position code, club code, or division tier. */
+	badge: string,
 };
 
 /* Tauri Specta runtime */

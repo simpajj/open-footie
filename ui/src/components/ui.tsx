@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 import type { Route } from "../lib/history";
 import {
+  attributeBarClass,
   attributeClass,
   cn,
   conditionClass,
@@ -31,8 +32,8 @@ export function Panel({
   return (
     <section className={cn("panel flex min-w-0 flex-col", className)}>
       {title ? (
-        <header className="flex h-9 shrink-0 items-center justify-between gap-3 border-b border-line-soft px-3">
-          <div className="min-w-0 text-[10px] font-semibold tracking-[0.18em] text-muted">
+        <header className="flex h-[38px] shrink-0 items-center justify-between gap-3 border-b border-line px-3.5">
+          <div className="min-w-0 truncate text-[11px] font-semibold tracking-[0.01em] text-paper">
             {title}
           </div>
           {right ? <div className="flex shrink-0 items-center gap-2">{right}</div> : null}
@@ -40,6 +41,56 @@ export function Panel({
       ) : null}
       <div className={cn("min-h-0 flex-1", bodyClassName)}>{children}</div>
     </section>
+  );
+}
+
+export function PageHeader({
+  eyebrow,
+  title,
+  subtitle,
+  actions,
+}: {
+  eyebrow?: string;
+  title: string;
+  subtitle?: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="min-w-0">
+        {eyebrow ? (
+          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-faint">
+            {eyebrow}
+          </p>
+        ) : null}
+        <h1 className="mt-0.5 truncate text-[20px] font-semibold leading-tight tracking-[-0.015em] text-paper">
+          {title}
+        </h1>
+        {subtitle ? (
+          <div className="mt-1 text-[11px] leading-relaxed text-muted">{subtitle}</div>
+        ) : null}
+      </div>
+      {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}
+    </div>
+  );
+}
+
+export function SectionLabel({
+  children,
+  right,
+  className,
+}: {
+  children: ReactNode;
+  right?: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn("flex items-center justify-between gap-2", className)}>
+      <span className="text-[10px] font-semibold uppercase tracking-[0.15em] text-faint">
+        {children}
+      </span>
+      {right}
+    </div>
   );
 }
 
@@ -57,11 +108,45 @@ export function Metric({
   className?: string;
 }) {
   return (
-    <div className={cn("min-w-0 px-3 py-2", className)}>
-      <p className="truncate text-[9px] font-medium tracking-[0.16em] text-faint">{label}</p>
-      <p className={cn("mt-1 truncate text-base font-semibold tabnum", tone)}>{value}</p>
-      {hint ? <p className="mt-0.5 truncate text-[10px] text-faint">{hint}</p> : null}
+    <div className={cn("min-w-0 px-3.5 py-2.5", className)}>
+      <p className="truncate text-[10px] font-medium uppercase tracking-[0.14em] text-faint">
+        {label}
+      </p>
+      <p className={cn("mt-1 truncate text-[16px] font-semibold tabnum leading-none", tone)}>
+        {value}
+      </p>
+      {hint ? <p className="mt-1 truncate text-[10px] text-faint">{hint}</p> : null}
     </div>
+  );
+}
+
+export function Badge({
+  children,
+  tone = "neutral",
+  className,
+}: {
+  children: ReactNode;
+  tone?: "neutral" | "emerald" | "amber" | "red" | "sky" | "orange";
+  className?: string;
+}) {
+  const tones: Record<string, string> = {
+    neutral: "border-line bg-ink-800 text-muted",
+    emerald: "border-emerald-400/30 bg-emerald-400/10 text-emerald-300",
+    amber: "border-amber-400/30 bg-amber-400/10 text-amber-300",
+    red: "border-red-400/30 bg-red-400/10 text-red-300",
+    sky: "border-sky-400/25 bg-sky-400/10 text-sky-300",
+    orange: "border-orange-400/30 bg-orange-400/10 text-orange-300",
+  };
+  return (
+    <span
+      className={cn(
+        "inline-flex h-[19px] items-center gap-1 whitespace-nowrap rounded border px-1.5 text-[10px] font-medium",
+        tones[tone],
+        className,
+      )}
+    >
+      {children}
+    </span>
   );
 }
 
@@ -78,7 +163,7 @@ export function PositionBadge({
   return (
     <span
       className={cn(
-        "inline-flex h-[18px] min-w-[30px] items-center justify-center border px-1 text-[9px] font-semibold tracking-[0.04em]",
+        "inline-flex h-[19px] min-w-[30px] items-center justify-center rounded border px-1 text-[10px] font-semibold tabnum",
         tone,
         className,
       )}
@@ -105,15 +190,15 @@ export function ConditionBar({
   className?: string;
 }) {
   return (
-    <div className={cn("flex items-center gap-1.5", className)} title={`Condition ${value}%`}>
-      <div className="h-[5px] w-14 overflow-hidden bg-ink-800">
+    <div className={cn("flex items-center gap-2", className)} title={`Condition ${value}%`}>
+      <div className="h-[4px] w-14 overflow-hidden rounded-full bg-ink-700">
         <div
-          className={cn("h-full", conditionClass(value))}
-          style={{ width: `${Math.max(2, Math.min(100, value))}%` }}
+          className={cn("h-full rounded-full", conditionClass(value))}
+          style={{ width: `${Math.max(3, Math.min(100, value))}%` }}
         />
       </div>
       {showValue ? (
-        <span className={cn("w-7 text-right text-[10px] tabnum", conditionTextClass(value))}>
+        <span className={cn("w-7 text-right text-[11px] tabnum", conditionTextClass(value))}>
           {value}
         </span>
       ) : null}
@@ -135,7 +220,7 @@ export function MoraleMeter({
     >
       <span className="text-[9px]">{moraleSymbol(value)}</span>
       <span className="tabnum">{value}</span>
-      {showLabel ? <span className="text-[10px]">{moraleLabel(value)}</span> : null}
+      {showLabel ? <span className="text-[10px] text-muted">{moraleLabel(value)}</span> : null}
     </span>
   );
 }
@@ -158,7 +243,7 @@ export function FormPills({
         <span
           key={`${result}-${index}`}
           className={cn(
-            "inline-flex h-[16px] w-[16px] items-center justify-center border text-[9px] font-bold",
+            "inline-flex h-[17px] w-[17px] items-center justify-center rounded border text-[10px] font-semibold",
             formResultClass(result),
           )}
         >
@@ -172,19 +257,21 @@ export function FormPills({
 export function AttributeValue({
   value,
   bar = false,
+  highlight = false,
 }: {
   value: number;
   bar?: boolean;
+  highlight?: boolean;
 }) {
   return (
     <span className="inline-flex items-center justify-end gap-1.5">
+      {highlight ? (
+        <span className="h-1 w-1 rounded-full bg-emerald-400/80" title="Key attribute" />
+      ) : null}
       {bar ? (
-        <span className="h-[3px] w-6 overflow-hidden bg-ink-800">
+        <span className="h-[3px] w-8 overflow-hidden rounded-full bg-ink-700">
           <span
-            className={cn(
-              "block h-full",
-              value >= 15 ? "bg-gold" : value >= 10 ? "bg-muted" : "bg-line",
-            )}
+            className={cn("block h-full rounded-full", attributeBarClass(value))}
             style={{ width: `${(value / 20) * 100}%` }}
           />
         </span>
@@ -243,33 +330,35 @@ export function Crest({
 }) {
   return (
     <span
-      className="relative inline-flex shrink-0 items-center justify-center border border-line"
+      className="relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[7px] border border-white/10 shadow-[inset_0_0_0_1px_rgba(0,0,0,0.35)]"
       style={{
         width: size,
         height: size,
-        background: `linear-gradient(135deg, ${primary} 0 50%, ${secondary} 50% 100%)`,
+        background: `linear-gradient(135deg, ${primary} 0 52%, ${secondary} 52% 100%)`,
       }}
       title={label}
     >
-      <span className="absolute inset-[3px] border border-black/30" />
+      <span className="absolute inset-[3px] rounded-[4px] border border-black/25" />
+      <span className="absolute inset-x-0 top-0 h-1/2 bg-white/5" />
     </span>
   );
 }
 
 export function Kbd({ children }: { children: ReactNode }) {
   return (
-    <kbd className="inline-flex h-[17px] min-w-[17px] items-center justify-center border border-line bg-ink-850 px-1 text-[9px] text-muted">
+    <kbd className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-line bg-ink-800 px-1 text-[9px] font-medium text-muted">
       {children}
     </kbd>
   );
 }
 
-export function LoadingBlock({ label = "LOADING" }: { label?: string }) {
+export function LoadingBlock({ label = "Loading" }: { label?: string }) {
   return (
     <div className="flex h-full min-h-40 items-center justify-center">
-      <span className="border border-line bg-ink-900 px-4 py-2 text-[10px] tracking-[0.2em] text-faint">
+      <div className="flex items-center gap-2.5 text-[11px] text-muted">
+        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
         {label}…
-      </span>
+      </div>
     </div>
   );
 }
@@ -277,25 +366,84 @@ export function LoadingBlock({ label = "LOADING" }: { label?: string }) {
 export function EmptyState({ title, body }: { title: string; body?: string }) {
   return (
     <div className="flex h-full min-h-44 flex-col items-center justify-center gap-2 px-4 text-center">
-      <p className="text-[11px] font-semibold tracking-[0.16em] text-muted">{title}</p>
-      {body ? <p className="max-w-md text-[11px] leading-relaxed text-faint">{body}</p> : null}
+      <p className="text-[13px] font-semibold text-paper">{title}</p>
+      {body ? <p className="max-w-md text-[11px] leading-relaxed text-muted">{body}</p> : null}
     </div>
   );
 }
 
 export function ErrorBlock({ message }: { message: string }) {
   return (
-    <div className="border border-danger/40 bg-danger/5 px-3 py-2 text-[11px] leading-relaxed text-danger">
+    <div className="rounded-md border border-red-400/30 bg-red-400/[0.06] px-3 py-2 text-[11px] leading-relaxed text-red-300">
       {message}
     </div>
   );
 }
 
+export function Segmented<T extends string>({
+  options,
+  value,
+  onChange,
+  disabled = false,
+  className,
+}: {
+  options: Array<{ value: T; label: string }>;
+  value: T;
+  onChange: (value: T) => void;
+  disabled?: boolean;
+  className?: string;
+}) {
+  return (
+    <div className={cn("inline-flex items-center", className)}>
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          disabled={disabled}
+          onClick={() => onChange(option.value)}
+          className={cn(
+            "-ml-px h-7 border px-2.5 text-[10px] font-medium first:ml-0 first:rounded-l-md last:rounded-r-md",
+            value === option.value ? "segmented-active relative z-10" : "segmented",
+            disabled && "opacity-45",
+          )}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
-/**
- * Crisp pencil affordance used by the Player, Club, and League editor entry
- * points. It stays a text-sized icon so it never shouts over the data.
- */
+export function IconButton({
+  children,
+  onClick,
+  label,
+  disabled = false,
+  className,
+}: {
+  children: ReactNode;
+  onClick: () => void;
+  label: string;
+  disabled?: boolean;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      title={label}
+      className={cn(
+        "inline-flex h-8 w-8 items-center justify-center rounded-md border border-line bg-ink-850 text-muted transition-colors hover:bg-ink-800 hover:text-paper disabled:opacity-30",
+        className,
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
 export function PencilButton({
   onClick,
   label = "Edit",
@@ -312,10 +460,10 @@ export function PencilButton({
       aria-label={label}
       title={label}
       className={cn(
-        "inline-flex h-7 items-center gap-1.5 border px-2 text-[9px] font-semibold tracking-[0.12em]",
+        "inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[10px] font-medium",
         active
-          ? "border-gold/55 bg-gold/15 text-gold hover:bg-gold/25"
-          : "border-line bg-ink-850 text-muted hover:border-gold/45 hover:text-gold",
+          ? "border-amber-400/45 bg-amber-400/10 text-amber-300 hover:bg-amber-400/15"
+          : "border-line bg-ink-850 text-muted hover:bg-ink-800 hover:text-amber-300",
       )}
     >
       <svg viewBox="0 0 16 16" className="h-3 w-3" aria-hidden="true">
@@ -328,7 +476,24 @@ export function PencilButton({
         />
         <path d="M9.8 3.9l2.3 2.3" fill="none" stroke="currentColor" strokeWidth="1.3" />
       </svg>
-      {label.toUpperCase()}
+      {label}
     </button>
+  );
+}
+
+/** Small, consistent empty affordance for tables that must keep their layout. */
+export function TableEmptyRow({
+  colSpan,
+  message,
+}: {
+  colSpan: number;
+  message: string;
+}) {
+  return (
+    <tr>
+      <td colSpan={colSpan} className="px-3 py-8 text-center text-[11px] text-muted">
+        {message}
+      </td>
+    </tr>
   );
 }
