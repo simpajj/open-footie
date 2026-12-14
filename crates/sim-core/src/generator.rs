@@ -8,9 +8,13 @@
 //! aging cult heroes, poachers, free-agent bargains) so the first squad screen
 //! already gives the manager something to care about.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::attributes::{Attributes, HiddenAttributes, PlayerArchetype, Position, PositionGroup};
+use crate::operations::{
+    default_club_facilities, staff_name, SquadTier, Staff, StaffRole, STAFF_FIRST_NAMES,
+    STAFF_LAST_NAMES,
+};
 use crate::rng::SplitMix64;
 use crate::schedule::berger_schedule;
 use crate::world::{
@@ -238,7 +242,7 @@ pub fn generate_world_with_free_agents(config: &WorldGenConfig, free_agents: usi
         }
     }
 
-    World {
+    let mut world = World {
         name: if config.name.trim().is_empty() {
             "OpenFootie World".to_string()
         } else {
@@ -251,7 +255,11 @@ pub fn generate_world_with_free_agents(config: &WorldGenConfig, free_agents: usi
         clubs,
         players,
         fixtures,
-    }
+        staff: Vec::new(),
+        facilities: Vec::new(),
+    };
+    seed_world_support(&mut world);
+    world
 }
 
 struct PlayerDraft<'a> {
@@ -366,17 +374,271 @@ fn build_player(
         wage,
         contract_expires,
         archetype,
+        squad_tier: SquadTier::Senior,
     }
 }
 
-/// Add a small youth intake to every club. Two or three teenagers arrive each
-/// summer; most are squad filler, a few are real prospects, and roughly one in
-/// two hundred is a generational wonderkid.
+/// Fill every club with four backroom roles, a starting academy group, and
+/// facility defaults, then add an open staff market.
+///
+/// The function is deliberately independent of the main generator RNG stream and
+/// only depends on durable world data, so a v1 world pack imported into a fresh
+/// database receives the same support staff and academy as the original world.
+pub fn seed_world_support(world: &mut World) {
+    let mut rng = SplitMix64::new(world.seed ^ 0x51A7_5EED_0F1C_0FFE);
+    let club_ids: Vec<ClubId> = world.clubs.iter().map(|club| club.id).collect();
+    // Facilities exist on every generated or previously seeded world. Their
+    // presence distinguishes a deliberately empty academy from a legacy save
+    // that has never had support data at all.
+    let had_support = !world.facilities.is_empty();
+    let mut used_staff_names: HashSet<String> = world
+        .staff
+        .iter()
+        .map(|member| member.name.clone())
+        .collect();
+
+    for club_id in &club_ids {
+        if world.facilities_of_club(*club_id).is_none() {
+            let reputation = world.club(*club_id).map_or(10, |club| club.reputation);
+            world
+                .facilities
+                .push(default_club_facilities(*club_id, reputation));
+        }
+    }
+    world
+        .facilities
+        .sort_by_key(|facilities| facilities.club_id);
+
+    // Signed staff fill only roles that are currently empty, so a partially
+    // staffed imported world keeps its authored people.
+    for club_id in &club_ids {
+        let Some(club) = world.club(*club_id).cloned() else {
+            continue;
+        };
+        for role in StaffRole::ALL {
+            if world.staff_in_role(*club_id, role).is_some() {
+                continue;
+            }
+            let id = next_staff_id(world);
+            let reputation = i16::from(club.reputation);
+            let base = 6 + reputation / 3;
+            let rating = (base + rng.range_i32(-3, 2) as i16).clamp(1, 20) as u8;
+            // Backroom wages are a modest slice of the player bill, not a second
+            // first-team payroll.
+            let wage =
+                300 + u32::from(rating) * u32::from(rating) * 60 + u32::from(club.reputation) * 50;
+            let age = rng.range_u8(34, 59);
+            let years = rng.range_u16(2, 4);
+            let name =
+                staff_name_for_nation(world, club.nation_id, &mut used_staff_names, &mut rng);
+            world.staff.push(Staff {
+                id,
+                name,
+                nationality_id: club.nation_id,
+                age,
+                role,
+                rating,
+                wage_weekly: wage,
+                contract_expiry: GameDate::new(
+                    world.season_start_year.saturating_add(years),
+                    6,
+                    30,
+                )
+                .expect("staff contract date is valid"),
+                club_id: Some(*club_id),
+            });
+        }
+    }
+
+    // A small open market gives every club something to browse on day one.
+    let free_staff = world
+        .staff
+        .iter()
+        .filter(|member| member.club_id.is_none())
+        .count();
+    for index in free_staff..36 {
+        let nation_id = world.nations[index % world.nations.len().max(1)].id;
+        let role = StaffRole::ALL[index % StaffRole::ALL.len()];
+        let rating = rng.range_u8(5, 18);
+        let wage = 300 + u32::from(rating) * u32::from(rating) * 55;
+        let age = rng.range_u8(30, 62);
+        let id = next_staff_id(world);
+        let name = staff_name_for_nation(world, nation_id, &mut used_staff_names, &mut rng);
+        world.staff.push(Staff {
+            id,
+            name,
+            nationality_id: nation_id,
+            age,
+            role,
+            rating,
+            wage_weekly: wage,
+            contract_expiry: GameDate::new(world.season_start_year.saturating_add(2), 6, 30)
+                .expect("free staff contract date is valid"),
+            club_id: None,
+        });
+    }
+
+    // Only seed an academy where the world does not already carry one. This
+    // keeps a hand-authored pack and a career export lossless on re-import.
+    let has_academy = world
+        .players
+        .iter()
+        .any(|player| player.squad_tier == SquadTier::Academy);
+    if has_academy || had_support {
+        return;
+    }
+    let mut used_names: Vec<HashSet<String>> = world
+        .nations
+        .iter()
+        .map(|nation| {
+            world
+                .players
+                .iter()
+                .filter(|player| player.nation_id == nation.id)
+                .map(|player| player.name.clone())
+                .collect()
+        })
+        .collect();
+    let mut next_id = world
+        .players
+        .iter()
+        .map(|player| player.id)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+    for club_id in &club_ids {
+        let Some(club) = world.club(*club_id).cloned() else {
+            continue;
+        };
+        let count = rng.range_usize(6, 10);
+        let nation_index = (club.nation_id.saturating_sub(1)) as usize;
+        for index in 0..count {
+            let position = YOUTH_POSITIONS[(club.id as usize + index) % YOUTH_POSITIONS.len()];
+            let age = rng.range_u8(16, 19);
+            let base = 3 + i16::from(club.reputation) / 3;
+            let mut attributes = base_attributes(position, base, &mut rng);
+            let archetype = if rng.chance(8) {
+                PlayerArchetype::Wonderkid
+            } else {
+                PlayerArchetype::AcademyGraduate
+            };
+            apply_archetype(&mut attributes, position, archetype, &mut rng);
+            let target = rng.range_u16(48, 104) as u8;
+            adjust_ability(&mut attributes, position, target, &mut rng);
+            let current_ability = attributes.position_ability(position);
+            let potential = if archetype == PlayerArchetype::Wonderkid {
+                rng.range_u16(176, 198) as u8
+            } else {
+                youth_potential(current_ability, rng.range_u16(0, 999), &mut rng)
+            };
+            let name = match NATION_BLUEPRINTS.get(nation_index) {
+                Some(blueprint) if nation_index < used_names.len() => {
+                    generate_name(blueprint, &mut used_names[nation_index], &mut rng)
+                }
+                _ => staff_name(world.seed ^ next_id as u64),
+            };
+            let wage = (u32::from(current_ability) * 4 + rng.range_u32(250, 500)).max(400);
+            world.players.push(Player {
+                id: next_id,
+                club_id: Some(*club_id),
+                nation_id: club.nation_id,
+                name,
+                age,
+                position,
+                squad_number: None,
+                attributes,
+                hidden: HiddenAttributes {
+                    current_ability,
+                    potential: potential.max(current_ability),
+                    consistency: rng.range_u8(7, 14),
+                    injury_proneness: rng.range_u8(3, 12),
+                },
+                morale: rng.range_u8(10, 18),
+                form: 10,
+                fitness: 100,
+                wage,
+                contract_expires: GameDate::new(
+                    world.season_start_year.saturating_add(rng.range_u16(2, 4)),
+                    6,
+                    30,
+                )
+                .expect("academy contract date is valid"),
+                archetype,
+                squad_tier: SquadTier::Academy,
+            });
+            next_id = next_id.saturating_add(1);
+        }
+    }
+}
+
+fn blueprint_for_nation(
+    world: &World,
+    nation_id: crate::NationId,
+) -> Option<&'static NationBlueprint> {
+    let nation = world.nation(nation_id)?;
+    NATION_BLUEPRINTS
+        .iter()
+        .find(|blueprint| blueprint.name == nation.name || blueprint.code == nation.code)
+}
+
+fn staff_name_for_nation(
+    world: &World,
+    nation_id: crate::NationId,
+    used: &mut HashSet<String>,
+    rng: &mut SplitMix64,
+) -> String {
+    if let Some(blueprint) = blueprint_for_nation(world, nation_id) {
+        return generate_name(blueprint, used, rng);
+    }
+    for _ in 0..128 {
+        let first = STAFF_FIRST_NAMES[rng.range_usize(0, STAFF_FIRST_NAMES.len() - 1)];
+        let last = STAFF_LAST_NAMES[rng.range_usize(0, STAFF_LAST_NAMES.len() - 1)];
+        let name = format!("{first} {last}");
+        if used.insert(name.clone()) {
+            return name;
+        }
+    }
+    for _ in 0..256 {
+        let first = STAFF_FIRST_NAMES[rng.range_usize(0, STAFF_FIRST_NAMES.len() - 1)];
+        let last = STAFF_LAST_NAMES[rng.range_usize(0, STAFF_LAST_NAMES.len() - 1)];
+        let initial = (b'A' + rng.range_u8(0, 25)) as char;
+        let name = format!("{first} {initial}. {last}");
+        if used.insert(name.clone()) {
+            return name;
+        }
+    }
+    let name = staff_name(world.seed ^ used.len() as u64);
+    let name = if used.insert(name.clone()) {
+        name
+    } else {
+        let mut candidate = name;
+        while used.contains(&candidate) {
+            candidate.push_str(" Jr.");
+        }
+        used.insert(candidate.clone());
+        candidate
+    };
+    name
+}
+
+fn next_staff_id(world: &World) -> u32 {
+    world
+        .staff
+        .iter()
+        .map(|member| member.id)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1)
+}
+
+/// Add a small youth intake to every club. Most are squad filler, a few are real
+/// prospects, and the Head of Youth and academy level shift the odds.
 pub(crate) fn generate_youth_intake(
     world: &mut World,
     rng: &mut SplitMix64,
     season_start_year: u16,
     total: usize,
+    club_quality: &HashMap<ClubId, f64>,
 ) -> Vec<PlayerId> {
     if total == 0 {
         return Vec::new();
@@ -413,10 +675,6 @@ pub(crate) fn generate_youth_intake(
             continue;
         }
         let blueprint = &NATION_BLUEPRINTS[nation_index];
-        let mut squad_numbers: HashSet<u8> = world
-            .players_of_club(club.id)
-            .filter_map(|player| player.squad_number)
-            .collect();
         let slot = index / clubs.len();
         let mut position = YOUTH_POSITIONS[(club.id as usize + slot) % YOUTH_POSITIONS.len()];
         if position == Position::Goalkeeper {
@@ -431,13 +689,20 @@ pub(crate) fn generate_youth_intake(
         // Most regens arrive at 19, with a smaller 18-year-old stream. Starting
         // one year older keeps the <=21 bucket from swallowing the prime group
         // while still leaving a full decade of development before 30.
-        let age = if rng.chance(20) { 18 } else { 19 };
+        let quality = club_quality
+            .get(&club.id)
+            .copied()
+            .unwrap_or(1.0)
+            .clamp(0.7, 1.6);
+        let age = rng.range_u8(16, 18);
         let roll = rng.range_u16(0, 999);
-        let prodigy = roll < 7;
+        let wonderkid_odds = (7.0 * quality).round().clamp(1.0, 30.0) as u16;
+        let prodigy = roll < wonderkid_odds;
+        let ability_bonus = ((quality - 1.0) * 30.0).round() as u16;
         let target_ability = if prodigy {
-            rng.range_u16(126, 135) as u8
+            (rng.range_u16(126, 135) + ability_bonus).min(170) as u8
         } else {
-            rng.range_u16(75, 115) as u8
+            (rng.range_u16(72, 110) + ability_bonus).min(150) as u8
         };
         let base = 4 + rng.range_i32(0, 2) as i16;
         let mut attributes = base_attributes(position, base, rng);
@@ -450,14 +715,13 @@ pub(crate) fn generate_youth_intake(
         adjust_ability(&mut attributes, position, target_ability, rng);
         let current_ability = attributes.position_ability(position);
         let potential: u8 = if prodigy {
-            rng.range_u16(188, 200) as u8
+            (rng.range_u16(188, 200) + ability_bonus).min(200) as u8
         } else {
-            youth_potential(current_ability, roll, rng)
+            let base = youth_potential(current_ability, roll, rng);
+            (u16::from(base) + ability_bonus).min(200) as u8
         };
-        let squad_number = (1..=99u8).find(|number| !squad_numbers.contains(number));
-        if let Some(number) = squad_number {
-            squad_numbers.insert(number);
-        }
+        // Academy players do not occupy first-team shirt numbers.
+        let squad_number = None;
         let name = generate_name(blueprint, &mut used_names[nation_index], rng);
         let wage = (u32::from(current_ability) * 8 + rng.range_u32(250, 750)).max(500);
         let years = rng.range_u16(3, 5);
@@ -484,6 +748,7 @@ pub(crate) fn generate_youth_intake(
             wage,
             contract_expires,
             archetype,
+            squad_tier: SquadTier::Academy,
         });
         added.push(next_id);
         next_id = next_id.saturating_add(1);
@@ -648,6 +913,7 @@ pub(crate) fn generate_emergency_player(
         wage,
         contract_expires,
         archetype: PlayerArchetype::AcademyGraduate,
+        squad_tier: SquadTier::Senior,
     });
     Some(id)
 }
@@ -1649,7 +1915,18 @@ mod tests {
         assert_eq!(world.nations.len(), 3);
         assert_eq!(world.leagues.len(), 6);
         assert_eq!(world.clubs.len(), 120);
-        assert_eq!(world.players.len(), 2_680);
+        let seniors = world
+            .players
+            .iter()
+            .filter(|player| player.squad_tier == SquadTier::Senior)
+            .count();
+        let academy = world
+            .players
+            .iter()
+            .filter(|player| player.squad_tier == SquadTier::Academy)
+            .count();
+        assert_eq!(seniors, 2_680);
+        assert!((720..=1_200).contains(&academy));
         assert_eq!(world.fixtures.len(), 2_280);
 
         for league in &world.leagues {
@@ -1854,7 +2131,7 @@ mod tests {
     fn every_club_has_a_full_squad_and_unique_numbers() {
         let world = world();
         for club in &world.clubs {
-            let squad: Vec<_> = world.players_of_club(club.id).collect();
+            let squad: Vec<_> = world.senior_players_of_club(club.id).collect();
             assert_eq!(squad.len(), PLAYERS_PER_CLUB);
 
             let numbers: HashSet<u8> = squad
@@ -1872,16 +2149,72 @@ mod tests {
     }
 
     #[test]
+    fn staff_names_are_localized_unique_and_diverse() {
+        let world = world();
+        let mut all_names = HashSet::new();
+        for member in &world.staff {
+            assert!(
+                all_names.insert(member.name.clone()),
+                "duplicate staff name: {}",
+                member.name
+            );
+            let blueprint = blueprint_for_nation(&world, member.nationality_id)
+                .expect("generated nation has a name blueprint");
+            let first = member
+                .name
+                .split_whitespace()
+                .next()
+                .expect("staff has a first name");
+            assert!(
+                blueprint.first_names.contains(&first),
+                "{} is not in the {} first-name pool",
+                member.name,
+                blueprint.name
+            );
+        }
+
+        for club in &world.clubs {
+            let staff: Vec<&Staff> = world.staff_of_club(club.id).collect();
+            assert_eq!(staff.len(), StaffRole::ALL.len());
+            let surnames: HashSet<&str> = staff
+                .iter()
+                .filter_map(|member| member.name.split_whitespace().last())
+                .collect();
+            assert!(
+                surnames.len() >= 2,
+                "{} staff share a surname: {:?}",
+                club.name,
+                staff.iter().map(|member| &member.name).collect::<Vec<_>>()
+            );
+        }
+
+        let free_agents: Vec<&Staff> = world
+            .staff
+            .iter()
+            .filter(|member| member.club_id.is_none())
+            .collect();
+        assert!(free_agents.len() >= 24);
+        let surnames: HashSet<&str> = free_agents
+            .iter()
+            .filter_map(|member| member.name.split_whitespace().last())
+            .collect();
+        assert!(
+            surnames.len() >= 10,
+            "free-agent surname pool is too narrow: {surnames:?}"
+        );
+    }
+
+    #[test]
     fn youth_intake_ages_abilities_and_names_are_sane() {
         let mut world = world();
         let mut rng = SplitMix64::new(99);
-        let ids = generate_youth_intake(&mut world, &mut rng, 2026, 24);
+        let ids = generate_youth_intake(&mut world, &mut rng, 2026, 24, &HashMap::new());
         assert_eq!(ids.len(), 24);
         for id in ids {
             let player = world.player(id).expect("generated youth");
-            assert!(player.age == 18 || player.age == 19);
+            assert!((16..=18).contains(&player.age));
             assert!(
-                (75..=135).contains(&player.hidden.current_ability),
+                (60..=135).contains(&player.hidden.current_ability),
                 "{} CA {} age {} pos {}",
                 player.name,
                 player.hidden.current_ability,

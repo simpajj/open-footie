@@ -1,9 +1,13 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
+import { commands } from "../bindings";
 import {
+  Badge,
   ConditionBar,
+  EmptyState,
   EntityLink,
   LoadingBlock,
+  Metric,
   MoraleMeter,
   Panel,
   PositionBadge,
@@ -11,7 +15,7 @@ import {
   type Navigate,
 } from "../components/ui";
 import { cn, formatCompactMoney, formatDate, formatMoney, ratingClass } from "../lib/format";
-import type { Club, PlayerSummary, Squad, Tactics } from "../lib/models";
+import type { AcademySquad, Club, PlayerSummary, Squad, Tactics } from "../lib/models";
 import {
   compatibilityScore,
   familiarity,
@@ -126,6 +130,8 @@ export function SquadScreen({
   onNavigate,
   onSetTactics,
   onAutoPick,
+  onSquadChanged,
+  editorEnabled,
 }: {
   squad: Squad | null;
   tactics: Tactics | null;
@@ -135,7 +141,13 @@ export function SquadScreen({
   onNavigate: Navigate;
   onSetTactics: (change: TacticsChange) => void;
   onAutoPick: () => void;
+  onSquadChanged: () => void;
+  editorEnabled: boolean;
 }) {
+  const [view, setView] = useState<"first" | "academy">("first");
+  const [academy, setAcademy] = useState<AcademySquad | null>(null);
+  const [academyError, setAcademyError] = useState<string | null>(null);
+  const [academyBusy, setAcademyBusy] = useState<string | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
   const [selectedPlayerId, setSelectedPlayerId] = useState<number | null>(null);
   const [columnView, setColumnView] = useState<ColumnView>("readiness");
@@ -188,6 +200,47 @@ export function SquadScreen({
     ],
     [starters, substitutes, reserves],
   );
+
+  const refreshAcademy = useMemo(
+    () => async () => {
+      try {
+        setAcademy(await commands.getAcademySquad());
+        setAcademyError(null);
+      } catch (cause) {
+        setAcademyError(cause instanceof Error ? cause.message : String(cause));
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (view === "academy" && academy === null) void refreshAcademy();
+  }, [view, academy, refreshAcademy]);
+
+  const promote = async (playerId: number) => {
+    setAcademyBusy(`promote-${playerId}`);
+    try {
+      setAcademy(await commands.promoteAcademyPlayer(playerId));
+      setAcademyError(null);
+      onSquadChanged();
+    } catch (cause) {
+      setAcademyError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setAcademyBusy(null);
+    }
+  };
+
+  const release = async (playerId: number) => {
+    setAcademyBusy(`release-${playerId}`);
+    try {
+      setAcademy(await commands.releaseAcademyPlayer(playerId));
+      setAcademyError(null);
+    } catch (cause) {
+      setAcademyError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setAcademyBusy(null);
+    }
+  };
 
   if (!squad || !tactics) {
     return (
@@ -322,7 +375,37 @@ export function SquadScreen({
         : null;
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
+    <div className="flex h-full min-h-0 flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Segmented
+          options={[
+            { value: "first", label: "First Team" },
+            { value: "academy", label: "Academy" },
+          ]}
+          value={view}
+          onChange={setView}
+        />
+        <span className="text-[10px] text-faint">
+          {view === "first"
+            ? `${squad.players.length} senior players`
+            : `${academy?.players.length ?? 0} prospects · ${academy?.matches ?? 0} youth matches`}
+        </span>
+      </div>
+
+      {view === "academy" ? (
+        <AcademyView
+          academy={academy}
+          loading={academy === null && academyError === null}
+          error={academyError}
+          busy={academyBusy}
+          seniorCount={squad.players.length}
+          editorEnabled={editorEnabled}
+          onNavigate={onNavigate}
+          onPromote={promote}
+          onRelease={release}
+          onReload={() => void refreshAcademy()}
+        />
+      ) : (
       <div className="grid min-h-0 flex-1 gap-3 xl:grid-cols-[minmax(0,0.84fr)_minmax(0,1.16fr)]">
         <section className="flex min-h-0 flex-col gap-2">
           <div className="panel p-2.5">
@@ -659,6 +742,162 @@ export function SquadScreen({
             </span>
           </div>
         </section>
+      </div>
+      )}
+    </div>
+  );
+}
+
+function academyAssessment(potential: number): { label: string; tone: "neutral" | "emerald" | "amber" | "red" | "sky" | "orange" } {
+  if (potential >= 170) return { label: "Elite prospect", tone: "emerald" };
+  if (potential >= 140) return { label: "Strong prospect", tone: "sky" };
+  if (potential >= 110) return { label: "Promising", tone: "amber" };
+  return { label: "Squad filler", tone: "neutral" };
+}
+
+function AcademyView({
+  academy,
+  loading,
+  error,
+  busy,
+  seniorCount,
+  editorEnabled,
+  onNavigate,
+  onPromote,
+  onRelease,
+  onReload,
+}: {
+  academy: AcademySquad | null;
+  loading: boolean;
+  error: string | null;
+  busy: string | null;
+  seniorCount: number;
+  editorEnabled: boolean;
+  onNavigate: Navigate;
+  onPromote: (playerId: number) => void;
+  onRelease: (playerId: number) => void;
+  onReload: () => void;
+}) {
+  if (error) {
+    return (
+      <Panel title="Academy" className="min-h-[280px]">
+        <div className="p-3">
+          <p className="mb-2 text-[11px] text-red-300">{error}</p>
+          <button
+            type="button"
+            onClick={onReload}
+            className="h-7 rounded border border-line px-2.5 text-[10px] text-muted hover:bg-ink-800"
+          >
+            Retry
+          </button>
+        </div>
+      </Panel>
+    );
+  }
+  if (!academy || loading) {
+    return (
+      <Panel title="Academy" className="min-h-[280px]">
+        <LoadingBlock label="Loading academy" />
+      </Panel>
+    );
+  }
+
+  return (
+    <div className="panel flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="grid shrink-0 grid-cols-2 border-b border-line md:grid-cols-4 xl:grid-cols-6">
+        <Metric label="Prospects" value={academy.players.length} hint={`${academy.matches} youth matches`} className="border-b border-r border-line" />
+        <Metric label="Youth goals" value={academy.goals} hint="this season" className="border-b border-r border-line" />
+        <Metric label="Average age" value={(academy.averageAge ?? 0).toFixed(1)} className="border-b border-r border-line" />
+        <Metric label="Youth level" value={`${academy.youthLevel}/10`} hint={`Development x${(academy.developmentFactor ?? 1).toFixed(2)}`} className="border-b border-r border-line" />
+        <Metric label="Head of Youth" value={academy.headOfYouthRating > 0 ? `${academy.headOfYouthRating}/20` : "Vacant"} className="border-b border-r border-line" />
+        <Metric label="Senior squad" value={seniorCount} hint="soft cap 28" className="border-b border-line" />
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto">
+        {academy.players.length === 0 ? (
+          <EmptyState title="No academy prospects" body="The annual intake arrives each summer. Release or promote players to make room." />
+        ) : (
+          <table className="w-full min-w-[720px] border-collapse text-left text-[11px]">
+            <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
+              <tr>
+                <th className="h-8 min-w-[150px] px-2.5 text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Player</th>
+                <th className="h-8 w-12 px-1 text-center text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Pos</th>
+                <th className="h-8 w-10 px-1 text-center text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Age</th>
+                {editorEnabled ? (
+                  <>
+                    <th className="h-8 w-12 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">CA</th>
+                    <th className="h-8 w-12 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">PA</th>
+                  </>
+                ) : null}
+                <th className="h-8 min-w-[120px] px-2 text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Scout assessment</th>
+                <th className="h-8 w-11 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Apps</th>
+                <th className="h-8 w-11 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Gls</th>
+                <th className="h-8 w-12 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Avg</th>
+                <th className="h-8 w-[128px] px-2 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {academy.players.map((player) => {
+                const assessment = academyAssessment(player.potential);
+                return (
+                  <tr key={player.id} className="h-[34px] border-b border-line/60 hover:bg-ink-800/60">
+                    <td className="max-w-56 px-2.5">
+                      <EntityLink
+                        kind="player"
+                        id={player.id}
+                        label={player.name}
+                        onNavigate={onNavigate}
+                        className="block truncate text-paper"
+                      />
+                    </td>
+                    <td className="px-1 text-center">
+                      <PositionBadge code={player.position} group={player.positionGroup} />
+                    </td>
+                    <td className="px-1 text-center tabnum text-muted">{player.age}</td>
+                    {editorEnabled ? (
+                      <>
+                        <td className="px-1 text-right tabnum text-muted">{player.currentAbility}</td>
+                        <td className="px-1 text-right tabnum text-paper">{player.potential}</td>
+                      </>
+                    ) : null}
+                    <td className="px-2">
+                      <Badge tone={assessment.tone}>{assessment.label}</Badge>
+                    </td>
+                    <td className="px-1 text-right tabnum text-muted">{player.youthApps}</td>
+                    <td className="px-1 text-right tabnum text-muted">{player.youthGoals}</td>
+                    <td className="px-1 text-right tabnum text-muted">
+                      {(player.youthAverageRating ?? 0) > 0 ? (player.youthAverageRating ?? 0).toFixed(2) : "—"}
+                    </td>
+                    <td className="px-2 text-right">
+                      <div className="flex items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          disabled={busy !== null || seniorCount >= 28}
+                          onClick={() => onPromote(player.id)}
+                          title={seniorCount >= 28 ? "Senior squad is at the 28-player soft cap" : "Promote to first team"}
+                          className="h-6 rounded border border-emerald-400/40 bg-emerald-400/10 px-2 text-[10px] font-medium text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-35"
+                        >
+                          {busy === `promote-${player.id}` ? "…" : "Promote"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy !== null}
+                          onClick={() => onRelease(player.id)}
+                          className="h-6 rounded border border-red-400/30 px-2 text-[10px] text-red-300 hover:bg-red-400/10 disabled:opacity-35"
+                        >
+                          {busy === `release-${player.id}` ? "…" : "Release"}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line px-3 py-1.5 text-[10px] text-faint">
+        <span>Players turn 20 at the season rollover.</span>
+        <span>{academy.clubName}</span>
       </div>
     </div>
   );

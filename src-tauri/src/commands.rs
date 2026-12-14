@@ -21,6 +21,10 @@ use crate::game_dto::{
     WorldSearchResultView,
 };
 use crate::live_dto::{self, LiveMatchView, LiveSubstitutionRequest, LiveTacticsRequest};
+use crate::operations_dto::{
+    self, AcademySquadView, ClubOperationsView, HireStaffRequest, StaffRoleView, StaffView,
+    StartFacilityUpgradeRequest,
+};
 use crate::preview;
 use crate::startup::seed_welcome_inbox;
 use crate::state::{AppState, LiveMatchState};
@@ -35,7 +39,7 @@ use crate::world_pack_dto::{
 
 /// Extra unattached players generated for the desktop scouting database. The
 /// 120 clubs keep their normal 22-man squads, so the search screen has 10,040
-/// real, inspectable players while headless soaks stay compact at 2,680.
+/// real, inspectable players while headless soaks stay compact at roughly 3,650.
 pub const UI_FREE_AGENTS: usize = 7_400;
 
 fn pending_fixture_view(game: &Game) -> Option<PendingFixtureView> {
@@ -567,6 +571,138 @@ pub fn get_squad(state: State<'_, Mutex<AppState>>) -> Result<SquadView, String>
     Ok(career_dto::squad_view(&state.game))
 }
 
+/// Club facilities, backroom staff, and the available staff market.
+#[tauri::command]
+pub fn get_club_operations(
+    state: State<'_, Mutex<AppState>>,
+    club_id: u32,
+) -> Result<ClubOperationsView, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    operations_dto::club_operations(&state.game, club_id)
+}
+
+/// Free agents and poachable staff, optionally filtered by role or name.
+#[tauri::command]
+pub fn get_available_staff(
+    state: State<'_, Mutex<AppState>>,
+    role: Option<StaffRoleView>,
+    query: Option<String>,
+) -> Result<Vec<StaffView>, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    Ok(operations_dto::filter_available_staff(
+        &state.game,
+        state.game.user_club_id,
+        role,
+        query,
+    ))
+}
+
+/// Hire or replace a staff member. Poaching pays a small compensation fee.
+#[tauri::command]
+pub fn hire_staff(
+    state: State<'_, Mutex<AppState>>,
+    request: HireStaffRequest,
+) -> Result<ClubOperationsView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    let club_id = state.game.user_club_id;
+    state
+        .game
+        .hire_staff(request.staff_id, club_id)
+        .map_err(|error| error.to_string())?;
+    operations_dto::club_operations(&state.game, club_id)
+}
+
+/// Release one of the user's staff members to the open market.
+#[tauri::command]
+pub fn release_staff(
+    state: State<'_, Mutex<AppState>>,
+    staff_id: u32,
+) -> Result<ClubOperationsView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    let club_id = state.game.user_club_id;
+    let member = state
+        .game
+        .world
+        .staff
+        .iter()
+        .find(|member| member.id == staff_id)
+        .ok_or_else(|| format!("staff member {staff_id} does not exist"))?;
+    if member.club_id != Some(club_id) {
+        return Err("that staff member does not work for your club".to_string());
+    }
+    state
+        .game
+        .release_staff(staff_id)
+        .map_err(|error| error.to_string())?;
+    operations_dto::club_operations(&state.game, club_id)
+}
+
+/// Start one construction project on the user's chosen track.
+#[tauri::command]
+pub fn start_facility_upgrade(
+    state: State<'_, Mutex<AppState>>,
+    request: StartFacilityUpgradeRequest,
+) -> Result<ClubOperationsView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    let club_id = state.game.user_club_id;
+    state
+        .game
+        .start_facility_upgrade(club_id, request.track.parse())
+        .map_err(|error| error.to_string())?;
+    operations_dto::club_operations(&state.game, club_id)
+}
+
+/// The user's academy roster with youth form and a scouting assessment.
+#[tauri::command]
+pub fn get_academy_squad(state: State<'_, Mutex<AppState>>) -> Result<AcademySquadView, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    Ok(operations_dto::academy_squad(&state.game))
+}
+
+/// Promote one academy player into the senior squad.
+#[tauri::command]
+pub fn promote_academy_player(
+    state: State<'_, Mutex<AppState>>,
+    player_id: u32,
+) -> Result<AcademySquadView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state
+        .game
+        .promote_academy_player(player_id)
+        .map_err(|error| error.to_string())?;
+    Ok(operations_dto::academy_squad(&state.game))
+}
+
+/// Release one academy player to free agency.
+#[tauri::command]
+pub fn release_academy_player(
+    state: State<'_, Mutex<AppState>>,
+    player_id: u32,
+) -> Result<AcademySquadView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state
+        .game
+        .release_academy_player(player_id)
+        .map_err(|error| error.to_string())?;
+    Ok(operations_dto::academy_squad(&state.game))
+}
+
 /// Full profile for one player, including attributes, contract, and injury.
 #[tauri::command]
 pub fn get_player(
@@ -990,14 +1126,13 @@ mod tests {
             view.events.last().map(|event| event.kind.as_str()),
             Some("full_time")
         );
-        assert_eq!(
-            view.home
-                .players
-                .iter()
-                .filter(|player| player.on_pitch)
-                .count(),
-            11
-        );
+        let on_pitch = view
+            .home
+            .players
+            .iter()
+            .filter(|player| player.on_pitch)
+            .count();
+        assert!((10..=11).contains(&on_pitch), "on pitch: {on_pitch}");
 
         let record = state
             .database

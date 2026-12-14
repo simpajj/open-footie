@@ -511,6 +511,7 @@ fn a_minimal_hand_written_pack_imports_with_defaults_and_simulates() {
                 wage: None,
                 contract_expires: None,
                 archetype: None,
+                squad_tier: None,
             });
         }
         assert!(
@@ -531,7 +532,7 @@ fn a_minimal_hand_written_pack_imports_with_defaults_and_simulates() {
     .expect("minimal pack imports");
     assert_eq!(report.season_start_year, 2030);
     assert_eq!(report.start_date, "2030-08-10");
-    assert_eq!(report.players, 32);
+    assert!(report.players >= 32, "pack plus seeded academy");
     assert_eq!(report.fixtures, 2);
     assert_eq!(report.free_agents, 0);
 
@@ -543,6 +544,9 @@ fn a_minimal_hand_written_pack_imports_with_defaults_and_simulates() {
         .iter()
         .all(|fixture| fixture.date.to_iso().starts_with("2030-08-")));
     for player in &world.players {
+        if player.squad_tier != sim_core::SquadTier::Senior {
+            continue;
+        }
         let expected =
             db::default_hidden_attributes(&player.attributes, player.position, player.age);
         assert_eq!(player.hidden, expected);
@@ -552,6 +556,10 @@ fn a_minimal_hand_written_pack_imports_with_defaults_and_simulates() {
         assert_eq!(player.archetype.code(), "squad_player");
         assert!(player.wage > 0);
     }
+    assert!(world
+        .players
+        .iter()
+        .any(|player| player.squad_tier == sim_core::SquadTier::Academy));
 
     let fixture = &world.fixtures[0];
     let home =

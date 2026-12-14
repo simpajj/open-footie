@@ -140,6 +140,10 @@ impl Database {
         }
         let mut game: Game = serde_json::from_str(&state_json)
             .map_err(|error| DbError::CorruptSave(error.to_string()))?;
+        // Saves written before Phase 9 carry no staff, facilities, or academy.
+        // Seeding is deterministic and idempotent, so the same career loads with
+        // sensible club-building defaults instead of an empty backroom.
+        game.ensure_support_data();
         game.validate()
             .map_err(|error| DbError::CorruptSave(error.to_string()))?;
         let mut summary = self.save_summary(save_id)?;
@@ -263,6 +267,60 @@ mod tests {
         assert_eq!(loaded.game, game);
         assert_eq!(loaded.summary, saved);
         loaded.game.validate().expect("loaded game valid");
+    }
+
+    #[test]
+    fn a_phase_eight_save_loads_with_seeded_club_building() {
+        let game = fresh_game();
+        let mut value = serde_json::to_value(&game).expect("serialize game");
+        let object = value.as_object_mut().expect("game object");
+        for key in [
+            "academy_stats",
+            "academy_matches",
+            "academy_goals",
+            "season_facility_investment",
+            "season_facility_upkeep",
+        ] {
+            object.remove(key);
+        }
+        if let Some(world) = value
+            .get_mut("world")
+            .and_then(|world| world.as_object_mut())
+        {
+            world.remove("staff");
+            world.remove("facilities");
+            if let Some(players) = world.get_mut("players").and_then(|p| p.as_array_mut()) {
+                for player in players {
+                    if let Some(player) = player.as_object_mut() {
+                        player.remove("squad_tier");
+                    }
+                }
+            }
+        }
+        let legacy_json = serde_json::to_string(&value).expect("legacy json");
+        let mut database = Database::open_in_memory().expect("database");
+        database
+            .connection()
+            .execute(
+                "INSERT INTO game_saves (
+                     name, manager_name, club_id, club_name, season_label, game_date,
+                     format_version, is_auto, editor_enabled, state_json
+                 ) VALUES ('Legacy', 'Old Manager', 1, 'Old Club', '2025/26',
+                           '2025-07-01', 1, 0, 1, ?1)",
+                [&legacy_json],
+            )
+            .expect("insert legacy save");
+        let loaded = database.load_game(1).expect("legacy save loads");
+        assert!(!loaded.game.world.staff.is_empty());
+        assert!(!loaded.game.world.facilities.is_empty());
+        assert!(!loaded.game.world.players.is_empty());
+        assert!(loaded
+            .game
+            .world
+            .players
+            .iter()
+            .any(|player| player.squad_tier == sim_core::SquadTier::Academy));
+        loaded.game.validate().expect("seeded legacy game is valid");
     }
 
     #[test]

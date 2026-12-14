@@ -8,8 +8,8 @@ use std::path::Path;
 
 use rusqlite::{params, OptionalExtension, Row};
 use sim_core::{
-    Club, ClubColors, Color, Fixture, League, MatchResult, Nation, Player, Stadium, World,
-    WORLD_FORMAT_VERSION,
+    Club, ClubColors, ClubFacilities, Color, FacilityProject, FacilityTrack, Fixture, League,
+    MatchResult, Nation, Player, Stadium, Staff, StaffRole, World, WORLD_FORMAT_VERSION,
 };
 
 use crate::{Database, DbError};
@@ -141,13 +141,13 @@ impl Database {
                      finishing, passing, dribbling, tackling, marking, crossing, goalkeeping,
                      decisions, vision, composure, work_rate, leadership, pace, stamina, strength,
                      current_ability, potential, consistency, injury_proneness,
-                     morale, form, fitness, wage, contract_expires, archetype
+                     morale, form, fitness, wage, contract_expires, archetype, squad_tier
                  ) VALUES (
                      ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                      ?9, ?10, ?11, ?12, ?13, ?14, ?15,
                      ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23,
                      ?24, ?25, ?26, ?27,
-                     ?28, ?29, ?30, ?31, ?32, ?33
+                     ?28, ?29, ?30, ?31, ?32, ?33, ?34
                  )",
             )?;
             for player in &world.players {
@@ -186,7 +186,8 @@ impl Database {
                     i64::from(player.fitness),
                     i64::from(player.wage),
                     player.contract_expires.to_iso(),
-                    player.archetype.code()
+                    player.archetype.code(),
+                    player.squad_tier.code()
                 ])?;
             }
         }
@@ -211,6 +212,66 @@ impl Database {
                     fixture.result.map(|result| i64::from(result.home_goals)),
                     fixture.result.map(|result| i64::from(result.away_goals))
                 ])?;
+            }
+        }
+
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO staff (
+                     world_id, id, name, nationality_id, age, role, rating,
+                     wage_weekly, contract_expiry, club_id
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            )?;
+            for member in &world.staff {
+                insert.execute(params![
+                    world_id,
+                    i64::from(member.id),
+                    &member.name,
+                    i64::from(member.nationality_id),
+                    i64::from(member.age),
+                    member.role.code(),
+                    i64::from(member.rating),
+                    i64::from(member.wage_weekly),
+                    member.contract_expiry.to_iso(),
+                    member.club_id.map(i64::from)
+                ])?;
+            }
+        }
+
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO club_facilities (
+                     world_id, club_id, training_level, youth_level
+                 ) VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for facilities in &world.facilities {
+                insert.execute(params![
+                    world_id,
+                    i64::from(facilities.club_id),
+                    i64::from(facilities.training_level),
+                    i64::from(facilities.youth_level)
+                ])?;
+            }
+        }
+
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO facility_projects (
+                     world_id, club_id, track, target_level, added_seats, cost, completion_date
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?;
+            for facilities in &world.facilities {
+                for project in &facilities.projects {
+                    insert.execute(params![
+                        world_id,
+                        i64::from(facilities.club_id),
+                        project.track.code(),
+                        i64::from(project.target_level),
+                        i64::from(project.added_seats),
+                        project.cost,
+                        project.completion_date.to_iso()
+                    ])?;
+                }
             }
         }
 
@@ -421,7 +482,7 @@ impl Database {
                         finishing, passing, dribbling, tackling, marking, crossing, goalkeeping,
                         decisions, vision, composure, work_rate, leadership, pace, stamina,
                         strength, current_ability, potential, consistency, injury_proneness,
-                        morale, form, fitness, wage, contract_expires, archetype
+                        morale, form, fitness, wage, contract_expires, archetype, squad_tier
                  FROM players WHERE world_id = ?1 ORDER BY id",
             )?;
             let mut rows = statement.query([world_id])?;
@@ -441,6 +502,13 @@ impl Database {
                         ))
                     })?;
                 let contract_expires = parse_date(row, 30)?;
+                let squad_tier_code: String = row.get(32)?;
+                let squad_tier =
+                    sim_core::SquadTier::from_code(&squad_tier_code).ok_or_else(|| {
+                        DbError::CorruptWorld(format!(
+                            "player {id} has unknown squad tier {squad_tier_code}"
+                        ))
+                    })?;
 
                 players.push(Player {
                     id,
@@ -479,7 +547,81 @@ impl Database {
                     wage: u32_column(row, 29)?,
                     contract_expires,
                     archetype,
+                    squad_tier,
                 });
+            }
+        }
+
+        let mut staff = Vec::new();
+        {
+            let mut statement = self.connection.prepare(
+                "SELECT id, name, nationality_id, age, role, rating, wage_weekly,
+                        contract_expiry, club_id
+                 FROM staff WHERE world_id = ?1 ORDER BY id",
+            )?;
+            let mut rows = statement.query([world_id])?;
+            while let Some(row) = rows.next()? {
+                let id = u32_column(row, 0)?;
+                let role_code: String = row.get(4)?;
+                let role = StaffRole::from_code(&role_code).ok_or_else(|| {
+                    DbError::CorruptWorld(format!("staff {id} has unknown role {role_code}"))
+                })?;
+                staff.push(Staff {
+                    id,
+                    name: row.get(1)?,
+                    nationality_id: u32_column(row, 2)?,
+                    age: u8_column(row, 3)?,
+                    role,
+                    rating: u8_column(row, 5)?,
+                    wage_weekly: u32_column(row, 6)?,
+                    contract_expiry: parse_date(row, 7)?,
+                    club_id: optional_u32_column(row, 8)?,
+                });
+            }
+        }
+
+        let mut facilities = Vec::new();
+        {
+            let mut statement = self.connection.prepare(
+                "SELECT club_id, training_level, youth_level
+                 FROM club_facilities WHERE world_id = ?1 ORDER BY club_id",
+            )?;
+            let mut rows = statement.query([world_id])?;
+            while let Some(row) = rows.next()? {
+                facilities.push(ClubFacilities {
+                    club_id: u32_column(row, 0)?,
+                    training_level: u8_column(row, 1)?,
+                    youth_level: u8_column(row, 2)?,
+                    projects: Vec::new(),
+                });
+            }
+        }
+        {
+            let mut statement = self.connection.prepare(
+                "SELECT club_id, track, target_level, added_seats, cost, completion_date
+                 FROM facility_projects WHERE world_id = ?1 ORDER BY club_id, track",
+            )?;
+            let mut rows = statement.query([world_id])?;
+            while let Some(row) = rows.next()? {
+                let club_id = u32_column(row, 0)?;
+                let track_code: String = row.get(1)?;
+                let track = FacilityTrack::from_code(&track_code).ok_or_else(|| {
+                    DbError::CorruptWorld(format!(
+                        "club {club_id} has unknown facility track {track_code}"
+                    ))
+                })?;
+                if let Some(facilities) = facilities
+                    .iter_mut()
+                    .find(|facilities| facilities.club_id == club_id)
+                {
+                    facilities.projects.push(FacilityProject {
+                        track,
+                        target_level: u8_column(row, 2)?,
+                        added_seats: u32_column(row, 3)?,
+                        cost: row.get(4)?,
+                        completion_date: parse_date(row, 5)?,
+                    });
+                }
             }
         }
 
@@ -530,6 +672,8 @@ impl Database {
             clubs,
             players,
             fixtures,
+            staff,
+            facilities,
         };
         world
             .validate()
@@ -705,7 +849,7 @@ mod tests {
 
         let elapsed = started.elapsed();
         assert_eq!(world_id, 1);
-        assert_eq!(world.players.len(), 2_680);
+        assert!(world.players.len() > 2_680, "academy prospects add players");
         assert_eq!(world.clubs.len(), 120);
         assert!(
             elapsed < Duration::from_secs(1),

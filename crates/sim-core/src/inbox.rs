@@ -25,6 +25,9 @@ pub enum InboxKind {
     ScoutingReport,
     SeasonReview,
     SeasonAwards,
+    FacilityUpdate,
+    AcademyUpdate,
+    StaffNews,
 }
 
 /// Which screen an entity id belongs to.

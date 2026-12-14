@@ -3,11 +3,14 @@ import type {
   AppStatus_Serialize,
   AttributeView,
   ClubFinanceSummaryView,
+  ClubOperationsView_Serialize,
   ClubOptionView,
   ClubPreviewPlayerView,
   ClubView_Serialize,
   FinanceLineView,
   FixtureView_Serialize,
+  FacilityCardView_Serialize,
+  AcademySquadView_Serialize,
   InboxItemView,
   LeagueLeaderView,
   LeagueLeadersView,
@@ -23,6 +26,7 @@ import type {
   PlayerSummaryView_Serialize,
   SaveSummaryView,
   SquadView_Serialize,
+  StaffView_Serialize,
   TacticsSlotView_Serialize,
   TacticsView_Serialize,
   TransferMarketView_Serialize,
@@ -63,6 +67,10 @@ export type WorldSearchResult = WorldSearchResultView;
 export type LeagueLeaders = LeagueLeadersView;
 export type LeagueLeader = LeagueLeaderView;
 export type ClubFinanceSummary = ClubFinanceSummaryView;
+export type ClubOperations = ClubOperationsView_Serialize;
+export type FacilityCard = FacilityCardView_Serialize;
+export type StaffMember = StaffView_Serialize;
+export type AcademySquad = AcademySquadView_Serialize;
 export type FinanceLine = FinanceLineView;
 export type SaveSummary = SaveSummaryView;
 export type WorldPackIssue = WorldPackIssueView_Serialize;

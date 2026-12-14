@@ -24,6 +24,7 @@ pub mod generator;
 pub mod inbox;
 pub mod market;
 pub mod match_engine;
+pub mod operations;
 mod rng;
 pub mod schedule;
 pub mod stats;
@@ -36,7 +37,10 @@ pub use career::{
     TransferNegotiation, TransferNegotiationStatus, TransferOffer, TransferTerms,
     CAREER_FORMAT_VERSION,
 };
-pub use editor::{available_squad_numbers, ClubEdit, ForceTransfer, LeagueEdit, PlayerEdit};
+pub use editor::{
+    available_squad_numbers, ClubEdit, FacilityEdit, ForceTransfer, LeagueEdit, PlayerEdit,
+    StaffEdit,
+};
 pub use generator::{
     generate_world, generate_world_with_free_agents, WorldGenConfig, CLUBS_PER_DIVISION,
     DIVISIONS_PER_NATION, FREE_AGENTS, NATIONS, PLAYERS_PER_CLUB,
@@ -53,6 +57,14 @@ pub use match_engine::{
     MatchPlayerState, MatchReport, MatchSession, MatchStats, MatchTeam, Mentality, PassingStyle,
     PositionalGoalShare, Pressing, Score, ScorerTally, SeasonSoakReport, ShotRoleShare, StatTag,
     TacticalMatrixReport, Tactics, TeamMatchStats, TeamSide, Zone, LENGTH_ZONES, WIDTH_LANES,
+};
+pub use operations::{
+    assistant_morale_bonus, assistant_recovery_bonus, default_club_facilities,
+    facility_upgrade_days, facility_upgrade_preview, goalkeeper_development_factor,
+    outfield_development_factor, stadium_level, stadium_upgrade_cost, stadium_upgrade_days,
+    stadium_upkeep_weekly, training_upgrade_cost, weekly_facility_upkeep, youth_development_factor,
+    youth_upgrade_cost, ClubFacilities, FacilityProject, FacilityTrack, SquadTier, Staff, StaffId,
+    StaffRole, MAX_FACILITY_LEVEL, MAX_STADIUM_CAPACITY,
 };
 pub use schedule::{
     berger_schedule, verify_league_schedule, ScheduleError, ScheduledMatch, ScheduledRound,
@@ -148,6 +160,21 @@ impl GameDate {
             return Err(DateError::InvalidFormat);
         }
         Self::new(year, month, day)
+    }
+
+    /// Whole days from this date to `later`. Returns zero for the same day and
+    /// saturates for a very distant future so a corrupt save cannot spin here.
+    pub fn days_until(self, later: Self) -> u32 {
+        if later <= self {
+            return 0;
+        }
+        let mut date = self;
+        let mut days = 0u32;
+        while date < later && days < 10_000 {
+            date = date.add_days(1);
+            days += 1;
+        }
+        days
     }
 
     /// Advance by a whole number of days, rolling months and years correctly.
