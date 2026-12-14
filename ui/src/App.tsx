@@ -33,6 +33,7 @@ import { FinancesScreen } from "./screens/FinancesScreen";
 import { FixturesScreen } from "./screens/FixturesScreen";
 import { InboxScreen } from "./screens/InboxScreen";
 import { LeagueScreen } from "./screens/LeagueScreen";
+import { LiveMatchScreen } from "./screens/LiveMatchScreen";
 import { MatchScreen } from "./screens/MatchScreen";
 import { PlayerScreen } from "./screens/PlayerScreen";
 import { SearchScreen } from "./screens/SearchScreen";
@@ -190,7 +191,7 @@ export default function App() {
     setAdvancing(true);
     setError(null);
     try {
-      const report = await commands.advanceDay();
+      const report = await commands.advanceToMatchday();
       setLastReport(report);
       await refreshGame();
     } catch (cause) {
@@ -219,14 +220,15 @@ export default function App() {
         forward();
         return;
       }
-      if (event.code === "Space" && !event.repeat && !typing) {
+      // The live screen owns Space for pause/play.
+      if (event.code === "Space" && !event.repeat && !typing && route.kind !== "live") {
         event.preventDefault();
         void advance();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [back, forward, advance]);
+  }, [back, forward, advance, route.kind]);
 
   const toggleShortlist = (playerId: number) => {
     setShortlist((current) => {
@@ -303,7 +305,12 @@ export default function App() {
   const unread = inbox.filter((item) => !item.read).length;
   const engine = status?.engine;
   const activeKind =
-    route.kind === "player" ? "squad" : route.kind === "match" ? "fixtures" : route.kind;
+    route.kind === "player"
+      ? "squad"
+      : route.kind === "match" || route.kind === "live"
+        ? "fixtures"
+        : route.kind;
+  const inLiveMatch = route.kind === "live";
 
   const navItems = [
     { kind: "inbox" as const, label: "Inbox", code: "IN", badge: unread },
@@ -448,6 +455,19 @@ export default function App() {
         return <ClubScreen clubId={route.clubId} onNavigate={push} />;
       case "match":
         return <MatchScreen fixtureId={route.fixtureId} onNavigate={push} />;
+      case "live":
+        return (
+          <LiveMatchScreen
+            fixtureId={route.fixtureId}
+            onNavigate={push}
+            onFinished={() => {
+              setLastReport(null);
+              void refreshGame().catch((cause: unknown) =>
+                setError(cause instanceof Error ? cause.message : String(cause)),
+              );
+            }}
+          />
+        );
       default:
         return null;
     }
@@ -530,10 +550,10 @@ export default function App() {
           <button
             type="button"
             onClick={() => void advance()}
-            disabled={advancing || loading || !status}
+            disabled={advancing || loading || !status || inLiveMatch}
             className="group flex h-9 min-w-[132px] items-center justify-center gap-3 border border-mint/55 bg-mint/15 px-3 text-[11px] font-bold tracking-[0.16em] text-mint hover:bg-mint/25 disabled:opacity-50"
           >
-            {advancing ? "SIMULATING…" : "CONTINUE"}
+            {inLiveMatch ? "MATCHDAY LIVE" : advancing ? "SIMULATING…" : "CONTINUE"}
             <span className="border border-mint/30 px-1.5 py-0.5 text-[8px] tracking-[0.08em] text-mint/70 group-hover:border-mint/60">
               SPACE
             </span>
@@ -563,6 +583,24 @@ export default function App() {
             >
               {lastReport.userMatch.scoreline} · open report
             </button>
+          ) : null}
+          {lastReport.pendingMatch ? (
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] text-paper">
+                {lastReport.pendingMatch.homeName} v {lastReport.pendingMatch.awayName}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (lastReport.pendingMatch) {
+                    push({ kind: "live", fixtureId: lastReport.pendingMatch.fixtureId });
+                  }
+                }}
+                className="h-6 border border-mint/50 bg-mint/15 px-2 text-[9px] font-semibold tracking-[0.1em] text-mint hover:bg-mint/25"
+              >
+                PLAY MATCH
+              </button>
+            </div>
           ) : null}
           {lastReport.newInbox.length > 0 ? (
             <button

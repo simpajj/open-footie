@@ -1,12 +1,13 @@
 # OpenFootie
 
-A CM 01/02-inspired football management game. Phase 5 adds the desktop management
-UI: a persistent sidebar and header, browser-style Alt+Left/Right history, a
-sortable squad register, classic three-column player profiles, an interactive
-tactics board, standings and fixtures, a 10,000-player virtualised scouting
-screen, club finances, and an in-game editor. The phase-four career loop remains
-the engine underneath: Continue to the next decision, parallel background
-matchdays, league tables, player stats, a punchy inbox, and instant SQLite saves.
+A CM 01/02-inspired football management game. Phase 6 adds the live matchday:
+pause/play and speed controls, full or key-highlight commentary, a club-coloured
+goal banner, a 5x3 pitch-zone indicator, live possession/shots/fouls and player
+ratings with stamina, plus paused or half-time tactical changes and five
+substitutions. Every finished live match is archived to SQLite alongside the
+career save. The career loop remains the engine underneath: Continue to the next
+decision, parallel background matchdays, league tables, player stats, a punchy
+inbox, and instant SQLite saves.
 
 ## Architecture
 
@@ -25,11 +26,12 @@ matchdays, league tables, player stats, a punchy inbox, and instant SQLite saves
 │   ├── src/game_store.rs     Instant career save slots + monthly auto-save
 │   └── src/bin/cli_worldgen.rs   Generate and save a complete world
 ├── src-tauri           Thin Tauri v2 command layer + tauri-specta binding export
-│   ├── src/commands.rs       Career, squad, tactics, scouting, editor commands
-│   └── src/career_dto.rs     UI DTOs, value estimates, forms, match reports
+│   ├── src/commands.rs       Career, live matchday, squad, tactics, editor commands
+│   ├── src/career_dto.rs     UI DTOs, value estimates, forms, match reports
+│   └── src/live_dto.rs       Live event/player/stat snapshots for the ticker
 └── ui                  Vite + React + TypeScript + Tailwind + TanStack Virtual
     └── src/screens/          Inbox, squad, profile, tactics, table, fixtures,
-                              search, finances, club, match report
+                              search, finances, club, match report, live match
 ```
 
 Data flow:
@@ -118,6 +120,12 @@ The shell is deliberately dense and keyboard-first:
   name, position, age, value, current ability, and attribute minimums.
 - **Editor:** toggling it on reveals hidden CA/PA, consistency, injury proneness,
   plus editable attributes, ability, morale, form, and condition on player profiles.
+- **Live matchday:** Continue stops at the user's kick-off instead of simulating
+  it. The live screen has Slow/Normal/Fast/Very Fast speed, Full/Key
+  Highlights/Instant Result commentary, Spacebar pause/play, a goal banner in
+  club colours, a 5x3 pitch-zone view, live stats, and 1.0-10.0 player ratings
+  with stamina. Paused or half-time changes to mentality, passing, and pressing
+  take effect on the next minute, and up to five substitutions are available.
 
 The desktop scouting pool is generated with the same seeded club and fixture RNG.
 Only the extra unattached players differ, so the match soak remains identical.
@@ -243,6 +251,16 @@ drive a text ticker, a 2D view, a stats database, or a translated UI.
 so pausing never changes the eventual event stream. `simulate_match` is the
 fire-and-forget wrapper used by the soak.
 
+`MatchSession::player_states` exposes live stamina, cards, and pitch status
+without consuming RNG. It is a read-only snapshot, which is what lets the UI poll
+the ticker and ratings while the match maths stays deterministic.
+
+`Game::advance_to_matchday` commits the matchday's background fixtures but leaves
+the user's fixture open for `live_match_setup`. A live report with no
+interventions commits to exactly the same result, table, and player stats as the
+instant `advance_day` path. The final snapshot is written to
+`live_match_reports`, and the career is auto-saved.
+
 ### Season soak
 
 `season_soak` pulls the fixtures for one league, builds a team sheet per club,
@@ -290,7 +308,9 @@ so the UI can link straight to the entity.
 
 Career saves live in `game_saves`: one validated JSON payload per slot. Reusing a
 save name updates that slot, and the monthly auto-save uses its own `Autosave`
-row so it never overwrites a manual save.
+row so it never overwrites a manual save. Finished live matches also archive
+their event stream, player ratings, and stats in `live_match_reports`, keyed by
+fixture id.
 
 ## Typed IPC bindings
 
@@ -319,16 +339,22 @@ database runs all pending migrations automatically. A database whose
 `user_version` is newer than the compiled migration list is rejected rather than
 silently downgraded.
 
-## Phase 5 scope
+## Phase 6 scope
 
-Implemented: everything from phases 1–4, plus the desktop shell and navigation
-stack, the sortable squad register, player profiles with editor support, the
-interactive tactics board with explicit lineups, league tables with form and zone
-markers, fixtures and match reports, a 10,040-player virtualised search screen,
-club finances, inbox read state, and a persistent shortlist. New IPC covers
-squad, player, tactics, scouting, fixtures, match reports, clubs, inbox state, and
-editor writes.
+Implemented: everything from phases 1–5, plus the live matchday experience:
+- `advance_to_matchday` stops before the user's kick-off while committing the
+  rest of the round.
+- Live IPC for start, pause, resume, minute advance, in-match tactics,
+  substitutions, instant result, and persisted snapshots.
+- Full, key-highlight, and instant commentary modes with atmospheric templates.
+- Club-coloured goal flashes, a 5x3 pitch-zone indicator, live team stats, and
+  player ratings with stamina.
+- Up to five substitutions and paused/half-time tactical changes that feed the
+  next tick and persist through the end-of-match commit.
+- SQLite migration 5 archives each finished live match in
+  `live_match_reports`.
 
 Deliberately deferred: accepting or negotiating transfers, promotion and
-relegation, AI manager personalities, and a live 2D match-day viewer. The search
-screen is a scouting market, not a completed transfer negotiation flow yet.
+relegation, AI manager personalities, and a full 2D match engine. The pitch
+indicator is a zone view over the existing tick engine, not a ball-physics
+simulation.

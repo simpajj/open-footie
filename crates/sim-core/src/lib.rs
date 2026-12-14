@@ -29,8 +29,8 @@ pub mod world;
 
 pub use attributes::{Attributes, HiddenAttributes, PlayerArchetype, Position, PositionGroup};
 pub use career::{
-    AdvanceReport, CareerError, DayReport, Game, InjuryStatus, MatchSummary, NewGameConfig,
-    SeasonSummary, StopReason, TransferOffer, CAREER_FORMAT_VERSION,
+    AdvanceReport, CareerError, DayReport, Game, InjuryStatus, LiveMatchSetup, MatchSummary,
+    NewGameConfig, SeasonSummary, StopReason, TransferOffer, CAREER_FORMAT_VERSION,
 };
 pub use generator::{
     generate_world, generate_world_with_free_agents, WorldGenConfig, CLUBS_PER_DIVISION,
@@ -39,10 +39,10 @@ pub use generator::{
 pub use inbox::{EntityKind, InboxEntity, InboxItem, InboxKind, MAX_INBOX_ITEMS};
 pub use match_engine::{
     season_soak, simulate_match, CardReason, Commentary, EventContext, Formation, FormationLine,
-    FormationSlot, InjurySeverity, MatchConfig, MatchError, MatchEvent, MatchPlayer, MatchReport,
-    MatchSession, MatchStats, MatchTeam, Mentality, PassingStyle, PositionalGoalShare, Pressing,
-    Score, ScorerTally, SeasonSoakReport, ShotRoleShare, StatTag, TacticalMatrixReport, Tactics,
-    TeamMatchStats, TeamSide, Zone, LENGTH_ZONES, WIDTH_LANES,
+    FormationSlot, InjurySeverity, MatchConfig, MatchError, MatchEvent, MatchPlayer,
+    MatchPlayerState, MatchReport, MatchSession, MatchStats, MatchTeam, Mentality, PassingStyle,
+    PositionalGoalShare, Pressing, Score, ScorerTally, SeasonSoakReport, ShotRoleShare, StatTag,
+    TacticalMatrixReport, Tactics, TeamMatchStats, TeamSide, Zone, LENGTH_ZONES, WIDTH_LANES,
 };
 pub use schedule::{
     berger_schedule, verify_league_schedule, ScheduleError, ScheduledMatch, ScheduledRound,

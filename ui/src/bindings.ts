@@ -16,6 +16,35 @@ export const commands = {
 	saveGame: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<SaveSummaryView>("save_game", { name }, options),
 	/** Advance until the next actionable stop: match, injury, bid, month, or season. */
 	advanceDay: (options?: InvokeOptions) => __TAURI_INVOKE<AdvanceReportView_Serialize>("advance_day", undefined, options),
+	/**
+	 * Advance to the user's next kick-off without playing it. Background fixtures
+	 * on the matchday are committed, but the user's fixture stays open so the live
+	 * session can own it. This is the header Continue used by the matchday UI;
+	 * `advance_day` remains the instant-simulation path.
+	 */
+	advanceToMatchday: (options?: InvokeOptions) => __TAURI_INVOKE<AdvanceReportView_Serialize>("advance_to_matchday", undefined, options),
+	/** Start, or re-open, the live session for the user's pending fixture. */
+	startLiveMatch: (fixtureId: number, options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize>("start_live_match", { fixtureId }, options),
+	/** The current live snapshot, if a session exists. */
+	getLiveMatchState: (options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize | null>("get_live_match_state", undefined, options),
+	/** Pause the match before tactics or substitutions. */
+	pauseLiveMatch: (options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize>("pause_live_match", undefined, options),
+	/** Resume from a pause or half-time. */
+	resumeLiveMatch: (options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize>("resume_live_match", undefined, options),
+	/**
+	 * Advance the live match by a number of minutes without crossing half-time.
+	 * Crossing minute 45 always stops for the interval, so a fast ticker cannot
+	 * skip the window where the manager is allowed to intervene.
+	 */
+	advanceLiveMatch: (minutes: number, options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize>("advance_live_match", { minutes }, options),
+	/** Change mentality, passing, or pressing at a pause or half-time. */
+	setLiveTactics: (request: LiveTacticsRequest, options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize>("set_live_tactics", { request }, options),
+	/** Make one of the five allowed substitutions while paused. */
+	substituteLive: (request: LiveSubstitutionRequest, options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize>("substitute_live", { request }, options),
+	/** Simulate the remainder in one call and commit the final numbers. */
+	instantResultLiveMatch: (options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize>("instant_result_live_match", undefined, options),
+	/** Read a finished live snapshot persisted in SQLite. */
+	getLiveMatchReport: (fixtureId: number, options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize | null>("get_live_match_report", { fixtureId }, options),
 	/** The newest inbox items, newest first. */
 	getInbox: (limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<InboxItemView[]>("get_inbox", { limit }, options),
 	/** The current table for any loaded league. */
@@ -98,6 +127,7 @@ export type AdvanceReportView_Deserialize = {
 	goalsScored: number,
 	stop?: StopReasonView | null,
 	userMatch?: MatchSummaryView | null,
+	pendingMatch?: PendingFixtureView | null,
 	newInbox: InboxItemView[],
 	monthChanged: boolean,
 	seasonChanged: boolean,
@@ -113,6 +143,7 @@ export type AdvanceReportView_Serialize = {
 	goalsScored: number,
 	stop: StopReasonView | null,
 	userMatch: MatchSummaryView | null,
+	pendingMatch: PendingFixtureView | null,
 	newInbox: InboxItemView[],
 	monthChanged: boolean,
 	seasonChanged: boolean,
@@ -433,6 +464,204 @@ export type LeagueTableView = {
 	rows: LeagueTableRowView[],
 };
 
+export type LiveBallView = {
+	/**  0 is the home goal line, 4 is the away goal line. */
+	zoneLength: number,
+	/**  0 left, 1 centre, 2 right from the home side's view. */
+	zoneLane: number,
+	/**  `home` or `away`. */
+	possession: string,
+};
+
+export type LiveEventView = LiveEventView_Serialize | LiveEventView_Deserialize;
+
+export type LiveEventView_Deserialize = {
+	id: number,
+	minute: number,
+	kind: string,
+	side?: string | null,
+	zoneLength: number,
+	zoneLane: number,
+	tags: string[],
+	actorId?: number | null,
+	actorName?: string | null,
+	/**  Secondary player: pass target, assist, substitute on, or shooter for a save. */
+	partnerId?: number | null,
+	partnerName?: string | null,
+	/**  Opponent involved: interceptor or tackler. */
+	opponentId?: number | null,
+	opponentName?: string | null,
+	completed?: boolean | null,
+	scoreHome?: number | null,
+	scoreAway?: number | null,
+	xg?: number | null,
+	reason?: string | null,
+	severity?: string | null,
+};
+
+export type LiveEventView_Serialize = {
+	id: number,
+	minute: number,
+	kind: string,
+	side: string | null,
+	zoneLength: number,
+	zoneLane: number,
+	tags: string[],
+	actorId: number | null,
+	actorName: string | null,
+	/**  Secondary player: pass target, assist, substitute on, or shooter for a save. */
+	partnerId: number | null,
+	partnerName: string | null,
+	/**  Opponent involved: interceptor or tackler. */
+	opponentId: number | null,
+	opponentName: string | null,
+	completed: boolean | null,
+	scoreHome: number | null,
+	scoreAway: number | null,
+	xg: number | null,
+	reason: string | null,
+	severity: string | null,
+};
+
+export type LiveMatchView = LiveMatchView_Serialize | LiveMatchView_Deserialize;
+
+export type LiveMatchView_Deserialize = {
+	fixtureId: number,
+	leagueName: string,
+	matchday: number,
+	dateIso: string,
+	venue: string,
+	minute: number,
+	finished: boolean,
+	paused: boolean,
+	committed: boolean,
+	userSide: string,
+	maxSubstitutions: number,
+	substitutionsLeft: number,
+	home: LiveTeamView_Deserialize,
+	away: LiveTeamView_Deserialize,
+	stats: LiveStatsView,
+	ball: LiveBallView,
+	events: LiveEventView_Deserialize[],
+	userTactics: LiveTacticsView,
+};
+
+export type LiveMatchView_Serialize = {
+	fixtureId: number,
+	leagueName: string,
+	matchday: number,
+	dateIso: string,
+	venue: string,
+	minute: number,
+	finished: boolean,
+	paused: boolean,
+	committed: boolean,
+	userSide: string,
+	maxSubstitutions: number,
+	substitutionsLeft: number,
+	home: LiveTeamView_Serialize,
+	away: LiveTeamView_Serialize,
+	stats: LiveStatsView,
+	ball: LiveBallView,
+	events: LiveEventView_Serialize[],
+	userTactics: LiveTacticsView,
+};
+
+export type LivePlayerView = LivePlayerView_Serialize | LivePlayerView_Deserialize;
+
+export type LivePlayerView_Deserialize = {
+	id: number,
+	name: string,
+	position: string,
+	positionLabel: string,
+	positionGroup: string,
+	onPitch: boolean,
+	onBench: boolean,
+	stamina: number | null,
+	/**  `None` for an unused substitute. */
+	rating?: number | null,
+	yellowCards: number,
+	sentOff: boolean,
+	injured: boolean,
+};
+
+export type LivePlayerView_Serialize = {
+	id: number,
+	name: string,
+	position: string,
+	positionLabel: string,
+	positionGroup: string,
+	onPitch: boolean,
+	onBench: boolean,
+	stamina: number | null,
+	/**  `None` for an unused substitute. */
+	rating: number | null,
+	yellowCards: number,
+	sentOff: boolean,
+	injured: boolean,
+};
+
+export type LiveStatsView = {
+	possessionHome: number | null,
+	possessionAway: number | null,
+	home: LiveTeamStatsView,
+	away: LiveTeamStatsView,
+};
+
+export type LiveSubstitutionRequest = {
+	playerOff: number,
+	playerOn: number,
+};
+
+export type LiveTacticsRequest = {
+	mentality: string,
+	passing: string,
+	pressing: string,
+};
+
+export type LiveTacticsView = {
+	formation: string,
+	mentality: string,
+	passing: string,
+	pressing: string,
+};
+
+export type LiveTeamStatsView = {
+	shots: number,
+	shotsOnTarget: number,
+	fouls: number,
+	xg: number | null,
+	saves: number,
+	yellowCards: number,
+	redCards: number,
+	passes: number,
+	passCompletion: number | null,
+};
+
+export type LiveTeamView = LiveTeamView_Serialize | LiveTeamView_Deserialize;
+
+export type LiveTeamView_Deserialize = {
+	clubId: number,
+	name: string,
+	shortName: string,
+	primaryColor: string,
+	secondaryColor: string,
+	score: number,
+	isUser: boolean,
+	players: LivePlayerView_Deserialize[],
+};
+
+export type LiveTeamView_Serialize = {
+	clubId: number,
+	name: string,
+	shortName: string,
+	primaryColor: string,
+	secondaryColor: string,
+	score: number,
+	isUser: boolean,
+	players: LivePlayerView_Serialize[],
+};
+
 export type MatchReportView = MatchReportView_Serialize | MatchReportView_Deserialize;
 
 export type MatchReportView_Deserialize = {
@@ -443,6 +672,8 @@ export type MatchReportView_Deserialize = {
 	away: MatchSideView_Deserialize,
 	recentMeetings: FixtureView_Deserialize[],
 	userFixture: boolean,
+	/**  The user can start an interactive session for this fixture right now. */
+	liveAvailable: boolean,
 };
 
 export type MatchReportView_Serialize = {
@@ -453,6 +684,8 @@ export type MatchReportView_Serialize = {
 	away: MatchSideView_Serialize,
 	recentMeetings: FixtureView_Serialize[],
 	userFixture: boolean,
+	/**  The user can start an interactive session for this fixture right now. */
+	liveAvailable: boolean,
 };
 
 export type MatchSideView = MatchSideView_Serialize | MatchSideView_Deserialize;
@@ -495,6 +728,19 @@ export type NewGameRequest = {
 	clubId: number,
 	seed: number,
 	seasonStartYear: number,
+};
+
+export type PendingFixtureView = {
+	fixtureId: number,
+	matchday: number,
+	dateIso: string,
+	homeClubId: number,
+	homeName: string,
+	homeShort: string,
+	awayClubId: number,
+	awayName: string,
+	awayShort: string,
+	leagueName: string,
 };
 
 export type PlayerEditRequest = {
