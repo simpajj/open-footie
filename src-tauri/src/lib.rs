@@ -5,11 +5,13 @@
 
 pub mod career_dto;
 pub mod commands;
+pub mod editor;
 pub mod game_dto;
 pub mod live_dto;
 pub mod state;
 pub mod status;
 pub mod transfer_dto;
+pub mod world_pack_commands;
 pub mod world_pack_dto;
 
 use std::path::PathBuf;
@@ -67,9 +69,20 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_club,
             commands::mark_inbox_read,
             commands::mark_all_inbox_read,
-            commands::update_player,
+            commands::get_world_options,
+            commands::list_saves,
+            editor::update_player,
+            editor::heal_player_injury,
+            editor::restore_player_fitness,
+            editor::set_player_morale,
+            editor::force_transfer_player,
+            editor::update_club,
+            editor::update_league,
             commands::export_world_pack,
             commands::import_world_pack,
+            world_pack_commands::inspect_world_pack,
+            world_pack_commands::new_game_from_world_pack,
+            world_pack_commands::export_current_world_pack,
         ])
 }
 
@@ -185,9 +198,20 @@ mod tests {
             "getClub",
             "markInboxRead",
             "markAllInboxRead",
+            "getWorldOptions",
+            "listSaves",
             "updatePlayer",
+            "healPlayerInjury",
+            "restorePlayerFitness",
+            "setPlayerMorale",
+            "forceTransferPlayer",
+            "updateClub",
+            "updateLeague",
             "exportWorldPack",
             "importWorldPack",
+            "inspectWorldPack",
+            "newGameFromWorldPack",
+            "exportCurrentWorldPack",
         ] {
             assert!(
                 bindings.contains(command),

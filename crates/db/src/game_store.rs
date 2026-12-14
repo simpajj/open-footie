@@ -24,6 +24,9 @@ pub struct SaveSummary {
     pub game_date: String,
     pub format_version: u32,
     pub auto_save: bool,
+    /// False means the save was created in ironman mode and must never expose
+    /// editor commands again.
+    pub editor_enabled: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -68,11 +71,23 @@ impl Database {
         let club_id = i64::from(club.id);
         let club_name = club.name.clone();
 
+        // An ironman slot stays locked even if a caller hands us a game payload
+        // whose flag was edited outside this process.
+        let existing_locked: Option<i64> = self
+            .connection()
+            .query_row(
+                "SELECT editor_enabled FROM game_saves WHERE name = ?1",
+                [name],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let editor_enabled = game.editor_enabled && existing_locked != Some(0);
+
         self.connection().execute(
             "INSERT INTO game_saves (
                  name, manager_name, club_id, club_name, season_label, game_date,
-                 format_version, is_auto, state_json
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 format_version, is_auto, editor_enabled, state_json
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT(name) DO UPDATE SET
                  manager_name = excluded.manager_name,
                  club_id = excluded.club_id,
@@ -81,6 +96,7 @@ impl Database {
                  game_date = excluded.game_date,
                  format_version = excluded.format_version,
                  is_auto = excluded.is_auto,
+                 editor_enabled = excluded.editor_enabled,
                  state_json = excluded.state_json,
                  updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
             params![
@@ -92,6 +108,7 @@ impl Database {
                 game_date,
                 i64::from(CAREER_FORMAT_VERSION),
                 i64::from(is_auto),
+                i64::from(editor_enabled),
                 state_json
             ],
         )?;
@@ -121,11 +138,21 @@ impl Database {
                 supported: CAREER_FORMAT_VERSION,
             });
         }
-        let game: Game = serde_json::from_str(&state_json)
+        let mut game: Game = serde_json::from_str(&state_json)
             .map_err(|error| DbError::CorruptSave(error.to_string()))?;
         game.validate()
             .map_err(|error| DbError::CorruptSave(error.to_string()))?;
-        let summary = self.save_summary(save_id)?;
+        let mut summary = self.save_summary(save_id)?;
+        if !summary.editor_enabled {
+            game.editor_enabled = false;
+        } else if !game.editor_enabled {
+            // Upgrade an older payload that only carried the lock in JSON.
+            self.connection().execute(
+                "UPDATE game_saves SET editor_enabled = 0 WHERE id = ?1",
+                [save_id],
+            )?;
+            summary.editor_enabled = false;
+        }
         Ok(LoadedGame { summary, game })
     }
 
@@ -185,13 +212,14 @@ impl Database {
 }
 
 const SAVE_SELECT: &str = "SELECT id, name, manager_name, club_id, club_name, season_label,
-         game_date, format_version, is_auto, created_at, updated_at
+         game_date, format_version, is_auto, editor_enabled, created_at, updated_at
   FROM game_saves";
 
 fn save_summary_from_row(row: &Row<'_>) -> rusqlite::Result<SaveSummary> {
     let club_id: i64 = row.get(3)?;
     let format_version: i64 = row.get(7)?;
     let is_auto: i64 = row.get(8)?;
+    let editor_enabled: i64 = row.get(9)?;
     Ok(SaveSummary {
         id: row.get(0)?,
         name: row.get(1)?,
@@ -204,8 +232,9 @@ fn save_summary_from_row(row: &Row<'_>) -> rusqlite::Result<SaveSummary> {
         format_version: u32::try_from(format_version)
             .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(7, format_version))?,
         auto_save: is_auto != 0,
-        created_at: row.get(9)?,
-        updated_at: row.get(10)?,
+        editor_enabled: editor_enabled != 0,
+        created_at: row.get(10)?,
+        updated_at: row.get(11)?,
     })
 }
 
@@ -296,6 +325,47 @@ mod tests {
             database.load_game(saved.id),
             Err(DbError::CorruptSave(_))
         ));
+    }
+
+    #[test]
+    fn ironman_lock_survives_a_save_and_cannot_be_flipped_back_on() {
+        let locked = Game::new(NewGameConfig {
+            editor_enabled: false,
+            ..NewGameConfig::default()
+        })
+        .expect("locked game");
+        let mut database = Database::open_in_memory().expect("database");
+        let saved = database.save_game("Ironman", &locked).expect("save");
+        assert!(!saved.editor_enabled);
+        assert!(
+            !database
+                .load_game(saved.id)
+                .expect("load")
+                .game
+                .editor_enabled
+        );
+
+        // Even a payload that claims the editor is enabled cannot reopen the
+        // slot once SQLite has stored the lock.
+        let mut tampered = locked.clone();
+        tampered.editor_enabled = true;
+        let rewritten = database
+            .save_game("Ironman", &tampered)
+            .expect("rewrite save");
+        assert!(!rewritten.editor_enabled);
+        assert!(
+            !database
+                .load_game(rewritten.id)
+                .expect("reload")
+                .game
+                .editor_enabled
+        );
+        assert!(
+            !database
+                .save_summary(saved.id)
+                .expect("summary")
+                .editor_enabled
+        );
     }
 
     #[test]

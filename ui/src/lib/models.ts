@@ -2,6 +2,7 @@ import type {
   AdvanceReportView_Serialize,
   AppStatus_Serialize,
   AttributeView,
+  ClubOptionView,
   ClubView_Serialize,
   FixtureView_Serialize,
   InboxItemView,
@@ -15,12 +16,16 @@ import type {
   PendingFixtureView,
   PlayerProfileView_Serialize,
   PlayerSummaryView_Serialize,
+  SaveSummaryView,
   SquadView_Serialize,
   TacticsSlotView_Serialize,
   TacticsView_Serialize,
   TransferMarketView_Serialize,
   TransferNegotiationView_Serialize,
   TransferOfferView,
+  WorldOptionsView,
+  WorldPackIssueView_Serialize,
+  WorldPackPreviewView_Serialize,
 } from "../bindings";
 
 export type AppStatus = AppStatus_Serialize;
@@ -45,6 +50,11 @@ export type PendingFixture = PendingFixtureView;
 export type TransferMarket = TransferMarketView_Serialize;
 export type TransferNegotiation = TransferNegotiationView_Serialize;
 export type TransferOffer = TransferOfferView;
+export type ClubOption = ClubOptionView;
+export type WorldOptions = WorldOptionsView;
+export type SaveSummary = SaveSummaryView;
+export type WorldPackIssue = WorldPackIssueView_Serialize;
+export type WorldPackPreview = WorldPackPreviewView_Serialize;
 
 export type PlayerMap = Map<number, PlayerSummary>;
 export type ClubMap = Map<number, Club>;

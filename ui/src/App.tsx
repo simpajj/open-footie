@@ -22,12 +22,7 @@ import type {
   Squad,
   Tactics,
 } from "./lib/models";
-import {
-  loadEditorEnabled,
-  loadShortlist,
-  saveEditorEnabled,
-  saveShortlist,
-} from "./lib/preferences";
+import { loadShortlist, saveShortlist } from "./lib/preferences";
 import { ClubScreen } from "./screens/ClubScreen";
 import { FinancesScreen } from "./screens/FinancesScreen";
 import { FixturesScreen } from "./screens/FixturesScreen";
@@ -35,6 +30,8 @@ import { InboxScreen } from "./screens/InboxScreen";
 import { LeagueScreen } from "./screens/LeagueScreen";
 import { LiveMatchScreen } from "./screens/LiveMatchScreen";
 import { MatchScreen } from "./screens/MatchScreen";
+import { MenuScreen } from "./screens/MenuScreen";
+import { NewGameScreen } from "./screens/NewGameScreen";
 import { PlayerScreen } from "./screens/PlayerScreen";
 import { SearchScreen } from "./screens/SearchScreen";
 import { SquadScreen } from "./screens/SquadScreen";
@@ -87,7 +84,6 @@ export default function App() {
   const [lastReport, setLastReport] = useState<AdvanceReport | null>(null);
   const [togglingPlayerId, setTogglingPlayerId] = useState<number | null>(null);
   const [tacticsSaving, setTacticsSaving] = useState(false);
-  const [editorEnabled, setEditorEnabled] = useState(loadEditorEnabled);
   const [shortlist, setShortlist] = useState<Set<number>>(loadShortlist);
 
   const loadGame = useCallback(async () => {
@@ -135,7 +131,7 @@ export default function App() {
   const refreshGame = useCallback(async () => {
     const nextStatus = await commands.getAppStatus();
     setStatus(nextStatus);
-    const [nextSquad, nextTactics, nextInbox, nextTable, nextFixtures, nextClub] =
+    const [nextSquad, nextTactics, nextInbox, nextTable, nextFixtures, nextClub, nextLeagues] =
       await Promise.all([
         commands.getSquad(),
         commands.getTactics(),
@@ -143,6 +139,7 @@ export default function App() {
         commands.getLeagueTable(nextStatus.engine.leagueId),
         commands.getFixtures(nextStatus.engine.leagueId),
         commands.getClub(nextStatus.engine.clubId),
+        commands.getLeagues(),
       ]);
     setSquad(nextSquad);
     setTactics(nextTactics);
@@ -150,6 +147,7 @@ export default function App() {
     setTable(nextTable);
     setFixtures(nextFixtures);
     setClub(nextClub);
+    setLeagues(nextLeagues);
     setAllPlayers(null);
     setSearchError(null);
   }, []);
@@ -181,10 +179,6 @@ export default function App() {
       void loadSearch();
     }
   }, [route.kind, allPlayers, searchLoading, searchError, loadSearch]);
-
-  useEffect(() => {
-    saveEditorEnabled(editorEnabled);
-  }, [editorEnabled]);
 
   const advance = useCallback(async () => {
     if (advancing || loading || !status) return;
@@ -304,6 +298,7 @@ export default function App() {
 
   const unread = inbox.filter((item) => !item.read).length;
   const engine = status?.engine;
+  const editorEnabled = engine?.editorEnabled ?? false;
   const activeKind =
     route.kind === "player"
       ? "squad"
@@ -325,6 +320,7 @@ export default function App() {
       badge: shortlist.size,
     },
     { kind: "finances" as const, label: "Club Finances", code: "CF", badge: 0 },
+    { kind: "menu" as const, label: "Game Menu", code: "GM", badge: 0 },
   ];
 
   const content = (() => {
@@ -409,7 +405,13 @@ export default function App() {
             initialFixtures={fixtures}
             userLeagueId={status.engine.leagueId}
             userClubId={status.engine.clubId}
+            editorEnabled={editorEnabled}
             onNavigate={push}
+            onLeagueUpdated={() => {
+              void refreshGame().catch((cause: unknown) =>
+                setError(cause instanceof Error ? cause.message : String(cause)),
+              );
+            }}
           />
         );
       case "fixtures":
@@ -441,6 +443,23 @@ export default function App() {
         );
       case "finances":
         return <FinancesScreen club={club} loading={loading} onNavigate={push} />;
+      case "menu":
+        return (
+          <MenuScreen
+            status={status}
+            editorEnabled={editorEnabled}
+            onNavigate={push}
+            onRefresh={refreshGame}
+          />
+        );
+      case "new_game":
+        return (
+          <NewGameScreen
+            onStarted={loadGame}
+            onNavigate={push}
+            defaultClubId={status.engine.clubId}
+          />
+        );
       case "player":
         return (
           <PlayerScreen
@@ -457,7 +476,18 @@ export default function App() {
           />
         );
       case "club":
-        return <ClubScreen clubId={route.clubId} onNavigate={push} />;
+        return (
+          <ClubScreen
+            clubId={route.clubId}
+            editorEnabled={editorEnabled}
+            onNavigate={push}
+            onClubUpdated={() => {
+              void refreshGame().catch((cause: unknown) =>
+                setError(cause instanceof Error ? cause.message : String(cause)),
+              );
+            }}
+          />
+        );
       case "match":
         return <MatchScreen fixtureId={route.fixtureId} onNavigate={push} />;
       case "live":
@@ -680,32 +710,20 @@ export default function App() {
             })}
           </nav>
 
-          <div className="mx-1.5 mt-1 border-t border-line-soft pt-2">
-            <button
-              type="button"
-              onClick={() => setEditorEnabled((value) => !value)}
-              className={`flex w-full items-center gap-2 border px-2 py-1.5 text-left text-[10px] ${
-                editorEnabled
-                  ? "border-gold/45 bg-gold/10 text-gold"
-                  : "border-line bg-ink-900 text-muted hover:border-gold/30 hover:text-gold"
-              }`}
-            >
-              <span
-                className={`flex h-[14px] w-[26px] items-center border px-0.5 ${
-                  editorEnabled ? "justify-end border-gold/50 bg-gold/20" : "justify-start border-line bg-ink-800"
-                }`}
-              >
-                <span className={`h-2 w-2 ${editorEnabled ? "bg-gold" : "bg-faint"}`} />
-              </span>
-              <span className="flex-1">IN-GAME EDITOR</span>
-              <span className="text-[8px] tracking-[0.1em]">{editorEnabled ? "ON" : "OFF"}</span>
-            </button>
-            <p className="mt-1 px-1 text-[8px] leading-relaxed text-faint">
-              {editorEnabled
-                ? "CA/PA and attributes are editable on player profiles."
-                : "Toggle to inspect and edit hidden numbers."}
-            </p>
-          </div>
+          {editorEnabled ? (
+            <div className="mx-1.5 mt-1 border-t border-line-soft pt-2">
+              <div className="flex w-full items-center gap-2 border border-gold/45 bg-gold/10 px-2 py-1.5 text-[10px] text-gold">
+                <span className="flex h-[14px] w-[26px] items-center justify-end border border-gold/50 bg-gold/20 px-0.5">
+                  <span className="h-2 w-2 bg-gold" />
+                </span>
+                <span className="flex-1">EDITOR</span>
+                <span className="text-[8px] tracking-[0.1em]">ON</span>
+              </div>
+              <p className="mt-1 px-1 text-[8px] leading-relaxed text-faint">
+                Pencil icons open God Mode. CA/PA, hidden numbers, clubs, and leagues are editable.
+              </p>
+            </div>
+          ) : null}
 
           <div className="mt-auto border-t border-line px-3 py-2 text-[9px]">
             <div className="flex items-center justify-between">

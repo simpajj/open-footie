@@ -290,3 +290,45 @@ export function ErrorBlock({ message }: { message: string }) {
     </div>
   );
 }
+
+
+/**
+ * Crisp pencil affordance used by the Player, Club, and League editor entry
+ * points. It stays a text-sized icon so it never shouts over the data.
+ */
+export function PencilButton({
+  onClick,
+  label = "Edit",
+  active = false,
+}: {
+  onClick: () => void;
+  label?: string;
+  active?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      className={cn(
+        "inline-flex h-7 items-center gap-1.5 border px-2 text-[9px] font-semibold tracking-[0.12em]",
+        active
+          ? "border-gold/55 bg-gold/15 text-gold hover:bg-gold/25"
+          : "border-line bg-ink-850 text-muted hover:border-gold/45 hover:text-gold",
+      )}
+    >
+      <svg viewBox="0 0 16 16" className="h-3 w-3" aria-hidden="true">
+        <path
+          d="M11.7 1.9a1.6 1.6 0 0 1 2.3 2.3L5.4 12.8l-3.1 0.9 0.9-3.1 8.5-8.7Z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.3"
+          strokeLinejoin="round"
+        />
+        <path d="M9.8 3.9l2.3 2.3" fill="none" stroke="currentColor" strokeWidth="1.3" />
+      </svg>
+      {label.toUpperCase()}
+    </button>
+  );
+}

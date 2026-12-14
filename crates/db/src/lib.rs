@@ -20,11 +20,11 @@ pub mod world_pack;
 pub use game_store::{LoadedGame, SaveSummary};
 pub use live_store::LiveMatchRecord;
 pub use world_pack::{
-    default_hidden_attributes, export_world_pack, import_world_pack, is_valid_slug,
-    read_world_pack, slugify, validate_world_pack, ExportReport, ImportOptions, ImportReport,
-    PackAttributes, PackClub, PackClubColors, PackFile, PackHiddenAttributes, PackLeague,
-    PackManifest, PackNation, PackPlayer, PackStadium, PackValidationError, PackValidationIssue,
-    WorldPackError, WorldPackFiles, PACK_SCHEMA_VERSION,
+    default_hidden_attributes, export_world_pack, export_world_pack_from_world, import_world_pack,
+    is_valid_slug, read_world_pack, slugify, validate_world_pack, ExportReport, ImportOptions,
+    ImportReport, PackAttributes, PackClub, PackClubColors, PackFile, PackHiddenAttributes,
+    PackLeague, PackManifest, PackNation, PackPlayer, PackStadium, PackValidationError,
+    PackValidationIssue, WorldPackError, WorldPackFiles, PACK_SCHEMA_VERSION,
 };
 pub use world_store::write_world_file;
 
@@ -67,6 +67,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 6,
         name: "world_pack_meta",
         sql: include_str!("../migrations/0006_world_pack_meta.sql"),
+    },
+    Migration {
+        version: 7,
+        name: "editor_lock",
+        sql: include_str!("../migrations/0007_editor_lock.sql"),
     },
 ];
 

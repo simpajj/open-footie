@@ -62,6 +62,19 @@ fn load_export_source(
     })
 }
 
+/// Export an in-memory world without opening a database. Used by the desktop
+/// editor's "Export World Pack" action so an unsaved career still works.
+pub fn export_world_pack_from_world(
+    world: &World,
+    out_dir: impl AsRef<Path>,
+) -> Result<ExportReport, WorldPackError> {
+    let out_dir = out_dir.as_ref();
+    world
+        .validate()
+        .map_err(|error| WorldPackError::InvalidPack(error.to_string()))?;
+    export_world_to_dir(world, out_dir, None, &[])
+}
+
 pub(crate) fn export_world_to_dir(
     world: &World,
     out_dir: &Path,
