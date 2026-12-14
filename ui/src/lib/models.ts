@@ -2,10 +2,15 @@ import type {
   AdvanceReportView_Serialize,
   AppStatus_Serialize,
   AttributeView,
+  ClubFinanceSummaryView,
   ClubOptionView,
+  ClubPreviewPlayerView,
   ClubView_Serialize,
+  FinanceLineView,
   FixtureView_Serialize,
   InboxItemView,
+  LeagueLeaderView,
+  LeagueLeadersView,
   LeagueSummaryView,
   LeagueTableView,
   LiveEventView_Serialize,
@@ -25,6 +30,7 @@ import type {
   TransferOfferView,
   WorldOptionsView,
   WorldPackIssueView_Serialize,
+  WorldSearchResultView,
   WorldPackPreviewView_Serialize,
 } from "../bindings";
 
@@ -51,7 +57,13 @@ export type TransferMarket = TransferMarketView_Serialize;
 export type TransferNegotiation = TransferNegotiationView_Serialize;
 export type TransferOffer = TransferOfferView;
 export type ClubOption = ClubOptionView;
+export type ClubPreviewPlayer = ClubPreviewPlayerView;
 export type WorldOptions = WorldOptionsView;
+export type WorldSearchResult = WorldSearchResultView;
+export type LeagueLeaders = LeagueLeadersView;
+export type LeagueLeader = LeagueLeaderView;
+export type ClubFinanceSummary = ClubFinanceSummaryView;
+export type FinanceLine = FinanceLineView;
 export type SaveSummary = SaveSummaryView;
 export type WorldPackIssue = WorldPackIssueView_Serialize;
 export type WorldPackPreview = WorldPackPreviewView_Serialize;

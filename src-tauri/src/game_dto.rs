@@ -17,6 +17,9 @@ use crate::status::SeasonPhase;
 #[serde(rename_all = "camelCase")]
 pub struct NewGameRequest {
     pub manager_name: String,
+    /// Manager nationality shown in the shell. Presentation metadata only.
+    #[serde(default = "default_manager_nationality")]
+    pub manager_nationality: String,
     pub club_id: u32,
     pub seed: u64,
     pub season_start_year: u16,
@@ -30,6 +33,7 @@ impl Default for NewGameRequest {
     fn default() -> Self {
         Self {
             manager_name: "A. Newman".to_string(),
+            manager_nationality: default_manager_nationality(),
             club_id: 1,
             seed: 42,
             season_start_year: 2025,
@@ -42,10 +46,15 @@ fn default_editor_enabled() -> bool {
     true
 }
 
+fn default_manager_nationality() -> String {
+    "England".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GameView {
     pub manager_name: String,
+    pub manager_nationality: String,
     pub club_id: u32,
     pub club_name: String,
     pub league_id: u32,
@@ -69,6 +78,7 @@ impl From<&Game> for GameView {
         let league = game.user_league();
         Self {
             manager_name: game.manager_name.clone(),
+            manager_nationality: game.manager_nationality.clone(),
             club_id: club.id,
             club_name: club.name.clone(),
             league_id: league.id,
@@ -387,8 +397,21 @@ impl From<SaveSummary> for SaveSummaryView {
     }
 }
 
+/// A headline player inside the club picker. Mirrors the numeric ids used by
+/// the imported world so the profile link works immediately after kick-off.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClubPreviewPlayerView {
+    pub id: u32,
+    pub name: String,
+    pub position: String,
+    pub position_group: String,
+    pub current_ability: u8,
+}
+
 /// One club in a selector. Used by the New Game screen, force-transfer modal,
-/// and the packed-world preview.
+/// and the packed-world preview. The preview fields make the three-pane club
+/// picker useful without loading a whole club payload per selection.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ClubOptionView {
@@ -399,6 +422,14 @@ pub struct ClubOptionView {
     pub league_name: String,
     pub nation: String,
     pub reputation: u8,
+    pub primary_color: String,
+    pub secondary_color: String,
+    pub stadium_name: String,
+    pub stadium_capacity: u32,
+    pub balance: i64,
+    pub wage_budget: u32,
+    pub board_expectation: String,
+    pub top_players: Vec<ClubPreviewPlayerView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -415,4 +446,65 @@ pub struct NationOptionView {
 pub struct WorldOptionsView {
     pub nations: Vec<NationOptionView>,
     pub clubs: Vec<ClubOptionView>,
+}
+
+/// One row in the command palette world search.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorldSearchResultView {
+    /// `player`, `club`, or `league`.
+    pub kind: String,
+    pub id: u32,
+    pub label: String,
+    pub sublabel: String,
+    /// Short context chip: position code, club code, or division tier.
+    pub badge: String,
+}
+
+/// A league scoring/assists/rating leader for the Division Summary panel.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LeagueLeaderView {
+    pub player_id: u32,
+    pub player_name: String,
+    pub club_id: u32,
+    pub club_name: String,
+    pub position: String,
+    pub position_group: String,
+    pub value: f64,
+    pub secondary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LeagueLeadersView {
+    pub league_id: u32,
+    pub league_name: String,
+    pub season_label: String,
+    pub top_scorers: Vec<LeagueLeaderView>,
+    pub top_assists: Vec<LeagueLeaderView>,
+    pub top_rated: Vec<LeagueLeaderView>,
+}
+
+/// One line of the season-to-date cash-flow estimate.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FinanceLineView {
+    pub label: String,
+    pub amount: i64,
+    pub hint: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClubFinanceSummaryView {
+    pub season_label: String,
+    pub weeks_elapsed: u32,
+    pub home_matches_played: u32,
+    pub income: Vec<FinanceLineView>,
+    pub expenditure: Vec<FinanceLineView>,
+    pub total_income: i64,
+    pub total_expenditure: i64,
+    pub net: i64,
+    pub annual_wage_bill: i64,
 }

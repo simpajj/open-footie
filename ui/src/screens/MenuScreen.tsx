@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { commands } from "../bindings";
-import { ErrorBlock, LoadingBlock, Panel, type Navigate } from "../components/ui";
+import { FolderIcon } from "../components/icons";
+import {
+  Badge,
+  EmptyState,
+  ErrorBlock,
+  LoadingBlock,
+  Panel,
+  SectionLabel,
+  type Navigate,
+} from "../components/ui";
 import { formatDate } from "../lib/format";
 import type { AppStatus, SaveSummary } from "../lib/models";
 
@@ -10,14 +19,16 @@ export function MenuScreen({
   editorEnabled,
   onNavigate,
   onRefresh,
+  onCareerLoaded,
 }: {
   status: AppStatus;
   editorEnabled: boolean;
   onNavigate: Navigate;
   onRefresh: () => Promise<void>;
+  onCareerLoaded: () => void;
 }) {
   const [saves, setSaves] = useState<SaveSummary[] | null>(null);
-  const [saveName, setSaveName] = useState("Career");
+  const [saveName, setSaveName] = useState("My career");
   const [exportDir, setExportDir] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -37,7 +48,7 @@ export function MenuScreen({
 
   const save = async () => {
     if (!saveName.trim()) {
-      setError("Enter a save name.");
+      setError("Enter a name for this save.");
       return;
     }
     setBusy("save");
@@ -45,7 +56,7 @@ export function MenuScreen({
     setMessage(null);
     try {
       const summary = await commands.saveGame(saveName.trim());
-      setMessage(`Saved to "${summary.name}".`);
+      setMessage(`Saved as "${summary.name}".`);
       await loadSaves();
       await onRefresh();
     } catch (cause) {
@@ -62,7 +73,7 @@ export function MenuScreen({
     try {
       await commands.loadGame(saveId);
       await onRefresh();
-      onNavigate({ kind: "squad" });
+      onCareerLoaded();
       setMessage("Career loaded.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -71,9 +82,18 @@ export function MenuScreen({
     }
   };
 
+  const browseExportDir = async () => {
+    try {
+      const folder = await commands.pickDirectory("Choose where to export the world pack");
+      if (folder) setExportDir(folder);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
   const exportPack = async () => {
     if (!exportDir.trim()) {
-      setError("Enter an output directory for the five JSON files.");
+      setError("Choose an output folder for the world pack.");
       return;
     }
     setBusy("export");
@@ -92,91 +112,101 @@ export function MenuScreen({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2 overflow-y-auto pr-0.5">
-      <div className="flex items-center justify-between border border-line bg-ink-900 px-3 py-2.5">
+    <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto pr-0.5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-[13px] font-semibold tracking-[0.18em] text-paper">GAME MENU</h1>
-          <p className="mt-0.5 text-[10px] text-faint">
-            Save slots, Ironman status, world-pack export, and starting a new career.
+          <SectionLabel>Game menu</SectionLabel>
+          <h1 className="mt-0.5 text-[22px] font-semibold tracking-[-0.02em] text-paper">
+            {status.engine.clubName}
+          </h1>
+          <p className="mt-1 text-[11px] tabnum text-muted">
+            {status.engine.managerName} · {status.engine.season} · {formatDate(status.engine.dateIso)}
           </p>
         </div>
         <button
           type="button"
           onClick={() => onNavigate({ kind: "new_game" })}
-          className="h-7 border border-mint/50 bg-mint/15 px-2.5 text-[10px] font-semibold tracking-[0.1em] text-mint hover:bg-mint/25"
+          className="h-8 rounded-md border border-emerald-400/40 bg-emerald-400/12 px-3 text-[11px] font-medium text-emerald-300 hover:bg-emerald-400/20"
         >
-          NEW GAME
+          New career
         </button>
       </div>
 
       {error ? <ErrorBlock message={error} /> : null}
       {message ? (
-        <div className="border border-mint/35 bg-mint/[0.05] px-3 py-1.5 text-[10px] text-mint">
+        <div className="rounded-md border border-emerald-400/25 bg-emerald-400/[0.06] px-3 py-2 text-[11px] text-emerald-200">
           {message}
         </div>
       ) : null}
 
-      <div className="grid gap-2 lg:grid-cols-2">
-        <Panel title="EDITOR LOCK" bodyClassName="p-2.5">
-          <div className="flex items-center justify-between gap-3">
+      <div className="grid gap-3 lg:grid-cols-2">
+        <Panel title="Career rules" bodyClassName="p-3.5">
+          <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="text-[11px] font-semibold text-paper">
-                {editorEnabled ? "In-Game Editor enabled" : "Ironman — editor locked"}
+              <p className="text-[12px] font-medium text-paper">
+                {editorEnabled ? "In-game editor available" : "Ironman career"}
               </p>
-              <p className="mt-1 text-[10px] leading-relaxed text-faint">
+              <p className="mt-1 text-[10px] leading-relaxed text-muted">
                 {editorEnabled
-                  ? "This save allows God Mode edits. The lock is fixed when the career is created."
-                  : "This save was created with the editor disabled. Editor panels are hidden and Rust rejects editor commands."}
+                  ? "This career allows editor changes. The setting is fixed for the life of the save."
+                  : "The editor was disabled when this career began. It cannot be re-enabled."}
               </p>
             </div>
-            <span
-              className={`inline-flex h-7 items-center border px-2 text-[9px] font-semibold tracking-[0.12em] ${
-                editorEnabled
-                  ? "border-gold/45 bg-gold/10 text-gold"
-                  : "border-danger/40 bg-danger/10 text-danger"
-              }`}
-            >
-              {editorEnabled ? "EDITOR ON" : "IRONMAN"}
-            </span>
+            <Badge tone={editorEnabled ? "amber" : "red"}>
+              {editorEnabled ? "Editor on" : "Ironman"}
+            </Badge>
           </div>
         </Panel>
 
-        <Panel title="SAVE CURRENT CAREER" bodyClassName="flex flex-col gap-2 p-2.5">
-          <input
-            value={saveName}
-            onChange={(event) => setSaveName(event.target.value)}
-            placeholder="Save name"
-            className="h-8 border border-line bg-ink-950 px-2 text-[11px] text-paper outline-none placeholder:text-faint focus:border-mint/50"
-          />
-          <div className="flex items-center justify-between">
-            <p className="text-[9px] text-faint">
-              {status.engine.clubName} · {status.engine.date} · SQLite
-            </p>
+        <Panel title="Save career" bodyClassName="flex flex-col gap-2 p-3">
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input
+              value={saveName}
+              onChange={(event) => setSaveName(event.target.value)}
+              placeholder="Save name"
+              className="h-9 min-w-0 flex-1 rounded-md border border-line bg-ink-950 px-2.5 text-[12px] text-paper outline-none placeholder:text-faint focus:border-emerald-400/40"
+            />
             <button
               type="button"
               onClick={() => void save()}
               disabled={busy === "save"}
-              className="h-7 border border-mint/50 bg-mint/10 px-2.5 text-[10px] font-semibold tracking-[0.1em] text-mint hover:bg-mint/20 disabled:opacity-50"
+              className="h-9 rounded-md border border-emerald-400/40 bg-emerald-400/12 px-3 text-[11px] font-medium text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-45"
             >
-              {busy === "save" ? "SAVING…" : "SAVE"}
+              {busy === "save" ? "Saving…" : "Save"}
             </button>
           </div>
+          <p className="text-[10px] tabnum text-faint">
+            {status.engine.clubName} · {formatDate(status.engine.dateIso)} ·{" "}
+            {editorEnabled ? "Editor on" : "Ironman"}
+          </p>
         </Panel>
       </div>
 
-      <Panel title={`SAVE SLOTS · ${saves?.length ?? 0}`} bodyClassName="max-h-72 overflow-auto">
+      <Panel
+        title={`Saved careers · ${saves?.length ?? 0}`}
+        right={
+          <button
+            type="button"
+            onClick={() => void loadSaves()}
+            className="text-[10px] text-faint hover:text-paper"
+          >
+            Refresh
+          </button>
+        }
+        bodyClassName="max-h-72 overflow-auto"
+      >
         {saves === null ? (
-          <LoadingBlock label="LOADING SAVES" />
+          <LoadingBlock label="Loading saves" />
         ) : saves.length === 0 ? (
-          <p className="p-3 text-[10px] text-faint">No SQLite save slots yet.</p>
+          <EmptyState title="No saved careers" body="Save this career to keep a permanent slot." />
         ) : (
           <table className="w-full min-w-[640px] border-collapse text-left text-[11px]">
             <thead className="sticky top-0 z-10 bg-ink-850">
               <tr>
-                {["SAVE", "CLUB", "SEASON", "DATE", "EDITOR", ""].map((label) => (
+                {["Save", "Club", "Season", "Date", "Rules", ""].map((label) => (
                   <th
                     key={label}
-                    className="h-8 px-2 text-[9px] font-medium tracking-[0.12em] text-faint"
+                    className="h-8 px-2 text-[10px] font-medium uppercase tracking-[0.12em] text-faint"
                   >
                     {label}
                   </th>
@@ -185,17 +215,21 @@ export function MenuScreen({
             </thead>
             <tbody>
               {saves.map((save) => (
-                <tr key={save.id} className="h-[30px] border-b border-line-soft/60">
+                <tr key={save.id} className="h-[31px] border-b border-line/60 hover:bg-ink-800/40">
                   <td className="px-2 text-paper">
                     {save.name}
-                    {save.autoSave ? <span className="ml-2 text-[9px] text-faint">AUTO</span> : null}
+                    {save.autoSave ? (
+                      <span className="ml-2 rounded border border-line px-1 py-0.5 text-[9px] text-faint">
+                        Auto
+                      </span>
+                    ) : null}
                   </td>
                   <td className="px-2 text-muted">{save.clubName}</td>
                   <td className="px-2 tabnum text-muted">{save.seasonLabel}</td>
                   <td className="px-2 tabnum text-muted">{formatDate(save.gameDate)}</td>
-                  <td className="px-2 text-[9px]">
-                    <span className={save.editorEnabled ? "text-gold" : "text-danger"}>
-                      {save.editorEnabled ? "ON" : "LOCKED"}
+                  <td className="px-2 text-[10px]">
+                    <span className={save.editorEnabled ? "text-amber-300" : "text-red-300"}>
+                      {save.editorEnabled ? "Editor" : "Ironman"}
                     </span>
                   </td>
                   <td className="px-2 text-right">
@@ -203,9 +237,9 @@ export function MenuScreen({
                       type="button"
                       onClick={() => void load(save.id)}
                       disabled={busy === `load-${save.id}`}
-                      className="h-6 border border-line bg-ink-900 px-2 text-[9px] tracking-[0.1em] text-muted hover:border-mint/40 hover:text-mint disabled:opacity-50"
+                      className="h-7 rounded border border-line bg-ink-900 px-2 text-[10px] text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-45"
                     >
-                      {busy === `load-${save.id}` ? "LOADING…" : "LOAD"}
+                      {busy === `load-${save.id}` ? "Loading…" : "Load"}
                     </button>
                   </td>
                 </tr>
@@ -215,25 +249,33 @@ export function MenuScreen({
         )}
       </Panel>
 
-      <Panel title="EXPORT WORLD PACK" bodyClassName="flex flex-col gap-2 p-2.5">
-        <p className="text-[10px] leading-relaxed text-faint">
-          Writes manifest.json plus nations, leagues, clubs, and players JSON. The current in-memory
-          career is exported, so unsaved editor changes are included.
+      <Panel title="Export world pack" bodyClassName="flex flex-col gap-2 p-3">
+        <p className="text-[11px] leading-relaxed text-muted">
+          Save this world as a portable folder with nations, leagues, clubs, and players.
+          Use it to start a new career from the same universe.
         </p>
         <div className="flex flex-col gap-2 sm:flex-row">
           <input
             value={exportDir}
             onChange={(event) => setExportDir(event.target.value)}
-            placeholder="/path/to/output/world-pack"
-            className="h-8 min-w-0 flex-1 border border-line bg-ink-950 px-2 text-[11px] text-paper outline-none placeholder:text-faint focus:border-mint/50"
+            placeholder="Output folder for the world pack"
+            className="h-9 min-w-0 flex-1 rounded-md border border-line bg-ink-950 px-2.5 text-[12px] text-paper outline-none placeholder:text-faint focus:border-emerald-400/40"
           />
+          <button
+            type="button"
+            onClick={() => void browseExportDir()}
+            className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-line bg-ink-850 px-3 text-[11px] text-muted hover:bg-ink-800 hover:text-paper"
+          >
+            <FolderIcon size={13} />
+            Browse
+          </button>
           <button
             type="button"
             onClick={() => void exportPack()}
             disabled={busy === "export"}
-            className="h-8 border border-gold/50 bg-gold/10 px-3 text-[10px] font-semibold tracking-[0.12em] text-gold hover:bg-gold/20 disabled:opacity-50"
+            className="h-9 rounded-md border border-amber-400/40 bg-amber-400/10 px-3 text-[11px] font-medium text-amber-300 hover:bg-amber-400/18 disabled:opacity-45"
           >
-            {busy === "export" ? "EXPORTING…" : "EXPORT WORLD PACK"}
+            {busy === "export" ? "Exporting…" : "Export"}
           </button>
         </div>
       </Panel>

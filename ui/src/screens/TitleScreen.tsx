@@ -1,0 +1,178 @@
+import { useState } from "react";
+
+import { cn, formatDate } from "../lib/format";
+import type { SaveSummary } from "../lib/models";
+import { ArrowRightIcon, FolderIcon, PlayIcon, ShieldIcon } from "../components/icons";
+import { Crest, EmptyState, LoadingBlock } from "../components/ui";
+
+export function TitleScreen({
+  saves,
+  loading,
+  onResume,
+  onNewCareer,
+  onLoad,
+  onImportWorldPack,
+}: {
+  saves: SaveSummary[];
+  loading: boolean;
+  onResume: (saveId: number) => void;
+  onNewCareer: () => void;
+  onLoad: (saveId: number) => void;
+  onImportWorldPack: () => void;
+}) {
+  const [showLoad, setShowLoad] = useState(false);
+  const latest = saves[0] ?? null;
+  const primaryNewCareer = !latest;
+
+  return (
+    <div className="flex min-h-dvh flex-col bg-ink-950">
+      <main className="flex flex-1 items-center justify-center px-6 py-10">
+        <div className="w-full max-w-[480px]">
+          <div className="mb-6 flex flex-col items-center text-center">
+            <span className="flex h-14 w-14 items-center justify-center rounded-xl border border-line bg-ink-900 text-emerald-300">
+              <ShieldIcon size={27} />
+            </span>
+            <h1 className="mt-4 text-[28px] font-semibold tracking-[-0.03em] text-paper">
+              OpenFootie
+            </h1>
+          </div>
+
+          <div className="rounded-xl border border-line bg-ink-900 p-2">
+            {loading ? (
+              <div className="px-2 py-3">
+                <LoadingBlock label="Checking your saves" />
+              </div>
+            ) : latest ? (
+              <button
+                type="button"
+                onClick={() => onResume(latest.id)}
+                disabled={loading}
+                className="group w-full rounded-lg border border-emerald-400/35 bg-emerald-400/[0.08] px-3 py-3 text-left transition-colors hover:bg-emerald-400/[0.13] disabled:opacity-60"
+              >
+                <div className="flex items-center gap-3">
+                  <Crest primary="#10b981" secondary="#0b0f14" size={34} label={latest.clubName} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[12px] font-semibold text-paper">
+                      Continue Latest Save
+                    </span>
+                    <span className="mt-0.5 block truncate text-[10px] text-muted">
+                      {latest.clubName} · {latest.managerName}
+                    </span>
+                    <span className="block truncate text-[10px] tabnum text-faint">
+                      {latest.seasonLabel} · {formatDate(latest.gameDate)}
+                    </span>
+                  </span>
+                  <ArrowRightIcon
+                    size={15}
+                    className="shrink-0 text-emerald-300/70 transition-colors group-hover:text-emerald-300"
+                  />
+                </div>
+              </button>
+            ) : null}
+
+            <div className="mt-2 space-y-2">
+              <MenuButton
+                label="New Career"
+                icon={PlayIcon}
+                primary={primaryNewCareer}
+                disabled={loading}
+                onClick={onNewCareer}
+              />
+              <MenuButton
+                label="Load Career"
+                icon={FolderIcon}
+                active={showLoad}
+                disabled={loading}
+                onClick={() => setShowLoad((value) => !value)}
+              />
+              <MenuButton
+                label="Import World Pack"
+                icon={FolderIcon}
+                disabled={loading}
+                onClick={onImportWorldPack}
+              />
+            </div>
+
+            {showLoad ? (
+              <div className="mt-2 rounded-lg border border-line bg-ink-950/45">
+                <div className="flex items-center justify-between border-b border-line px-3 py-2">
+                  <p className="text-[11px] font-semibold text-paper">Saved careers</p>
+                  <span className="text-[10px] text-faint">{saves.length}</span>
+                </div>
+                {saves.length === 0 ? (
+                  <EmptyState title="No saved careers" body="Start a new career to create your first save." />
+                ) : (
+                  <ul className="max-h-[280px] divide-y divide-line overflow-y-auto">
+                    {saves.map((save) => (
+                      <li key={save.id}>
+                        <button
+                          type="button"
+                          onClick={() => onLoad(save.id)}
+                          disabled={loading}
+                          className="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-ink-850 disabled:opacity-45"
+                        >
+                          <Crest primary="#334155" secondary="#0b0f14" size={26} />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[12px] text-paper">{save.name}</span>
+                            <span className="block truncate text-[10px] tabnum text-muted">
+                              {save.clubName} · {save.managerName} · {formatDate(save.gameDate)}
+                            </span>
+                          </span>
+                          {save.autoSave ? (
+                            <span className="rounded border border-line px-1.5 py-0.5 text-[9px] text-faint">
+                              Auto
+                            </span>
+                          ) : null}
+                          {!save.editorEnabled ? (
+                            <span className="rounded border border-red-400/25 px-1.5 py-0.5 text-[9px] text-red-300">
+                              Ironman
+                            </span>
+                          ) : null}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+function MenuButton({
+  label,
+  icon: Icon,
+  onClick,
+  disabled = false,
+  primary = false,
+  active = false,
+}: {
+  label: string;
+  icon: typeof PlayIcon;
+  onClick: () => void;
+  disabled?: boolean;
+  primary?: boolean;
+  active?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className={cn(
+        "flex h-[46px] w-full items-center gap-3 rounded-lg border px-3 text-left text-[12px] font-semibold transition-colors disabled:opacity-45",
+        primary
+          ? "border-emerald-400/40 bg-emerald-400/12 text-emerald-300 hover:bg-emerald-400/20"
+          : active
+            ? "border-emerald-400/35 bg-ink-800 text-paper"
+            : "border-line bg-ink-850 text-muted hover:bg-ink-800 hover:text-paper",
+      )}
+    >
+      <Icon size={14} className={primary ? "text-emerald-300" : "text-faint"} />
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+    </button>
+  );
+}

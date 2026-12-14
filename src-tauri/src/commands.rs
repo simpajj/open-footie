@@ -16,11 +16,13 @@ use crate::career_dto::{
 };
 use crate::editor::persist_current_game;
 use crate::game_dto::{
-    AdvanceReportView, GameView, InboxItemView, LeagueTableView, NewGameRequest,
-    PendingFixtureView, SaveSummaryView,
+    AdvanceReportView, ClubFinanceSummaryView, GameView, InboxItemView, LeagueLeadersView,
+    LeagueTableView, NewGameRequest, PendingFixtureView, SaveSummaryView, WorldOptionsView,
+    WorldSearchResultView,
 };
-use crate::game_dto::{ClubOptionView, NationOptionView, WorldOptionsView};
 use crate::live_dto::{self, LiveMatchView, LiveSubstitutionRequest, LiveTacticsRequest};
+use crate::preview;
+use crate::startup::seed_welcome_inbox;
 use crate::state::{AppState, LiveMatchState};
 use crate::status::{build_status, AppStatus};
 use crate::transfer_dto::{
@@ -107,6 +109,8 @@ pub fn new_game(
     )
     .map_err(|error| error.to_string())?;
     state.game = game;
+    state.game.manager_nationality = normalize_nationality(request.manager_nationality);
+    seed_welcome_inbox(&mut state.game);
     state.save_id = None;
     state.save_name = None;
     state.live_match = None;
@@ -809,49 +813,85 @@ pub fn get_world_options(state: State<'_, Mutex<AppState>>) -> Result<WorldOptio
     let state = state
         .lock()
         .map_err(|_| "application state is unavailable".to_string())?;
-    let mut clubs: Vec<ClubOptionView> = state
+    Ok(preview::world_options(&state.game))
+}
+
+/// Club previews for a procedural world that has not started yet. The preview
+/// world is generated from the chosen seed so club colours, stadiums, and
+/// budgets match the career exactly when it begins.
+#[tauri::command]
+pub fn get_world_options_for_seed(
+    seed: u64,
+    season_start_year: u16,
+) -> Result<WorldOptionsView, String> {
+    let game = Game::new_with_free_agents(
+        NewGameConfig {
+            seed,
+            manager_name: "Preview".to_string(),
+            user_club_id: 1,
+            season_start_year: season_start_year.max(1),
+            editor_enabled: true,
+        },
+        0,
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(preview::world_options(&game))
+}
+
+/// Player, club, and league name search for the global command palette.
+#[tauri::command]
+pub fn search_world(
+    state: State<'_, Mutex<AppState>>,
+    query: String,
+    limit: Option<u32>,
+) -> Result<Vec<WorldSearchResultView>, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    Ok(preview::search_world(
+        &state.game,
+        &query,
+        limit.unwrap_or(18),
+    ))
+}
+
+/// Top scorers, assisters, and rated players for one division.
+#[tauri::command]
+pub fn get_league_leaders(
+    state: State<'_, Mutex<AppState>>,
+    league_id: u32,
+) -> Result<LeagueLeadersView, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    preview::league_leaders(&state.game, league_id, 5)
+        .ok_or_else(|| format!("league {league_id} is not loaded"))
+}
+
+/// Season-to-date cash-flow estimate for the club finances screen.
+#[tauri::command]
+pub fn get_club_finance_summary(
+    state: State<'_, Mutex<AppState>>,
+    club_id: u32,
+) -> Result<ClubFinanceSummaryView, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    let club = state
         .game
         .world
-        .clubs
-        .iter()
-        .map(|club| ClubOptionView {
-            id: club.id,
-            name: club.name.clone(),
-            short_name: club.short_name.clone(),
-            league_id: club.league_id,
-            league_name: state
-                .game
-                .world
-                .league(club.league_id)
-                .map_or_else(|| "League".to_string(), |league| league.name.clone()),
-            nation: state
-                .game
-                .world
-                .nation(club.nation_id)
-                .map_or_else(|| "Unknown".to_string(), |nation| nation.name.clone()),
-            reputation: club.reputation,
-        })
-        .collect();
-    clubs.sort_by(|first, second| {
-        first
-            .nation
-            .cmp(&second.nation)
-            .then_with(|| first.league_name.cmp(&second.league_name))
-            .then_with(|| first.name.cmp(&second.name))
-    });
-    let mut nations: Vec<NationOptionView> = state
-        .game
-        .world
-        .nations
-        .iter()
-        .map(|nation| NationOptionView {
-            id: nation.id,
-            name: nation.name.clone(),
-            code: nation.code.clone(),
-        })
-        .collect();
-    nations.sort_by(|first, second| first.name.cmp(&second.name));
-    Ok(WorldOptionsView { nations, clubs })
+        .club(club_id)
+        .ok_or_else(|| format!("club {club_id} does not exist"))?;
+    Ok(preview::finance_summary(&state.game, club))
+}
+
+pub(crate) fn normalize_nationality(value: String) -> String {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        "Unspecified".to_string()
+    } else {
+        trimmed.chars().take(40).collect()
+    }
 }
 
 /// All SQLite career slots, newest first, for the save menu.

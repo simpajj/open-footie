@@ -7,12 +7,15 @@ import {
   ErrorBlock,
   LoadingBlock,
   Panel,
+  SectionLabel,
+  Segmented,
   type Navigate,
 } from "../components/ui";
 import { cn, formatShortDate } from "../lib/format";
 import type { Fixture, LeagueSummary } from "../lib/models";
 
-type FixtureFilter = "ALL" | "RESULTS" | "UPCOMING";
+type Scope = "club" | "league";
+type ResultFilter = "all" | "results" | "upcoming";
 
 export function FixturesScreen({
   leagues,
@@ -31,19 +34,16 @@ export function FixturesScreen({
   const [fixtures, setFixtures] = useState<Fixture[]>(initialFixtures);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<FixtureFilter>("ALL");
-  const [myClubOnly, setMyClubOnly] = useState(false);
+  const [scope, setScope] = useState<Scope>("club");
+  const [filter, setFilter] = useState<ResultFilter>("all");
 
   useEffect(() => {
     if (leagueId === userLeagueId) {
       setFixtures(initialFixtures);
       setError(null);
       setLoading(false);
+      return;
     }
-  }, [initialFixtures, leagueId, userLeagueId]);
-
-  useEffect(() => {
-    if (leagueId === userLeagueId) return;
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -61,15 +61,15 @@ export function FixturesScreen({
     return () => {
       cancelled = true;
     };
-  }, [leagueId, userLeagueId]);
+  }, [leagueId, userLeagueId, initialFixtures]);
 
   const grouped = useMemo(() => {
     const filtered = fixtures.filter((fixture) => {
-      if (myClubOnly && fixture.homeClubId !== userClubId && fixture.awayClubId !== userClubId) {
+      if (scope === "club" && fixture.homeClubId !== userClubId && fixture.awayClubId !== userClubId) {
         return false;
       }
-      if (filter === "RESULTS") return fixture.played;
-      if (filter === "UPCOMING") return !fixture.played;
+      if (filter === "results") return fixture.played;
+      if (filter === "upcoming") return !fixture.played;
       return true;
     });
     const groups = new Map<number, Fixture[]>();
@@ -79,56 +79,50 @@ export function FixturesScreen({
       groups.set(fixture.matchday, list);
     }
     return [...groups.entries()].sort((first, second) => first[0] - second[0]);
-  }, [fixtures, filter, myClubOnly, userClubId]);
+  }, [fixtures, scope, filter, userClubId]);
 
   const league = leagues.find((entry) => entry.id === leagueId) ?? null;
-  const nextFixture = fixtures.find((fixture) => !fixture.played);
+  const nextFixture = fixtures.find(
+    (fixture) =>
+      !fixture.played && (fixture.homeClubId === userClubId || fixture.awayClubId === userClubId),
+  );
+  const clubFixtures = fixtures.filter(
+    (fixture) => fixture.homeClubId === userClubId || fixture.awayClubId === userClubId,
+  );
+  const total = grouped.reduce((sum, entry) => sum + entry[1].length, 0);
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2">
-      <div className="flex flex-wrap items-end justify-between gap-2">
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-[13px] font-semibold tracking-[0.18em] text-paper">FIXTURES</h1>
-          <p className="mt-0.5 text-[10px] text-faint">
-            {league?.name ?? "League"} · {nextFixture ? `next ${nextFixture.date}` : "season complete"}
+          <SectionLabel>Fixtures</SectionLabel>
+          <h1 className="mt-0.5 text-[22px] font-semibold tracking-[-0.02em] text-paper">
+            {scope === "club" ? "My club season" : "League matchdays"}
+          </h1>
+          <p className="mt-1 text-[11px] tabnum text-muted">
+            {league?.name ?? "League"} · {clubFixtures.length} club fixtures
+            {nextFixture ? ` · next ${formatShortDate(nextFixture.dateIso)}` : " · season complete"}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center">
-            {(["ALL", "RESULTS", "UPCOMING"] as const).map((value) => (
-              <button
-                key={value}
-                type="button"
-                onClick={() => setFilter(value)}
-                className={cn(
-                  "-ml-px h-7 border px-2 text-[9px] tracking-[0.1em] first:ml-0",
-                  filter === value ? "segmented-active relative z-10" : "segmented",
-                )}
-              >
-                {value}
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            onClick={() => setMyClubOnly((value) => !value)}
-            className={cn(
-              "h-7 border px-2 text-[9px] tracking-[0.1em]",
-              myClubOnly ? "segmented-active" : "segmented",
-            )}
-          >
-            MY CLUB
-          </button>
-          <label className="flex items-center gap-2 text-[9px] tracking-[0.12em] text-faint">
-            DIVISION
+          <Segmented
+            options={[
+              { value: "club", label: "My club" },
+              { value: "league", label: "League matchdays" },
+            ]}
+            value={scope}
+            onChange={setScope}
+          />
+          <label className="flex items-center gap-2 text-[10px] text-faint">
+            Division
             <select
               value={leagueId}
               onChange={(event) => setLeagueId(Number(event.target.value))}
-              className="h-7 border border-line bg-ink-900 px-2 text-[10px] text-paper outline-none focus:border-mint/50"
+              className="h-8 rounded-md border border-line bg-ink-900 px-2 text-[11px] text-paper outline-none focus:border-emerald-400/40"
             >
               {leagues.map((entry) => (
                 <option key={entry.id} value={entry.id}>
-                  {entry.nation} · {entry.name} (T{entry.tier})
+                  {entry.nation} · {entry.name}
                 </option>
               ))}
             </select>
@@ -136,31 +130,54 @@ export function FixturesScreen({
         </div>
       </div>
 
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Segmented
+          options={[
+            { value: "all", label: "All" },
+            { value: "results", label: "Results" },
+            { value: "upcoming", label: "Upcoming" },
+          ]}
+          value={filter}
+          onChange={setFilter}
+        />
+        <span className="text-[10px] text-faint">
+          {total} fixtures · {fixtures.filter((fixture) => fixture.played).length} played
+        </span>
+      </div>
+
       {error ? <ErrorBlock message={error} /> : null}
 
-      <Panel
-        className="min-h-0 flex-1"
-        title={`${grouped.reduce((total, entry) => total + entry[1].length, 0)} FIXTURES`}
-        right={
-          <span className="text-[9px] tracking-[0.1em] text-faint">
-            CLICK A RESULT FOR THE MATCH REPORT
-          </span>
-        }
-        bodyClassName="min-h-0 overflow-auto"
-      >
+      <Panel className="min-h-0 flex-1" bodyClassName="min-h-0 overflow-auto">
         {loading ? (
-          <LoadingBlock label="LOADING FIXTURES" />
+          <LoadingBlock label="Loading fixtures" />
         ) : grouped.length === 0 ? (
-          <EmptyState title="NO FIXTURES" body="No matches match the current filter." />
+          <EmptyState
+            title="No fixtures"
+            body={
+              scope === "club"
+                ? "No club fixtures match the current filter."
+                : "No league fixtures match the current filter."
+            }
+          />
         ) : (
-          <table className="w-full min-w-[780px] border-collapse text-left text-[11px]">
+          <table className="w-full min-w-[640px] border-collapse text-left text-[11px]">
             <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
               <tr>
-                <th className="h-8 w-20 px-2 text-[9px] font-medium tracking-[0.12em] text-faint">DATE</th>
-                <th className="h-8 px-2 text-right text-[9px] font-medium tracking-[0.12em] text-faint">HOME</th>
-                <th className="h-8 w-24 px-2 text-center text-[9px] font-medium tracking-[0.12em] text-faint">SCORE</th>
-                <th className="h-8 px-2 text-[9px] font-medium tracking-[0.12em] text-faint">AWAY</th>
-                <th className="h-8 w-24 px-2 text-right text-[9px] font-medium tracking-[0.12em] text-faint">REPORT</th>
+                <th className="h-8 w-[82px] px-2 text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                  Date
+                </th>
+                <th className="h-8 px-2 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                  Home
+                </th>
+                <th className="h-8 w-[78px] px-2 text-center text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                  Score
+                </th>
+                <th className="h-8 px-2 text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                  Away
+                </th>
+                <th className="h-8 w-[54px] px-2 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                  Venue
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -170,6 +187,7 @@ export function FixturesScreen({
                   matchday={matchday}
                   fixtures={matchdayFixtures}
                   userClubId={userClubId}
+                  nextFixtureId={nextFixture?.id ?? null}
                   onNavigate={onNavigate}
                 />
               ))}
@@ -177,11 +195,6 @@ export function FixturesScreen({
           </table>
         )}
       </Panel>
-
-      <div className="flex items-center justify-between text-[9px] tracking-[0.1em] text-faint">
-        <span>{fixtures.filter((fixture) => fixture.played).length} results · {fixtures.filter((fixture) => !fixture.played).length} to play</span>
-        <span>MATCH REPORTS OPEN IN THE HISTORY STACK</span>
-      </div>
     </div>
   );
 }
@@ -190,31 +203,37 @@ function MatchdayGroup({
   matchday,
   fixtures,
   userClubId,
+  nextFixtureId,
   onNavigate,
 }: {
   matchday: number;
   fixtures: Fixture[];
   userClubId: number;
+  nextFixtureId: number | null;
   onNavigate: Navigate;
 }) {
   return (
     <>
       <tr>
-        <td colSpan={5} className="h-7 border-y border-line-soft bg-ink-950 px-2 text-[9px] font-semibold tracking-[0.18em] text-mint/70">
-          MATCHDAY {matchday}
+        <td
+          colSpan={5}
+          className="h-7 border-y border-line bg-ink-950/45 px-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-faint"
+        >
+          Matchday {matchday}
         </td>
       </tr>
       {fixtures.map((fixture) => {
         const isUser = fixture.homeClubId === userClubId || fixture.awayClubId === userClubId;
+        const isNext = fixture.id === nextFixtureId;
         const clickable = fixture.played || isUser;
         return (
           <tr
             key={fixture.id}
             className={cn(
-              "h-[30px] border-b border-line-soft/60",
-              clickable && "cursor-pointer hover:bg-mint/[0.045]",
-              isUser && "bg-mint/[0.045]",
-              isUser && !fixture.played && "border-l-2 border-l-mint/50",
+              "h-[31px] border-b border-line/60 transition-colors",
+              clickable && "cursor-pointer hover:bg-ink-800/60",
+              isUser && "bg-emerald-400/[0.035]",
+              isNext && "bg-emerald-400/[0.07]",
             )}
             onClick={() => {
               if (clickable) onNavigate({ kind: "match", fixtureId: fixture.id });
@@ -223,25 +242,28 @@ function MatchdayGroup({
             <td className="px-2 text-[10px] tabnum text-faint">{formatShortDate(fixture.dateIso)}</td>
             <td className="px-2 text-right">
               <div className="flex items-center justify-end gap-2">
-                <span className="w-8 text-[9px] tabnum text-faint">{fixture.homeShort}</span>
+                <span className="w-8 shrink-0 text-[9px] tabnum text-faint">{fixture.homeShort}</span>
                 <EntityLink
                   kind="club"
                   id={fixture.homeClubId}
                   label={fixture.homeName}
                   onNavigate={onNavigate}
-                  className={cn("truncate", isUser && (fixture.homeClubId === userClubId ? "text-mint" : ""))}
+                  className={cn(
+                    "truncate",
+                    isUser && fixture.homeClubId === userClubId && "font-medium text-emerald-200",
+                  )}
                 />
               </div>
             </td>
             <td className="px-2 text-center">
               {fixture.played ? (
-                <span className="inline-flex min-w-14 items-center justify-center gap-1 border border-line bg-ink-850 px-1.5 py-0.5 text-[11px] font-semibold tabnum text-paper">
+                <span className="inline-flex min-w-[56px] items-center justify-center gap-1 rounded border border-line bg-ink-900 px-1.5 py-0.5 text-[12px] font-semibold tabnum text-paper">
                   {fixture.homeGoals}
-                  <span className="text-faint">-</span>
+                  <span className="text-faint">–</span>
                   {fixture.awayGoals}
                 </span>
               ) : (
-                <span className="inline-flex min-w-14 items-center justify-center border border-line/60 bg-ink-900 px-1.5 py-0.5 text-[10px] text-faint">
+                <span className="inline-flex min-w-[56px] items-center justify-center rounded border border-line/60 bg-ink-900 px-1.5 py-0.5 text-[10px] text-faint">
                   v
                 </span>
               )}
@@ -253,17 +275,16 @@ function MatchdayGroup({
                   id={fixture.awayClubId}
                   label={fixture.awayName}
                   onNavigate={onNavigate}
-                  className={cn("truncate", isUser && (fixture.awayClubId === userClubId ? "text-mint" : ""))}
+                  className={cn(
+                    "truncate",
+                    isUser && fixture.awayClubId === userClubId && "font-medium text-emerald-200",
+                  )}
                 />
-                <span className="w-8 text-[9px] tabnum text-faint">{fixture.awayShort}</span>
+                <span className="w-8 shrink-0 text-[9px] tabnum text-faint">{fixture.awayShort}</span>
               </div>
             </td>
-            <td className="px-2 text-right text-[9px] tracking-[0.1em]">
-              {clickable ? (
-                <span className="text-mint/70">OPEN →</span>
-              ) : (
-                <span className="text-line">—</span>
-              )}
+            <td className="px-2 text-right text-[10px] uppercase tracking-[0.08em] text-faint">
+              {isUser ? (fixture.homeClubId === userClubId ? "Home" : "Away") : "—"}
             </td>
           </tr>
         );

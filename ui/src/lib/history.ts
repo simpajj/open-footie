@@ -1,19 +1,20 @@
 import { useCallback, useMemo, useState } from "react";
 
 export type Route =
+  | { kind: "title" }
   | { kind: "inbox" }
   | { kind: "squad" }
   | { kind: "tactics" }
-  | { kind: "league" }
+  | { kind: "league"; leagueId?: number }
   | { kind: "fixtures" }
-  | { kind: "search" }
+  | { kind: "search"; tab?: "search" | "shortlist" | "centre" }
   | { kind: "finances" }
   | { kind: "player"; playerId: number }
   | { kind: "club"; clubId: number }
   | { kind: "match"; fixtureId: number }
   | { kind: "live"; fixtureId: number }
   | { kind: "menu" }
-  | { kind: "new_game" };
+  | { kind: "new_game"; mode?: "procedural" | "pack" };
 
 type HistoryState = {
   entries: Route[];
@@ -30,6 +31,12 @@ export function routeKey(route: Route): string {
       return `match:${route.fixtureId}`;
     case "live":
       return `live:${route.fixtureId}`;
+    case "league":
+      return route.leagueId === undefined ? "league" : `league:${route.leagueId}`;
+    case "search":
+      return route.tab === undefined ? "search" : `search:${route.tab}`;
+    case "new_game":
+      return route.mode === undefined ? "new_game" : `new_game:${route.mode}`;
     default:
       return route.kind;
   }
@@ -57,6 +64,10 @@ export function useRouteHistory(initial: Route) {
     });
   }, []);
 
+  const reset = useCallback((route: Route) => {
+    setState({ entries: [route], index: 0 });
+  }, []);
+
   const back = useCallback(() => {
     setState((current) =>
       current.index > 0 ? { ...current, index: current.index - 1 } : current,
@@ -76,12 +87,13 @@ export function useRouteHistory(initial: Route) {
     () => ({
       route,
       push,
+      reset,
       back,
       forward,
       canBack: state.index > 0,
       canForward: state.index < state.entries.length - 1,
       depth: state.entries.length,
     }),
-    [route, push, back, forward, state.entries.length, state.index],
+    [route, push, reset, back, forward, state.entries.length, state.index],
   );
 }
