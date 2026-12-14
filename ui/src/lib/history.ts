@@ -14,7 +14,7 @@ export type Route =
   | { kind: "match"; fixtureId: number }
   | { kind: "live"; fixtureId: number }
   | { kind: "menu" }
-  | { kind: "new_game" };
+  | { kind: "new_game"; mode?: "procedural" | "pack" };
 
 type HistoryState = {
   entries: Route[];
@@ -35,6 +35,8 @@ export function routeKey(route: Route): string {
       return route.leagueId === undefined ? "league" : `league:${route.leagueId}`;
     case "search":
       return route.tab === undefined ? "search" : `search:${route.tab}`;
+    case "new_game":
+      return route.mode === undefined ? "new_game" : `new_game:${route.mode}`;
     default:
       return route.kind;
   }

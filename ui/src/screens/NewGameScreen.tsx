@@ -60,13 +60,15 @@ export function NewGameScreen({
   onStarted,
   onCancel,
   onNavigate,
+  initialMode,
 }: {
   onStarted: () => Promise<void>;
   onCancel: () => void;
   onNavigate: Navigate;
+  initialMode?: Mode;
 }) {
   const [step, setStep] = useState<Step>(1);
-  const [mode, setMode] = useState<Mode>("procedural");
+  const [mode, setMode] = useState<Mode>(initialMode ?? "procedural");
   const [options, setOptions] = useState<WorldOptions | null>(null);
   const [loadingOptions, setLoadingOptions] = useState(true);
   const [managerName, setManagerName] = useState("Alex Newman");
@@ -85,6 +87,10 @@ export function NewGameScreen({
 
   const [nation, setNation] = useState<string | null>(null);
   const [league, setLeague] = useState<string | null>(null);
+
+  useEffect(() => {
+    setMode(initialMode ?? "procedural");
+  }, [initialMode]);
 
   const previewSeed = useMemo(() => {
     const parsed = Number(seed);
