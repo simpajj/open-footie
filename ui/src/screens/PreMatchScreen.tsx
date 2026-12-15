@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { commands } from "../bindings";
 import {
@@ -12,33 +12,78 @@ import {
   type Navigate,
 } from "../components/ui";
 import { cn, formatDate, ordinal } from "../lib/format";
-import type { MatchPreview, MatchPreviewPlayer, MatchPreviewSide } from "../lib/models";
+import { sortPlayersByPosition } from "../lib/formation";
+import type {
+  LiveMatch,
+  MatchPreview,
+  MatchPreviewPlayer,
+  MatchPreviewSide,
+} from "../lib/models";
+
+type JitTactics = {
+  formation: string;
+  mentality: string;
+  passing: string;
+  pressing: string;
+};
+
+type SwapSelection = {
+  id: number;
+  starter: boolean;
+};
+
+const FORMATIONS = ["4-4-2", "4-3-3", "3-5-2", "4-2-3-1"];
+const MENTALITIES = [
+  { value: "defensive", label: "Defensive" },
+  { value: "balanced", label: "Balanced" },
+  { value: "attacking", label: "Attacking" },
+  { value: "overload", label: "Overload" },
+];
+const PASSING = [
+  { value: "short", label: "Short" },
+  { value: "mixed", label: "Mixed" },
+  { value: "direct", label: "Direct" },
+];
+const PRESSING = [
+  { value: "low", label: "Low" },
+  { value: "normal", label: "Normal" },
+  { value: "high", label: "High" },
+];
 
 /**
- * The pre-match team sheet. Kick Off is the only action that starts the clock;
- * Instant Result hides behind an inline confirmation so a stray click cannot
- * skip the match.
+ * The pre-match team sheet. Kick Off starts the live clock with match-only
+ * lineup and tactics adjustments; the saved Squad & Tactics defaults are left
+ * untouched. Instant Result hides behind an inline confirmation.
  */
 export function PreMatchScreen({
   fixtureId,
   onNavigate,
   onFinished,
+  onMatchStarted,
 }: {
   fixtureId: number;
   onNavigate: Navigate;
   onFinished: () => void;
+  onMatchStarted?: (match: LiveMatch) => void;
 }) {
   const [preview, setPreview] = useState<MatchPreview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmInstant, setConfirmInstant] = useState(false);
+  const [lineup, setLineup] = useState<number[]>([]);
+  const [tactics, setTactics] = useState<JitTactics | null>(null);
+  const [selectedSwap, setSelectedSwap] = useState<SwapSelection | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    setPreview(null);
     setLoading(true);
     setError(null);
     setConfirmInstant(false);
+    setLineup([]);
+    setTactics(null);
+    setSelectedSwap(null);
     void commands
       .getMatchPreview(fixtureId)
       .then((next) => {
@@ -55,27 +100,44 @@ export function PreMatchScreen({
     };
   }, [fixtureId]);
 
-  const kickOff = () => {
-    if (!preview || busy) return;
-    onNavigate({ kind: "live", fixtureId: preview.fixtureId });
-  };
+  const previewSide = preview
+    ? preview.userSide === "home"
+      ? preview.home
+      : preview.away
+    : null;
 
-  const instantResult = async () => {
-    if (!preview || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await commands.startLiveMatch(preview.fixtureId);
-      await commands.instantResultLiveMatch();
-      onFinished();
-      onNavigate({ kind: "match", fixtureId: preview.fixtureId });
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-      setConfirmInstant(false);
-    } finally {
-      setBusy(false);
+  const defaultLineup = useMemo(
+    () => (previewSide ? previewSide.xi.map((player) => player.id) : []),
+    [previewSide],
+  );
+  const defaultTactics = useMemo<JitTactics | null>(
+    () =>
+      previewSide
+        ? {
+            formation: previewSide.formation,
+            mentality: previewSide.mentality,
+            passing: previewSide.passing,
+            pressing: previewSide.pressing,
+          }
+        : null,
+    [previewSide],
+  );
+
+  useEffect(() => {
+    if (!previewSide || !defaultTactics || defaultLineup.length !== 11) return;
+    setLineup(defaultLineup);
+    setTactics(defaultTactics);
+    setSelectedSwap(null);
+  }, [previewSide, defaultLineup, defaultTactics]);
+
+  const playerById = useMemo(() => {
+    const map = new Map<number, MatchPreviewPlayer>();
+    if (!previewSide) return map;
+    for (const player of [...previewSide.xi, ...previewSide.bench]) {
+      map.set(player.id, player);
     }
-  };
+    return map;
+  }, [previewSide]);
 
   if (loading && !preview) {
     return (
@@ -85,7 +147,7 @@ export function PreMatchScreen({
     );
   }
 
-  if (!preview) {
+  if (!preview || !previewSide || !defaultTactics) {
     return (
       <Panel title="Matchday" className="h-full">
         <div className="p-4">
@@ -103,7 +165,104 @@ export function PreMatchScreen({
   }
 
   const userIsHome = preview.userSide === "home";
-  const userSide = userIsHome ? preview.home : preview.away;
+  const effectiveLineup = lineup.length === 11 ? lineup : defaultLineup;
+  const effectiveTactics = tactics ?? defaultTactics;
+  const lineupModified =
+    effectiveLineup.length !== defaultLineup.length ||
+    effectiveLineup.some((playerId, index) => playerId !== defaultLineup[index]);
+  const tacticsModified =
+    effectiveTactics.formation !== defaultTactics.formation ||
+    effectiveTactics.mentality !== defaultTactics.mentality ||
+    effectiveTactics.passing !== defaultTactics.passing ||
+    effectiveTactics.pressing !== defaultTactics.pressing;
+  const modified = lineupModified || tacticsModified;
+
+  const starters = effectiveLineup
+    .map((playerId) => playerById.get(playerId))
+    .filter((player): player is MatchPreviewPlayer => Boolean(player));
+  const starterIds = new Set(effectiveLineup);
+  const bench = sortPlayersByPosition(
+    [...previewSide.xi, ...previewSide.bench].filter((player) => !starterIds.has(player.id)),
+  );
+
+  const selectPlayer = (playerId: number, starter: boolean) => {
+    if (busy) return;
+    const player = playerById.get(playerId);
+    if (!player || player.injured) return;
+    if (!selectedSwap) {
+      setSelectedSwap({ id: playerId, starter });
+      return;
+    }
+    if (selectedSwap.id === playerId) {
+      setSelectedSwap(null);
+      return;
+    }
+    if (selectedSwap.starter === starter) {
+      setSelectedSwap({ id: playerId, starter });
+      return;
+    }
+    const next = [...effectiveLineup];
+    if (selectedSwap.starter) {
+      const index = next.indexOf(selectedSwap.id);
+      if (index < 0) return;
+      next[index] = playerId;
+    } else {
+      const index = next.indexOf(playerId);
+      if (index < 0) return;
+      next[index] = selectedSwap.id;
+    }
+    setLineup(next);
+    setSelectedSwap(null);
+  };
+
+  const updateTactics = (patch: Partial<JitTactics>) => {
+    if (busy) return;
+    setTactics((current) => ({ ...(current ?? defaultTactics), ...patch }));
+  };
+
+  const resetJit = () => {
+    setLineup([...defaultLineup]);
+    setTactics({ ...defaultTactics });
+    setSelectedSwap(null);
+  };
+
+  const buildRequest = () => ({
+    fixtureId: preview.fixtureId,
+    tactics: tacticsModified ? effectiveTactics : null,
+    lineup: lineupModified ? effectiveLineup : null,
+  });
+
+  const kickOff = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const match = await commands.startLiveMatch(buildRequest());
+      onMatchStarted?.(match);
+      onNavigate({ kind: "live", fixtureId: preview.fixtureId });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const instantResult = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await commands.startLiveMatch(buildRequest());
+      await commands.instantResultLiveMatch();
+      onFinished();
+      onNavigate({ kind: "match", fixtureId: preview.fixtureId });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      setConfirmInstant(false);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 overflow-y-auto pr-0.5">
@@ -111,7 +270,11 @@ export function PreMatchScreen({
 
       <Panel bodyClassName="p-0">
         <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 py-4">
-          <PreviewTeamHeader side={preview.home} align="home" />
+          <PreviewTeamHeader
+            side={preview.home}
+            align="home"
+            formation={userIsHome ? effectiveTactics.formation : preview.home.formation}
+          />
           <div className="flex min-w-[172px] flex-col items-center gap-1 text-center">
             <p className="text-[12px] font-semibold tracking-[0.2em] text-faint">
               PRE-MATCH · KICK OFF
@@ -128,7 +291,11 @@ export function PreMatchScreen({
               {formatDate(preview.dateIso)} · {preview.venue}
             </p>
           </div>
-          <PreviewTeamHeader side={preview.away} align="away" />
+          <PreviewTeamHeader
+            side={preview.away}
+            align="away"
+            formation={userIsHome ? preview.away.formation : effectiveTactics.formation}
+          />
         </div>
         <div className="grid grid-cols-1 gap-1 border-t border-line-soft px-4 py-1.5 sm:grid-cols-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -152,30 +319,57 @@ export function PreMatchScreen({
         </div>
       </Panel>
 
-      <div className="grid gap-2 lg:grid-cols-2">
-        <XiPanel
-          side={preview.home}
-          isUser={userIsHome}
-          eyebrow={userIsHome ? "Your XI" : "Projected XI"}
-          onAdjust={userIsHome ? () => onNavigate({ kind: "squad" }) : undefined}
-        />
-        <XiPanel
-          side={preview.away}
-          isUser={!userIsHome}
-          eyebrow={!userIsHome ? "Your XI" : "Projected XI"}
-          onAdjust={!userIsHome ? () => onNavigate({ kind: "squad" }) : undefined}
-        />
+      <div
+        className={cn(
+          "grid gap-2",
+          userIsHome
+            ? "lg:grid-cols-[minmax(0,1.35fr)_minmax(0,0.65fr)]"
+            : "lg:grid-cols-[minmax(0,0.65fr)_minmax(0,1.35fr)]",
+        )}
+      >
+        {userIsHome ? (
+          <>
+            <UserXiPanel
+              side={previewSide}
+              starters={starters}
+              bench={bench}
+              tactics={effectiveTactics}
+              modified={modified}
+              selectedSwap={selectedSwap}
+              onSelect={selectPlayer}
+              onTacticsChange={updateTactics}
+              onReset={resetJit}
+            />
+            <XiPanel side={preview.away} eyebrow="Projected XI" />
+          </>
+        ) : (
+          <>
+            <XiPanel side={preview.home} eyebrow="Projected XI" />
+            <UserXiPanel
+              side={previewSide}
+              starters={starters}
+              bench={bench}
+              tactics={effectiveTactics}
+              modified={modified}
+              selectedSwap={selectedSwap}
+              onSelect={selectPlayer}
+              onTacticsChange={updateTactics}
+              onReset={resetJit}
+            />
+          </>
+        )}
       </div>
 
       <Panel bodyClassName="p-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <p className="text-[12px] font-semibold tracking-[0.14em] text-paper">
-              {userSide.name.toUpperCase()}
+              {previewSide.name.toUpperCase()}
             </p>
             <p className="mt-0.5 text-[12px] leading-relaxed text-faint">
-              {userSide.formation} · {userSide.xi.length} players projected · check condition before
-              kick-off.
+              {effectiveTactics.formation} · {effectiveLineup.length} players projected · check
+              condition before kick-off.
+              {modified ? " Match-only adjustments will not change Squad & Tactics defaults." : ""}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -189,11 +383,11 @@ export function PreMatchScreen({
             </button>
             <button
               type="button"
-              onClick={kickOff}
+              onClick={() => void kickOff()}
               disabled={busy}
               className="h-9 border border-mint/60 bg-mint/15 px-5 text-[13px] font-bold tracking-[0.16em] text-mint hover:bg-mint/25 disabled:opacity-40"
             >
-              KICK OFF
+              {busy ? "STARTING…" : "KICK OFF"}
             </button>
           </div>
         </div>
@@ -234,9 +428,11 @@ export function PreMatchScreen({
 function PreviewTeamHeader({
   side,
   align,
+  formation,
 }: {
   side: MatchPreviewSide;
   align: "home" | "away";
+  formation: string;
 }) {
   return (
     <div
@@ -251,7 +447,7 @@ function PreviewTeamHeader({
       <div className="min-w-0">
         <p className="truncate text-[15px] font-medium text-paper">{side.name}</p>
         <p className="text-[12px] tracking-[0.1em] text-faint">
-          {align === "home" ? "HOME" : "AWAY"} · {side.formation}
+          {align === "home" ? "HOME" : "AWAY"} · {formation}
         </p>
       </div>
       {align === "away" ? (
@@ -263,62 +459,259 @@ function PreviewTeamHeader({
 
 function XiPanel({
   side,
-  isUser,
   eyebrow,
-  onAdjust,
 }: {
   side: MatchPreviewSide;
-  isUser: boolean;
   eyebrow: string;
-  onAdjust?: () => void;
 }) {
   return (
     <Panel
       title={`${eyebrow} · ${side.name}`}
-      className={cn(isUser && "border-mint/25")}
-      right={
-        onAdjust ? (
-          <button
-            type="button"
-            onClick={onAdjust}
-            className="h-6 border border-line bg-ink-850 px-2 text-[12px] tracking-[0.08em] text-muted hover:border-mint/40 hover:text-mint"
-          >
-            Squad &amp; Tactics
-          </button>
-        ) : (
-          <span className="text-[12px] tracking-[0.08em] text-faint">{side.formation}</span>
-        )
-      }
+      right={<span className="text-[12px] tracking-[0.08em] text-faint">{side.formation}</span>}
       bodyClassName="p-0"
     >
       <div className="flex items-center gap-1.5 border-b border-line-soft bg-ink-900/40 px-2.5 py-1 text-[12px] tracking-[0.1em] text-faint">
         <span className="w-[30px] shrink-0">POS</span>
         <span className="min-w-0 flex-1">PLAYER</span>
-        <span className="w-[64px] shrink-0 text-center">COND</span>
+        <span className="w-[92px] shrink-0 text-center">COND</span>
       </div>
       {side.xi.map((player) => (
-        <XiPlayerRow key={player.id} player={player} isUser={isUser} />
+        <XiPlayerRow key={player.id} player={player} />
       ))}
     </Panel>
   );
 }
 
-function XiPlayerRow({ player, isUser }: { player: MatchPreviewPlayer; isUser: boolean }) {
+function XiPlayerRow({ player }: { player: MatchPreviewPlayer }) {
   return (
-    <div className="flex h-[28px] items-center gap-1.5 border-b border-line-soft px-2.5 text-[13px] last:border-b-0">
+    <div className="flex h-[34px] items-center gap-1.5 border-b border-line-soft px-2.5 text-[13px] last:border-b-0">
       <PositionBadge
         code={player.position}
         group={player.positionGroup}
         className="min-w-[30px] shrink-0 px-0.5"
       />
-      <span className={cn("min-w-0 flex-1 truncate font-medium", isUser ? "text-paper" : "text-paper/90")}>
+      <span className="min-w-0 flex-1 truncate font-medium text-paper">{player.name}</span>
+      <ConditionBar value={Math.round(player.condition)} className="w-[92px] shrink-0" />
+    </div>
+  );
+}
+
+function UserXiPanel({
+  side,
+  starters,
+  bench,
+  tactics,
+  modified,
+  selectedSwap,
+  onSelect,
+  onTacticsChange,
+  onReset,
+}: {
+  side: MatchPreviewSide;
+  starters: MatchPreviewPlayer[];
+  bench: MatchPreviewPlayer[];
+  tactics: JitTactics;
+  modified: boolean;
+  selectedSwap: SwapSelection | null;
+  onSelect: (playerId: number, starter: boolean) => void;
+  onTacticsChange: (patch: Partial<JitTactics>) => void;
+  onReset: () => void;
+}) {
+  const selectedName = selectedSwap
+    ? [...starters, ...bench].find((player) => player.id === selectedSwap.id)?.name
+    : null;
+  return (
+    <Panel
+      title={`Your XI · ${side.name}`}
+      className="border-mint/25"
+      right={
+        <div className="flex items-center gap-2">
+          <span
+            title="Lineup and tactics changes here apply only to this match"
+            className={cn(
+              "inline-flex h-[22px] items-center rounded border px-2 text-[12px] font-semibold",
+              modified
+                ? "border-amber-400/40 bg-amber-400/10 text-amber-300"
+                : "border-line bg-ink-900 text-muted",
+            )}
+          >
+            Match-only adjustments
+          </span>
+          {modified ? (
+            <button
+              type="button"
+              onClick={onReset}
+              className="h-[26px] border border-line bg-ink-850 px-2 text-[12px] tracking-[0.04em] text-muted hover:border-mint/40 hover:text-mint"
+            >
+              Reset to Default
+            </button>
+          ) : null}
+        </div>
+      }
+      bodyClassName="p-0"
+    >
+      <div className="grid gap-2 border-b border-line-soft bg-ink-900/40 p-2 sm:grid-cols-2 xl:grid-cols-4">
+        <JitSelect
+          label="Formation"
+          value={tactics.formation}
+          options={FORMATIONS.map((value) => ({ value, label: value }))}
+          onChange={(value) => onTacticsChange({ formation: value })}
+        />
+        <JitSelect
+          label="Mentality"
+          value={tactics.mentality}
+          options={MENTALITIES}
+          onChange={(value) => onTacticsChange({ mentality: value })}
+        />
+        <JitSelect
+          label="Passing"
+          value={tactics.passing}
+          options={PASSING}
+          onChange={(value) => onTacticsChange({ passing: value })}
+        />
+        <JitSelect
+          label="Pressing"
+          value={tactics.pressing}
+          options={PRESSING}
+          onChange={(value) => onTacticsChange({ pressing: value })}
+        />
+      </div>
+
+      {selectedSwap ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/40 bg-amber-400/12 px-2.5 py-2 text-[13px]">
+          <p className="min-w-0 text-amber-200">
+            Selected: <span className="font-semibold">{selectedName ?? "Player"}</span> (
+            {selectedSwap.starter ? "starter" : "bench"}) — click a{" "}
+            {selectedSwap.starter ? "bench/reserve player" : "starter"} to swap.
+          </p>
+          <button
+            type="button"
+            onClick={() => onSelect(selectedSwap.id, selectedSwap.starter)}
+            className="h-7 border border-amber-400/55 bg-ink-900/60 px-2.5 text-[12px] font-semibold text-amber-200 hover:bg-amber-400/20"
+          >
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <p className="border-b border-line-soft px-2.5 py-1.5 text-[12px] text-muted">
+          Click a starter, then a bench or reserve player to swap. Adjustments apply only to this
+          match.
+        </p>
+      )}
+
+      <div className="grid gap-2 p-2 md:grid-cols-2">
+        <div className="min-w-0 overflow-hidden rounded-md border border-line/70">
+          <div className="flex items-center justify-between border-b border-line bg-ink-900/60 px-2.5 py-1.5 text-[12px] font-semibold uppercase tracking-[0.1em] text-mint">
+            <span>Starting XI</span>
+            <span className="tabnum text-faint">{starters.length}</span>
+          </div>
+          {starters.map((player) => (
+            <SwapPlayerRow
+              key={player.id}
+              player={player}
+              selected={selectedSwap?.starter === true && selectedSwap.id === player.id}
+              eligible={selectedSwap?.starter === false}
+              onClick={() => onSelect(player.id, true)}
+            />
+          ))}
+        </div>
+
+        <div className="min-w-0 overflow-hidden rounded-md border border-line/70">
+          <div className="flex items-center justify-between border-b border-line bg-ink-900/60 px-2.5 py-1.5 text-[12px] font-semibold uppercase tracking-[0.1em] text-faint">
+            <span>Bench &amp; Reserves</span>
+            <span className="tabnum">{bench.length}</span>
+          </div>
+          {bench.length === 0 ? (
+            <p className="px-2.5 py-2 text-[13px] text-muted">No other players available.</p>
+          ) : (
+            bench.map((player) => (
+              <SwapPlayerRow
+                key={player.id}
+                player={player}
+                selected={selectedSwap?.starter === false && selectedSwap.id === player.id}
+                eligible={selectedSwap?.starter === true && !player.injured}
+                onClick={() => onSelect(player.id, false)}
+              />
+            ))
+          )}
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
+function JitSelect({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: Array<{ value: string; label: string }>;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="flex min-w-0 flex-col gap-1 text-[12px] text-faint">
+      <span className="uppercase tracking-[0.08em]">{label}</span>
+      <select
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="h-8 min-w-0 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-mint/50"
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function SwapPlayerRow({
+  player,
+  selected,
+  eligible,
+  onClick,
+}: {
+  player: MatchPreviewPlayer;
+  selected: boolean;
+  eligible: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={player.injured}
+      title={`${player.name} · ${player.position}${player.injured ? " · injured" : ""}`}
+      className={cn(
+        "flex h-[38px] w-full items-center gap-1.5 border-b border-line-soft px-2.5 text-left text-[13px] last:border-b-0 transition-colors disabled:cursor-not-allowed disabled:opacity-45",
+        selected
+          ? "bg-amber-400/16 shadow-[inset_2px_0_0_#fbbf24]"
+          : eligible
+            ? "bg-mint/[0.06] hover:bg-mint/12"
+            : "hover:bg-ink-800/60",
+      )}
+    >
+      <PositionBadge
+        code={player.position}
+        group={player.positionGroup}
+        className="min-w-[30px] shrink-0 px-0.5"
+      />
+      <span className={cn("min-w-0 flex-1 truncate font-medium", selected ? "text-amber-100" : "text-paper")}>
         {player.name}
+        {player.injured ? <span className="ml-1.5 text-[12px] font-semibold text-red-300">INJ</span> : null}
+      </span>
+      <span className="hidden shrink-0 text-[12px] uppercase tracking-[0.06em] text-faint sm:inline">
+        {player.position}
       </span>
       <ConditionBar
         value={Math.round(player.condition)}
-        showValue={false}
-        className="w-[64px] shrink-0 justify-center"
+        showValue
+        className="shrink-0"
       />
-    </div>
+    </button>
   );
 }
