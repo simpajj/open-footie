@@ -9,7 +9,7 @@ export type Route =
   | { kind: "fixtures" }
   | { kind: "search"; tab?: "search" | "shortlist" | "centre" }
   | { kind: "finances" }
-  | { kind: "club_ops"; tab?: "facilities" | "staff" | "finances" }
+  | { kind: "club_ops"; tab?: "profile" | "facilities" | "staff" | "finances" }
   | { kind: "player"; playerId: number }
   | { kind: "club"; clubId: number }
   | { kind: "match"; fixtureId: number }

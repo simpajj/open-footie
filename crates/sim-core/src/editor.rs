@@ -48,6 +48,21 @@ pub struct ForceTransfer {
     pub squad_number: Option<u8>,
 }
 
+/// One-click bulk editor action for a squad list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BulkSquadAction {
+    RestoreStamina,
+    MaxMorale,
+    HealInjuries,
+}
+
+/// Which part of the user's club a bulk editor action should touch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BulkSquadScope {
+    FirstTeam,
+    Academy,
+}
+
 /// Editable club identity, finances, stadium, and colours.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClubEdit {
@@ -236,6 +251,57 @@ impl Game {
         player.hidden.injury_proneness = edit.injury_proneness;
         player.archetype = edit.archetype;
         Ok(())
+    }
+
+    /// Apply one bulk editor action to every player in the requested squad.
+    /// Returns the number of players whose state actually changed.
+    pub fn bulk_edit_squad(
+        &mut self,
+        action: BulkSquadAction,
+        scope: BulkSquadScope,
+    ) -> Result<u32, CareerError> {
+        self.require_editor()?;
+        let user_club_id = self.user_club_id;
+        let tier = match scope {
+            BulkSquadScope::FirstTeam => crate::operations::SquadTier::Senior,
+            BulkSquadScope::Academy => crate::operations::SquadTier::Academy,
+        };
+        let target_ids: Vec<PlayerId> = self
+            .world
+            .players
+            .iter()
+            .filter(|player| player.club_id == Some(user_club_id) && player.squad_tier == tier)
+            .map(|player| player.id)
+            .collect();
+        let mut affected = 0u32;
+        for player_id in target_ids {
+            match action {
+                BulkSquadAction::RestoreStamina => {
+                    if let Some(player) = self.world.players.iter_mut().find(|p| p.id == player_id)
+                    {
+                        if player.fitness < 100 {
+                            player.fitness = 100;
+                            affected = affected.saturating_add(1);
+                        }
+                    }
+                }
+                BulkSquadAction::MaxMorale => {
+                    if let Some(player) = self.world.players.iter_mut().find(|p| p.id == player_id)
+                    {
+                        if player.morale < 20 {
+                            player.morale = 20;
+                            affected = affected.saturating_add(1);
+                        }
+                    }
+                }
+                BulkSquadAction::HealInjuries => {
+                    if self.injuries.remove(&player_id).is_some() {
+                        affected = affected.saturating_add(1);
+                    }
+                }
+            }
+        }
+        Ok(affected)
     }
 
     /// Remove an injury record. Idempotent: a fit player stays fit.

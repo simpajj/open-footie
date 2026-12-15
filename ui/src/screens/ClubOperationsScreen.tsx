@@ -4,25 +4,33 @@ import { commands } from "../bindings";
 import type { FacilityEditorRequest, StaffEditorRequest } from "../bindings";
 import {
   Badge,
+  ConditionBar,
   Crest,
+  EditorActions,
   EmptyState,
+  EntityLink,
   ErrorBlock,
   LoadingBlock,
   Metric,
+  MoraleMeter,
   Panel,
+  PositionBadge,
+  SavedPill,
   Segmented,
   SectionLabel,
+  dirtyFieldClass,
   type Navigate,
 } from "../components/ui";
 import { cn, formatDate, formatMoney, ordinal, ratingClass } from "../lib/format";
 import type { Club, ClubOperations, FacilityCard, StaffMember } from "../lib/models";
 import { FinancesScreen } from "./FinancesScreen";
 
-type Tab = "facilities" | "staff" | "finances";
+type Tab = "profile" | "facilities" | "staff" | "finances";
 type StaffRole = StaffMember["role"];
 
 const TABS: Array<{ value: Tab; label: string }> = [
-  { value: "facilities", label: "Facilities & Overview" },
+  { value: "profile", label: "Profile" },
+  { value: "facilities", label: "Facilities" },
   { value: "staff", label: "Staff" },
   { value: "finances", label: "Finances" },
 ];
@@ -46,7 +54,7 @@ export function ClubOperationsScreen({
   club,
   loading,
   editorEnabled,
-  initialTab = "facilities",
+  initialTab = "profile",
   onNavigate,
   onClubUpdated,
 }: {
@@ -62,11 +70,30 @@ export function ClubOperationsScreen({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [levelsEditorOpen, setLevelsEditorOpen] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
 
   useEffect(() => {
     setTab(initialTab);
     setLevelsEditorOpen(false);
   }, [initialTab]);
+
+  useEffect(() => {
+    if (!savedNotice) return;
+    const timer = window.setTimeout(() => setSavedNotice(false), 2400);
+    return () => window.clearTimeout(timer);
+  }, [savedNotice]);
+
+  useEffect(() => {
+    if (!levelsEditorOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setLevelsEditorOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [levelsEditorOpen]);
 
   const refresh = useCallback(async () => {
     if (!club) return;
@@ -170,6 +197,7 @@ export function ClubOperationsScreen({
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {savedNotice ? <SavedPill /> : null}
           <Segmented
             options={TABS}
             value={tab}
@@ -192,13 +220,6 @@ export function ClubOperationsScreen({
               {levelsEditorOpen ? "Close editor" : "Edit levels"}
             </button>
           ) : null}
-          <button
-            type="button"
-            onClick={() => onNavigate({ kind: "club", clubId: club.id })}
-            className="h-7 rounded-md border border-line bg-ink-850 px-2.5 text-[13px] text-muted hover:bg-ink-800 hover:text-paper"
-          >
-            Club profile
-          </button>
         </div>
       </div>
 
@@ -208,6 +229,8 @@ export function ClubOperationsScreen({
         <Panel title="Club operations" className="min-h-[280px]">
           <LoadingBlock label="Loading facilities and staff" />
         </Panel>
+      ) : tab === "profile" ? (
+        <ProfileTab club={displayClub} operations={operations} onNavigate={onNavigate} />
       ) : tab === "finances" ? (
         <FinancesScreen club={displayClub} loading={loading} onNavigate={onNavigate} embedded />
       ) : tab === "staff" ? (
@@ -218,6 +241,7 @@ export function ClubOperationsScreen({
           onHire={hire}
           onRelease={release}
           onChanged={changed}
+          onSaved={() => setSavedNotice(true)}
         />
       ) : (
         <FacilitiesTab
@@ -228,8 +252,115 @@ export function ClubOperationsScreen({
           busy={busy}
           onUpgrade={upgrade}
           onChanged={changed}
+          onSaved={() => setSavedNotice(true)}
         />
       )}
+    </div>
+  );
+}
+
+function ProfileTab({
+  club,
+  operations,
+  onNavigate,
+}: {
+  club: Club;
+  operations: ClubOperations;
+  onNavigate: Navigate;
+}) {
+  const players = [...club.players].sort((first, second) => {
+    const firstStarter = first.starter ? 0 : 1;
+    const secondStarter = second.starter ? 0 : 1;
+    return firstStarter - secondStarter || (second.currentAbility - first.currentAbility);
+  });
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-line bg-ink-850 md:grid-cols-4 xl:grid-cols-8">
+        <Metric label="Balance" value={formatMoney(club.balance)} tone="text-emerald-300" className="border-b border-r border-line" />
+        <Metric label="Squad value" value={formatMoney(club.squadValue)} tone="text-amber-300" className="border-b border-r border-line" />
+        <Metric label="Weekly wages" value={formatMoney(club.weeklyWageSpend)} className="border-b border-r border-line" />
+        <Metric label="Wage budget" value={formatMoney(club.wageBudget)} className="border-b border-r border-line" />
+        <Metric label="Reputation" value={`${club.reputation}/20`} className="border-b border-r border-line" />
+        <Metric label="Stadium" value={club.stadiumCapacity.toLocaleString("en-GB")} hint={club.stadiumName} className="border-b border-r border-line" />
+        <Metric label="Academy" value={operations.academySize} hint={`Level ${operations.youthLevel}/10`} className="border-b border-r border-line" />
+        <Metric label="Squad" value={players.length} hint={`Average age ${(club.averageAge ?? 0).toFixed(1)}`} className="border-b border-line" />
+      </div>
+
+      <Panel
+        title={`Squad snapshot · ${players.length}`}
+        right={
+          <button
+            type="button"
+            onClick={() => onNavigate({ kind: "squad" })}
+            className="h-6 rounded border border-emerald-400/35 bg-emerald-400/10 px-2 text-[12px] font-medium text-emerald-300 hover:bg-emerald-400/18"
+          >
+            Open Squad & Tactics
+          </button>
+        }
+        bodyClassName="overflow-auto"
+      >
+        {players.length === 0 ? (
+          <EmptyState title="No players" body="This club has no senior squad registered." />
+        ) : (
+          <table className="w-full min-w-[760px] border-collapse text-left text-[13px]">
+            <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
+              <tr>
+                <th className="h-8 w-10 px-2 text-center text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">#</th>
+                <th className="h-8 px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Player</th>
+                <th className="h-8 w-12 px-1 text-center text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Pos</th>
+                <th className="h-8 w-10 px-1 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Age</th>
+                <th className="h-8 w-[82px] px-1 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Cond</th>
+                <th className="h-8 w-12 px-1 text-center text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Mor</th>
+                <th className="h-8 w-10 px-1 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Apps</th>
+                <th className="h-8 w-10 px-1 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Gls</th>
+                <th className="h-8 w-12 px-1 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Avg</th>
+              </tr>
+            </thead>
+            <tbody>
+              {players.map((player) => (
+                <tr
+                  key={player.id}
+                  className={cn(
+                    "h-[30px] cursor-pointer border-b border-line-soft/60 hover:bg-mint/[0.045]",
+                    player.starter && "bg-mint/[0.03]",
+                  )}
+                  onClick={() => onNavigate({ kind: "player", playerId: player.id })}
+                >
+                  <td className={cn("px-2 text-center tabnum", player.starter ? "border-l-2 border-l-mint text-mint" : "text-faint")}>
+                    {player.squadNumber ?? "—"}
+                  </td>
+                  <td className="max-w-52 px-2">
+                    <EntityLink
+                      kind="player"
+                      id={player.id}
+                      label={player.name}
+                      onNavigate={onNavigate}
+                      className="block truncate text-paper"
+                    />
+                  </td>
+                  <td className="px-1 text-center">
+                    <PositionBadge code={player.position} group={player.positionGroup} />
+                  </td>
+                  <td className="px-1 text-right tabnum text-muted">{player.age}</td>
+                  <td className="px-1">
+                    <ConditionBar value={player.fitness} />
+                  </td>
+                  <td className="px-1 text-center">
+                    <MoraleMeter value={player.morale} />
+                  </td>
+                  <td className="px-1 text-right tabnum text-muted">{player.apps}</td>
+                  <td className="px-1 text-right tabnum text-paper">{player.goals}</td>
+                  <td className={cn("px-1 text-right tabnum", ratingClass(player.averageRating ?? 0))}>
+                    {player.averageRating && player.averageRating > 0
+                      ? player.averageRating.toFixed(2)
+                      : "—"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Panel>
     </div>
   );
 }
@@ -242,6 +373,7 @@ function FacilitiesTab({
   busy,
   onUpgrade,
   onChanged,
+  onSaved,
 }: {
   operations: ClubOperations;
   editorEnabled: boolean;
@@ -250,18 +382,38 @@ function FacilitiesTab({
   busy: string | null;
   onUpgrade: (track: FacilityCard["track"]) => void;
   onChanged: (next: ClubOperations) => void;
+  onSaved: () => void;
 }) {
   const [trainingLevel, setTrainingLevel] = useState(operations.trainingLevel);
   const [youthLevel, setYouthLevel] = useState(operations.youthLevel);
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+
+  const trainingDirty = trainingLevel !== operations.trainingLevel;
+  const youthDirty = youthLevel !== operations.youthLevel;
+  const dirty = trainingDirty || youthDirty;
 
   useEffect(() => {
     setTrainingLevel(operations.trainingLevel);
     setYouthLevel(operations.youthLevel);
   }, [operations.trainingLevel, operations.youthLevel]);
 
-  const saveLevels = async () => {
+  useEffect(() => {
+    if (editorOpen) return;
+    setTrainingLevel(operations.trainingLevel);
+    setYouthLevel(operations.youthLevel);
+    setSaveError(null);
+  }, [editorOpen, operations.trainingLevel, operations.youthLevel]);
+
+  useEffect(() => {
+    if (!saved) return;
+    const timer = window.setTimeout(() => setSaved(false), 2400);
+    return () => window.clearTimeout(timer);
+  }, [saved]);
+
+  const saveLevels = async (closeAfter: boolean) => {
+    if (!dirty || saving) return;
     setSaving(true);
     setSaveError(null);
     try {
@@ -270,8 +422,13 @@ function FacilitiesTab({
         trainingLevel,
         youthLevel,
       };
-      onChanged(await commands.updateFacilityLevels(request));
-      onCloseEditor();
+      const next = await commands.updateFacilityLevels(request);
+      onChanged(next);
+      setTrainingLevel(next.trainingLevel);
+      setYouthLevel(next.youthLevel);
+      setSaved(true);
+      onSaved();
+      if (closeAfter) onCloseEditor();
     } catch (cause) {
       setSaveError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -304,37 +461,46 @@ function FacilitiesTab({
       {editorEnabled && editorOpen ? (
         <Panel title="Facility editor" bodyClassName="p-3.5">
           {saveError ? <ErrorBlock message={saveError} /> : null}
-          <div className="flex flex-wrap items-end gap-3">
-            <label className="flex flex-col gap-1 text-[13px] text-faint">
-              Training level (1–{operations.maxFacilityLevel})
-              <input
-                type="number"
-                min={1}
-                max={operations.maxFacilityLevel}
-                value={trainingLevel}
-                onChange={(event) => setTrainingLevel(Number(event.target.value))}
-                className="h-7 w-24 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-amber-400/50"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-[13px] text-faint">
-              Youth level (1–{operations.maxFacilityLevel})
-              <input
-                type="number"
-                min={1}
-                max={operations.maxFacilityLevel}
-                value={youthLevel}
-                onChange={(event) => setYouthLevel(Number(event.target.value))}
-                className="h-7 w-24 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-amber-400/50"
-              />
-            </label>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => void saveLevels()}
-              className="h-7 rounded border border-amber-400/40 bg-amber-400/10 px-3 text-[13px] font-medium text-amber-300 hover:bg-amber-400/20 disabled:opacity-50"
-            >
-              {saving ? "Saving…" : "Save levels"}
-            </button>
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="flex flex-col gap-1 text-[13px] text-faint">
+                Training level (1–{operations.maxFacilityLevel})
+                <input
+                  type="number"
+                  min={1}
+                  max={operations.maxFacilityLevel}
+                  value={trainingLevel}
+                  onChange={(event) => setTrainingLevel(Number(event.target.value))}
+                  className={cn(
+                    "h-7 w-24 rounded border px-2 text-[13px] text-paper outline-none focus:border-amber-400/50",
+                    dirtyFieldClass(trainingDirty),
+                  )}
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-[13px] text-faint">
+                Youth level (1–{operations.maxFacilityLevel})
+                <input
+                  type="number"
+                  min={1}
+                  max={operations.maxFacilityLevel}
+                  value={youthLevel}
+                  onChange={(event) => setYouthLevel(Number(event.target.value))}
+                  className={cn(
+                    "h-7 w-24 rounded border px-2 text-[13px] text-paper outline-none focus:border-amber-400/50",
+                    dirtyFieldClass(youthDirty),
+                  )}
+                />
+              </label>
+            </div>
+            <EditorActions
+              dirty={dirty}
+              saving={saving}
+              saved={saved}
+              hint="Changes are saved with the career."
+              onSave={() => void saveLevels(false)}
+              onSaveClose={() => void saveLevels(true)}
+              onCancel={onCloseEditor}
+            />
           </div>
         </Panel>
       ) : null}
@@ -439,6 +605,7 @@ function StaffTab({
   onHire,
   onRelease,
   onChanged,
+  onSaved,
 }: {
   operations: ClubOperations;
   editorEnabled: boolean;
@@ -446,6 +613,7 @@ function StaffTab({
   onHire: (staffId: number) => void;
   onRelease: (staffId: number) => void;
   onChanged: (next: ClubOperations) => void;
+  onSaved: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState<"all" | StaffRole>("all");
@@ -530,8 +698,10 @@ function StaffTab({
                     <p className="text-[13px] leading-relaxed text-muted">{member.effectHint}</p>
                     {editorEnabled && editing === member.id ? (
                       <StaffEditor
+                        key={member.id}
                         member={member}
                         onSaved={onChanged}
+                        onNotifySaved={onSaved}
                         onClose={() => setEditing(null)}
                       />
                     ) : null}
@@ -613,20 +783,62 @@ function StaffTab({
 function StaffEditor({
   member,
   onSaved,
+  onNotifySaved,
   onClose,
 }: {
   member: StaffMember;
   onSaved: (next: ClubOperations) => void;
+  onNotifySaved: () => void;
   onClose: () => void;
 }) {
   const [name, setName] = useState(member.name);
   const [rating, setRating] = useState(member.rating);
   const [wage, setWage] = useState(member.wageWeekly);
   const [expires, setExpires] = useState(member.contractExpiryIso);
+  const [baseline, setBaseline] = useState({
+    name: member.name,
+    rating: member.rating,
+    wage: member.wageWeekly,
+    expires: member.contractExpiryIso,
+  });
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const save = async () => {
+  const nameDirty = name !== baseline.name;
+  const ratingDirty = rating !== baseline.rating;
+  const wageDirty = wage !== baseline.wage;
+  const expiresDirty = expires !== baseline.expires;
+  const dirty = nameDirty || ratingDirty || wageDirty || expiresDirty;
+
+  useEffect(() => {
+    if (!saved) return;
+    const timer = window.setTimeout(() => setSaved(false), 2400);
+    return () => window.clearTimeout(timer);
+  }, [saved]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  const cancel = () => {
+    setName(baseline.name);
+    setRating(baseline.rating);
+    setWage(baseline.wage);
+    setExpires(baseline.expires);
+    setError(null);
+    onClose();
+  };
+
+  const save = async (closeAfter: boolean) => {
+    if (!dirty || saving) return;
     setSaving(true);
     setError(null);
     try {
@@ -641,8 +853,12 @@ function StaffEditor({
         contractExpiresIso: expires,
         clubId: member.clubId,
       };
-      onSaved(await commands.updateStaff(request));
-      onClose();
+      const next = await commands.updateStaff(request);
+      onSaved(next);
+      setBaseline({ name, rating, wage, expires });
+      setSaved(true);
+      onNotifySaved();
+      if (closeAfter) onClose();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -659,7 +875,10 @@ function StaffEditor({
           <input
             value={name}
             onChange={(event) => setName(event.target.value)}
-            className="h-7 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-amber-400/50"
+            className={cn(
+              "h-7 rounded border px-2 text-[13px] text-paper outline-none focus:border-amber-400/50",
+              dirtyFieldClass(nameDirty),
+            )}
           />
         </label>
         <label className="flex flex-col gap-1 text-[12px] text-faint">
@@ -670,7 +889,10 @@ function StaffEditor({
             max={20}
             value={rating}
             onChange={(event) => setRating(Number(event.target.value))}
-            className="h-7 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-amber-400/50"
+            className={cn(
+              "h-7 rounded border px-2 text-[13px] text-paper outline-none focus:border-amber-400/50",
+              dirtyFieldClass(ratingDirty),
+            )}
           />
         </label>
         <label className="flex flex-col gap-1 text-[12px] text-faint">
@@ -680,7 +902,10 @@ function StaffEditor({
             min={1}
             value={wage}
             onChange={(event) => setWage(Number(event.target.value))}
-            className="h-7 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-amber-400/50"
+            className={cn(
+              "h-7 rounded border px-2 text-[13px] text-paper outline-none focus:border-amber-400/50",
+              dirtyFieldClass(wageDirty),
+            )}
           />
         </label>
         <label className="flex flex-col gap-1 text-[12px] text-faint">
@@ -689,26 +914,22 @@ function StaffEditor({
             type="date"
             value={expires}
             onChange={(event) => setExpires(event.target.value)}
-            className="h-7 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-amber-400/50"
+            className={cn(
+              "h-7 rounded border px-2 text-[13px] text-paper outline-none focus:border-amber-400/50",
+              dirtyFieldClass(expiresDirty),
+            )}
           />
         </label>
       </div>
-      <div className="mt-2 flex items-center gap-2">
-        <button
-          type="button"
-          disabled={saving}
-          onClick={() => void save()}
-          className="h-7 rounded border border-amber-400/40 bg-amber-400/10 px-2.5 text-[13px] font-medium text-amber-300 hover:bg-amber-400/20 disabled:opacity-50"
-        >
-          {saving ? "Saving…" : "Save"}
-        </button>
-        <button
-          type="button"
-          onClick={onClose}
-          className="h-7 rounded border border-line px-2.5 text-[13px] text-muted hover:bg-ink-800"
-        >
-          Cancel
-        </button>
+      <div className="mt-2">
+        <EditorActions
+          dirty={dirty}
+          saving={saving}
+          saved={saved}
+          onSave={() => void save(false)}
+          onSaveClose={() => void save(true)}
+          onCancel={cancel}
+        />
       </div>
     </div>
   );

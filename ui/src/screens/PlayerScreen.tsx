@@ -17,6 +17,7 @@ import {
 import {
   AttributeValue,
   Badge,
+  EditorActions,
   EntityLink,
   ErrorBlock,
   LoadingBlock,
@@ -25,7 +26,9 @@ import {
   Panel,
   PencilButton,
   PositionBadge,
+  SavedPill,
   SectionLabel,
+  dirtyFieldClass,
   type Navigate,
 } from "../components/ui";
 import {
@@ -154,6 +157,7 @@ function NumberField({
   onChange,
   onCommit,
   width = "w-16",
+  dirty = false,
 }: {
   label: string;
   value: number | string;
@@ -162,6 +166,7 @@ function NumberField({
   onChange: (value: string) => void;
   onCommit?: () => void;
   width?: string;
+  dirty?: boolean;
 }) {
   return (
     <label className="flex items-center justify-between gap-2 text-[13px] text-faint">
@@ -178,7 +183,7 @@ function NumberField({
             onCommit();
           }
         }}
-        className={`${width} h-6 rounded border border-line bg-ink-950 px-1 text-right tabnum text-[13px] text-paper outline-none focus:border-amber-400/40`}
+        className={`${width} h-6 rounded border px-1 text-right tabnum text-[13px] text-paper outline-none focus:border-amber-400/40 ${dirtyFieldClass(dirty)}`}
       />
     </label>
   );
@@ -255,7 +260,9 @@ export function PlayerScreen({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
+  const [baseline, setBaseline] = useState<EditorState | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
+  const [editorSaved, setEditorSaved] = useState(false);
   const [forceOpen, setForceOpen] = useState(false);
   const [bidOpen, setBidOpen] = useState(false);
   const [bidFee, setBidFee] = useState("0");
@@ -272,6 +279,7 @@ export function PlayerScreen({
     const next = await commands.getPlayer(playerId);
     setProfile(next);
     setEditor(editorState(next));
+    setBaseline(editorState(next));
   };
 
   useEffect(() => {
@@ -280,8 +288,10 @@ export function PlayerScreen({
     setError(null);
     setProfile(null);
     setEditor(null);
+    setBaseline(null);
     setBidOpen(false);
     setEditorOpen(false);
+    setEditorSaved(false);
     setForceOpen(false);
     setMessage(null);
     void commands
@@ -290,6 +300,7 @@ export function PlayerScreen({
         if (cancelled) return;
         setProfile(next);
         setEditor(editorState(next));
+        setBaseline(editorState(next));
         setBidFee(next.player.clubId === null ? "0" : String(next.player.value));
         setBidWage(String(Math.max(500, Math.round(next.player.wage * 1.1))));
         setBidRole(next.player.age <= 21 ? "prospect" : "rotation");
@@ -324,6 +335,26 @@ export function PlayerScreen({
 
   const isShortlisted = shortlist.has(playerId);
 
+  useEffect(() => {
+    if (!editorSaved) return;
+    const timer = window.setTimeout(() => setEditorSaved(false), 2400);
+    return () => window.clearTimeout(timer);
+  }, [editorSaved]);
+
+  useEffect(() => {
+    if (!editorOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !forceOpen && !bidOpen) {
+        event.preventDefault();
+        if (baseline) setEditor(baseline);
+        setSaveError(null);
+        setEditorOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editorOpen, baseline, forceOpen, bidOpen]);
+
   if (loading) {
     return (
       <Panel title="Player profile" className="h-full">
@@ -355,9 +386,17 @@ export function PlayerScreen({
   const keyList = Object.entries(ATTRIBUTE_LABELS).filter(([key]) =>
     isKeyAttribute(player, key as keyof Attributes),
   );
+  const dirty =
+    editor !== null && baseline !== null && JSON.stringify(editor) !== JSON.stringify(baseline);
 
-  const saveEditor = async () => {
-    if (!editor) return;
+  const closeEditor = () => {
+    if (baseline) setEditor(baseline);
+    setSaveError(null);
+    setEditorOpen(false);
+  };
+
+  const saveEditor = async (closeAfter = false) => {
+    if (!editor || !dirty || saving) return;
     setSaving(true);
     setSaveError(null);
     try {
@@ -383,8 +422,11 @@ export function PlayerScreen({
       const next = await commands.updatePlayer(request);
       setProfile(next);
       setEditor(editorState(next));
+      setBaseline(editorState(next));
+      setEditorSaved(true);
       setMessage("Player updated.");
       onPlayerUpdated();
+      if (closeAfter) setEditorOpen(false);
     } catch (cause) {
       setSaveError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -400,6 +442,7 @@ export function PlayerScreen({
       const next = await action();
       setProfile(next);
       setEditor(editorState(next));
+      setBaseline(editorState(next));
       setMessage("Change applied.");
       onPlayerUpdated();
     } catch (cause) {
@@ -519,11 +562,19 @@ export function PlayerScreen({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {editorSaved ? <SavedPill /> : null}
           {editorEnabled ? (
             <PencilButton
               label={editorOpen ? "Close editor" : "Edit player"}
               active={editorOpen}
-              onClick={() => setEditorOpen((value) => !value)}
+              onClick={() => {
+                if (editorOpen) {
+                  closeEditor();
+                } else {
+                  if (baseline) setEditor(baseline);
+                  setEditorOpen(true);
+                }
+              }}
             />
           ) : null}
           <button
@@ -847,7 +898,10 @@ export function PlayerScreen({
                     current ? { ...current, name: event.target.value } : current,
                   )
                 }
-                className="h-7 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-amber-400/40"
+                className={cn(
+                  "h-7 rounded border px-2 text-[13px] text-paper outline-none focus:border-amber-400/40",
+                  dirtyFieldClass(Boolean(editor && baseline && editor.name !== baseline.name)),
+                )}
               />
             </label>
             <NumberField
@@ -856,6 +910,7 @@ export function PlayerScreen({
               min={14}
               max={50}
               width="w-20"
+              dirty={Boolean(baseline && editor.age !== baseline.age)}
               onChange={(value) =>
                 setEditor((current) => (current ? { ...current, age: Number(value) } : current))
               }
@@ -869,7 +924,10 @@ export function PlayerScreen({
                     current ? { ...current, nationId: Number(event.target.value) } : current,
                   )
                 }
-                className="h-7 rounded border border-line bg-ink-950 px-1 text-[13px] text-paper outline-none focus:border-amber-400/40"
+                className={cn(
+                  "h-7 rounded border px-1 text-[13px] text-paper outline-none focus:border-amber-400/40",
+                  dirtyFieldClass(Boolean(editor && baseline && editor.nationId !== baseline.nationId)),
+                )}
               >
                 {(worldOptions?.nations ?? []).map((nation) => (
                   <option key={nation.id} value={nation.id}>
@@ -890,7 +948,10 @@ export function PlayerScreen({
                     current ? { ...current, position: event.target.value } : current,
                   )
                 }
-                className="h-7 rounded border border-line bg-ink-950 px-1 text-[13px] text-paper outline-none focus:border-amber-400/40"
+                className={cn(
+                  "h-7 rounded border px-1 text-[13px] text-paper outline-none focus:border-amber-400/40",
+                  dirtyFieldClass(Boolean(editor && baseline && editor.position !== baseline.position)),
+                )}
               >
                 {POSITIONS.map(([code, label]) => (
                   <option key={code} value={code}>
@@ -909,7 +970,10 @@ export function PlayerScreen({
                   )
                 }
                 placeholder="auto"
-                className="h-7 rounded border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-amber-400/40"
+                className={cn(
+                  "h-7 rounded border px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-amber-400/40",
+                  dirtyFieldClass(Boolean(editor && baseline && editor.squadNumber !== baseline.squadNumber)),
+                )}
               />
             </label>
             <NumberField
@@ -917,6 +981,7 @@ export function PlayerScreen({
               value={editor.wage}
               min={1}
               width="w-24"
+              dirty={Boolean(baseline && editor.wage !== baseline.wage)}
               onChange={(value) =>
                 setEditor((current) => (current ? { ...current, wage: Number(value) } : current))
               }
@@ -931,7 +996,10 @@ export function PlayerScreen({
                     current ? { ...current, contractExpiresIso: event.target.value } : current,
                   )
                 }
-                className="h-7 rounded border border-line bg-ink-950 px-1 text-[13px] tabnum text-paper outline-none focus:border-amber-400/40"
+                className={cn(
+                  "h-7 rounded border px-1 text-[13px] tabnum text-paper outline-none focus:border-amber-400/40",
+                  dirtyFieldClass(Boolean(editor && baseline && editor.contractExpiresIso !== baseline.contractExpiresIso)),
+                )}
               />
             </label>
             <label className="flex flex-col gap-1 text-[13px] text-faint">
@@ -943,7 +1011,10 @@ export function PlayerScreen({
                     current ? { ...current, archetype: event.target.value } : current,
                   )
                 }
-                className="h-7 rounded border border-line bg-ink-950 px-1 text-[13px] text-paper outline-none focus:border-amber-400/40"
+                className={cn(
+                  "h-7 rounded border px-1 text-[13px] text-paper outline-none focus:border-amber-400/40",
+                  dirtyFieldClass(Boolean(editor && baseline && editor.archetype !== baseline.archetype)),
+                )}
               >
                 {ARCHETYPES.map(([code, label]) => (
                   <option key={code} value={code}>
@@ -1012,6 +1083,7 @@ export function PlayerScreen({
                       min={1}
                       max={20}
                       width="w-10"
+                      dirty={Boolean(baseline && editor.attributes[key] !== baseline.attributes[key])}
                       onChange={(value) =>
                         setEditor((current) =>
                           current
@@ -1041,6 +1113,7 @@ export function PlayerScreen({
                 value={editor.currentAbility}
                 min={1}
                 max={200}
+                dirty={Boolean(baseline && editor.currentAbility !== baseline.currentAbility)}
                 onChange={(value) =>
                   setEditor((current) =>
                     current ? { ...current, currentAbility: Number(value) } : current,
@@ -1053,6 +1126,7 @@ export function PlayerScreen({
                 value={editor.potential}
                 min={1}
                 max={200}
+                dirty={Boolean(baseline && editor.potential !== baseline.potential)}
                 onChange={(value) =>
                   setEditor((current) =>
                     current ? { ...current, potential: Number(value) } : current,
@@ -1065,6 +1139,7 @@ export function PlayerScreen({
                 value={editor.consistency}
                 min={1}
                 max={20}
+                dirty={Boolean(baseline && editor.consistency !== baseline.consistency)}
                 onChange={(value) =>
                   setEditor((current) =>
                     current ? { ...current, consistency: Number(value) } : current,
@@ -1077,6 +1152,7 @@ export function PlayerScreen({
                 value={editor.injuryProneness}
                 min={1}
                 max={20}
+                dirty={Boolean(baseline && editor.injuryProneness !== baseline.injuryProneness)}
                 onChange={(value) =>
                   setEditor((current) =>
                     current ? { ...current, injuryProneness: Number(value) } : current,
@@ -1087,19 +1163,15 @@ export function PlayerScreen({
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-[13px] text-faint">
-              Market value follows ability, age, and club reputation.
-            </p>
-            <button
-              type="button"
-              onClick={() => void saveEditor()}
-              disabled={saving}
-              className="h-8 rounded-md border border-amber-400/45 bg-amber-400/12 px-3 text-[13px] font-semibold text-amber-300 hover:bg-amber-400/20 disabled:opacity-45"
-            >
-              {saving ? "Saving…" : "Apply changes"}
-            </button>
-          </div>
+          <EditorActions
+            dirty={dirty}
+            saving={saving}
+            saved={editorSaved}
+            hint="Market value follows ability, age, and club reputation."
+            onSave={() => void saveEditor(false)}
+            onSaveClose={() => void saveEditor(true)}
+            onCancel={closeEditor}
+          />
         </Panel>
       ) : null}
 
@@ -1111,6 +1183,7 @@ export function PlayerScreen({
           onDone={(next) => {
             setProfile(next);
             setEditor(editorState(next));
+            setBaseline(editorState(next));
             setForceOpen(false);
             onPlayerUpdated();
           }}

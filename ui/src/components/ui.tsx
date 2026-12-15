@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import type { Route } from "../lib/history";
+import { CheckIcon } from "./icons";
 import {
   attributeBarClass,
   attributeClass,
@@ -495,5 +496,77 @@ export function TableEmptyRow({
         {message}
       </td>
     </tr>
+  );
+}
+
+
+/** Subtle visual cue for a field whose draft value differs from its baseline. */
+export function dirtyFieldClass(dirty: boolean): string {
+  return dirty
+    ? "border-amber-400/60 bg-amber-400/[0.06]"
+    : "border-line bg-ink-950";
+}
+
+export function SavedPill({ message = "Saved" }: { message?: string }) {
+  return (
+    <span
+      role="status"
+      className="inline-flex h-[22px] items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-400/10 px-2 text-[12px] font-semibold text-emerald-300"
+    >
+      <CheckIcon size={11} />
+      {message}
+    </span>
+  );
+}
+
+export function EditorActions({
+  dirty,
+  saving,
+  saved,
+  hint,
+  onSave,
+  onSaveClose,
+  onCancel,
+}: {
+  dirty: boolean;
+  saving: boolean;
+  saved?: boolean;
+  hint?: string;
+  onSave: () => void;
+  onSaveClose: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-2">
+      <div className="flex min-h-[22px] items-center gap-2 text-[13px] text-faint">
+        {hint ? <span>{hint}</span> : null}
+        {saved ? <SavedPill /> : null}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="h-7 rounded-md border border-line bg-ink-850 px-2.5 text-[13px] text-muted hover:bg-ink-800 hover:text-paper"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={onSave}
+          disabled={saving || !dirty}
+          className="h-7 rounded-md border border-amber-400/40 bg-amber-400/10 px-2.5 text-[13px] font-medium text-amber-300 hover:bg-amber-400/20 disabled:opacity-40"
+        >
+          {saving ? "Saving…" : "Apply changes"}
+        </button>
+        <button
+          type="button"
+          onClick={onSaveClose}
+          disabled={saving || !dirty}
+          className="h-7 rounded-md border border-amber-400/45 bg-amber-400/12 px-2.5 text-[13px] font-semibold text-amber-300 hover:bg-amber-400/20 disabled:opacity-40"
+        >
+          {saving ? "Saving…" : "Save & Close"}
+        </button>
+      </div>
+    </div>
   );
 }

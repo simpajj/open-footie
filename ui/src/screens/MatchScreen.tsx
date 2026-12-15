@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { commands } from "../bindings";
 import {
@@ -10,8 +10,132 @@ import {
   Panel,
   type Navigate,
 } from "../components/ui";
-import { cn, formatDate, ordinal, ratingClass } from "../lib/format";
+import { cn, formatDate, ordinal } from "../lib/format";
 import type { LiveMatch, MatchReport } from "../lib/models";
+
+type Side = "home" | "away";
+
+type ReportEvent = {
+  minute: number;
+  side: Side | null;
+  kind: string;
+  playerId: number | null;
+  playerName: string;
+  partnerId: number | null;
+  partnerName: string | null;
+  reason: string | null;
+  scoreHome: number | null;
+  scoreAway: number | null;
+};
+
+type TeamStats = {
+  shots: number;
+  shotsOnTarget: number;
+  fouls: number;
+  yellowCards: number;
+  redCards: number;
+};
+
+type ReportStats = {
+  possessionHome: number;
+  possessionAway: number;
+  home: TeamStats;
+  away: TeamStats;
+};
+
+type MatchDetail = {
+  stats: ReportStats;
+  events: ReportEvent[];
+};
+
+function sideOf(value: string | null | undefined): Side | null {
+  return value === "home" || value === "away" ? value : null;
+}
+
+function normalizeReportDetail(report: MatchReport, live: LiveMatch | null): MatchDetail | null {
+  if (report.stats) {
+    const stats = report.stats;
+    return {
+      stats: {
+        possessionHome: stats.possessionHome ?? 50,
+        possessionAway: stats.possessionAway ?? 50,
+        home: {
+          shots: stats.home.shots,
+          shotsOnTarget: stats.home.shotsOnTarget,
+          fouls: stats.home.fouls,
+          yellowCards: stats.home.yellowCards,
+          redCards: stats.home.redCards,
+        },
+        away: {
+          shots: stats.away.shots,
+          shotsOnTarget: stats.away.shotsOnTarget,
+          fouls: stats.away.fouls,
+          yellowCards: stats.away.yellowCards,
+          redCards: stats.away.redCards,
+        },
+      },
+      events: report.events
+        .map((event) => ({
+          minute: event.minute,
+          side: sideOf(event.side),
+          kind: event.kind,
+          playerId: event.playerId ?? null,
+          playerName: event.playerName ?? "Unknown player",
+          partnerId: event.partnerId ?? null,
+          partnerName: event.partnerName ?? null,
+          reason: event.reason ?? null,
+          scoreHome: event.scoreHome ?? null,
+          scoreAway: event.scoreAway ?? null,
+        }))
+        .sort((first, second) => first.minute - second.minute),
+    };
+  }
+  // Older live archives still carry the full event stream and stats even when
+  // the career save predates compact match details.
+  if (live) {
+    const possessionHome = live.stats.possessionHome ?? 50;
+    const possessionAway = live.stats.possessionAway ?? 100 - possessionHome;
+    const events = live.events
+      .filter((event) =>
+        ["goal", "yellow_card", "red_card", "substitution", "injury"].includes(event.kind),
+      )
+      .map((event) => ({
+        minute: event.minute,
+        side: sideOf(event.side),
+        kind: event.kind,
+        playerId: event.actorId ?? null,
+        playerName: event.actorName ?? "Unknown player",
+        partnerId: event.partnerId ?? null,
+        partnerName: event.partnerName ?? null,
+        reason: event.reason ?? event.severity ?? null,
+        scoreHome: event.scoreHome ?? null,
+        scoreAway: event.scoreAway ?? null,
+      }))
+      .sort((first, second) => first.minute - second.minute);
+    return {
+      stats: {
+        possessionHome,
+        possessionAway,
+        home: {
+          shots: live.stats.home.shots,
+          shotsOnTarget: live.stats.home.shotsOnTarget,
+          fouls: live.stats.home.fouls,
+          yellowCards: live.stats.home.yellowCards,
+          redCards: live.stats.home.redCards,
+        },
+        away: {
+          shots: live.stats.away.shots,
+          shotsOnTarget: live.stats.away.shotsOnTarget,
+          fouls: live.stats.away.fouls,
+          yellowCards: live.stats.away.yellowCards,
+          redCards: live.stats.away.redCards,
+        },
+      },
+      events,
+    };
+  }
+  return null;
+}
 
 export function MatchScreen({
   fixtureId,
@@ -62,6 +186,11 @@ export function MatchScreen({
     };
   }, [fixtureId]);
 
+  const detail = useMemo(
+    () => (report ? normalizeReportDetail(report, liveReport) : null),
+    [report, liveReport],
+  );
+
   if (loading) {
     return (
       <Panel title="Match report" className="h-full">
@@ -83,6 +212,14 @@ export function MatchScreen({
   const fixture = report.fixture;
   const homeWin = fixture.played && (fixture.homeGoals ?? 0) > (fixture.awayGoals ?? 0);
   const awayWin = fixture.played && (fixture.awayGoals ?? 0) > (fixture.homeGoals ?? 0);
+  const homeGoals =
+    detail?.events.filter((event) => event.kind === "goal" && event.side === "home") ?? [];
+  const awayGoals =
+    detail?.events.filter((event) => event.kind === "goal" && event.side === "away") ?? [];
+  const homeReds =
+    detail?.events.filter((event) => event.kind === "red_card" && event.side === "home") ?? [];
+  const awayReds =
+    detail?.events.filter((event) => event.kind === "red_card" && event.side === "away") ?? [];
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 overflow-y-auto pr-0.5">
@@ -154,6 +291,22 @@ export function MatchScreen({
             onNavigate={onNavigate}
           />
         </div>
+        {fixture.played && detail ? (
+          <div className="grid grid-cols-2 gap-4 border-t border-line-soft px-4 py-2 text-[12px]">
+            <SideSummary
+              side="home"
+              goals={homeGoals}
+              redCards={homeReds}
+              onNavigate={onNavigate}
+            />
+            <SideSummary
+              side="away"
+              goals={awayGoals}
+              redCards={awayReds}
+              onNavigate={onNavigate}
+            />
+          </div>
+        ) : null}
         <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-1 border-t border-line-soft px-3 py-2 text-[12px] tracking-[0.1em] text-faint">
           <span className="tabnum">{formatDate(fixture.dateIso)}</span>
           <span>{report.venue.toUpperCase()}</span>
@@ -162,7 +315,30 @@ export function MatchScreen({
         </div>
       </Panel>
 
-      {liveReport ? <LiveStatsPanel live={liveReport} /> : null}
+      {fixture.played ? (
+        detail ? (
+          <div className="grid gap-2 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+            <MatchStatsPanel
+              stats={detail.stats}
+              homeShort={report.home.clubShort}
+              awayShort={report.away.clubShort}
+            />
+            <KeyEventsPanel
+              events={detail.events}
+              homeShort={report.home.clubShort}
+              awayShort={report.away.clubShort}
+              onNavigate={onNavigate}
+            />
+          </div>
+        ) : (
+          <Panel title="Match stats & events" bodyClassName="px-3 py-3">
+            <p className="text-[13px] leading-relaxed text-muted">
+              Detailed stats and events were not saved for this archived fixture. The final score,
+              league table, and form remain up to date.
+            </p>
+          </Panel>
+        )
+      ) : null}
 
       <div className="grid gap-2 md:grid-cols-2">
         <Panel title="Home form" bodyClassName="p-3">
@@ -302,7 +478,7 @@ function MatchTeamLink({
   short: string;
   position: number | null;
   form: string[];
-  side: "home" | "away";
+  side: Side;
   onNavigate: Navigate;
 }) {
   return (
@@ -328,83 +504,267 @@ function MatchTeamLink({
   );
 }
 
-function LiveStatsPanel({ live }: { live: LiveMatch }) {
-  const homeRatings = [...live.home.players]
-    .filter((player) => player.rating !== null)
-    .sort((first, second) => (second.rating ?? 0) - (first.rating ?? 0))
-    .slice(0, 5);
-  const awayRatings = [...live.away.players]
-    .filter((player) => player.rating !== null)
-    .sort((first, second) => (second.rating ?? 0) - (first.rating ?? 0))
-    .slice(0, 5);
-  const rows = [
+function SideSummary({
+  side,
+  goals,
+  redCards,
+  onNavigate,
+}: {
+  side: Side;
+  goals: ReportEvent[];
+  redCards: ReportEvent[];
+  onNavigate: Navigate;
+}) {
+  const align = side === "home" ? "items-start text-left" : "items-end text-right";
+  return (
+    <div className={cn("flex min-w-0 flex-col gap-1", align)}>
+      <span className="text-[12px] uppercase tracking-[0.14em] text-faint">
+        {side === "home" ? "Home scorers" : "Away scorers"}
+      </span>
+      {goals.length === 0 && redCards.length === 0 ? (
+        <span className="text-[13px] text-faint">No goals or red cards</span>
+      ) : null}
+      {goals.map((goal, index) => (
+        <div
+          key={`goal-${goal.minute}-${goal.playerId ?? index}-${index}`}
+          className={cn(
+            "flex flex-wrap items-baseline gap-x-1.5 text-[13px]",
+            side === "away" && "justify-end",
+          )}
+        >
+          <span className="font-medium text-paper">
+            {goal.playerId !== null ? (
+              <EntityLink
+                kind="player"
+                id={goal.playerId}
+                label={goal.playerName}
+                onNavigate={onNavigate}
+                className="font-medium text-paper"
+              />
+            ) : (
+              goal.playerName
+            )}
+          </span>
+          <span className="tabnum text-faint">{goal.minute}'</span>
+          {goal.partnerName ? (
+            <span className="text-[12px] text-muted">assist: {goal.partnerName}</span>
+          ) : null}
+          {goal.scoreHome !== null && goal.scoreAway !== null ? (
+            <span className="rounded border border-line bg-ink-950 px-1 text-[12px] tabnum text-faint">
+              {goal.scoreHome}–{goal.scoreAway}
+            </span>
+          ) : null}
+        </div>
+      ))}
+      {redCards.map((card, index) => (
+        <div
+          key={`red-${card.minute}-${card.playerId ?? index}-${index}`}
+          className={cn(
+            "flex flex-wrap items-center gap-x-1.5 text-[13px]",
+            side === "away" && "justify-end",
+          )}
+        >
+          <span className="inline-flex h-[18px] items-center rounded border border-red-400/40 bg-red-400/10 px-1 text-[12px] font-semibold text-red-300">
+            RED
+          </span>
+          <span className="text-muted">{card.playerName}</span>
+          <span className="tabnum text-faint">{card.minute}'</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function MatchStatsPanel({
+  stats,
+  homeShort,
+  awayShort,
+}: {
+  stats: ReportStats;
+  homeShort: string;
+  awayShort: string;
+}) {
+  const rows: Array<{ label: string; home: number; away: number; suffix?: string }> = [
     {
       label: "Possession",
-      home: `${(live.stats.possessionHome ?? 50).toFixed(0)}%`,
-      away: `${(live.stats.possessionAway ?? 50).toFixed(0)}%`,
+      home: stats.possessionHome,
+      away: stats.possessionAway,
+      suffix: "%",
     },
-    { label: "Shots", home: live.stats.home.shots, away: live.stats.away.shots },
+    { label: "Shots", home: stats.home.shots, away: stats.away.shots },
     {
-      label: "On target",
-      home: live.stats.home.shotsOnTarget,
-      away: live.stats.away.shotsOnTarget,
+      label: "Shots on target",
+      home: stats.home.shotsOnTarget,
+      away: stats.away.shotsOnTarget,
     },
-    { label: "Fouls", home: live.stats.home.fouls, away: live.stats.away.fouls },
-    {
-      label: "Expected goals",
-      home: (live.stats.home.xg ?? 0).toFixed(2),
-      away: (live.stats.away.xg ?? 0).toFixed(2),
-    },
+    { label: "Fouls", home: stats.home.fouls, away: stats.away.fouls },
+    { label: "Yellow cards", home: stats.home.yellowCards, away: stats.away.yellowCards },
+    { label: "Red cards", home: stats.home.redCards, away: stats.away.redCards },
   ];
   return (
     <Panel
-      title="Match statistics"
-      right={<span className="text-[12px] tracking-[0.1em] text-faint">90 MINUTES</span>}
-      bodyClassName="p-3"
+      title="Match stats"
+      right={
+        <span className="text-[12px] tabnum tracking-[0.12em] text-faint">
+          {homeShort} · {awayShort}
+        </span>
+      }
+      bodyClassName="p-1.5"
     >
-      <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <div className="flex flex-col gap-1">
-          {rows.map((row) => (
+      <div className="divide-y divide-line-soft/60">
+        {rows.map((row) => {
+          const homeLabel = `${Math.round(row.home * 10) / 10}${row.suffix ?? ""}`;
+          const awayLabel = `${Math.round(row.away * 10) / 10}${row.suffix ?? ""}`;
+          const homeLeads = row.home > row.away;
+          const awayLeads = row.away > row.home;
+          return (
             <div
               key={row.label}
-              className="flex h-[24px] items-center justify-between border-b border-line-soft/60 text-[13px]"
+              className="grid h-[28px] grid-cols-[60px_1fr_60px] items-center gap-2 px-1.5 text-[13px]"
             >
-              <span className="w-12 tabnum text-paper">{row.home}</span>
-              <span className="tracking-[0.1em] text-faint">{row.label}</span>
-              <span className="w-12 text-right tabnum text-paper">{row.away}</span>
+              <span
+                className={cn(
+                  "text-left tabnum",
+                  homeLeads ? "font-semibold text-paper" : "text-muted",
+                )}
+              >
+                {homeLabel}
+              </span>
+              <span className="text-center text-[12px] tracking-[0.05em] text-faint">
+                {row.label}
+              </span>
+              <span
+                className={cn(
+                  "text-right tabnum",
+                  awayLeads ? "font-semibold text-paper" : "text-muted",
+                )}
+              >
+                {awayLabel}
+              </span>
             </div>
-          ))}
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          <RatingTop team={live.home.name} players={homeRatings} />
-          <RatingTop team={live.away.name} players={awayRatings} />
-        </div>
+          );
+        })}
       </div>
     </Panel>
   );
 }
 
-function RatingTop({
-  team,
-  players,
+function KeyEventsPanel({
+  events,
+  homeShort,
+  awayShort,
+  onNavigate,
 }: {
-  team: string;
-  players: LiveMatch["home"]["players"];
+  events: ReportEvent[];
+  homeShort: string;
+  awayShort: string;
+  onNavigate: Navigate;
 }) {
   return (
-    <div className="min-w-0">
-      <p className="truncate text-[12px] tracking-[0.12em] text-faint">{team.toUpperCase()}</p>
-      <div className="mt-1 divide-y divide-line-soft/50">
-        {players.map((player) => (
-          <div key={player.id} className="flex h-[24px] items-center gap-1 text-[12px]">
-            <span className="min-w-0 flex-1 truncate text-muted">{player.name}</span>
-            <span className="text-[12px] tabnum text-faint">{player.position}</span>
-            <span className={cn("w-7 text-right tabnum", ratingClass(player.rating ?? 0))}>
-              {player.rating == null ? "—" : player.rating.toFixed(1)}
-            </span>
-          </div>
-        ))}
-      </div>
-    </div>
+    <Panel
+      title="Key events"
+      right={<span className="text-[12px] tabnum text-faint">{events.length} recorded</span>}
+      bodyClassName="min-h-0 overflow-auto"
+    >
+      {events.length === 0 ? (
+        <EmptyState title="No key events" body="This match had no goals, cards, subs, or injuries." />
+      ) : (
+        <ol className="divide-y divide-line-soft/60">
+          {events.map((event, index) => {
+            const tone =
+              event.kind === "goal"
+                ? "border-mint/40 bg-mint/10 text-mint"
+                : event.kind === "red_card"
+                  ? "border-red-400/40 bg-red-400/10 text-red-300"
+                  : event.kind === "yellow_card"
+                    ? "border-amber-400/40 bg-amber-400/10 text-amber-300"
+                    : event.kind === "injury"
+                      ? "border-orange-400/35 bg-orange-400/10 text-orange-300"
+                      : "border-line bg-ink-800 text-muted";
+            const label =
+              event.kind === "goal"
+                ? "GOAL"
+                : event.kind === "red_card"
+                  ? "RED"
+                  : event.kind === "yellow_card"
+                    ? "YELLOW"
+                    : event.kind === "injury"
+                      ? "INJURY"
+                      : "SUB";
+            const sideCode =
+              event.side === "home" ? homeShort : event.side === "away" ? awayShort : "";
+            return (
+              <li
+                key={`${event.kind}-${event.minute}-${event.playerId ?? index}-${index}`}
+                className="grid grid-cols-[38px_64px_1fr] items-start gap-2 px-2.5 py-1.5 text-[13px]"
+              >
+                <span className="pt-0.5 text-right text-[12px] tabnum text-faint">
+                  {event.minute}'
+                </span>
+                <span
+                  className={cn(
+                    "inline-flex h-[20px] items-center justify-center rounded border px-1 text-[12px] font-semibold tracking-[0.04em]",
+                    tone,
+                  )}
+                >
+                  {label}
+                </span>
+                <div className="min-w-0 leading-snug">
+                  <EventDescription event={event} onNavigate={onNavigate} />
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[12px] text-faint">
+                    {sideCode ? <span className="tracking-[0.08em]">{sideCode}</span> : null}
+                    {event.kind === "goal" &&
+                    event.scoreHome !== null &&
+                    event.scoreAway !== null ? (
+                      <span className="tabnum">
+                        {event.scoreHome}–{event.scoreAway}
+                      </span>
+                    ) : null}
+                    {event.reason && event.kind !== "substitution" ? (
+                      <span>{event.reason}</span>
+                    ) : null}
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </Panel>
+  );
+}
+
+function EventDescription({
+  event,
+  onNavigate,
+}: {
+  event: ReportEvent;
+  onNavigate: Navigate;
+}) {
+  if (event.kind === "substitution") {
+    return (
+      <p className="text-muted">
+        <span className="font-medium text-paper">{event.partnerName ?? "Substitute"}</span> on for{" "}
+        <span className="text-paper">{event.playerName}</span>
+      </p>
+    );
+  }
+  return (
+    <p className="text-muted">
+      {event.playerId !== null ? (
+        <EntityLink
+          kind="player"
+          id={event.playerId}
+          label={event.playerName}
+          onNavigate={onNavigate}
+          className="font-medium text-paper"
+        />
+      ) : (
+        <span className="font-medium text-paper">{event.playerName}</span>
+      )}
+      {event.kind === "goal" && event.partnerName ? (
+        <span className="text-faint"> · assist {event.partnerName}</span>
+      ) : null}
+    </p>
   );
 }
