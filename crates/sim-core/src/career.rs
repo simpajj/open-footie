@@ -23,7 +23,9 @@ use crate::identity::{
     IdentityFitTier, IdentityPreset, MatchIdentityPulse, SeasonStyleAccumulator, SquadEthos,
     TacticalAxes,
 };
-use crate::inbox::{InboxEntity, InboxItem, InboxKind, MAX_INBOX_ITEMS};
+use crate::inbox::{
+    format_scorer_summary, group_goal_scorers, InboxEntity, InboxItem, InboxKind, MAX_INBOX_ITEMS,
+};
 use crate::market::{
     contract_demand, in_transfer_window, percentile_f64, percentile_i64, player_value, wage_bills,
     AwardWinner, DealLine, SeasonAwards, SeasonEconomyReport, SquadRole, SquadShape, TierBalance,
@@ -42,8 +44,8 @@ use crate::operations::{
 use crate::rng::SplitMix64;
 use crate::schedule::{berger_schedule_seeded, schedule_seed};
 use crate::stats::{
-    rate_match, record_match_stats, top_scorers, LeagueTable, PlayerMatchRating, PlayerSeasonStats,
-    TopScorer,
+    match_attendance, rate_match, record_match_stats, top_scorers, ClubSeasonStats, LeagueTable,
+    PlayerCareerHonor, PlayerCareerSeason, PlayerMatchRating, PlayerSeasonStats, TopScorer,
 };
 use crate::visual::{derive_club_visual_identity, ClubVisualIdentity};
 use crate::{
@@ -527,6 +529,18 @@ pub struct Game {
     pub academy_matches_by_club: BTreeMap<ClubId, u32>,
     #[serde(default)]
     pub academy_goals_by_club: BTreeMap<ClubId, u32>,
+    /// Completed season-by-season player records (with mid-season club stints).
+    #[serde(default)]
+    pub player_career_history: BTreeMap<PlayerId, Vec<PlayerCareerSeason>>,
+    /// Active-season player stints, split whenever a player changes club.
+    #[serde(default)]
+    pub player_season_stints: BTreeMap<PlayerId, Vec<PlayerCareerSeason>>,
+    /// Compact honors and appearance milestones per player.
+    #[serde(default)]
+    pub player_honors: BTreeMap<PlayerId, Vec<PlayerCareerHonor>>,
+    /// Season-level club match totals used by the Club Stats table.
+    #[serde(default)]
+    pub club_season_stats: BTreeMap<ClubId, ClubSeasonStats>,
     /// Facility cash spent this season, captured in the economy report.
     #[serde(default)]
     pub season_facility_investment: i64,
@@ -663,6 +677,10 @@ impl Game {
             academy_stats: BTreeMap::new(),
             academy_matches_by_club: BTreeMap::new(),
             academy_goals_by_club: BTreeMap::new(),
+            player_career_history: BTreeMap::new(),
+            player_season_stints: BTreeMap::new(),
+            player_honors: BTreeMap::new(),
+            club_season_stats: BTreeMap::new(),
             season_facility_investment: 0,
             season_facility_upkeep: 0,
             rng: SplitMix64::new(seed ^ 0xC0DE_CAFE_1234_5678),
@@ -2950,8 +2968,23 @@ impl Game {
 
         let ratings = rate_match(&played.report, &played.home_team, &played.away_team);
         self.record_match_identity(&played, &ratings);
+        let (home_alignment, away_alignment) = self
+            .match_identity_pulses
+            .get(&played.fixture_id)
+            .map_or((0, 0), |pair| {
+                (pair.home.alignment_score, pair.away.alignment_score)
+            });
+        self.record_club_match_stats(&played, home_alignment, away_alignment);
+        // Seed active stints before folding the new match into player_stats so
+        // legacy saves mid-season keep the games already played this season.
+        self.ensure_player_season_stints();
         let debuts = self.detect_debuts(&played, &ratings);
         record_match_stats(&mut self.player_stats, &ratings);
+        for rating in &ratings {
+            if rating.minutes > 0 {
+                self.record_player_stint_match(rating);
+            }
+        }
         self.apply_match_fitness(&ratings, player_index);
         if self.apply_match_injuries(&played, player_index, report) {
             report.injury_to_starter = true;
@@ -3687,6 +3720,7 @@ impl Game {
             self.user_lineup.clear();
         }
         self.transfer_history.push(record.clone());
+        self.record_player_transfer_stint(player_id, to_club_id, fee);
         Ok(record)
     }
 
@@ -4490,24 +4524,10 @@ impl Game {
         summary: &MatchSummary,
         report: &mut DayReport,
     ) {
-        let scorers: Vec<String> = match_report
-            .events
-            .iter()
-            .filter_map(|event| match event {
-                MatchEvent::Goal { ctx, scorer, .. } => {
-                    Some(format!("{} {}'", self.player_name(*scorer), ctx.minute))
-                }
-                _ => None,
-            })
-            .collect();
-
-        // A striker's brace reads better than a wall of timestamps.
-        let scorer_line = match scorers.len() {
-            0 => "A goalless afternoon; clear chances were scarce.".to_string(),
-            1 => format!("Scorer: {}.", scorers[0]),
-            2 => format!("Scorers: {}, {}.", scorers[0], scorers[1]),
-            _ => format!("Scorers: {}, {}, {}.", scorers[0], scorers[1], scorers[2]),
-        };
+        let scorers = group_goal_scorers(&match_report.events, |player_id| {
+            self.player_name(player_id)
+        });
+        let scorer_line = format_scorer_summary(&scorers);
 
         let top = ratings
             .iter()
@@ -4726,6 +4746,7 @@ impl Game {
 
     fn rollover_season(&mut self, report: &mut DayReport) -> Result<(), CareerError> {
         let summary = self.build_season_summary();
+        self.finalize_player_career_history(&summary);
         if summary.matches > 0 {
             self.add_season_review(&summary, report);
             self.add_season_awards(&summary.awards, report);
@@ -4801,6 +4822,7 @@ impl Game {
         self.academy_stats.clear();
         self.academy_matches_by_club.clear();
         self.academy_goals_by_club.clear();
+        self.club_season_stats.clear();
         self.season_facility_investment = 0;
         self.season_facility_upkeep = 0;
         self.season_matches = 0;
@@ -4819,6 +4841,397 @@ impl Game {
             .retain(|offer| offer.is_active_on(self.date));
         report.season_changed = true;
         Ok(())
+    }
+
+    // ----- Player career history, honors, and club match stats -----------
+
+    fn club_league_details(&self, club_id: Option<ClubId>) -> (String, Option<LeagueId>, String) {
+        let Some(club) = club_id.and_then(|club_id| self.world.club(club_id)) else {
+            return ("Free agent".to_string(), None, "—".to_string());
+        };
+        let league_name = self
+            .world
+            .league(club.league_id)
+            .map_or_else(|| "—".to_string(), |league| league.name.clone());
+        (club.name.clone(), Some(club.league_id), league_name)
+    }
+
+    fn career_transfer_fee_for(&self, player_id: PlayerId, club_id: ClubId) -> Option<i64> {
+        self.transfer_history
+            .iter()
+            .rev()
+            .find(|record| {
+                record.player_id == player_id
+                    && record.season_start_year == self.season_start_year
+                    && record.to_club_id == club_id
+                    && record.date <= self.date
+            })
+            .map(|record| record.fee)
+    }
+
+    fn synthesize_current_career_row(&self, player_id: PlayerId) -> PlayerCareerSeason {
+        let stats = self.player_stats.get(&player_id);
+        let club_id = stats.and_then(|stats| stats.club_id).or_else(|| {
+            self.world
+                .player(player_id)
+                .and_then(|player| player.club_id)
+        });
+        let (club_name, league_id, league_name) = self.club_league_details(club_id);
+        let mut row = PlayerCareerSeason::new(
+            self.season_label(),
+            self.season_start_year,
+            club_id,
+            club_name,
+            league_id,
+            league_name,
+            None,
+        );
+        if let Some(stats) = stats {
+            row.apps = stats.apps;
+            row.starts = stats.starts;
+            row.minutes = stats.minutes;
+            row.goals = stats.goals;
+            row.assists = stats.assists;
+            row.clean_sheets = stats.clean_sheets;
+            row.avg_rating = stats.average_rating();
+        }
+        row
+    }
+
+    /// Existing saves predate stints. Seed one active row per player from the
+    /// current season stats before the next match or rollover updates them.
+    fn ensure_player_season_stints(&mut self) {
+        let season_start_year = self.season_start_year;
+        let season_label = self.season_label();
+        let mut missing: Vec<PlayerId> = Vec::new();
+        for stats in self.player_stats.values() {
+            if stats.apps == 0 {
+                continue;
+            }
+            let has_current = self
+                .player_season_stints
+                .get(&stats.player_id)
+                .is_some_and(|rows| {
+                    rows.iter()
+                        .any(|row| row.season_start_year == season_start_year)
+                });
+            if !has_current {
+                missing.push(stats.player_id);
+            }
+        }
+        for player_id in missing {
+            let Some(stats) = self.player_stats.get(&player_id).cloned() else {
+                continue;
+            };
+            let (club_name, league_id, league_name) = self.club_league_details(stats.club_id);
+            let mut row = PlayerCareerSeason::new(
+                season_label.clone(),
+                season_start_year,
+                stats.club_id,
+                club_name,
+                league_id,
+                league_name,
+                None,
+            );
+            row.apps = stats.apps;
+            row.starts = stats.starts;
+            row.minutes = stats.minutes;
+            row.goals = stats.goals;
+            row.assists = stats.assists;
+            row.clean_sheets = stats.clean_sheets;
+            row.avg_rating = stats.average_rating();
+            self.player_season_stints
+                .entry(player_id)
+                .or_default()
+                .push(row);
+        }
+    }
+
+    fn record_player_stint_match(&mut self, rating: &PlayerMatchRating) {
+        let season_start_year = self.season_start_year;
+        let season_label = self.season_label();
+        let (club_name, league_id, league_name) = self.club_league_details(Some(rating.club_id));
+        let transfer_fee = self.career_transfer_fee_for(rating.player_id, rating.club_id);
+        let stints = self
+            .player_season_stints
+            .entry(rating.player_id)
+            .or_default();
+        let same_as_last = stints.last().is_some_and(|row| {
+            row.season_start_year == season_start_year && row.club_id == Some(rating.club_id)
+        });
+        if !same_as_last {
+            stints.push(PlayerCareerSeason::new(
+                season_label,
+                season_start_year,
+                Some(rating.club_id),
+                club_name,
+                league_id,
+                league_name,
+                transfer_fee,
+            ));
+        }
+        let row = stints.last_mut().expect("stint was just ensured");
+        let previous_apps = row.apps;
+        row.apps = row.apps.saturating_add(1);
+        if rating.started {
+            row.starts = row.starts.saturating_add(1);
+        }
+        row.minutes = row.minutes.saturating_add(rating.minutes);
+        row.goals = row.goals.saturating_add(rating.goals);
+        row.assists = row.assists.saturating_add(rating.assists);
+        if rating.conceded == 0 {
+            row.clean_sheets = row.clean_sheets.saturating_add(1);
+        }
+        let weighted = row.avg_rating * f64::from(previous_apps) + rating.rating;
+        row.avg_rating = weighted / f64::from(row.apps.max(1));
+    }
+
+    pub(crate) fn record_player_transfer_stint(
+        &mut self,
+        player_id: PlayerId,
+        to_club_id: ClubId,
+        fee: i64,
+    ) {
+        self.ensure_player_season_stints();
+        let season_start_year = self.season_start_year;
+        let season_label = self.season_label();
+        let has_current = self
+            .player_season_stints
+            .get(&player_id)
+            .is_some_and(|rows| {
+                rows.iter()
+                    .any(|row| row.season_start_year == season_start_year)
+            });
+        if !has_current {
+            return;
+        }
+        let (club_name, league_id, league_name) = self.club_league_details(Some(to_club_id));
+        let rows = self.player_season_stints.entry(player_id).or_default();
+        if rows.last().is_some_and(|row| {
+            row.season_start_year == season_start_year
+                && row.club_id == Some(to_club_id)
+                && row.apps == 0
+        }) {
+            return;
+        }
+        rows.push(PlayerCareerSeason::new(
+            season_label,
+            season_start_year,
+            Some(to_club_id),
+            club_name,
+            league_id,
+            league_name,
+            Some(fee),
+        ));
+    }
+
+    fn add_player_honor(&mut self, player_id: PlayerId, honor: PlayerCareerHonor) {
+        let honors = self.player_honors.entry(player_id).or_default();
+        let duplicate = honors.iter().any(|existing| {
+            existing.season_start_year == honor.season_start_year
+                && existing.kind == honor.kind
+                && existing.label == honor.label
+        });
+        if !duplicate {
+            honors.push(honor);
+        }
+    }
+
+    fn finalize_player_career_history(&mut self, summary: &SeasonSummary) {
+        self.ensure_player_season_stints();
+        let season_start_year = self.season_start_year;
+        let season_label = self.season_label();
+        let player_ids: Vec<PlayerId> = self.player_season_stints.keys().copied().collect();
+        for player_id in player_ids {
+            let Some(mut rows) = self.player_season_stints.remove(&player_id) else {
+                continue;
+            };
+            rows.retain(|row| row.apps > 0 || row.minutes > 0 || row.transfer_fee.is_some());
+            if rows.is_empty() {
+                continue;
+            }
+            let existing = self
+                .player_career_history
+                .get(&player_id)
+                .cloned()
+                .unwrap_or_default();
+            let mut current_by_club: BTreeMap<Option<ClubId>, (u16, String)> = BTreeMap::new();
+            for row in &rows {
+                let entry = current_by_club
+                    .entry(row.club_id)
+                    .or_insert_with(|| (0, row.club_name.clone()));
+                entry.0 = entry.0.saturating_add(row.apps);
+            }
+            let mut milestones = Vec::new();
+            for (club_id, (apps_added, club_name)) in current_by_club {
+                if apps_added == 0 {
+                    continue;
+                }
+                let before = existing
+                    .iter()
+                    .filter(|row| row.club_id == club_id)
+                    .fold(0u16, |total, row| total.saturating_add(row.apps));
+                let after = before.saturating_add(apps_added);
+                for threshold in [50u16, 100, 200] {
+                    if before < threshold && after >= threshold {
+                        milestones.push(PlayerCareerHonor {
+                            season: season_label.clone(),
+                            season_start_year,
+                            kind: "appearance_milestone".to_string(),
+                            label: format!("{threshold} appearances for {club_name}"),
+                            club_name: club_name.clone(),
+                        });
+                    }
+                }
+            }
+            self.player_career_history
+                .entry(player_id)
+                .or_default()
+                .extend(rows);
+            for honor in milestones {
+                self.add_player_honor(player_id, honor);
+            }
+        }
+
+        // League titles go to players who appeared for the champions this season.
+        let champions: Vec<(ClubId, String, String)> = self
+            .tables
+            .iter()
+            .filter_map(|(league_id, table)| {
+                let row = table.rows.iter().find(|row| row.position == 1)?;
+                let league_name = self
+                    .world
+                    .league(*league_id)
+                    .map_or_else(|| table.league_name.clone(), |league| league.name.clone());
+                Some((row.club_id, row.club_name.clone(), league_name))
+            })
+            .collect();
+        for (club_id, club_name, league_name) in champions {
+            let winners: Vec<PlayerId> = self
+                .player_career_history
+                .iter()
+                .filter_map(|(player_id, rows)| {
+                    rows.iter()
+                        .any(|row| {
+                            row.season_start_year == season_start_year
+                                && row.club_id == Some(club_id)
+                                && row.apps > 0
+                        })
+                        .then_some(*player_id)
+                })
+                .collect();
+            for player_id in winners {
+                self.add_player_honor(
+                    player_id,
+                    PlayerCareerHonor {
+                        season: season_label.clone(),
+                        season_start_year,
+                        kind: "league_title".to_string(),
+                        label: format!("League Title · {league_name}"),
+                        club_name: club_name.clone(),
+                    },
+                );
+            }
+        }
+        if let Some(winner) = &summary.awards.golden_boot {
+            self.add_player_honor(
+                winner.id,
+                PlayerCareerHonor {
+                    season: season_label.clone(),
+                    season_start_year,
+                    kind: "golden_boot".to_string(),
+                    label: format!("Golden Boot · {}", winner.detail),
+                    club_name: winner.club_name.clone(),
+                },
+            );
+        }
+        if let Some(winner) = &summary.awards.player_of_season {
+            self.add_player_honor(
+                winner.id,
+                PlayerCareerHonor {
+                    season: season_label.clone(),
+                    season_start_year,
+                    kind: "player_of_season".to_string(),
+                    label: format!("Player of the Season · {}", winner.detail),
+                    club_name: winner.club_name.clone(),
+                },
+            );
+        }
+    }
+
+    fn record_club_match_stats(
+        &mut self,
+        played: &PlayedFixture,
+        home_alignment: u8,
+        away_alignment: u8,
+    ) {
+        let home_club = self.world.club(played.home_club_id).cloned();
+        let away_club = self.world.club(played.away_club_id).cloned();
+        let home_possession = played.report.stats.home_possession_percent();
+        let away_possession = 100.0 - home_possession;
+        if let Some(club) = &home_club {
+            let away_reputation = away_club.as_ref().map_or(10, |club| club.reputation);
+            let attendance = match_attendance(
+                club.stadium.capacity,
+                club.reputation,
+                away_reputation,
+                played.fixture_id,
+            );
+            self.club_season_stats
+                .entry(club.id)
+                .or_insert_with(|| ClubSeasonStats::new(club.id))
+                .record_match(
+                    &played.report.stats.home,
+                    f64::from(home_possession),
+                    played.report.home_goals,
+                    played.report.away_goals,
+                    true,
+                    Some((u64::from(attendance), u64::from(club.stadium.capacity))),
+                    home_alignment,
+                );
+        }
+        if let Some(club) = &away_club {
+            self.club_season_stats
+                .entry(club.id)
+                .or_insert_with(|| ClubSeasonStats::new(club.id))
+                .record_match(
+                    &played.report.stats.away,
+                    f64::from(away_possession),
+                    played.report.away_goals,
+                    played.report.home_goals,
+                    false,
+                    None,
+                    away_alignment,
+                );
+        }
+    }
+
+    /// Complete career history for one player, including the active stints or a
+    /// synthesized current-season row for saves written before history existed.
+    pub fn player_career_history_for(&self, player_id: PlayerId) -> Vec<PlayerCareerSeason> {
+        let mut rows = self
+            .player_career_history
+            .get(&player_id)
+            .cloned()
+            .unwrap_or_default();
+        let has_current = rows
+            .iter()
+            .any(|row| row.season_start_year == self.season_start_year);
+        if !has_current {
+            let stints = self.player_season_stints.get(&player_id);
+            match stints.filter(|stints| !stints.is_empty()) {
+                Some(stints) => rows.extend(stints.clone()),
+                None => rows.push(self.synthesize_current_career_row(player_id)),
+            }
+        }
+        rows.sort_by_key(|row| row.season_start_year);
+        rows
+    }
+
+    pub fn player_honors_for(&self, player_id: PlayerId) -> &[PlayerCareerHonor] {
+        self.player_honors
+            .get(&player_id)
+            .map_or(&[], Vec::as_slice)
     }
 
     fn build_season_summary(&self) -> SeasonSummary {
@@ -7595,5 +8008,258 @@ mod tests {
         let restored: Game = serde_json::from_str(&json).expect("deserialize game");
         assert_eq!(restored, game);
         restored.validate().expect("restored game is valid");
+    }
+
+    #[test]
+    fn inbox_match_report_keeps_braces_and_hat_tricks_with_every_minute() {
+        use crate::match_engine::{EventContext, Zone};
+
+        let mut game = game();
+        let club = game.user_club().clone();
+        let opponent = game
+            .world
+            .clubs_in_league(club.league_id)
+            .find(|candidate| candidate.id != club.id)
+            .expect("another club in the division")
+            .clone();
+        let players: Vec<(PlayerId, String)> = game
+            .world
+            .senior_players_of_club(club.id)
+            .take(2)
+            .map(|player| (player.id, player.name.clone()))
+            .collect();
+        let goal = |minute: u8, scorer: PlayerId| MatchEvent::Goal {
+            ctx: EventContext::new(minute, Zone::new(4, 1).expect("zone"), Some(TeamSide::Home)),
+            scorer,
+            assist: None,
+            score: (1, 0),
+            xg: 0.2,
+        };
+        let report = MatchReport {
+            seed: 1,
+            home_club_id: club.id,
+            away_club_id: opponent.id,
+            home_name: club.name.clone(),
+            away_name: opponent.name.clone(),
+            home_goals: 5,
+            away_goals: 0,
+            minute: 90,
+            finished: true,
+            events: vec![
+                goal(12, players[1].0),
+                goal(45, players[0].0),
+                goal(55, players[1].0),
+                goal(74, players[0].0),
+                goal(88, players[1].0),
+            ],
+            stats: Default::default(),
+        };
+        let summary = MatchSummary {
+            fixture_id: 99,
+            date: game.date,
+            league_id: club.league_id,
+            league_name: "Test League".to_string(),
+            matchday: 1,
+            home_club_id: club.id,
+            home_name: club.name.clone(),
+            away_club_id: opponent.id,
+            away_name: opponent.name.clone(),
+            home_goals: 5,
+            away_goals: 0,
+        };
+        let mut day = DayReport::new(game.date, game.date);
+        game.add_user_match_report(99, &report, &[], &summary, &mut day);
+        let item = day
+            .new_inbox
+            .iter()
+            .find(|item| item.kind == InboxKind::MatchReport)
+            .expect("inbox match report");
+        let scorers = &item.body[0];
+        assert!(
+            scorers.contains(&format!("{} 45', 74'", players[0].1)),
+            "{scorers}"
+        );
+        assert!(
+            scorers.contains(&format!("{} 12', 55', 88'", players[1].1)),
+            "{scorers}"
+        );
+    }
+
+    #[test]
+    fn club_season_stats_accumulate_on_matchday() {
+        let mut game = game();
+        advance_until_user_match(&mut game);
+        let user_stats = game
+            .club_season_stats
+            .get(&game.user_club_id)
+            .expect("user club stats");
+        assert!(user_stats.matches >= 1);
+        assert!((0.0..=100.0).contains(&user_stats.average_possession()));
+        assert!(user_stats.shots_per_game() >= 0.0);
+        assert!(user_stats.identity_matches >= 1);
+        assert!(user_stats.identity_alignment() > 0.0);
+        assert!(game
+            .club_season_stats
+            .values()
+            .all(|stats| stats.capacity_fill_percent() <= 100.0));
+        assert!(game
+            .club_season_stats
+            .values()
+            .any(|stats| stats.average_attendance() > 0.0));
+    }
+
+    #[test]
+    fn career_history_and_honors_archive_on_rollover() {
+        let mut game = game();
+        game.advance_days(365).expect("one full season");
+        assert_eq!(game.season_start_year, 2026);
+        assert!(!game.player_career_history.is_empty());
+        let (player_id, rows) = game
+            .player_career_history
+            .iter()
+            .find(|(_, rows)| rows.iter().any(|row| row.season_start_year == 2025))
+            .expect("archived player season");
+        assert!(*player_id > 0);
+        let row = rows
+            .iter()
+            .find(|row| row.season_start_year == 2025)
+            .expect("2025/26 row");
+        assert_eq!(row.season, "2025/26");
+        assert!(row.apps > 0);
+        assert!(row.avg_rating >= 1.0 && row.avg_rating <= 10.0);
+        assert!(!row.club_name.is_empty() && !row.league_name.is_empty());
+        assert!(!game.player_honors.is_empty());
+        assert!(game
+            .player_honors
+            .values()
+            .flatten()
+            .any(|honor| honor.kind == "league_title"));
+        let summary = game.season_summaries.last().expect("season summary");
+        if let Some(winner) = &summary.awards.golden_boot {
+            assert!(game
+                .player_honors_for(winner.id)
+                .iter()
+                .any(|honor| honor.kind == "golden_boot"));
+        }
+        if let Some(winner) = &summary.awards.player_of_season {
+            assert!(game
+                .player_honors_for(winner.id)
+                .iter()
+                .any(|honor| honor.kind == "player_of_season"));
+        }
+        game.validate().expect("rolled game valid");
+    }
+
+    #[test]
+    fn legacy_save_synthesizes_active_history_and_midseason_transfer_splits_stints() {
+        let mut game = game();
+        advance_until_user_match(&mut game);
+        let (player_id, old_club_id, stats) = game
+            .player_stats
+            .iter()
+            .find_map(|(player_id, stats)| {
+                stats
+                    .club_id
+                    .map(|club_id| (*player_id, club_id, stats.clone()))
+            })
+            .expect("a player with stats");
+        let mut value = serde_json::to_value(&game).expect("serialize game");
+        let object = value.as_object_mut().expect("game object");
+        for key in [
+            "player_career_history",
+            "player_season_stints",
+            "player_honors",
+            "club_season_stats",
+        ] {
+            object.remove(key);
+        }
+        let legacy: Game = serde_json::from_value(value).expect("legacy game loads");
+        assert!(legacy.player_career_history.is_empty());
+        let active = legacy.player_career_history_for(player_id);
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].season_start_year, 2025);
+        assert_eq!(active[0].apps, stats.apps);
+
+        let league_id = game.world.club(old_club_id).expect("club").league_id;
+        let target_club_id = game
+            .world
+            .clubs_in_league(league_id)
+            .find(|club| club.id != old_club_id)
+            .expect("target club")
+            .id;
+        let wage = game.world.player(player_id).expect("player").wage;
+        game.complete_transfer(
+            player_id,
+            target_club_id,
+            250_000,
+            wage.max(1_000),
+            3,
+            SquadRole::Rotation,
+        )
+        .expect("transfer completes");
+        let stints = game
+            .player_season_stints
+            .get(&player_id)
+            .expect("active stints");
+        let season_stints: Vec<_> = stints
+            .iter()
+            .filter(|row| row.season_start_year == 2025)
+            .collect();
+        assert!(season_stints.len() >= 2);
+        assert!(season_stints
+            .iter()
+            .any(|row| row.club_id == Some(old_club_id) && row.apps > 0));
+        assert!(season_stints.iter().any(|row| {
+            row.club_id == Some(target_club_id) && row.transfer_fee == Some(250_000)
+        }));
+    }
+
+    #[test]
+    fn appearance_milestone_honor_triggers_when_crossing_fifty_apps() {
+        let mut game = game();
+        let club_id = game.user_club_id;
+        let league_id = game.user_league_id();
+        let player_id = game
+            .world
+            .senior_players_of_club(club_id)
+            .next()
+            .expect("senior player")
+            .id;
+        let club_name = game.user_club().name.clone();
+        let league_name = game.user_league().name.clone();
+        let mut prior = PlayerCareerSeason::new(
+            "2024/25".to_string(),
+            2024,
+            Some(club_id),
+            club_name.clone(),
+            Some(league_id),
+            league_name.clone(),
+            None,
+        );
+        prior.apps = 45;
+        prior.starts = 45;
+        prior.minutes = 4_050;
+        prior.avg_rating = 6.8;
+        game.player_career_history.insert(player_id, vec![prior]);
+        let mut current = PlayerCareerSeason::new(
+            "2025/26".to_string(),
+            2025,
+            Some(club_id),
+            club_name,
+            Some(league_id),
+            league_name,
+            None,
+        );
+        current.apps = 8;
+        current.starts = 8;
+        current.minutes = 720;
+        current.avg_rating = 7.0;
+        game.player_season_stints.insert(player_id, vec![current]);
+        let summary = game.build_season_summary();
+        game.finalize_player_career_history(&summary);
+        let honors = game.player_honors_for(player_id);
+        assert!(honors.iter().any(|honor| {
+            honor.kind == "appearance_milestone" && honor.label.contains("50 appearances")
+        }));
     }
 }
