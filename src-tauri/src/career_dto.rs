@@ -287,6 +287,44 @@ pub struct TopScorerView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct MatchTeamStatsView {
+    pub shots: u16,
+    pub shots_on_target: u16,
+    pub fouls: u16,
+    pub yellow_cards: u16,
+    pub red_cards: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchStatsView {
+    pub possession_home: f32,
+    pub possession_away: f32,
+    pub home: MatchTeamStatsView,
+    pub away: MatchTeamStatsView,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchReportEventView {
+    pub minute: u8,
+    /// `home` or `away`; absent for match-wide events.
+    pub side: Option<String>,
+    /// `goal`, `yellow_card`, `red_card`, `substitution`, or `injury`.
+    pub kind: String,
+    pub player_id: Option<u32>,
+    pub player_name: Option<String>,
+    /// Assist for a goal, or the incoming player for a substitution.
+    pub partner_id: Option<u32>,
+    pub partner_name: Option<String>,
+    /// Card reason or injury severity label.
+    pub reason: Option<String>,
+    pub score_home: Option<u8>,
+    pub score_away: Option<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct MatchReportView {
     pub fixture: FixtureView,
     pub league_name: String,
@@ -297,6 +335,11 @@ pub struct MatchReportView {
     pub user_fixture: bool,
     /// The user can start an interactive session for this fixture right now.
     pub live_available: bool,
+    /// Detailed comparison stats. `None` for saves created before match
+    /// details were persisted.
+    pub stats: Option<MatchStatsView>,
+    /// Chronological goals, cards, substitutions, and injuries.
+    pub events: Vec<MatchReportEventView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -853,6 +896,53 @@ pub fn match_report(game: &Game, fixture_id: u32) -> Result<MatchReportView, Str
         .club(fixture.away_club_id)
         .ok_or_else(|| "away club is missing".to_string())?;
 
+    let detail = game.match_details.get(&fixture_id);
+    let stats = detail.map(|detail| {
+        let possession_home = f32::from(detail.possession_home_tenths) / 10.0;
+        let possession_away = (1000u16.saturating_sub(detail.possession_home_tenths)) as f32 / 10.0;
+        MatchStatsView {
+            possession_home,
+            possession_away,
+            home: MatchTeamStatsView {
+                shots: detail.home.shots,
+                shots_on_target: detail.home.shots_on_target,
+                fouls: detail.home.fouls,
+                yellow_cards: detail.home.yellow_cards,
+                red_cards: detail.home.red_cards,
+            },
+            away: MatchTeamStatsView {
+                shots: detail.away.shots,
+                shots_on_target: detail.away.shots_on_target,
+                fouls: detail.away.fouls,
+                yellow_cards: detail.away.yellow_cards,
+                red_cards: detail.away.red_cards,
+            },
+        }
+    });
+    let events = detail
+        .map(|detail| {
+            detail
+                .events
+                .iter()
+                .map(|event| MatchReportEventView {
+                    minute: event.minute,
+                    side: event.side.map(|side| match side {
+                        sim_core::TeamSide::Home => "home".to_string(),
+                        sim_core::TeamSide::Away => "away".to_string(),
+                    }),
+                    kind: event.kind.clone(),
+                    player_id: event.player_id,
+                    player_name: Some(event.player_name.clone()),
+                    partner_id: event.partner_id,
+                    partner_name: event.partner_name.clone(),
+                    reason: event.reason.clone(),
+                    score_home: event.score_home,
+                    score_away: event.score_away,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
     Ok(MatchReportView {
         fixture: fixture_view(game, fixture, league),
         venue,
@@ -877,6 +967,8 @@ pub fn match_report(game: &Game, fixture_id: u32) -> Result<MatchReportView, Str
             || fixture.away_club_id == game.user_club_id,
         live_available: game.live_match_available(fixture.id),
         league_name: league_name.to_string(),
+        stats,
+        events,
     })
 }
 
@@ -1057,6 +1149,29 @@ mod tests {
     }
 
     #[test]
+    fn older_reports_without_match_detail_return_graceful_empty_fields() {
+        let mut game = game();
+        loop {
+            let report = game.advance_day().expect("continue");
+            if report.stop == Some(StopReason::UserMatch) {
+                break;
+            }
+        }
+        let played = game
+            .world
+            .fixtures
+            .iter()
+            .find(|fixture| fixture.result.is_some())
+            .expect("played fixture")
+            .clone();
+        game.match_details.remove(&played.id);
+        let report = match_report(&game, played.id).expect("fallback report");
+        assert!(report.stats.is_none());
+        assert!(report.events.is_empty());
+        assert!(report.fixture.played);
+    }
+
+    #[test]
     fn fixtures_and_match_reports_link_played_results() {
         let mut game = game();
         loop {
@@ -1076,6 +1191,13 @@ mod tests {
         let form_len = report.home.form.len().max(report.away.form.len());
         assert!((1..=5).contains(&form_len));
         assert!(!report.venue.is_empty());
+        let stats = report.stats.expect("played match carries stats");
+        assert!((stats.possession_home + stats.possession_away - 100.0).abs() < 0.05);
+        assert!(stats.home.shots >= stats.home.shots_on_target);
+        assert!(report
+            .events
+            .iter()
+            .all(|event| event.minute <= 90 && !event.kind.is_empty()));
         let club = club_view(&game, game.user_club_id).expect("club view");
         assert_eq!(club.players.len(), 22);
         assert!(club.is_user_club);

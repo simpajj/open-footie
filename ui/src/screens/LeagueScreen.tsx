@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { commands } from "../bindings";
 import {
+  EditorActions,
   EmptyState,
   EntityLink,
   ErrorBlock,
@@ -10,7 +11,9 @@ import {
   Panel,
   PencilButton,
   PositionBadge,
+  SavedPill,
   SectionLabel,
+  dirtyFieldClass,
   type Navigate,
 } from "../components/ui";
 import { cn, sortLabel } from "../lib/format";
@@ -89,7 +92,9 @@ export function LeagueScreen({
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorName, setEditorName] = useState("");
   const [editorReputation, setEditorReputation] = useState(10);
+  const [baseline, setBaseline] = useState({ name: "", reputation: 10 });
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -153,10 +158,43 @@ export function LeagueScreen({
     if (!league) return;
     setEditorName(league.name);
     setEditorReputation(league.reputation);
+    setBaseline({ name: league.name, reputation: league.reputation });
   }, [league?.id, league?.name, league?.reputation]);
 
-  const saveLeague = async () => {
-    if (!league) return;
+  useEffect(() => {
+    if (!saved) return;
+    const timer = window.setTimeout(() => setSaved(false), 2400);
+    return () => window.clearTimeout(timer);
+  }, [saved]);
+
+  useEffect(() => {
+    if (!editorOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setEditorName(baseline.name);
+        setEditorReputation(baseline.reputation);
+        setSaveError(null);
+        setEditorOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editorOpen, baseline]);
+
+  const nameDirty = editorName !== baseline.name;
+  const reputationDirty = editorReputation !== baseline.reputation;
+  const dirty = nameDirty || reputationDirty;
+
+  const cancelLeague = () => {
+    setEditorName(baseline.name);
+    setEditorReputation(baseline.reputation);
+    setSaveError(null);
+    setEditorOpen(false);
+  };
+
+  const saveLeague = async (closeAfter: boolean) => {
+    if (!league || !dirty || saving) return;
     setSaving(true);
     setSaveError(null);
     try {
@@ -167,8 +205,11 @@ export function LeagueScreen({
       });
       setEditorName(next.name);
       setEditorReputation(next.reputation);
+      setBaseline({ name: next.name, reputation: next.reputation });
       setTable((current) => (current ? { ...current, leagueName: next.name } : current));
+      setSaved(true);
       onLeagueUpdated();
+      if (closeAfter) setEditorOpen(false);
     } catch (cause) {
       setSaveError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -190,11 +231,20 @@ export function LeagueScreen({
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {saved ? <SavedPill /> : null}
           {editorEnabled && league ? (
             <PencilButton
               label={editorOpen ? "Close editor" : "Edit league"}
               active={editorOpen}
-              onClick={() => setEditorOpen((value) => !value)}
+              onClick={() => {
+                if (editorOpen) {
+                  cancelLeague();
+                } else {
+                  setEditorName(baseline.name);
+                  setEditorReputation(baseline.reputation);
+                  setEditorOpen(true);
+                }
+              }}
             />
           ) : null}
           <label className="flex items-center gap-2 text-[13px] text-faint">
@@ -231,7 +281,10 @@ export function LeagueScreen({
               <input
                 value={editorName}
                 onChange={(event) => setEditorName(event.target.value)}
-                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-amber-400/40"
+                className={cn(
+                  "h-8 rounded-md border px-2 text-[13px] text-paper outline-none focus:border-amber-400/40",
+                  dirtyFieldClass(nameDirty),
+                )}
               />
             </label>
             <label className="flex flex-col gap-1 text-[13px] text-faint">
@@ -242,21 +295,22 @@ export function LeagueScreen({
                 max={20}
                 value={editorReputation}
                 onChange={(event) => setEditorReputation(Number(event.target.value))}
-                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-amber-400/40"
+                className={cn(
+                  "h-8 rounded-md border px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-amber-400/40",
+                  dirtyFieldClass(reputationDirty),
+                )}
               />
             </label>
           </div>
-          <div className="flex items-center justify-between gap-2 border-t border-line pt-2">
-            <p className="text-[13px] text-faint">Name and reputation are saved with the career.</p>
-            <button
-              type="button"
-              onClick={() => void saveLeague()}
-              disabled={saving}
-              className="h-8 rounded-md border border-amber-400/45 bg-amber-400/12 px-3 text-[13px] font-semibold text-amber-300 hover:bg-amber-400/20 disabled:opacity-45"
-            >
-              {saving ? "Saving…" : "Apply changes"}
-            </button>
-          </div>
+          <EditorActions
+            dirty={dirty}
+            saving={saving}
+            saved={saved}
+            hint="Name and reputation are saved with the career."
+            onSave={() => void saveLeague(false)}
+            onSaveClose={() => void saveLeague(true)}
+            onCancel={cancelLeague}
+          />
         </Panel>
       ) : null}
 

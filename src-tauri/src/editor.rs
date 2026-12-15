@@ -10,8 +10,8 @@ use std::sync::Mutex;
 use db::Database;
 use serde::{Deserialize, Serialize};
 use sim_core::{
-    CareerError, ClubEdit, Color, FacilityEdit, ForceTransfer, Game, GameDate, LeagueEdit,
-    PlayerArchetype, PlayerEdit, Position, StaffEdit,
+    BulkSquadAction, BulkSquadScope, CareerError, ClubEdit, Color, FacilityEdit, ForceTransfer,
+    Game, GameDate, LeagueEdit, PlayerArchetype, PlayerEdit, Position, StaffEdit,
 };
 use specta::Type;
 use tauri::State;
@@ -86,6 +86,55 @@ pub struct LeagueEditorRequest {
     pub league_id: u32,
     pub name: String,
     pub reputation: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum BulkEditorActionView {
+    RestoreStamina,
+    MaxMorale,
+    HealInjuries,
+}
+
+impl BulkEditorActionView {
+    fn parse(self) -> BulkSquadAction {
+        match self {
+            Self::RestoreStamina => BulkSquadAction::RestoreStamina,
+            Self::MaxMorale => BulkSquadAction::MaxMorale,
+            Self::HealInjuries => BulkSquadAction::HealInjuries,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum BulkEditorScopeView {
+    FirstTeam,
+    Academy,
+}
+
+impl BulkEditorScopeView {
+    fn parse(self) -> BulkSquadScope {
+        match self {
+            Self::FirstTeam => BulkSquadScope::FirstTeam,
+            Self::Academy => BulkSquadScope::Academy,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkEditorRequest {
+    pub action: BulkEditorActionView,
+    pub scope: BulkEditorScopeView,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkEditorResultView {
+    pub action: BulkEditorActionView,
+    pub scope: BulkEditorScopeView,
+    pub affected: u32,
 }
 
 fn locked_error() -> String {
@@ -345,6 +394,39 @@ pub fn apply_staff_update(
         })
     })?;
     operations_dto::club_operations(&state.game, club_id)
+}
+
+/// Apply one bulk action to the user's senior squad or academy. The edit is
+/// validated, persisted to SQLite in one save write, and only then swapped into
+/// the live career.
+pub fn apply_bulk_editor_action(
+    state: &mut AppState,
+    request: BulkEditorRequest,
+) -> Result<BulkEditorResultView, String> {
+    if !state.game.editor_enabled {
+        return Err(locked_error());
+    }
+    let mut affected = 0u32;
+    apply_editor_change(state, |game| {
+        affected = game.bulk_edit_squad(request.action.parse(), request.scope.parse())?;
+        Ok(())
+    })?;
+    Ok(BulkEditorResultView {
+        action: request.action,
+        scope: request.scope,
+        affected,
+    })
+}
+
+#[tauri::command]
+pub fn bulk_edit_squad(
+    state: State<'_, Mutex<AppState>>,
+    request: BulkEditorRequest,
+) -> Result<BulkEditorResultView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    apply_bulk_editor_action(&mut state, request)
 }
 
 #[tauri::command]

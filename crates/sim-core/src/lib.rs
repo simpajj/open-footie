@@ -32,14 +32,14 @@ pub mod world;
 
 pub use attributes::{Attributes, HiddenAttributes, PlayerArchetype, Position, PositionGroup};
 pub use career::{
-    AdvanceReport, CareerError, DayReport, Game, InjuryStatus, LiveMatchSetup, MatchSummary,
-    NewGameConfig, PlayerKnowledge, ScoutAssignment, SeasonSummary, StopReason,
-    TransferNegotiation, TransferNegotiationStatus, TransferOffer, TransferTerms,
-    CAREER_FORMAT_VERSION, MAX_DAYS_PER_CONTINUE,
+    AdvanceReport, CareerError, DayReport, Game, InjuryStatus, LiveMatchSetup, MatchDetail,
+    MatchKeyEventRecord, MatchSummary, MatchTeamDetail, NewGameConfig, PlayerKnowledge,
+    ScoutAssignment, SeasonSummary, StopReason, TransferNegotiation, TransferNegotiationStatus,
+    TransferOffer, TransferTerms, CAREER_FORMAT_VERSION, MAX_DAYS_PER_CONTINUE,
 };
 pub use editor::{
-    available_squad_numbers, ClubEdit, FacilityEdit, ForceTransfer, LeagueEdit, PlayerEdit,
-    StaffEdit,
+    available_squad_numbers, BulkSquadAction, BulkSquadScope, ClubEdit, FacilityEdit,
+    ForceTransfer, LeagueEdit, PlayerEdit, StaffEdit,
 };
 pub use generator::{
     generate_world, generate_world_with_free_agents, WorldGenConfig, CLUBS_PER_DIVISION,
