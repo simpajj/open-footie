@@ -24,12 +24,14 @@ import {
 import { cn, formatDate, formatMoney, ordinal, ratingClass } from "../lib/format";
 import type { Club, ClubOperations, FacilityCard, StaffMember } from "../lib/models";
 import { FinancesScreen } from "./FinancesScreen";
+import { IdentityTab } from "./IdentityTab";
 
-type Tab = "profile" | "facilities" | "staff" | "finances";
+type Tab = "profile" | "identity" | "facilities" | "staff" | "finances";
 type StaffRole = StaffMember["role"];
 
 const TABS: Array<{ value: Tab; label: string }> = [
   { value: "profile", label: "Profile" },
+  { value: "identity", label: "Identity" },
   { value: "facilities", label: "Facilities" },
   { value: "staff", label: "Staff" },
   { value: "finances", label: "Finances" },
@@ -188,11 +190,19 @@ export function ClubOperationsScreen({
             <h1 className="mt-0.5 truncate text-[22px] font-semibold tracking-[-0.02em] text-paper">
               {club.name}
             </h1>
-            <p className="mt-1 text-[13px] text-muted">
-              {club.leagueName} ·{" "}
-              {club.leaguePosition ? `${ordinal(club.leaguePosition)} in the table` : "unplaced"} ·{" "}
-              {operations?.stadiumName ?? club.stadiumName} (
-              {(operations?.stadiumCapacity ?? club.stadiumCapacity).toLocaleString("en-GB")})
+            <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
+              <span>
+                {club.leagueName} ·{" "}
+                {club.leaguePosition ? `${ordinal(club.leaguePosition)} in the table` : "unplaced"} ·{" "}
+                {operations?.stadiumName ?? club.stadiumName} (
+                {(operations?.stadiumCapacity ?? club.stadiumCapacity).toLocaleString("en-GB")})
+              </span>
+              <span
+                title={`${club.identity.presetLabel} — In possession: ${club.identity.inPossession} Out of possession: ${club.identity.outOfPossession}`}
+                className="inline-flex h-[20px] items-center rounded border border-sky-400/30 bg-sky-400/10 px-1.5 text-[12px] font-semibold text-sky-300"
+              >
+                {club.identity.presetLabel} · {club.identity.squadEthosLabel}
+              </span>
             </p>
           </div>
         </div>
@@ -231,6 +241,12 @@ export function ClubOperationsScreen({
         </Panel>
       ) : tab === "profile" ? (
         <ProfileTab club={displayClub} operations={operations} onNavigate={onNavigate} />
+      ) : tab === "identity" ? (
+        <IdentityTab
+          clubId={displayClub.id}
+          onNavigate={onNavigate}
+          onClubUpdated={onClubUpdated}
+        />
       ) : tab === "finances" ? (
         <FinancesScreen club={displayClub} loading={loading} onNavigate={onNavigate} embedded />
       ) : tab === "staff" ? (

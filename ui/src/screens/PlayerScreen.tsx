@@ -5,6 +5,7 @@ import type {
   ForceTransferRequest_Deserialize,
   PlayerEditorRequest_Deserialize,
 } from "../bindings";
+import { IdentityFitBadge } from "../components/identity";
 import {
   AlertIcon,
   CheckIcon,
@@ -536,6 +537,7 @@ export function PlayerScreen({
               ) : (
                 <Badge tone="amber">Ranges</Badge>
               )}
+              <IdentityFitBadge fit={profile.identityFit} showNeutral />
             </div>
             <p className="mt-1 text-[13px] text-muted">
               {player.positionLabel} · {player.age} years · {player.nation}

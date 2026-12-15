@@ -538,6 +538,7 @@ fn a_minimal_hand_written_pack_imports_with_defaults_and_simulates() {
 
     let database = db::Database::open(import_db.path().join("world.db")).expect("open db");
     let world = database.load_world(report.world_id).expect("load world");
+    assert!(world.clubs.iter().all(|club| club.identity.is_some()));
     world.verify_schedules().expect("complete tiny schedule");
     assert!(world
         .fixtures
@@ -588,6 +589,7 @@ fn minimal_club(id: &str, name: &str, short: &str, reputation: i64) -> PackClub 
             primary: "#112233".to_string(),
             secondary: "#AABBCC".to_string(),
         },
+        identity: None,
     }
 }
 

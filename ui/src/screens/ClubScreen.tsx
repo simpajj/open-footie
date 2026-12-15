@@ -180,10 +180,18 @@ export function ClubScreen({
                 </span>
               ) : null}
             </div>
-            <p className="mt-0.5 text-[13px] text-faint">
-              {club.nation} · {club.leagueName} ·{" "}
-              {club.leaguePosition ? `position ${club.leaguePosition}` : "unplaced"} · reputation{" "}
-              {club.reputation}/20
+            <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-faint">
+              <span>
+                {club.nation} · {club.leagueName} ·{" "}
+                {club.leaguePosition ? `position ${club.leaguePosition}` : "unplaced"} · reputation{" "}
+                {club.reputation}/20
+              </span>
+              <span
+                title={`${club.identity.presetLabel} — In possession: ${club.identity.inPossession} Out of possession: ${club.identity.outOfPossession}`}
+                className="inline-flex h-[20px] items-center rounded border border-sky-400/30 bg-sky-400/10 px-1.5 text-[12px] font-semibold text-sky-300"
+              >
+                {club.identity.presetLabel} · {club.identity.squadEthosLabel}
+              </span>
             </p>
           </div>
         </div>

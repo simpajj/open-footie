@@ -137,6 +137,22 @@ pub struct PackClub {
     pub wage_budget: i64,
     pub stadium: PackStadium,
     pub colors: PackClubColors,
+    /// Optional identity block. Older v1 packs omit it and receive deterministic
+    /// defaults on import.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<PackClubIdentity>,
+}
+
+/// Optional club identity fields on the v1 wire format.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackClubIdentity {
+    pub preset: String,
+    pub possession: i64,
+    pub pressing: i64,
+    pub tempo: i64,
+    pub attacking_risk: i64,
+    pub squad_ethos: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

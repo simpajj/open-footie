@@ -11,7 +11,7 @@ import {
   type Navigate,
 } from "../components/ui";
 import { cn, formatDate, ordinal } from "../lib/format";
-import type { LiveMatch, MatchReport } from "../lib/models";
+import type { LiveMatch, MatchIdentityPulse, MatchReport } from "../lib/models";
 
 type Side = "home" | "away";
 
@@ -256,6 +256,15 @@ export function MatchScreen({
         </div>
       </div>
 
+      {fixture.played && (report.homeIdentityPulse || report.awayIdentityPulse) ? (
+        <IdentityPulseStrip
+          homePulse={report.homeIdentityPulse}
+          awayPulse={report.awayIdentityPulse}
+          homeShort={report.home.clubShort}
+          awayShort={report.away.clubShort}
+        />
+      ) : null}
+
       <Panel bodyClassName="p-0">
         <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 py-5">
           <MatchTeamLink
@@ -461,6 +470,66 @@ export function MatchScreen({
         </span>
       </div>
     </div>
+  );
+}
+
+function IdentityPulseStrip({
+  homePulse,
+  awayPulse,
+  homeShort,
+  awayShort,
+}: {
+  homePulse: MatchIdentityPulse | null;
+  awayPulse: MatchIdentityPulse | null;
+  homeShort: string;
+  awayShort: string;
+}) {
+  const sides: Array<{ short: string; pulse: MatchIdentityPulse | null }> = [
+    { short: homeShort, pulse: homePulse },
+    { short: awayShort, pulse: awayPulse },
+  ];
+  return (
+    <Panel title="Identity pulse" bodyClassName="grid gap-2 p-2 sm:grid-cols-2">
+      {sides.map(({ short, pulse }) =>
+        pulse ? (
+          <div
+            key={short}
+            className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-line bg-ink-950 px-2.5 py-1.5"
+          >
+            <span className="text-[12px] font-semibold tracking-[0.08em] text-faint">{short}</span>
+            <span
+              className={cn(
+                "text-[14px] font-semibold tabnum",
+                pulse.alignmentScore >= 75
+                  ? "text-emerald-300"
+                  : pulse.alignmentScore >= 65
+                    ? "text-sky-300"
+                    : "text-amber-300",
+              )}
+            >
+              {pulse.alignmentScore}%
+            </span>
+            <span className="min-w-0 truncate text-[12px] text-muted">{pulse.presetLabel}</span>
+            <span className="ml-auto flex flex-wrap items-center gap-1">
+              {pulse.tags.map((tag) => (
+                <span
+                  key={tag.code}
+                  title={tag.label}
+                  className={cn(
+                    "inline-flex h-[19px] items-center rounded border px-1.5 text-[11px] font-semibold",
+                    tag.positive
+                      ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-300"
+                      : "border-amber-400/30 bg-amber-400/10 text-amber-300",
+                  )}
+                >
+                  {tag.label}
+                </span>
+              ))}
+            </span>
+          </div>
+        ) : null,
+      )}
+    </Panel>
   );
 }
 

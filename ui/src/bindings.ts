@@ -100,6 +100,12 @@ export const commands = {
 	getMatchReport: (fixtureId: number, options?: InvokeOptions) => __TAURI_INVOKE<MatchReportView_Serialize>("get_match_report", { fixtureId }, options),
 	/** Club overview, squad, finances, and stadium in one payload. */
 	getClub: (clubId: number, options?: InvokeOptions) => __TAURI_INVOKE<ClubView_Serialize>("get_club", { clubId }, options),
+	/** Target identity, rolling actual style, perk state, options, and history. */
+	getClubIdentity: (clubId: number, options?: InvokeOptions) => __TAURI_INVOKE<ClubIdentityView_Serialize>("get_club_identity", { clubId }, options),
+	/** Change the managed club's preset, custom axes, or squad ethos. */
+	updateClubIdentity: (request: UpdateClubIdentityRequest, options?: InvokeOptions) => __TAURI_INVOKE<ClubIdentityView_Serialize>("update_club_identity", { request }, options),
+	/** Archived season-by-season identity snapshots for the managed club. */
+	getClubIdentityHistory: (options?: InvokeOptions) => __TAURI_INVOKE<ClubIdentityHistoryView_Serialize[]>("get_club_identity_history", undefined, options),
 	/** Mark one inbox story as read. */
 	markInboxRead: (itemId: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("mark_inbox_read", { itemId }, options),
 	/** Mark every inbox story as read and return the number that changed. */
@@ -238,6 +244,17 @@ export type AcademySquadView_Serialize = {
 	developmentFactor: number | null,
 };
 
+export type ActualStyleProfileView = {
+	matches: number,
+	axes: TacticalAxesView,
+	tacticalAlignment: number,
+	ethosAlignment: number,
+	alignmentScore: number,
+	averageXiAge: number | null,
+	u23MinutesPercent: number | null,
+	perkActive: boolean,
+};
+
 export type AdvanceReportView = AdvanceReportView_Serialize | AdvanceReportView_Deserialize;
 
 export type AdvanceReportView_Deserialize = {
@@ -347,6 +364,84 @@ export type ClubFinanceSummaryView = {
 	totalExpenditure: number,
 	net: number,
 	annualWageBill: number,
+};
+
+export type ClubIdentityHistoryView = ClubIdentityHistoryView_Serialize | ClubIdentityHistoryView_Deserialize;
+
+export type ClubIdentityHistoryView_Deserialize = {
+	seasonStartYear: number,
+	seasonLabel: string,
+	preset: IdentityPresetView,
+	presetLabel: string,
+	targetAxes: TacticalAxesView,
+	actualAxes: TacticalAxesView,
+	squadEthos: SquadEthosView,
+	squadEthosLabel: string,
+	alignmentScore: number,
+	leaguePosition?: number | null,
+};
+
+export type ClubIdentityHistoryView_Serialize = {
+	seasonStartYear: number,
+	seasonLabel: string,
+	preset: IdentityPresetView,
+	presetLabel: string,
+	targetAxes: TacticalAxesView,
+	actualAxes: TacticalAxesView,
+	squadEthos: SquadEthosView,
+	squadEthosLabel: string,
+	alignmentScore: number,
+	leaguePosition: number | null,
+};
+
+export type ClubIdentitySummaryView = {
+	preset: IdentityPresetView,
+	presetLabel: string,
+	inPossession: string,
+	outOfPossession: string,
+	squadEthos: SquadEthosView,
+	squadEthosLabel: string,
+	axes: TacticalAxesView,
+};
+
+export type ClubIdentityView = ClubIdentityView_Serialize | ClubIdentityView_Deserialize;
+
+export type ClubIdentityView_Deserialize = {
+	clubId: number,
+	clubName: string,
+	isUserClub: boolean,
+	preset: IdentityPresetView,
+	presetLabel: string,
+	inPossession: string,
+	outOfPossession: string,
+	axes: TacticalAxesView,
+	squadEthos: SquadEthosView,
+	squadEthosLabel: string,
+	squadEthosDescription: string,
+	actual: ActualStyleProfileView,
+	perk: IdentityPerkView,
+	history: ClubIdentityHistoryView_Deserialize[],
+	presets: IdentityPresetOptionView[],
+	ethosOptions: SquadEthosOptionView[],
+};
+
+export type ClubIdentityView_Serialize = {
+	clubId: number,
+	clubName: string,
+	isUserClub: boolean,
+	preset: IdentityPresetView,
+	presetLabel: string,
+	inPossession: string,
+	outOfPossession: string,
+	axes: TacticalAxesView,
+	squadEthos: SquadEthosView,
+	squadEthosLabel: string,
+	squadEthosDescription: string,
+	actual: ActualStyleProfileView,
+	perk: IdentityPerkView,
+	history: ClubIdentityHistoryView_Serialize[],
+	presets: IdentityPresetOptionView[],
+	ethosOptions: SquadEthosOptionView[],
 };
 
 export type ClubOperationsView = ClubOperationsView_Serialize | ClubOperationsView_Deserialize;
@@ -474,6 +569,7 @@ export type ClubView_Deserialize = {
 	primaryColor: string,
 	secondaryColor: string,
 	isUserClub: boolean,
+	identity: ClubIdentitySummaryView,
 	players: PlayerSummaryView_Deserialize[],
 };
 
@@ -497,6 +593,7 @@ export type ClubView_Serialize = {
 	primaryColor: string,
 	secondaryColor: string,
 	isUserClub: boolean,
+	identity: ClubIdentitySummaryView,
 	players: PlayerSummaryView_Serialize[],
 };
 
@@ -760,6 +857,40 @@ export type HireStaffRequest = {
 	staffId: number,
 };
 
+export type IdentityFitTierView = "strong_fit" | "good_fit" | "neutral";
+
+export type IdentityFitView = {
+	tier: IdentityFitTierView,
+	tierLabel: string,
+	reasons: string[],
+};
+
+export type IdentityPerkView = {
+	active: boolean,
+	label: string,
+	description: string,
+	matchesRequired: number,
+	alignmentThreshold: number,
+	matchesPlayed: number,
+	alignmentScore: number,
+};
+
+export type IdentityPresetOptionView = {
+	id: IdentityPresetView,
+	label: string,
+	inPossession: string,
+	outOfPossession: string,
+	axes: TacticalAxesView,
+};
+
+export type IdentityPresetView = "full_pitch_domination" | "vertical_gegenpress" | "controlled_possession" | "absorb_and_ambush" | "relentless_attack" | "pragmatic_grind" | "custom";
+
+export type IdentityPulseTagView = {
+	code: string,
+	label: string,
+	positive: boolean,
+};
+
 export type ImportWorldPackRequest = ImportWorldPackRequest_Serialize | ImportWorldPackRequest_Deserialize;
 
 export type ImportWorldPackRequest_Deserialize = {
@@ -796,7 +927,7 @@ export type InboxItemView = {
 	read: boolean,
 };
 
-export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "transfer_news" | "scouting_report" | "season_review" | "season_awards" | "facility_update" | "academy_update" | "staff_news";
+export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "transfer_news" | "scouting_report" | "season_review" | "season_awards" | "facility_update" | "academy_update" | "staff_news" | "identity_review";
 
 export type InjuryView = {
 	severity: string,
@@ -1090,6 +1221,17 @@ export type LiveTeamView_Serialize = {
 	players: LivePlayerView_Serialize[],
 };
 
+export type MatchIdentityPulseView = {
+	clubId: number,
+	preset: IdentityPresetView,
+	presetLabel: string,
+	alignmentScore: number,
+	tacticalAlignment: number,
+	ethosAlignment: number,
+	axes: TacticalAxesView,
+	tags: IdentityPulseTagView[],
+};
+
 export type MatchPreviewPlayerView = {
 	id: number,
 	name: string,
@@ -1099,6 +1241,10 @@ export type MatchPreviewPlayerView = {
 	condition: number,
 	/**  1-20, with 10 neutral. */
 	form: number,
+	/**  1-20, with 10 neutral. */
+	morale: number,
+	/**  Position-weighted ability on the 1-200 editor scale. */
+	currentAbility: number,
 	injured: boolean,
 };
 
@@ -1220,6 +1366,10 @@ export type MatchReportView_Deserialize = {
 	stats?: MatchStatsView | null,
 	/**  Chronological goals, cards, substitutions, and injuries. */
 	events: MatchReportEventView_Deserialize[],
+	/**  Single-match identity pulse for the home side, when measured. */
+	homeIdentityPulse?: MatchIdentityPulseView | null,
+	/**  Single-match identity pulse for the away side, when measured. */
+	awayIdentityPulse?: MatchIdentityPulseView | null,
 };
 
 export type MatchReportView_Serialize = {
@@ -1239,6 +1389,10 @@ export type MatchReportView_Serialize = {
 	stats: MatchStatsView | null,
 	/**  Chronological goals, cards, substitutions, and injuries. */
 	events: MatchReportEventView_Serialize[],
+	/**  Single-match identity pulse for the home side, when measured. */
+	homeIdentityPulse: MatchIdentityPulseView | null,
+	/**  Single-match identity pulse for the away side, when measured. */
+	awayIdentityPulse: MatchIdentityPulseView | null,
 };
 
 export type MatchSideView = MatchSideView_Serialize | MatchSideView_Deserialize;
@@ -1432,6 +1586,8 @@ export type PlayerProfileView_Deserialize = {
 	club?: ClubRefView_Deserialize | null,
 	injury?: InjuryView | null,
 	contract: ContractView_Deserialize,
+	/**  Same transparent fit as the player summary, lifted for profile badges. */
+	identityFit: IdentityFitView,
 };
 
 export type PlayerProfileView_Serialize = {
@@ -1442,6 +1598,8 @@ export type PlayerProfileView_Serialize = {
 	club: ClubRefView_Serialize | null,
 	injury: InjuryView | null,
 	contract: ContractView_Serialize,
+	/**  Same transparent fit as the player summary, lifted for profile badges. */
+	identityFit: IdentityFitView,
 };
 
 export type PlayerSummaryView = PlayerSummaryView_Serialize | PlayerSummaryView_Deserialize;
@@ -1496,6 +1654,8 @@ export type PlayerSummaryView_Deserialize = {
 	youthAssists: number,
 	youthAverageRating: number | null,
 	youthCleanSheets: number,
+	/**  Transparent, explainable fit against the managed club's identity. */
+	identityFit: IdentityFitView,
 };
 
 export type PlayerSummaryView_Serialize = {
@@ -1548,6 +1708,8 @@ export type PlayerSummaryView_Serialize = {
 	youthAssists: number,
 	youthAverageRating: number | null,
 	youthCleanSheets: number,
+	/**  Transparent, explainable fit against the managed club's identity. */
+	identityFit: IdentityFitView,
 };
 
 export type SaveSummaryView = {
@@ -1599,6 +1761,14 @@ export type SimProgressView = {
 	/**  Cumulative matches simulated during this Continue action. */
 	matchesSimulated: number,
 };
+
+export type SquadEthosOptionView = {
+	id: SquadEthosView,
+	label: string,
+	description: string,
+};
+
+export type SquadEthosView = "youth_first" | "balanced_core" | "win_now";
 
 export type SquadView = SquadView_Serialize | SquadView_Deserialize;
 
@@ -1732,6 +1902,13 @@ export type StartLiveMatchRequest_Serialize = {
 };
 
 export type StopReasonView = "user_match" | "injury_to_starter" | "transfer_offer" | "month_end" | "season_end";
+
+export type TacticalAxesView = {
+	possession: number,
+	pressing: number,
+	tempo: number,
+	attackingRisk: number,
+};
 
 export type TacticsRequest = TacticsRequest_Serialize | TacticsRequest_Deserialize;
 
@@ -1909,6 +2086,13 @@ export type TransferOfferView = {
 	fee: number,
 	receivedOn: string,
 	expiresOn: string,
+};
+
+export type UpdateClubIdentityRequest = {
+	clubId: number,
+	preset: IdentityPresetView,
+	axes: TacticalAxesView,
+	squadEthos: SquadEthosView,
 };
 
 /**  Lists the current world's selector data for editor and new-game screens. */

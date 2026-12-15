@@ -3,12 +3,19 @@ import type {
   AppStatus_Serialize,
   AttributeView,
   ClubFinanceSummaryView,
+  ClubIdentityHistoryView_Serialize,
+  ClubIdentitySummaryView,
+  ClubIdentityView_Serialize,
   ClubOperationsView_Serialize,
   ClubOptionView,
   ClubPreviewPlayerView,
   ClubView_Serialize,
   FinanceLineView,
   FixtureView_Serialize,
+  IdentityFitView,
+  IdentityPresetView,
+  IdentityPulseTagView,
+  MatchIdentityPulseView,
   FacilityCardView_Serialize,
   AcademySquadView_Serialize,
   InboxItemView,
@@ -29,7 +36,9 @@ import type {
   PlayerProfileView_Serialize,
   PlayerSummaryView_Serialize,
   SaveSummaryView,
+  SquadEthosView,
   SquadView_Serialize,
+  TacticalAxesView,
   StaffView_Serialize,
   TacticsSlotView_Serialize,
   TacticsView_Serialize,
@@ -53,6 +62,15 @@ export type LeagueTable = LeagueTableView;
 export type Fixture = FixtureView_Serialize;
 export type MatchReport = MatchReportView_Serialize;
 export type Club = ClubView_Serialize;
+export type ClubIdentity = ClubIdentityView_Serialize;
+export type ClubIdentityHistory = ClubIdentityHistoryView_Serialize;
+export type ClubIdentitySummary = ClubIdentitySummaryView;
+export type MatchIdentityPulse = MatchIdentityPulseView;
+export type IdentityPulseTag = IdentityPulseTagView;
+export type IdentityFit = IdentityFitView;
+export type IdentityPreset = IdentityPresetView;
+export type SquadEthos = SquadEthosView;
+export type TacticalAxes = TacticalAxesView;
 export type InboxItem = InboxItemView;
 export type AdvanceReport = AdvanceReportView_Serialize;
 export type Attributes = AttributeView;

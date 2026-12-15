@@ -8,8 +8,10 @@ use std::path::Path;
 
 use rusqlite::{params, OptionalExtension, Row};
 use sim_core::{
-    Club, ClubColors, ClubFacilities, Color, FacilityProject, FacilityTrack, Fixture, League,
-    MatchResult, Nation, Player, Stadium, Staff, StaffRole, World, WORLD_FORMAT_VERSION,
+    default_formation_for_club, ensure_world_identities, seed_ai_identity, Club, ClubColors,
+    ClubFacilities, ClubIdentity, Color, FacilityProject, FacilityTrack, Fixture, IdentityPreset,
+    League, MatchResult, Nation, Player, SquadEthos, Stadium, Staff, StaffRole, TacticalAxes,
+    World, WORLD_FORMAT_VERSION,
 };
 
 use crate::{Database, DbError};
@@ -130,6 +132,38 @@ impl Database {
                     i64::from(club.stadium.capacity),
                     club.colors.primary.to_hex(),
                     club.colors.secondary.to_hex()
+                ])?;
+            }
+        }
+
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO club_identities (
+                     owner_kind, owner_id, club_id, preset, possession, pressing,
+                     tempo, attacking_risk, squad_ethos
+                 ) VALUES ('world', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?;
+            for club in &world.clubs {
+                let identity = club.identity.clone().unwrap_or_else(|| {
+                    let code = world
+                        .nation(club.nation_id)
+                        .map_or("", |nation| nation.code.as_str());
+                    seed_ai_identity(
+                        club.id,
+                        club.reputation,
+                        code,
+                        default_formation_for_club(club.id),
+                    )
+                });
+                insert.execute(params![
+                    world_id,
+                    i64::from(club.id),
+                    identity.preset.code(),
+                    i64::from(identity.axes.possession),
+                    i64::from(identity.axes.pressing),
+                    i64::from(identity.axes.tempo),
+                    i64::from(identity.axes.attacking_risk),
+                    identity.squad_ethos.code()
                 ])?;
             }
         }
@@ -471,7 +505,51 @@ impl Database {
                         primary: color(&primary_color, id)?,
                         secondary: color(&secondary_color, id)?,
                     },
+                    identity: None,
                 });
+            }
+        }
+
+        {
+            let mut identities: std::collections::HashMap<u32, ClubIdentity> =
+                std::collections::HashMap::new();
+            let mut statement = self.connection().prepare(
+                "SELECT club_id, preset, possession, pressing, tempo, attacking_risk, squad_ethos
+                 FROM club_identities WHERE owner_kind = 'world' AND owner_id = ?1",
+            )?;
+            let mut rows = statement.query([world_id])?;
+            while let Some(row) = rows.next()? {
+                let club_id = u32_column(row, 0)?;
+                let preset_code: String = row.get(1)?;
+                let preset = IdentityPreset::from_code(&preset_code).ok_or_else(|| {
+                    DbError::CorruptWorld(format!(
+                        "club {club_id} has unknown identity preset {preset_code}"
+                    ))
+                })?;
+                let ethos_code: String = row.get(6)?;
+                let squad_ethos = SquadEthos::from_code(&ethos_code).ok_or_else(|| {
+                    DbError::CorruptWorld(format!(
+                        "club {club_id} has unknown squad ethos {ethos_code}"
+                    ))
+                })?;
+                identities.insert(
+                    club_id,
+                    ClubIdentity {
+                        preset,
+                        axes: TacticalAxes::new(
+                            u8_column(row, 2)?,
+                            u8_column(row, 3)?,
+                            u8_column(row, 4)?,
+                            u8_column(row, 5)?,
+                        ),
+                        squad_ethos,
+                    },
+                );
+            }
+            for club in &mut clubs {
+                if let Some(identity) = identities.remove(&club.id) {
+                    club.identity = Some(identity);
+                }
             }
         }
 
@@ -663,7 +741,7 @@ impl Database {
             }
         }
 
-        let world = World {
+        let mut world = World {
             name,
             seed: seed as u64,
             season_start_year,
@@ -675,6 +753,7 @@ impl Database {
             staff,
             facilities,
         };
+        ensure_world_identities(&mut world);
         world
             .validate()
             .map_err(|error| DbError::CorruptWorld(error.to_string()))?;
@@ -798,6 +877,16 @@ mod tests {
         let loaded = database.load_world(world_id).expect("load saved world");
 
         assert_eq!(loaded, world);
+        let identities: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM club_identities
+                 WHERE owner_kind = 'world' AND owner_id = ?1",
+                [world_id],
+                |row| row.get(0),
+            )
+            .expect("world identity count");
+        assert_eq!(identities, world.clubs.len() as i64);
         assert_eq!(
             database
                 .connection()
