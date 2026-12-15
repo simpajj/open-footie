@@ -412,11 +412,12 @@ pub fn academy_squad(game: &Game) -> AcademySquadView {
     let facilities = game.club_facilities(club.id);
     let head = game.staff_rating(club.id, StaffRole::HeadOfYouth);
     let starters: HashSet<u32> = game.user_starting_xi().into_iter().collect();
+    let fit_baseline = game.identity_fit_baseline();
     let mut players: Vec<PlayerSummaryView> = game
         .world
         .academy_players_of_club(club.id)
         .filter(|player| player.squad_tier == SquadTier::Academy)
-        .map(|player| career_dto::summary(game, player, &starters))
+        .map(|player| career_dto::summary(game, player, &starters, &fit_baseline))
         .collect();
     players.sort_by(|first, second| {
         second

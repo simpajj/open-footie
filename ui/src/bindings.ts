@@ -106,6 +106,8 @@ export const commands = {
 	updateClubIdentity: (request: UpdateClubIdentityRequest, options?: InvokeOptions) => __TAURI_INVOKE<ClubIdentityView_Serialize>("update_club_identity", { request }, options),
 	/** Archived season-by-season identity snapshots for the managed club. */
 	getClubIdentityHistory: (options?: InvokeOptions) => __TAURI_INVOKE<ClubIdentityHistoryView_Serialize[]>("get_club_identity_history", undefined, options),
+	/** Identity match log and squad audit for the Club → Analytics tab. */
+	getClubAnalytics: (clubId: number, options?: InvokeOptions) => __TAURI_INVOKE<ClubAnalyticsView_Serialize>("get_club_analytics", { clubId }, options),
 	/** Mark one inbox story as read. */
 	markInboxRead: (itemId: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("mark_inbox_read", { itemId }, options),
 	/** Mark every inbox story as read and return the number that changed. */
@@ -340,6 +342,44 @@ export type BulkEditorResultView = {
 };
 
 export type BulkEditorScopeView = "first_team" | "academy";
+
+export type ClubAnalyticsView = ClubAnalyticsView_Serialize | ClubAnalyticsView_Deserialize;
+
+export type ClubAnalyticsView_Deserialize = {
+	clubId: number,
+	clubName: string,
+	preset: IdentityPresetView,
+	presetLabel: string,
+	squadEthos: SquadEthosView,
+	squadEthosLabel: string,
+	startingXiAverageAge: number | null,
+	u23StarterPercent: number | null,
+	ethosAlignment: number,
+	overallFitRating: number,
+	matchLog: IdentityMatchLogView[],
+	gapSummary?: IdentityGapSummaryView_Deserialize | null,
+	units: UnitReadinessView[],
+	priorities: RecruitmentPriorityView[],
+	players: PlayerIdentityAuditView_Deserialize[],
+};
+
+export type ClubAnalyticsView_Serialize = {
+	clubId: number,
+	clubName: string,
+	preset: IdentityPresetView,
+	presetLabel: string,
+	squadEthos: SquadEthosView,
+	squadEthosLabel: string,
+	startingXiAverageAge: number | null,
+	u23StarterPercent: number | null,
+	ethosAlignment: number,
+	overallFitRating: number,
+	matchLog: IdentityMatchLogView[],
+	gapSummary: IdentityGapSummaryView_Serialize | null,
+	units: UnitReadinessView[],
+	priorities: RecruitmentPriorityView[],
+	players: PlayerIdentityAuditView_Serialize[],
+};
 
 export type ClubEditorRequest = {
 	clubId: number,
@@ -865,6 +905,54 @@ export type IdentityFitView = {
 	reasons: string[],
 };
 
+export type IdentityGapSummaryView = IdentityGapSummaryView_Serialize | IdentityGapSummaryView_Deserialize;
+
+export type IdentityGapSummaryView_Deserialize = {
+	matches: number,
+	averageIntent: number,
+	averageOutcome: number,
+	intentOutcomeGap: number,
+	recurringAxis?: string | null,
+	recurringAxisLabel?: string | null,
+	recurringAxisTarget: number,
+	recurringAxisActual: number,
+	headline: string,
+	detail: string,
+};
+
+export type IdentityGapSummaryView_Serialize = {
+	matches: number,
+	averageIntent: number,
+	averageOutcome: number,
+	intentOutcomeGap: number,
+	recurringAxis: string | null,
+	recurringAxisLabel: string | null,
+	recurringAxisTarget: number,
+	recurringAxisActual: number,
+	headline: string,
+	detail: string,
+};
+
+export type IdentityMatchLogView = {
+	fixtureId: number,
+	matchday: number,
+	date: string,
+	dateIso: string,
+	opponentClubId: number,
+	opponentName: string,
+	home: boolean,
+	goalsFor: number,
+	goalsAgainst: number,
+	tacticUsed: string,
+	tacticShort: string,
+	intentScore: number,
+	outcomeScore: number,
+	alignmentScore: number,
+	verdict: IdentityVerdictView,
+	verdictLabel: string,
+	verdictDetail: string,
+};
+
 export type IdentityPerkView = {
 	active: boolean,
 	label: string,
@@ -890,6 +978,8 @@ export type IdentityPulseTagView = {
 	label: string,
 	positive: boolean,
 };
+
+export type IdentityVerdictView = "executed_to_plan" | "right_intent_off_day" | "tactical_mismatch" | "outperformed_intent" | "legacy";
 
 export type ImportWorldPackRequest = ImportWorldPackRequest_Serialize | ImportWorldPackRequest_Deserialize;
 
@@ -1227,9 +1317,15 @@ export type MatchIdentityPulseView = {
 	presetLabel: string,
 	alignmentScore: number,
 	tacticalAlignment: number,
+	intentScore: number,
+	outcomeScore: number,
 	ethosAlignment: number,
 	axes: TacticalAxesView,
 	tags: IdentityPulseTagView[],
+	verdict: IdentityVerdictView,
+	verdictLabel: string,
+	verdictDetail: string,
+	isLegacy: boolean,
 };
 
 export type MatchPreviewPlayerView = {
@@ -1576,6 +1672,40 @@ export type PlayerEditorRequest_Serialize = {
 	archetype: string,
 };
 
+export type PlayerIdentityAuditView = PlayerIdentityAuditView_Serialize | PlayerIdentityAuditView_Deserialize;
+
+export type PlayerIdentityAuditView_Deserialize = {
+	playerId: number,
+	name: string,
+	position: string,
+	positionGroup: string,
+	age: number,
+	squadNumber?: number | null,
+	starter: boolean,
+	tier: IdentityFitTierView,
+	tierLabel: string,
+	fitScore: number,
+	tacticalAlignment: number,
+	ethosAlignment: number,
+	reasons: string[],
+};
+
+export type PlayerIdentityAuditView_Serialize = {
+	playerId: number,
+	name: string,
+	position: string,
+	positionGroup: string,
+	age: number,
+	squadNumber: number | null,
+	starter: boolean,
+	tier: IdentityFitTierView,
+	tierLabel: string,
+	fitScore: number,
+	tacticalAlignment: number,
+	ethosAlignment: number,
+	reasons: string[],
+};
+
 export type PlayerProfileView = PlayerProfileView_Serialize | PlayerProfileView_Deserialize;
 
 export type PlayerProfileView_Deserialize = {
@@ -1710,6 +1840,15 @@ export type PlayerSummaryView_Serialize = {
 	youthCleanSheets: number,
 	/**  Transparent, explainable fit against the managed club's identity. */
 	identityFit: IdentityFitView,
+};
+
+export type RecruitmentPriorityView = {
+	group: string,
+	unitLabel: string,
+	headline: string,
+	detail: string,
+	fitRating: number,
+	misalignedCount: number,
 };
 
 export type SaveSummaryView = {
@@ -2086,6 +2225,25 @@ export type TransferOfferView = {
 	fee: number,
 	receivedOn: string,
 	expiresOn: string,
+};
+
+export type UnitAttributeExpectationView = {
+	code: string,
+	label: string,
+	average: number | null,
+	expected: number | null,
+};
+
+export type UnitReadinessView = {
+	group: string,
+	label: string,
+	playerCount: number,
+	starterCount: number,
+	fitRating: number,
+	strongFit: number,
+	goodFit: number,
+	misaligned: number,
+	keyAttributes: UnitAttributeExpectationView[],
 };
 
 export type UpdateClubIdentityRequest = {

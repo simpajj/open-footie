@@ -246,6 +246,15 @@ impl Mentality {
         }
     }
 
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Defensive => "defensive",
+            Self::Balanced => "balanced",
+            Self::Attacking => "attacking",
+            Self::Overload => "overload",
+        }
+    }
+
     pub(crate) fn shot_bias(self) -> f32 {
         match self {
             Self::Defensive => 0.85,
@@ -322,6 +331,14 @@ impl PassingStyle {
         }
     }
 
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Short => "short",
+            Self::Mixed => "mixed",
+            Self::Direct => "direct",
+        }
+    }
+
     pub(crate) fn completion_bonus(self) -> f32 {
         match self {
             Self::Short => 0.060,
@@ -360,6 +377,14 @@ impl Pressing {
             Self::Low => "Low",
             Self::Normal => "Normal",
             Self::High => "High",
+        }
+    }
+
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Normal => "normal",
+            Self::High => "high",
         }
     }
 

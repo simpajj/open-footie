@@ -732,6 +732,8 @@ export default function App() {
             onRetry={() => void loadSearch()}
             userClubId={status.engine.clubId}
             initialTab={route.tab}
+            initialPosition={route.position}
+            initialFitsIdentity={route.fitsIdentity}
             onMarketChanged={setMarket}
             onChanged={() => {
               void loadSearch();

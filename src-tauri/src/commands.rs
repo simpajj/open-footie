@@ -13,6 +13,7 @@ use sim_core::{
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::advance;
+use crate::analytics_dto::{self, ClubAnalyticsView};
 use crate::career_dto::{
     self, ClubView, FixtureView, LeagueSummaryView, MatchReportView, PlayerProfileView,
     PlayerSummaryView, SquadView, TacticsRequest, TacticsView,
@@ -1028,6 +1029,18 @@ pub fn get_club_identity_history(
         .lock()
         .map_err(|_| "application state is unavailable".to_string())?;
     Ok(identity_dto::identity_history_view(&state.game))
+}
+
+/// Identity match log and squad audit for the Club → Analytics tab.
+#[tauri::command]
+pub fn get_club_analytics(
+    state: State<'_, Mutex<AppState>>,
+    club_id: u32,
+) -> Result<ClubAnalyticsView, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    analytics_dto::club_analytics_view(&state.game, club_id)
 }
 
 /// Mark one inbox story as read.
