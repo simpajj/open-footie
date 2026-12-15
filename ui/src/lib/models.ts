@@ -53,6 +53,10 @@ import type {
   PlayerSummaryView_Serialize,
   RecruitmentPriorityView,
   SaveSummaryView,
+  ScoutFocusView_Serialize,
+  ScoutingLeagueView,
+  ScoutingNationView,
+  ScoutingReportView_Serialize,
   SquadEthosView,
   SquadView_Serialize,
   TacticalAxesView,
@@ -120,6 +124,10 @@ export type PendingFixture = PendingFixtureView;
 export type TransferMarket = TransferMarketView_Serialize;
 export type TransferNegotiation = TransferNegotiationView_Serialize;
 export type TransferOffer = TransferOfferView;
+export type ScoutFocus = ScoutFocusView_Serialize;
+export type ScoutingReport = ScoutingReportView_Serialize;
+export type ScoutingNation = ScoutingNationView;
+export type ScoutingLeague = ScoutingLeagueView;
 export type ClubOption = ClubOptionView;
 export type ClubPreviewPlayer = ClubPreviewPlayerView;
 export type WorldOptions = WorldOptionsView;

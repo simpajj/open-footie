@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use db::{LiveMatchRecord, LoadedGame};
 use sim_core::{
-    Game, LiveMatchSetup, MatchResult, MatchSession, MatchTeam, NewGameConfig, TeamSide,
+    Game, LiveMatchSetup, MatchResult, MatchSession, MatchTeam, NewGameConfig, ScoutingAssignment,
+    TeamSide,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -40,8 +41,8 @@ use crate::state::{AdvanceControl, AppState, LiveMatchState};
 use crate::stats_dto::{self, LeagueClubStatRowView, LeaguePlayerStatRowView};
 use crate::status::{build_status, AppStatus};
 use crate::transfer_dto::{
-    self, ScoutRequest, TransferBidRequest, TransferListRequest, TransferMarketView,
-    TransferOfferResponse,
+    self, ScoutRequest, ScoutingAssignmentRequest, TransferBidRequest, TransferListRequest,
+    TransferMarketView, TransferOfferResponse,
 };
 use crate::world_pack_dto::{
     ExportWorldPackRequest, ImportWorldPackRequest, WorldPackExportView, WorldPackImportView,
@@ -898,6 +899,87 @@ pub fn start_scouting(
     state
         .game
         .start_scouting(request.player_id)
+        .map_err(|error| error.to_string())?;
+    Ok(transfer_dto::market_view(&state.game))
+}
+
+/// Assign or edit one hired scout's scouting focus.
+#[tauri::command]
+pub fn set_scouting_assignment(
+    state: State<'_, Mutex<AppState>>,
+    request: ScoutingAssignmentRequest,
+) -> Result<TransferMarketView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    let position_group = transfer_dto::parse_position_group(&request.position_group)?;
+    let age_bracket = transfer_dto::parse_age_bracket(&request.age_bracket)?;
+    let focus = ScoutingAssignment {
+        scout_id: request.scout_id,
+        target_nation: request.target_nation,
+        target_league: request.target_league,
+        position_group,
+        age_bracket,
+        expiring_contracts_only: request.expiring_contracts_only,
+        fits_club_identity_only: request.fits_club_identity_only,
+        paused: request.paused,
+        days_until_evaluation: 0,
+        last_evaluated_on: None,
+        reports_filed: 0,
+    };
+    state
+        .game
+        .set_scouting_assignment(request.scout_id, focus)
+        .map_err(|error| error.to_string())?;
+    Ok(transfer_dto::market_view(&state.game))
+}
+
+/// Pause or resume a hired scout's focus.
+#[tauri::command]
+pub fn pause_scouting_assignment(
+    state: State<'_, Mutex<AppState>>,
+    scout_id: u32,
+    paused: bool,
+) -> Result<TransferMarketView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state
+        .game
+        .pause_scouting_assignment(scout_id, paused)
+        .map_err(|error| error.to_string())?;
+    Ok(transfer_dto::market_view(&state.game))
+}
+
+/// Remove a scout's assignment entirely.
+#[tauri::command]
+pub fn clear_scouting_assignment(
+    state: State<'_, Mutex<AppState>>,
+    scout_id: u32,
+) -> Result<TransferMarketView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state
+        .game
+        .clear_scouting_assignment(scout_id)
+        .map_err(|error| error.to_string())?;
+    Ok(transfer_dto::market_view(&state.game))
+}
+
+/// Hide or restore one structured scouting report in the feed.
+#[tauri::command]
+pub fn set_scouting_report_dismissed(
+    state: State<'_, Mutex<AppState>>,
+    report_id: u64,
+    dismissed: bool,
+) -> Result<TransferMarketView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state
+        .game
+        .set_scouting_report_dismissed(report_id, dismissed)
         .map_err(|error| error.to_string())?;
     Ok(transfer_dto::market_view(&state.game))
 }

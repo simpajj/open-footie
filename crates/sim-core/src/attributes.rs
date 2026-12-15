@@ -63,6 +63,48 @@ impl Attributes {
             .find(|(_, value)| !(MIN_ATTRIBUTE..=MAX_ATTRIBUTE).contains(value))
     }
 
+    /// Deterministic low/high knowledge band around these true attributes.
+    /// `spread = 0` collapses to the exact values.
+    pub fn narrowed(self, spread: u8) -> (Self, Self) {
+        let low = |value: u8| value.saturating_sub(spread).max(MIN_ATTRIBUTE);
+        let high = |value: u8| value.saturating_add(spread).min(MAX_ATTRIBUTE);
+        let low_attributes = Self {
+            finishing: low(self.finishing),
+            passing: low(self.passing),
+            dribbling: low(self.dribbling),
+            tackling: low(self.tackling),
+            marking: low(self.marking),
+            crossing: low(self.crossing),
+            goalkeeping: low(self.goalkeeping),
+            decisions: low(self.decisions),
+            vision: low(self.vision),
+            composure: low(self.composure),
+            work_rate: low(self.work_rate),
+            leadership: low(self.leadership),
+            pace: low(self.pace),
+            stamina: low(self.stamina),
+            strength: low(self.strength),
+        };
+        let high_attributes = Self {
+            finishing: high(self.finishing),
+            passing: high(self.passing),
+            dribbling: high(self.dribbling),
+            tackling: high(self.tackling),
+            marking: high(self.marking),
+            crossing: high(self.crossing),
+            goalkeeping: high(self.goalkeeping),
+            decisions: high(self.decisions),
+            vision: high(self.vision),
+            composure: high(self.composure),
+            work_rate: high(self.work_rate),
+            leadership: high(self.leadership),
+            pace: high(self.pace),
+            stamina: high(self.stamina),
+            strength: high(self.strength),
+        };
+        (low_attributes, high_attributes)
+    }
+
     /// Weighted 1–200 ability estimate for a position.
     ///
     /// This is not the only way to judge a player (form and morale matter), but it

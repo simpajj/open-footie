@@ -10,8 +10,8 @@ use crate::{ClubId, GameDate, NationId};
 
 pub type StaffId = u32;
 
-/// The four backroom roles a club can fill. Each role has one clear job so the
-/// manager never has to micromanage a dozen interchangeable coaches.
+/// Backroom and scouting roles a club can fill. Each role has one clear job so
+/// the manager never has to micromanage a dozen interchangeable coaches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StaffRole {
@@ -19,10 +19,20 @@ pub enum StaffRole {
     FirstTeamCoach,
     GoalkeepingCoach,
     HeadOfYouth,
+    Scout,
 }
 
 impl StaffRole {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
+        Self::AssistantManager,
+        Self::FirstTeamCoach,
+        Self::GoalkeepingCoach,
+        Self::HeadOfYouth,
+        Self::Scout,
+    ];
+
+    /// The four single-holder backroom roles. Scouts are a capped pool instead.
+    pub const BACKROOM_ROLES: [Self; 4] = [
         Self::AssistantManager,
         Self::FirstTeamCoach,
         Self::GoalkeepingCoach,
@@ -35,6 +45,7 @@ impl StaffRole {
             Self::FirstTeamCoach => "first_team_coach",
             Self::GoalkeepingCoach => "goalkeeping_coach",
             Self::HeadOfYouth => "head_of_youth",
+            Self::Scout => "scout",
         }
     }
 
@@ -44,6 +55,7 @@ impl StaffRole {
             "first_team_coach" => Some(Self::FirstTeamCoach),
             "goalkeeping_coach" => Some(Self::GoalkeepingCoach),
             "head_of_youth" => Some(Self::HeadOfYouth),
+            "scout" => Some(Self::Scout),
             _ => None,
         }
     }
@@ -54,6 +66,7 @@ impl StaffRole {
             Self::FirstTeamCoach => "First Team Coach",
             Self::GoalkeepingCoach => "Goalkeeping Coach",
             Self::HeadOfYouth => "Head of Youth",
+            Self::Scout => "Scout",
         }
     }
 
@@ -63,6 +76,7 @@ impl StaffRole {
             Self::FirstTeamCoach => "Coach",
             Self::GoalkeepingCoach => "GK Coach",
             Self::HeadOfYouth => "Youth Chief",
+            Self::Scout => "Scout",
         }
     }
 
@@ -74,11 +88,21 @@ impl StaffRole {
             Self::FirstTeamCoach => "Speeds outfield development and cushions veteran decline.",
             Self::GoalkeepingCoach => "Speeds goalkeeper development and protects veteran keepers.",
             Self::HeadOfYouth => "Raises academy intake quality and wonderkid odds.",
+            Self::Scout => "Runs nation assignments, narrows attribute ranges, and grades targets.",
         }
+    }
+
+    pub fn is_backroom(self) -> bool {
+        self != Self::Scout
     }
 }
 
-/// A backroom staff member. `club_id = None` means available on the open market.
+fn default_scout_judging() -> u8 {
+    10
+}
+
+/// A backroom staff member or scout. `club_id = None` means available on the
+/// open market. Scout-only attributes default for legacy saves and packs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Staff {
@@ -87,11 +111,21 @@ pub struct Staff {
     pub nationality_id: NationId,
     pub age: u8,
     pub role: StaffRole,
-    /// 1–20, the same scale as player attributes.
+    /// 1–20, the same scale as player attributes. For scouts this is the
+    /// rounded average of the two judging attributes.
     pub rating: u8,
     pub wage_weekly: u32,
     pub contract_expiry: GameDate,
     pub club_id: Option<ClubId>,
+    /// 1–20. How quickly and accurately a scout narrows attribute and CA ranges.
+    #[serde(default = "default_scout_judging")]
+    pub judging_ability: u8,
+    /// 1–20. How accurately a scout reads potential bands.
+    #[serde(default = "default_scout_judging")]
+    pub judging_potential: u8,
+    /// Region where the scout works faster and sees deeper detail.
+    #[serde(default)]
+    pub region_specialty: Option<NationId>,
 }
 
 impl Staff {
@@ -106,6 +140,20 @@ impl Staff {
 
     pub fn asking_wage(&self) -> u32 {
         self.wage_weekly.max(500)
+    }
+
+    pub fn is_scout(&self) -> bool {
+        self.role == StaffRole::Scout
+    }
+
+    /// Effective scouting quality against one nation. Region knowledge adds a
+    /// clear but bounded bonus.
+    pub fn scouting_rating_against(&self, nation_id: NationId) -> (u8, u8) {
+        let bonus = u8::from(self.region_specialty == Some(nation_id)) * 2;
+        (
+            self.judging_ability.saturating_add(bonus).min(20),
+            self.judging_potential.saturating_add(bonus).min(20),
+        )
     }
 }
 
@@ -143,22 +191,29 @@ impl SquadTier {
     }
 }
 
-/// The three upgrade tracks. At most one active project per track per club.
+/// The four upgrade tracks. At most one active project per track per club.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FacilityTrack {
     TrainingGround,
     YouthAcademy,
+    ScoutingNetwork,
     Stadium,
 }
 
 impl FacilityTrack {
-    pub const ALL: [Self; 3] = [Self::TrainingGround, Self::YouthAcademy, Self::Stadium];
+    pub const ALL: [Self; 4] = [
+        Self::TrainingGround,
+        Self::YouthAcademy,
+        Self::ScoutingNetwork,
+        Self::Stadium,
+    ];
 
     pub fn code(self) -> &'static str {
         match self {
             Self::TrainingGround => "training_ground",
             Self::YouthAcademy => "youth_academy",
+            Self::ScoutingNetwork => "scouting_network",
             Self::Stadium => "stadium",
         }
     }
@@ -167,6 +222,7 @@ impl FacilityTrack {
         match code {
             "training_ground" => Some(Self::TrainingGround),
             "youth_academy" => Some(Self::YouthAcademy),
+            "scouting_network" => Some(Self::ScoutingNetwork),
             "stadium" => Some(Self::Stadium),
             _ => None,
         }
@@ -176,7 +232,15 @@ impl FacilityTrack {
         match self {
             Self::TrainingGround => "Training Ground",
             Self::YouthAcademy => "Youth Academy",
+            Self::ScoutingNetwork => "Scouting Network",
             Self::Stadium => "Stadium",
+        }
+    }
+
+    pub fn max_level(self) -> u8 {
+        match self {
+            Self::ScoutingNetwork => MAX_SCOUTING_LEVEL,
+            _ => MAX_FACILITY_LEVEL,
         }
     }
 }
@@ -200,7 +264,7 @@ impl FacilityProject {
 }
 
 /// A club's long-term facilities. Stadium capacity lives on [`crate::Club`] but
-/// is included in the UI/effect helpers so all three tracks read together.
+/// is included in the UI/effect helpers so every track reads together.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClubFacilities {
@@ -209,6 +273,10 @@ pub struct ClubFacilities {
     pub training_level: u8,
     /// 1–10.
     pub youth_level: u8,
+    /// 1–5. Scales the maximum employed scouts from 2 to 6. The serde default
+    /// is a sentinel that deterministic seeding upgrades from club reputation.
+    #[serde(default = "default_scouting_level_value")]
+    pub scouting_level: u8,
     /// At most one per track.
     #[serde(default)]
     pub projects: Vec<FacilityProject>,
@@ -222,6 +290,34 @@ impl ClubFacilities {
     pub fn has_project(&self, track: FacilityTrack) -> bool {
         self.project(track).is_some()
     }
+
+    pub fn level(&self, track: FacilityTrack, stadium_capacity: u32) -> u8 {
+        match track {
+            FacilityTrack::TrainingGround => self.training_level,
+            FacilityTrack::YouthAcademy => self.youth_level,
+            FacilityTrack::ScoutingNetwork => self.scouting_level,
+            FacilityTrack::Stadium => stadium_level(stadium_capacity),
+        }
+    }
+}
+
+pub const MAX_FACILITY_LEVEL: u8 = 10;
+pub const MAX_SCOUTING_LEVEL: u8 = 5;
+pub const MAX_STADIUM_CAPACITY: u32 = 100_000;
+
+fn default_scouting_level_value() -> u8 {
+    0
+}
+
+/// Deterministic starting network size scaled to club reputation. Top clubs
+/// begin with a broader network; smaller clubs must build one.
+pub fn default_scouting_level(reputation: u8) -> u8 {
+    ((reputation.clamp(1, 20) + 3) / 4).clamp(1, MAX_SCOUTING_LEVEL)
+}
+
+/// Scout slots unlocked by each Scouting Network level: 2, 3, 4, 5, 6.
+pub fn max_scouts_for_level(scouting_level: u8) -> usize {
+    usize::from(scouting_level.clamp(1, MAX_SCOUTING_LEVEL)) + 1
 }
 
 /// Sensible deterministic defaults so generated worlds, imported v1 world packs,
@@ -232,12 +328,10 @@ pub fn default_club_facilities(club_id: ClubId, reputation: u8) -> ClubFacilitie
         club_id,
         training_level: (3 + reputation / 4).clamp(1, i32::from(MAX_FACILITY_LEVEL)) as u8,
         youth_level: (2 + reputation / 5).clamp(1, i32::from(MAX_FACILITY_LEVEL)) as u8,
+        scouting_level: default_scouting_level(reputation as u8),
         projects: Vec::new(),
     }
 }
-
-pub const MAX_FACILITY_LEVEL: u8 = 10;
-pub const MAX_STADIUM_CAPACITY: u32 = 100_000;
 
 /// Discrete stadium expansion tiers. Small grounds take a cheap, quick first
 /// step; big grounds have to pay for a meaningfully large new stand.
@@ -283,6 +377,14 @@ pub fn youth_upgrade_cost(current_level: u8, reputation: u8) -> i64 {
     800_000 + target * target * 160_000 + i64::from(reputation.clamp(1, 20)) * 110_000
 }
 
+pub fn scouting_upgrade_cost(current_level: u8, reputation: u8) -> i64 {
+    let target = i64::from(current_level.saturating_add(1).min(MAX_SCOUTING_LEVEL));
+    if current_level >= MAX_SCOUTING_LEVEL {
+        return 0;
+    }
+    350_000 + target * target * 110_000 + i64::from(reputation.clamp(1, 20)) * 80_000
+}
+
 pub fn stadium_upgrade_cost(added_seats: u32, reputation: u8) -> i64 {
     if added_seats == 0 {
         return 0;
@@ -295,8 +397,16 @@ pub fn facility_upgrade_days(target_level: u8) -> u32 {
     21 + u32::from(target_level.clamp(1, MAX_FACILITY_LEVEL)) * 9
 }
 
+pub fn scouting_upgrade_days(target_level: u8) -> u32 {
+    12 + u32::from(target_level.clamp(1, MAX_SCOUTING_LEVEL)) * 6
+}
+
 pub fn stadium_upgrade_days(added_seats: u32) -> u32 {
     45 + added_seats / 200
+}
+
+pub fn scouting_upkeep_weekly(scouting_level: u8) -> u32 {
+    u32::from(scouting_level.clamp(0, MAX_SCOUTING_LEVEL)) * 150
 }
 
 /// The upgrade cost/duration shown on the facilities cards.
@@ -329,6 +439,18 @@ pub fn facility_upgrade_preview(
                 0,
                 youth_upgrade_cost(facilities.youth_level, reputation),
                 facility_upgrade_days(target),
+            )
+        }
+        FacilityTrack::ScoutingNetwork => {
+            let target = facilities
+                .scouting_level
+                .saturating_add(1)
+                .min(MAX_SCOUTING_LEVEL);
+            (
+                target,
+                0,
+                scouting_upgrade_cost(facilities.scouting_level, reputation),
+                scouting_upgrade_days(target),
             )
         }
         FacilityTrack::Stadium => {
@@ -388,7 +510,33 @@ pub fn stadium_upkeep_weekly(stadium_capacity: u32) -> u32 {
 /// cost of the stadium. One full season of upkeep is far below a single upgrade.
 pub fn weekly_facility_upkeep(facilities: &ClubFacilities, stadium_capacity: u32) -> u32 {
     let levels = u32::from(facilities.training_level) + u32::from(facilities.youth_level);
-    (levels * 1_000 + stadium_upkeep_weekly(stadium_capacity)).max(500)
+    (levels * 1_000
+        + scouting_upkeep_weekly(facilities.scouting_level)
+        + stadium_upkeep_weekly(stadium_capacity))
+    .max(500)
+}
+
+/// The best scout on a club's books, ranked by judging ability then potential.
+pub fn best_scout_for_club(staff: &[Staff], club_id: ClubId) -> Option<&Staff> {
+    staff
+        .iter()
+        .filter(|member| member.club_id == Some(club_id) && member.role == StaffRole::Scout)
+        .max_by_key(|member| {
+            (
+                member.judging_ability,
+                member.judging_potential,
+                member.rating,
+                std::cmp::Reverse(member.id),
+            )
+        })
+}
+
+/// Number of scouts currently employed by a club.
+pub fn scout_count_for_club(staff: &[Staff], club_id: ClubId) -> usize {
+    staff
+        .iter()
+        .filter(|member| member.club_id == Some(club_id) && member.role == StaffRole::Scout)
+        .count()
 }
 
 /// Coach rating used for development: the best employed coach in that role.
@@ -464,10 +612,14 @@ mod tests {
             club_id: 1,
             training_level: 7,
             youth_level: 7,
+            scouting_level: 4,
             projects: Vec::new(),
         };
         assert_eq!(stadium_upkeep_weekly(49_427), 4_942);
-        assert_eq!(weekly_facility_upkeep(&facilities, 49_427), 14_000 + 4_942);
+        assert_eq!(
+            weekly_facility_upkeep(&facilities, 49_427),
+            14_000 + 600 + 4_942
+        );
     }
 
     #[test]
@@ -484,6 +636,25 @@ mod tests {
             facility_upgrade_preview(&facilities, 12, 30_000, FacilityTrack::Stadium);
         assert_eq!(seats, next_stadium_expansion(30_000));
         assert!(target > stadium_level(30_000));
+        assert!(cost > 0 && days > 0);
+    }
+
+    #[test]
+    fn scouting_network_levels_unlock_two_to_six_scouts() {
+        assert_eq!(max_scouts_for_level(1), 2);
+        assert_eq!(max_scouts_for_level(2), 3);
+        assert_eq!(max_scouts_for_level(3), 4);
+        assert_eq!(max_scouts_for_level(4), 5);
+        assert_eq!(max_scouts_for_level(5), 6);
+        assert_eq!(max_scouts_for_level(99), 6);
+        assert_eq!(scouting_upgrade_cost(MAX_SCOUTING_LEVEL, 20), 0);
+        assert!(scouting_upgrade_cost(1, 10) > 0);
+        assert!(scouting_upgrade_days(2) > 0);
+        let mut facilities = default_club_facilities(1, 20);
+        facilities.scouting_level = 1;
+        let (target, seats, cost, days) =
+            facility_upgrade_preview(&facilities, 20, 30_000, FacilityTrack::ScoutingNetwork);
+        assert_eq!((target, seats), (2, 0));
         assert!(cost > 0 && days > 0);
     }
 }

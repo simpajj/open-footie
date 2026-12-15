@@ -46,6 +46,7 @@ const ROLE_FILTERS: Array<{ value: "all" | StaffRole; label: string }> = [
   { value: "first_team_coach", label: "Coach" },
   { value: "goalkeeping_coach", label: "GK Coach" },
   { value: "head_of_youth", label: "Youth Chief" },
+  { value: "scout", label: "Scout" },
 ];
 
 const ROLE_LABELS: Record<StaffRole, string> = {
@@ -53,6 +54,7 @@ const ROLE_LABELS: Record<StaffRole, string> = {
   first_team_coach: "First Team Coach",
   goalkeeping_coach: "Goalkeeping Coach",
   head_of_youth: "Head of Youth",
+  scout: "Scout",
 };
 
 const KIT_PATTERN_LABELS: Record<Club["homeKitPattern"], string> = {
@@ -557,16 +559,17 @@ function FacilitiesTab({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-line bg-ink-850 md:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-line bg-ink-850 md:grid-cols-4 xl:grid-cols-7">
         <Metric label="Cash balance" value={formatMoney(operations.balance)} tone="text-emerald-300" className="border-b border-r border-line" />
         <Metric label="Training" value={`Level ${operations.trainingLevel}`} hint="Development & recovery" className="border-b border-r border-line" />
         <Metric label="Academy" value={`Level ${operations.youthLevel}`} hint={`${operations.academySize} prospects`} className="border-b border-r border-line" />
+        <Metric label="Scouting" value={`Level ${operations.scoutingLevel}/5`} hint={`${operations.scoutCount}/${operations.scoutCap} scouts`} className="border-b border-r border-line" />
         <Metric label="Stadium" value={operations.stadiumCapacity.toLocaleString("en-GB")} hint={`Tier ${operations.stadiumLevel}/10`} className="border-b border-r border-line" />
         <Metric label="Facility upkeep" value={formatMoney(operations.facilityUpkeepWeekly)} hint="per week" className="border-b border-r border-line" />
         <Metric label="Staff wages" value={formatMoney(operations.staffWageWeekly)} hint="per week" className="border-b border-line" />
       </div>
 
-      <div className="grid gap-3 xl:grid-cols-3">
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         {operations.facilities.map((card) => (
           <FacilityPanel
             key={card.track}
@@ -665,8 +668,20 @@ function FacilityPanel({
       <p className="text-[13px] leading-relaxed text-muted">{card.effect}</p>
       <div className="flex items-center justify-between text-[13px] text-faint">
         <span>Upkeep {formatMoney(card.upkeepWeekly)}/wk</span>
-        <Badge tone={card.level >= 8 ? "emerald" : card.level >= 5 ? "sky" : "neutral"}>
-          {card.level >= 8 ? "Elite" : card.level >= 5 ? "Strong" : "Developing"}
+        <Badge
+          tone={
+            card.level / card.maxLevel >= 0.8
+              ? "emerald"
+              : card.level / card.maxLevel >= 0.5
+                ? "sky"
+                : "neutral"
+          }
+        >
+          {card.level / card.maxLevel >= 0.8
+            ? "Elite"
+            : card.level / card.maxLevel >= 0.5
+              ? "Strong"
+              : "Developing"}
         </Badge>
       </div>
 
@@ -741,10 +756,21 @@ function StaffTab({
   const activeByRole = useMemo(() => {
     const map = new Map<StaffRole, StaffMember>();
     for (const member of operations.staff) {
+      if (member.role === "scout") continue;
       if (!map.has(member.role)) map.set(member.role, member);
     }
     return map;
   }, [operations.staff]);
+
+  const scouts = useMemo(
+    () =>
+      operations.staff
+        .filter((member) => member.role === "scout")
+        .toSorted((first, second) => second.judgingAbility - first.judgingAbility),
+    [operations.staff],
+  );
+
+  const scoutCapReached = operations.scoutCount >= operations.scoutCap;
 
   const available = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -759,6 +785,17 @@ function StaffTab({
     });
   }, [operations.availableStaff, query, roleFilter]);
 
+  const staffPanelProps = (member: StaffMember) => ({
+    member,
+    editorEnabled,
+    busy,
+    editing: editing === member.id,
+    onEditToggle: () => setEditing((value) => (value === member.id ? null : member.id)),
+    onRelease: () => onRelease(member.id),
+    onChanged,
+    onSaved,
+  });
+
   return (
     <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <div className="flex flex-col gap-3">
@@ -769,78 +806,59 @@ function StaffTab({
         {(["assistant_manager", "first_team_coach", "goalkeeping_coach", "head_of_youth"] as StaffRole[]).map(
           (role) => {
             const member = activeByRole.get(role);
+            if (member) {
+              return <StaffPanel key={role} roleLabel={ROLE_LABELS[role]} {...staffPanelProps(member)} />;
+            }
             return (
               <Panel
                 key={role}
                 title={ROLE_LABELS[role]}
-                right={
-                  member ? (
-                    <span className={cn("text-[13px] font-semibold tabnum", ratingClass(member.rating))}>
-                      {member.rating}/20
-                    </span>
-                  ) : (
-                    <Badge tone="red">Vacant</Badge>
-                  )
-                }
+                right={<Badge tone="red">Vacant</Badge>}
                 bodyClassName="p-3"
               >
-                {member ? (
-                  <div className="flex flex-col gap-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="truncate text-[12px] font-medium text-paper">{member.name}</p>
-                        <p className="text-[13px] text-faint">
-                          {member.nationality} · age {member.age} · {formatMoney(member.wageWeekly)}/wk · to{" "}
-                          {formatDate(member.contractExpiryIso)}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        {editorEnabled ? (
-                          <button
-                            type="button"
-                            onClick={() => setEditing((value) => (value === member.id ? null : member.id))}
-                            className="h-6 rounded border border-line px-2 text-[13px] text-muted hover:border-amber-400/40 hover:text-amber-300"
-                          >
-                            Edit
-                          </button>
-                        ) : null}
-                        <button
-                          type="button"
-                          disabled={busy === `release-${member.id}`}
-                          onClick={() => onRelease(member.id)}
-                          className="h-6 rounded border border-red-400/30 px-2 text-[13px] text-red-300 hover:bg-red-400/10 disabled:opacity-40"
-                        >
-                          Release
-                        </button>
-                      </div>
-                    </div>
-                    <p className="text-[13px] leading-relaxed text-muted">{member.effectHint}</p>
-                    {editorEnabled && editing === member.id ? (
-                      <StaffEditor
-                        key={member.id}
-                        member={member}
-                        onSaved={onChanged}
-                        onNotifySaved={onSaved}
-                        onClose={() => setEditing(null)}
-                      />
-                    ) : null}
-                  </div>
-                ) : (
-                  <p className="text-[13px] text-muted">
-                    No {ROLE_LABELS[role].toLowerCase()} employed. Hire one from the market on the right.
-                  </p>
-                )}
+                <p className="text-[13px] text-muted">
+                  No {ROLE_LABELS[role].toLowerCase()} employed. Hire one from the market on the right.
+                </p>
               </Panel>
             );
           },
         )}
+
+        <div className="flex flex-col gap-3">
+          <SectionLabel
+            right={
+              <span className="text-[13px] text-faint">
+                Network level {operations.scoutingLevel}/5
+              </span>
+            }
+          >
+            Scouting Team ({operations.scoutCount} / {operations.scoutCap})
+          </SectionLabel>
+          {scouts.length === 0 ? (
+            <Panel
+              title="Scout"
+              right={<Badge tone="red">Vacant</Badge>}
+              bodyClassName="p-3"
+            >
+              <p className="text-[13px] text-muted">
+                No scouts employed. Hire scouts from the market or upgrade the Scouting Network.
+              </p>
+            </Panel>
+          ) : (
+            scouts.map((member) => (
+              <StaffPanel key={member.id} roleLabel="Scout" {...staffPanelProps(member)} />
+            ))
+          )}
+        </div>
       </div>
 
-      <Panel
-        title="Hire staff"
-        right={<span className="text-[13px] tabnum text-faint">{available.length} available</span>}
-        bodyClassName="flex min-h-0 flex-col"
-      >
+      <div className="relative min-h-0">
+        <Panel
+          title="Hire staff"
+          right={<span className="text-[13px] tabnum text-faint">{available.length} available</span>}
+          className="min-h-0 max-h-[560px] xl:absolute xl:inset-0 xl:max-h-none"
+          bodyClassName="flex min-h-0 flex-1 flex-col"
+        >
         <div className="flex flex-wrap items-center gap-2 border-b border-line p-2.5">
           <input
             value={query}
@@ -863,7 +881,7 @@ function StaffTab({
         {available.length === 0 ? (
           <EmptyState title="No staff match" body="Clear the search or widen the role filter." />
         ) : (
-          <div className="max-h-[560px] min-h-0 overflow-auto">
+          <div className="min-h-0 flex-1 overflow-auto">
             {available.map((member) => (
               <div
                 key={member.id}
@@ -878,24 +896,162 @@ function StaffTab({
                     {member.roleLabel} · {member.clubName}
                     {member.clubId ? ` · compensation ${formatMoney(member.compensation)}` : ""}
                   </p>
+                  <p className="truncate text-[13px] text-faint">
+                    {member.role === "scout" ? (
+                      <>
+                        JA <span className={ratingClass(member.judgingAbility)}>{member.judgingAbility}</span>/20 · JP{" "}
+                        <span className={ratingClass(member.judgingPotential)}>{member.judgingPotential}</span>/20 ·{" "}
+                        {member.regionSpecialtyName ?? "No region"}
+                      </>
+                    ) : (
+                      <>
+                        Rating <span className={ratingClass(member.rating)}>{member.rating}</span>/20 ·{" "}
+                        {member.nationality}
+                      </>
+                    )}
+                  </p>
                 </div>
                 <div className="shrink-0 text-right">
                   <p className="text-[13px] tabnum text-muted">{formatMoney(member.wageWeekly)}/wk</p>
-                  <button
-                    type="button"
-                    disabled={busy === `hire-${member.id}`}
-                    onClick={() => onHire(member.id)}
-                    className="mt-1 h-6 rounded border border-emerald-400/40 bg-emerald-400/10 px-2 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-40"
-                  >
-                    {busy === `hire-${member.id}` ? "Signing…" : "Hire"}
-                  </button>
+                  {(() => {
+                    const capBlocked = member.role === "scout" && scoutCapReached;
+                    const disabled = busy === `hire-${member.id}` || capBlocked;
+                    return (
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        title={
+                          capBlocked
+                            ? `Scouting Network is full (${operations.scoutCount}/${operations.scoutCap}). Upgrade Scouting Network to hire more scouts.`
+                            : undefined
+                        }
+                        onClick={() => onHire(member.id)}
+                        className="mt-1 h-6 rounded border border-emerald-400/40 bg-emerald-400/10 px-2 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/20 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        {busy === `hire-${member.id}`
+                          ? "Signing…"
+                          : capBlocked
+                            ? "Cap full"
+                            : "Hire"}
+                      </button>
+                    );
+                  })()}
                 </div>
               </div>
             ))}
           </div>
         )}
-      </Panel>
+        </Panel>
+      </div>
     </div>
+  );
+}
+
+function StaffPanel({
+  member,
+  roleLabel,
+  editorEnabled,
+  busy,
+  editing,
+  onEditToggle,
+  onRelease,
+  onChanged,
+  onSaved,
+}: {
+  member: StaffMember;
+  roleLabel: string;
+  editorEnabled: boolean;
+  busy: string | null;
+  editing: boolean;
+  onEditToggle: () => void;
+  onRelease: () => void;
+  onChanged: (next: ClubOperations) => void;
+  onSaved: () => void;
+}) {
+  const isScout = member.role === "scout";
+  const description = isScout
+    ? member.assignmentSummary ?? "No assignment — set focus in Transfers → Scouting"
+    : member.effectHint;
+  return (
+    <Panel
+      title={roleLabel}
+      right={
+        <span className={cn("text-[13px] font-semibold tabnum", ratingClass(member.rating))}>
+          {member.rating}/20
+        </span>
+      }
+      bodyClassName="p-3"
+    >
+      <div className="flex flex-col gap-2">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="truncate text-[12px] font-medium text-paper">{member.name}</p>
+            <p className="text-[13px] text-faint">
+              {member.nationality} · age {member.age} · {formatMoney(member.wageWeekly)}/wk · to{" "}
+              {formatDate(member.contractExpiryIso)}
+            </p>
+            <p className="mt-1 flex flex-wrap items-center gap-x-2 text-[13px] text-faint">
+              {isScout ? (
+                <>
+                  <span>
+                    JA{" "}
+                    <span className={cn("tabnum", ratingClass(member.judgingAbility))}>
+                      {member.judgingAbility}
+                    </span>
+                    /20
+                  </span>
+                  <span>
+                    JP{" "}
+                    <span className={cn("tabnum", ratingClass(member.judgingPotential))}>
+                      {member.judgingPotential}
+                    </span>
+                    /20
+                  </span>
+                  <span>Region {member.regionSpecialtyName ?? "Worldwide"}</span>
+                </>
+              ) : (
+                <span>
+                  Rating{" "}
+                  <span className={cn("tabnum", ratingClass(member.rating))}>
+                    {member.rating}
+                  </span>
+                  /20
+                </span>
+              )}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {editorEnabled ? (
+              <button
+                type="button"
+                onClick={onEditToggle}
+                className="h-6 rounded border border-line px-2 text-[13px] text-muted hover:border-amber-400/40 hover:text-amber-300"
+              >
+                Edit
+              </button>
+            ) : null}
+            <button
+              type="button"
+              disabled={busy === `release-${member.id}`}
+              onClick={onRelease}
+              className="h-6 rounded border border-red-400/30 px-2 text-[13px] text-red-300 hover:bg-red-400/10 disabled:opacity-40"
+            >
+              Release
+            </button>
+          </div>
+        </div>
+        <p className="text-[13px] leading-relaxed text-muted">{description}</p>
+        {editorEnabled && editing ? (
+          <StaffEditor
+            key={member.id}
+            member={member}
+            onSaved={onChanged}
+            onNotifySaved={onSaved}
+            onClose={onEditToggle}
+          />
+        ) : null}
+      </div>
+    </Panel>
   );
 }
 

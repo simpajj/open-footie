@@ -540,6 +540,10 @@ mod tests {
             "academy_goals_by_club",
             "season_facility_investment",
             "season_facility_upkeep",
+            "scouting_assignments",
+            "scouting_reports",
+            "next_scouting_report_id",
+            "last_scouting_digest_on",
         ] {
             object.remove(key);
         }
@@ -574,6 +578,25 @@ mod tests {
         assert!(!loaded.game.world.staff.is_empty());
         assert!(!loaded.game.world.facilities.is_empty());
         assert!(!loaded.game.world.players.is_empty());
+        assert!(loaded
+            .game
+            .world
+            .staff
+            .iter()
+            .any(|member| member.role == sim_core::StaffRole::Scout));
+        assert!(loaded
+            .game
+            .world
+            .facilities
+            .iter()
+            .all(|facility| (1..=5).contains(&facility.scouting_level)));
+        assert!(loaded
+            .game
+            .world
+            .staff
+            .iter()
+            .filter(|member| member.role == sim_core::StaffRole::Scout)
+            .all(|scout| scout.region_specialty.is_some()));
         assert!(loaded
             .game
             .world

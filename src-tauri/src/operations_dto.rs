@@ -7,8 +7,9 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 use sim_core::{
-    facility_upgrade_preview, outfield_development_factor, stadium_upkeep_weekly,
-    youth_development_factor, ClubId, FacilityTrack, Game, SquadTier, StaffRole,
+    facility_upgrade_preview, max_scouts_for_level, outfield_development_factor,
+    scouting_upkeep_weekly, stadium_upkeep_weekly, youth_development_factor, ClubId, FacilityTrack,
+    Game, ScoutingAgeBracket, ScoutingAssignment, ScoutingPositionGroup, SquadTier, StaffRole,
     MAX_FACILITY_LEVEL,
 };
 use specta::Type;
@@ -22,6 +23,7 @@ pub enum StaffRoleView {
     FirstTeamCoach,
     GoalkeepingCoach,
     HeadOfYouth,
+    Scout,
 }
 
 impl From<StaffRole> for StaffRoleView {
@@ -31,6 +33,7 @@ impl From<StaffRole> for StaffRoleView {
             StaffRole::FirstTeamCoach => Self::FirstTeamCoach,
             StaffRole::GoalkeepingCoach => Self::GoalkeepingCoach,
             StaffRole::HeadOfYouth => Self::HeadOfYouth,
+            StaffRole::Scout => Self::Scout,
         }
     }
 }
@@ -42,6 +45,7 @@ impl StaffRoleView {
             Self::FirstTeamCoach => StaffRole::FirstTeamCoach,
             Self::GoalkeepingCoach => StaffRole::GoalkeepingCoach,
             Self::HeadOfYouth => StaffRole::HeadOfYouth,
+            Self::Scout => StaffRole::Scout,
         }
     }
 }
@@ -51,6 +55,7 @@ impl StaffRoleView {
 pub enum FacilityTrackView {
     TrainingGround,
     YouthAcademy,
+    ScoutingNetwork,
     Stadium,
 }
 
@@ -59,6 +64,7 @@ impl From<FacilityTrack> for FacilityTrackView {
         match track {
             FacilityTrack::TrainingGround => Self::TrainingGround,
             FacilityTrack::YouthAcademy => Self::YouthAcademy,
+            FacilityTrack::ScoutingNetwork => Self::ScoutingNetwork,
             FacilityTrack::Stadium => Self::Stadium,
         }
     }
@@ -69,6 +75,7 @@ impl FacilityTrackView {
         match self {
             Self::TrainingGround => FacilityTrack::TrainingGround,
             Self::YouthAcademy => FacilityTrack::YouthAcademy,
+            Self::ScoutingNetwork => FacilityTrack::ScoutingNetwork,
             Self::Stadium => FacilityTrack::Stadium,
         }
     }
@@ -85,6 +92,10 @@ pub struct StaffView {
     pub role: StaffRoleView,
     pub role_label: String,
     pub rating: u8,
+    pub judging_ability: u8,
+    pub judging_potential: u8,
+    pub region_specialty: Option<u32>,
+    pub region_specialty_name: Option<String>,
     pub wage_weekly: u32,
     pub contract_expiry: String,
     pub contract_expiry_iso: String,
@@ -93,6 +104,8 @@ pub struct StaffView {
     /// Compensation owed to the current club when poaching.
     pub compensation: i64,
     pub effect_hint: String,
+    /// Compact focus summary for hired scouts.
+    pub assignment_summary: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -140,6 +153,9 @@ pub struct ClubOperationsView {
     pub stadium_level: u8,
     pub training_level: u8,
     pub youth_level: u8,
+    pub scouting_level: u8,
+    pub scout_count: u32,
+    pub scout_cap: u32,
     pub facility_upkeep_weekly: u32,
     pub staff_wage_weekly: u32,
     pub player_wage_weekly: u32,
@@ -225,6 +241,45 @@ fn club_name(game: &Game, club_id: Option<ClubId>) -> String {
         .map_or_else(|| "Free agent".to_string(), |club| club.name.clone())
 }
 
+fn assignment_region_label(game: &Game, assignment: &ScoutingAssignment) -> String {
+    if let Some(league_id) = assignment.target_league {
+        if let Some(league) = game.world.league(league_id) {
+            return league.name.clone();
+        }
+    }
+    if let Some(nation_id) = assignment.target_nation {
+        if let Some(nation) = game.world.nation(nation_id) {
+            return nation.name.clone();
+        }
+    }
+    "Worldwide".to_string()
+}
+
+fn assignment_summary(game: &Game, assignment: &ScoutingAssignment) -> String {
+    let mut parts = vec![assignment_region_label(game, assignment)];
+    if assignment.position_group != ScoutingPositionGroup::Any {
+        parts.push(assignment.position_group.label().to_string());
+    }
+    if assignment.age_bracket != ScoutingAgeBracket::Any {
+        parts.push(assignment.age_bracket.label().to_string());
+    }
+    if assignment.expiring_contracts_only {
+        parts.push("Expiring".to_string());
+    }
+    if assignment.fits_club_identity_only {
+        parts.push("Fits identity".to_string());
+    }
+    let focus = parts.join(" · ");
+    if assignment.paused {
+        format!("Paused · {focus}")
+    } else {
+        format!(
+            "{focus} · next in {}d",
+            assignment.days_until_evaluation.max(1)
+        )
+    }
+}
+
 fn staff_view(game: &Game, member: &sim_core::Staff) -> StaffView {
     StaffView {
         id: member.id,
@@ -235,6 +290,12 @@ fn staff_view(game: &Game, member: &sim_core::Staff) -> StaffView {
         role: StaffRoleView::from(member.role),
         role_label: member.role.label().to_string(),
         rating: member.rating,
+        judging_ability: member.judging_ability,
+        judging_potential: member.judging_potential,
+        region_specialty: member.region_specialty,
+        region_specialty_name: member
+            .region_specialty
+            .map(|nation_id| nation_name(game, nation_id)),
         wage_weekly: member.wage_weekly,
         contract_expiry: member.contract_expiry.to_string(),
         contract_expiry_iso: member.contract_expiry.to_iso(),
@@ -242,6 +303,13 @@ fn staff_view(game: &Game, member: &sim_core::Staff) -> StaffView {
         club_name: club_name(game, member.club_id),
         compensation: member.compensation(),
         effect_hint: member.role.effect_hint().to_string(),
+        assignment_summary: if member.role == StaffRole::Scout {
+            game.scouting_assignments
+                .get(&member.id)
+                .map(|assignment| assignment_summary(game, assignment))
+        } else {
+            None
+        },
     }
 }
 
@@ -284,6 +352,7 @@ pub fn club_operations(game: &Game, club_id: ClubId) -> Result<ClubOperationsVie
         let level = match track {
             FacilityTrack::TrainingGround => facilities.training_level,
             FacilityTrack::YouthAcademy => facilities.youth_level,
+            FacilityTrack::ScoutingNetwork => facilities.scouting_level,
             FacilityTrack::Stadium => sim_core::stadium_level(club.stadium.capacity),
         };
         let effect = match track {
@@ -295,6 +364,10 @@ pub fn club_operations(game: &Game, club_id: ClubId) -> Result<ClubOperationsVie
             FacilityTrack::YouthAcademy => format!(
                 "Intake quality x{:.2} · wonderkid odds boosted",
                 youth_development_factor(facilities.youth_level, youth_chief)
+            ),
+            FacilityTrack::ScoutingNetwork => format!(
+                "{}/6 scout slots · faster, sharper reports",
+                max_scouts_for_level(facilities.scouting_level)
             ),
             FacilityTrack::Stadium => format!(
                 "{} seats · +1 reputation on completion",
@@ -317,7 +390,7 @@ pub fn club_operations(game: &Game, club_id: ClubId) -> Result<ClubOperationsVie
             track: FacilityTrackView::from(track),
             label: track.label().to_string(),
             level,
-            max_level: MAX_FACILITY_LEVEL,
+            max_level: track.max_level(),
             effect,
             next_level,
             added_seats,
@@ -330,6 +403,7 @@ pub fn club_operations(game: &Game, club_id: ClubId) -> Result<ClubOperationsVie
             upkeep_weekly: match track {
                 FacilityTrack::TrainingGround => u32::from(facilities.training_level) * 1_000,
                 FacilityTrack::YouthAcademy => u32::from(facilities.youth_level) * 1_000,
+                FacilityTrack::ScoutingNetwork => scouting_upkeep_weekly(facilities.scouting_level),
                 FacilityTrack::Stadium => stadium_upkeep_weekly(club.stadium.capacity),
             },
         });
@@ -371,6 +445,9 @@ pub fn club_operations(game: &Game, club_id: ClubId) -> Result<ClubOperationsVie
         stadium_level: sim_core::stadium_level(club.stadium.capacity),
         training_level: facilities.training_level,
         youth_level: facilities.youth_level,
+        scouting_level: facilities.scouting_level,
+        scout_count: game.scout_count(club_id) as u32,
+        scout_cap: game.scout_cap(club_id) as u32,
         facility_upkeep_weekly: game.facility_upkeep_weekly(club_id),
         staff_wage_weekly,
         player_wage_weekly,
@@ -456,12 +533,29 @@ mod tests {
     use sim_core::NewGameConfig;
 
     #[test]
-    fn club_operations_has_four_roles_and_three_cards() {
+    fn club_operations_has_five_roles_and_four_cards() {
         let game = Game::new(NewGameConfig::default()).expect("new game");
         let operations = club_operations(&game, game.user_club_id).expect("operations");
-        assert_eq!(operations.facilities.len(), 3);
-        assert_eq!(operations.staff.len(), 4);
+        assert_eq!(operations.facilities.len(), 4);
+        let backroom = operations
+            .staff
+            .iter()
+            .filter(|member| member.role != StaffRoleView::Scout)
+            .count();
+        let scouts = operations
+            .staff
+            .iter()
+            .filter(|member| member.role == StaffRoleView::Scout)
+            .count();
+        assert_eq!(backroom, 4);
+        assert!((1..=2).contains(&scouts));
+        assert_eq!(operations.scout_count as usize, scouts);
+        assert!(operations.scout_cap >= 2);
         assert!(!operations.available_staff.is_empty());
+        assert!(operations
+            .available_staff
+            .iter()
+            .any(|member| member.role == StaffRoleView::Scout));
         assert!(operations.staff_wage_weekly > 0);
         assert!(operations.academy_size >= 6);
     }

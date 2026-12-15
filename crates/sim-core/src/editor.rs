@@ -740,11 +740,23 @@ impl Game {
         member.name = name.to_string();
         member.age = edit.age;
         member.nationality_id = edit.nationality_id;
+        let was_scout = member.role == StaffRole::Scout;
         member.role = edit.role;
         member.rating = edit.rating;
         member.wage_weekly = edit.wage_weekly;
         member.contract_expiry = edit.contract_expiry;
         member.club_id = edit.club_id;
+        if edit.role == StaffRole::Scout {
+            if !was_scout {
+                member.judging_ability = edit.rating;
+                member.judging_potential = edit.rating;
+            }
+            if member.region_specialty.is_none() {
+                member.region_specialty = Some(edit.nationality_id);
+            }
+        } else {
+            member.region_specialty = None;
+        }
         Ok(())
     }
 
