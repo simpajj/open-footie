@@ -571,6 +571,46 @@ fn a_minimal_hand_written_pack_imports_with_defaults_and_simulates() {
     assert!(report.finished);
 }
 
+#[test]
+fn legacy_v1_pack_without_visual_fields_imports_with_deterministic_visuals() {
+    let exported = exported_pack("legacy-visuals");
+    let pack_dir = exported.pack.path();
+
+    let mut clubs: Vec<PackClub> = read_json(pack_dir, PackFile::Clubs);
+    for club in &mut clubs {
+        club.badge_shape = None;
+        club.badge_pattern = None;
+        club.badge_motif = None;
+        club.home_kit_pattern = None;
+        club.away_primary_color = None;
+        club.away_secondary_color = None;
+        club.away_kit_pattern = None;
+        club.badge_established = None;
+        club.badge_text = None;
+    }
+    write_json(pack_dir, PackFile::Clubs, &clubs);
+
+    let import_db = TempDir::new("legacy-visuals-import");
+    let report = import_world_pack(
+        pack_dir,
+        import_db.path().join("world.db"),
+        ImportOptions::default(),
+    )
+    .expect("legacy v1 pack imports");
+    let database = db::Database::open(import_db.path().join("world.db")).expect("open import db");
+    let world = database.load_world(report.world_id).expect("load world");
+
+    assert_eq!(world.clubs, exported.world.clubs);
+    for club in &world.clubs {
+        assert_ne!(
+            club.visual_identity(),
+            sim_core::ClubVisualIdentity::default(),
+            "legacy pack must be backfilled, not left as the sentinel"
+        );
+        assert!(sim_core::contrast_ratio(club.away_primary_color, club.colors.primary) >= 4.5);
+    }
+}
+
 fn minimal_club(id: &str, name: &str, short: &str, reputation: i64) -> PackClub {
     PackClub {
         id: id.to_string(),
@@ -589,6 +629,15 @@ fn minimal_club(id: &str, name: &str, short: &str, reputation: i64) -> PackClub 
             primary: "#112233".to_string(),
             secondary: "#AABBCC".to_string(),
         },
+        badge_shape: None,
+        badge_pattern: None,
+        badge_motif: None,
+        home_kit_pattern: None,
+        away_primary_color: None,
+        away_secondary_color: None,
+        away_kit_pattern: None,
+        badge_established: None,
+        badge_text: None,
         identity: None,
     }
 }

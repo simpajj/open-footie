@@ -13,6 +13,7 @@ use std::collections::HashSet;
 use crate::attributes::{Attributes, MAX_ABILITY, MAX_ATTRIBUTE, MIN_ATTRIBUTE};
 use crate::market::{player_value, TransferKind, TransferRecord};
 use crate::operations::StaffRole;
+use crate::visual::{BadgeMotif, BadgePattern, BadgeShape, KitPattern};
 use crate::{CareerError, ClubId, Color, Game, GameDate, PlayerArchetype, PlayerId, Position};
 
 /// Full replacement for the editable player fields.
@@ -76,6 +77,15 @@ pub struct ClubEdit {
     pub stadium_capacity: u32,
     pub primary_color: Color,
     pub secondary_color: Color,
+    pub badge_shape: BadgeShape,
+    pub badge_pattern: BadgePattern,
+    pub badge_motif: BadgeMotif,
+    pub home_kit_pattern: KitPattern,
+    pub away_primary_color: Color,
+    pub away_secondary_color: Color,
+    pub away_kit_pattern: KitPattern,
+    pub badge_established: Option<u16>,
+    pub badge_text: Option<String>,
 }
 
 /// Editable facility levels. Active construction is intentionally not edited;
@@ -573,6 +583,26 @@ impl Game {
                 "a stadium needs a name and capacity above zero".to_string(),
             ));
         }
+        if let Some(year) = edit.badge_established {
+            if !(1800..=2100).contains(&year) {
+                return Err(CareerError::InvalidState(
+                    "badge established year must be between 1800 and 2100".to_string(),
+                ));
+            }
+        }
+        let badge_text = edit
+            .badge_text
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string);
+        if let Some(text) = &badge_text {
+            if text.chars().count() > 20 {
+                return Err(CareerError::InvalidState(
+                    "badge text must be 20 characters or fewer".to_string(),
+                ));
+            }
+        }
 
         let club = self
             .world
@@ -591,6 +621,15 @@ impl Game {
         club.stadium.capacity = edit.stadium_capacity;
         club.colors.primary = edit.primary_color;
         club.colors.secondary = edit.secondary_color;
+        club.badge_shape = edit.badge_shape;
+        club.badge_pattern = edit.badge_pattern;
+        club.badge_motif = edit.badge_motif;
+        club.home_kit_pattern = edit.home_kit_pattern;
+        club.away_primary_color = edit.away_primary_color;
+        club.away_secondary_color = edit.away_secondary_color;
+        club.away_kit_pattern = edit.away_kit_pattern;
+        club.badge_established = edit.badge_established;
+        club.badge_text = badge_text;
 
         for table in self.tables.values_mut() {
             for row in &mut table.rows {
@@ -926,9 +965,23 @@ mod tests {
             stadium_capacity: 60_000,
             primary_color: Color::rgb(1, 2, 3),
             secondary_color: Color::from_hex("#FFFFFF").expect("white"),
+            badge_shape: BadgeShape::Roundel,
+            badge_pattern: BadgePattern::Chevron,
+            badge_motif: BadgeMotif::Star,
+            home_kit_pattern: KitPattern::Hoops,
+            away_primary_color: Color::rgb(250, 204, 21),
+            away_secondary_color: Color::rgb(17, 24, 39),
+            away_kit_pattern: KitPattern::ContrastSleeves,
+            badge_established: Some(1898),
+            badge_text: Some("UNITED".to_string()),
         })
         .expect("club edit");
         assert_eq!(game.user_club().name, "Renamed United");
+        assert_eq!(game.user_club().badge_shape, BadgeShape::Roundel);
+        assert_eq!(
+            game.user_club().away_primary_color,
+            Color::rgb(250, 204, 21)
+        );
         let row = game
             .user_table()
             .rows
@@ -967,6 +1020,15 @@ mod tests {
                 stadium_capacity: club.stadium.capacity,
                 primary_color: club.colors.primary,
                 secondary_color: club.colors.secondary,
+                badge_shape: club.badge_shape,
+                badge_pattern: club.badge_pattern,
+                badge_motif: club.badge_motif,
+                home_kit_pattern: club.home_kit_pattern,
+                away_primary_color: club.away_primary_color,
+                away_secondary_color: club.away_secondary_color,
+                away_kit_pattern: club.away_kit_pattern,
+                badge_established: club.badge_established,
+                badge_text: club.badge_text.clone(),
             }
         };
         assert!(game.edit_club(invalid).is_err());

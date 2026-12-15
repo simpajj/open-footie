@@ -12,6 +12,9 @@ use sim_core::{
 use specta::Type;
 
 use crate::status::SeasonPhase;
+use crate::visual_dto::{
+    BadgeMotifView, BadgePatternView, BadgeShapeView, ClubVisualView, KitPatternView,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -192,6 +195,7 @@ pub struct AdvanceReportView {
 
 impl AdvanceReportView {
     pub fn from_report(
+        game: &Game,
         report: AdvanceReport,
         auto_saved: Option<SaveSummaryView>,
         pending_match: Option<PendingFixtureView>,
@@ -210,7 +214,7 @@ impl AdvanceReportView {
             new_inbox: report
                 .new_inbox
                 .into_iter()
-                .map(InboxItemView::from)
+                .map(|item| InboxItemView::from_game(game, item))
                 .collect(),
             month_changed: report.month_changed,
             season_changed: report.season_changed,
@@ -283,6 +287,10 @@ pub struct InboxEntityView {
     pub kind: EntityKindView,
     pub id: u32,
     pub label: String,
+    /// Visual identity for club entities, when the entity points at a club.
+    pub club_visual: Option<ClubVisualView>,
+    /// Three-letter club code for monogram badges on club entities.
+    pub club_short_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -295,6 +303,38 @@ pub struct InboxItemView {
     pub body: Vec<String>,
     pub entities: Vec<InboxEntityView>,
     pub read: bool,
+}
+
+impl InboxItemView {
+    pub fn from_game(game: &Game, item: InboxItem) -> Self {
+        let entities = item
+            .entities
+            .into_iter()
+            .map(|entity| {
+                let club = if entity.kind == EntityKind::Club {
+                    game.world.club(entity.id)
+                } else {
+                    None
+                };
+                InboxEntityView {
+                    kind: EntityKindView::from(entity.kind),
+                    id: entity.id,
+                    label: entity.label,
+                    club_visual: club.map(ClubVisualView::from),
+                    club_short_name: club.map(|club| club.short_name.clone()),
+                }
+            })
+            .collect();
+        Self {
+            id: item.id,
+            date: item.date.to_iso(),
+            kind: InboxKindView::from(item.kind),
+            headline: item.headline,
+            body: item.body,
+            entities,
+            read: item.read,
+        }
+    }
 }
 
 impl From<InboxItem> for InboxItemView {
@@ -312,6 +352,8 @@ impl From<InboxItem> for InboxItemView {
                     kind: EntityKindView::from(entity.kind),
                     id: entity.id,
                     label: entity.label,
+                    club_visual: None,
+                    club_short_name: None,
                 })
                 .collect(),
             read: item.read,
@@ -334,6 +376,17 @@ pub struct LeagueTableRowView {
     pub goals_against: u16,
     pub goal_difference: i16,
     pub points: u16,
+    pub primary_color: String,
+    pub secondary_color: String,
+    pub badge_shape: BadgeShapeView,
+    pub badge_pattern: BadgePatternView,
+    pub badge_motif: BadgeMotifView,
+    pub home_kit_pattern: KitPatternView,
+    pub away_primary_color: String,
+    pub away_secondary_color: String,
+    pub away_kit_pattern: KitPatternView,
+    pub badge_established: Option<u16>,
+    pub badge_text: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -345,8 +398,71 @@ pub struct LeagueTableView {
     pub rows: Vec<LeagueTableRowView>,
 }
 
+impl LeagueTableView {
+    pub fn from_game(game: &Game, table: &LeagueTable) -> Self {
+        Self {
+            league_id: table.league_id,
+            league_name: table.league_name.clone(),
+            season_label: table.season_label.clone(),
+            rows: table
+                .rows
+                .iter()
+                .map(|row| {
+                    let (primary, secondary, visual) = game
+                        .world
+                        .club(row.club_id)
+                        .map(|club| {
+                            (
+                                club.colors.primary,
+                                club.colors.secondary,
+                                club.visual_identity(),
+                            )
+                        })
+                        .unwrap_or_else(|| {
+                            let fallback = sim_core::ClubColors {
+                                primary: sim_core::Color::rgb(51, 65, 85),
+                                secondary: sim_core::Color::rgb(15, 23, 42),
+                            };
+                            (
+                                fallback.primary,
+                                fallback.secondary,
+                                sim_core::derive_club_visual_identity(row.club_id, fallback),
+                            )
+                        });
+                    LeagueTableRowView {
+                        position: row.position,
+                        club_id: row.club_id,
+                        club_name: row.club_name.clone(),
+                        short_name: row.short_name.clone(),
+                        played: row.played,
+                        won: row.won,
+                        drawn: row.drawn,
+                        lost: row.lost,
+                        goals_for: row.goals_for,
+                        goals_against: row.goals_against,
+                        goal_difference: row.goal_difference,
+                        points: row.points,
+                        primary_color: primary.to_hex(),
+                        secondary_color: secondary.to_hex(),
+                        badge_shape: visual.badge_shape.into(),
+                        badge_pattern: visual.badge_pattern.into(),
+                        badge_motif: visual.badge_motif.into(),
+                        home_kit_pattern: visual.home_kit_pattern.into(),
+                        away_primary_color: visual.away_primary_color.to_hex(),
+                        away_secondary_color: visual.away_secondary_color.to_hex(),
+                        away_kit_pattern: visual.away_kit_pattern.into(),
+                        badge_established: visual.badge_established,
+                        badge_text: visual.badge_text,
+                    }
+                })
+                .collect(),
+        }
+    }
+}
+
 impl From<&LeagueTable> for LeagueTableView {
     fn from(table: &LeagueTable) -> Self {
+        let visual = sim_core::ClubVisualIdentity::default();
         Self {
             league_id: table.league_id,
             league_name: table.league_name.clone(),
@@ -367,6 +483,17 @@ impl From<&LeagueTable> for LeagueTableView {
                     goals_against: row.goals_against,
                     goal_difference: row.goal_difference,
                     points: row.points,
+                    primary_color: "#334155".to_string(),
+                    secondary_color: "#0B0F14".to_string(),
+                    badge_shape: visual.badge_shape.into(),
+                    badge_pattern: visual.badge_pattern.into(),
+                    badge_motif: visual.badge_motif.into(),
+                    home_kit_pattern: visual.home_kit_pattern.into(),
+                    away_primary_color: visual.away_primary_color.to_hex(),
+                    away_secondary_color: visual.away_secondary_color.to_hex(),
+                    away_kit_pattern: visual.away_kit_pattern.into(),
+                    badge_established: visual.badge_established,
+                    badge_text: visual.badge_text.clone(),
                 })
                 .collect(),
         }
@@ -432,6 +559,15 @@ pub struct ClubOptionView {
     pub reputation: u8,
     pub primary_color: String,
     pub secondary_color: String,
+    pub badge_shape: BadgeShapeView,
+    pub badge_pattern: BadgePatternView,
+    pub badge_motif: BadgeMotifView,
+    pub home_kit_pattern: KitPatternView,
+    pub away_primary_color: String,
+    pub away_secondary_color: String,
+    pub away_kit_pattern: KitPatternView,
+    pub badge_established: Option<u16>,
+    pub badge_text: Option<String>,
     pub stadium_name: String,
     pub stadium_capacity: u32,
     pub balance: i64,

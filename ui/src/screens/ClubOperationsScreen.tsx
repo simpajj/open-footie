@@ -2,10 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { commands } from "../bindings";
 import type { FacilityEditorRequest, StaffEditorRequest } from "../bindings";
+import { ClubBadge } from "../components/ClubBadge";
+import { ClubKit } from "../components/ClubKit";
 import {
   Badge,
   ConditionBar,
-  Crest,
   EditorActions,
   EmptyState,
   EntityLink,
@@ -52,6 +53,46 @@ const ROLE_LABELS: Record<StaffRole, string> = {
   first_team_coach: "First Team Coach",
   goalkeeping_coach: "Goalkeeping Coach",
   head_of_youth: "Head of Youth",
+};
+
+const KIT_PATTERN_LABELS: Record<Club["homeKitPattern"], string> = {
+  solid: "Solid",
+  stripes: "Stripes",
+  hoops: "Hoops",
+  sash: "Sash",
+  halves: "Halves",
+  contrast_sleeves: "Contrast sleeves",
+};
+
+const BADGE_SHAPE_LABELS: Record<Club["badgeShape"], string> = {
+  heater: "Heater",
+  modern_crest: "Modern crest",
+  roundel: "Roundel",
+  pointed: "Pointed",
+  classic_shield: "Classic shield",
+};
+
+const BADGE_PATTERN_LABELS: Record<Club["badgePattern"], string> = {
+  solid: "Solid",
+  halves: "Halves",
+  vertical_stripes: "Vertical stripes",
+  sash: "Sash",
+  quarters: "Quarters",
+  chevron: "Chevron",
+};
+
+const BADGE_MOTIF_LABELS: Record<Club["badgeMotif"], string> = {
+  monogram: "Monogram",
+  star: "Star",
+  crown: "Crown",
+  ball: "Ball",
+  laurel: "Laurel",
+  lion: "Lion",
+  eagle: "Eagle",
+  stag: "Stag",
+  anchor: "Anchor",
+  oak: "Oak",
+  none: "None",
 };
 
 export function ClubOperationsScreen({
@@ -181,11 +222,17 @@ export function ClubOperationsScreen({
     <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto pr-0.5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <Crest
-            primary={club.primaryColor}
-            secondary={club.secondaryColor}
-            size={42}
-            label={club.name}
+          <ClubBadge
+            shortName={club.shortName}
+            primaryColor={club.primaryColor}
+            secondaryColor={club.secondaryColor}
+            badgeShape={club.badgeShape}
+            badgePattern={club.badgePattern}
+            badgeMotif={club.badgeMotif}
+            badgeEstablished={club.badgeEstablished}
+            badgeText={club.badgeText}
+            size="md"
+            title={club.name}
           />
           <div className="min-w-0">
             <SectionLabel>Club operations</SectionLabel>
@@ -305,6 +352,58 @@ function ProfileTab({
         <Metric label="Academy" value={operations.academySize} hint={`Level ${operations.youthLevel}/10`} className="border-b border-r border-line" />
         <Metric label="Squad" value={players.length} hint={`Average age ${(club.averageAge ?? 0).toFixed(1)}`} className="border-b border-line" />
       </div>
+
+      <Panel title="Matchday identity" bodyClassName="flex flex-wrap items-center justify-between gap-4 p-4">
+        <div className="flex items-center gap-5">
+          <div className="flex flex-col items-center gap-1.5">
+            <ClubKit
+              primaryColor={club.primaryColor}
+              secondaryColor={club.secondaryColor}
+              pattern={club.homeKitPattern}
+              size="lg"
+              label={`${club.name} home kit`}
+            />
+            <span className="text-[12px] font-semibold uppercase tracking-[0.12em] text-muted">Home</span>
+            <span className="text-[12px] text-faint">{KIT_PATTERN_LABELS[club.homeKitPattern]}</span>
+          </div>
+          <div className="flex flex-col items-center gap-1.5">
+            <ClubKit
+              primaryColor={club.awayPrimaryColor}
+              secondaryColor={club.awaySecondaryColor}
+              pattern={club.awayKitPattern}
+              size="lg"
+              label={`${club.name} away kit`}
+            />
+            <span className="text-[12px] font-semibold uppercase tracking-[0.12em] text-muted">Away</span>
+            <span className="text-[12px] text-faint">{KIT_PATTERN_LABELS[club.awayKitPattern]}</span>
+          </div>
+        </div>
+        <div className="flex min-w-0 items-center gap-3">
+          <ClubBadge
+            shortName={club.shortName}
+            primaryColor={club.primaryColor}
+            secondaryColor={club.secondaryColor}
+            badgeShape={club.badgeShape}
+            badgePattern={club.badgePattern}
+            badgeMotif={club.badgeMotif}
+            badgeEstablished={club.badgeEstablished}
+            badgeText={club.badgeText}
+            size="lg"
+            title={`${club.name} badge`}
+          />
+          <div className="min-w-0">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-faint">Club badge</p>
+            <p className="mt-0.5 truncate text-[13px] text-paper">
+              {BADGE_SHAPE_LABELS[club.badgeShape]} · {BADGE_PATTERN_LABELS[club.badgePattern]}
+            </p>
+            <p className="truncate text-[12px] text-muted">
+              Motif: {BADGE_MOTIF_LABELS[club.badgeMotif]}
+              {club.badgeText ? ` · “${club.badgeText}”` : ""}
+              {club.badgeEstablished ? ` · Est. ${club.badgeEstablished}` : ""}
+            </p>
+          </div>
+        </div>
+      </Panel>
 
       <Panel
         title={`Squad snapshot · ${players.length}`}

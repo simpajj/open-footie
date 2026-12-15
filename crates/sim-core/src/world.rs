@@ -13,6 +13,7 @@ use crate::attributes::{Attributes, HiddenAttributes, PlayerArchetype, Position}
 use crate::identity::ClubIdentity;
 use crate::operations::{ClubFacilities, FacilityTrack, SquadTier, Staff, StaffRole};
 use crate::schedule::{verify_league_schedule, ScheduleError};
+use crate::visual::{BadgeMotif, BadgePattern, BadgeShape, KitPattern};
 use crate::GameDate;
 
 pub type NationId = u32;
@@ -88,6 +89,12 @@ impl fmt::Display for Color {
     }
 }
 
+impl Default for Color {
+    fn default() -> Self {
+        Self::rgb(0, 0, 0)
+    }
+}
+
 impl Serialize for Color {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&self.to_hex())
@@ -135,6 +142,28 @@ pub struct Club {
     pub wage_budget: u32,
     pub stadium: Stadium,
     pub colors: ClubColors,
+    /// Deterministic badge and kit identity. Defaults are a legacy sentinel
+    /// that is replaced deterministically on load for older saves and packs.
+    #[serde(default)]
+    pub badge_shape: BadgeShape,
+    #[serde(default)]
+    pub badge_pattern: BadgePattern,
+    #[serde(default)]
+    pub badge_motif: BadgeMotif,
+    #[serde(default)]
+    pub home_kit_pattern: KitPattern,
+    #[serde(default)]
+    pub away_primary_color: Color,
+    #[serde(default)]
+    pub away_secondary_color: Color,
+    #[serde(default)]
+    pub away_kit_pattern: KitPattern,
+    /// Established year printed on the badge, e.g. `EST. 1898`.
+    #[serde(default)]
+    pub badge_established: Option<u16>,
+    /// Optional short inscription on the badge, e.g. `UNITED`.
+    #[serde(default)]
+    pub badge_text: Option<String>,
     /// Intended style and squad-building identity. Optional only so pre-Phase-10
     /// world packs and legacy saves can be upgraded deterministically on load.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -259,13 +288,14 @@ impl World {
     /// Parse and validate a world pack. Validation is deliberately strict: a
     /// broken import should fail loudly before it reaches the match engine.
     pub fn from_json(json: &str) -> Result<Self, WorldError> {
-        let pack: WorldPack = serde_json::from_str(json)?;
+        let mut pack: WorldPack = serde_json::from_str(json)?;
         if pack.format_version != WORLD_FORMAT_VERSION {
             return Err(WorldError::UnsupportedFormat {
                 found: pack.format_version,
                 supported: WORLD_FORMAT_VERSION,
             });
         }
+        crate::visual::ensure_world_visual_identities(&mut pack.world);
         pack.world.validate()?;
         Ok(pack.world)
     }

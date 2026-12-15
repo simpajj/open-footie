@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
+import { ClubBadge } from "../components/ClubBadge";
 import { cn, formatDate } from "../lib/format";
 import type { InboxItem } from "../lib/models";
 import {
@@ -284,6 +285,9 @@ export function InboxScreen({
             <ul className="divide-y divide-line">
               {visible.map((item) => {
                 const active = item.id === selectedId;
+                const clubEntity = item.entities.find(
+                  (entity) => entity.kind === "club" && entity.clubVisual,
+                );
                 return (
                   <li key={item.id}>
                     <button
@@ -295,6 +299,20 @@ export function InboxScreen({
                       )}
                     >
                       <div className="flex items-center gap-2">
+                        {clubEntity?.clubVisual ? (
+                          <ClubBadge
+                            shortName={clubEntity.clubShortName ?? clubEntity.label.slice(0, 3)}
+                            primaryColor={clubEntity.clubVisual.primaryColor}
+                            secondaryColor={clubEntity.clubVisual.secondaryColor}
+                            badgeShape={clubEntity.clubVisual.badgeShape}
+                            badgePattern={clubEntity.clubVisual.badgePattern}
+                            badgeMotif={clubEntity.clubVisual.badgeMotif}
+                            badgeEstablished={clubEntity.clubVisual.badgeEstablished}
+                            badgeText={clubEntity.clubVisual.badgeText}
+                            size="xs"
+                            title={clubEntity.label}
+                          />
+                        ) : null}
                         <Badge tone={KIND_TONE[item.kind]}>{KIND_LABEL[item.kind]}</Badge>
                         <span className="text-[13px] tabnum text-faint">{formatDate(item.date)}</span>
                         {!item.read ? (
@@ -360,6 +378,20 @@ export function InboxScreen({
                         key={`${entity.kind}-${entity.id}-${entity.label}`}
                         className="inline-flex items-center gap-1.5 text-[13px] text-muted"
                       >
+                        {entity.clubVisual ? (
+                          <ClubBadge
+                            shortName={entity.clubShortName ?? entity.label.slice(0, 3)}
+                            primaryColor={entity.clubVisual.primaryColor}
+                            secondaryColor={entity.clubVisual.secondaryColor}
+                            badgeShape={entity.clubVisual.badgeShape}
+                            badgePattern={entity.clubVisual.badgePattern}
+                            badgeMotif={entity.clubVisual.badgeMotif}
+                            badgeEstablished={entity.clubVisual.badgeEstablished}
+                            badgeText={entity.clubVisual.badgeText}
+                            size="xs"
+                            title={entity.label}
+                          />
+                        ) : null}
                         <span className="rounded border border-line bg-ink-800 px-1 py-0.5 text-[12px] uppercase tracking-[0.06em] text-faint">
                           {entity.kind}
                         </span>

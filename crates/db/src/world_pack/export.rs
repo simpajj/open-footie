@@ -204,6 +204,15 @@ fn world_to_pack(
                 primary: club.colors.primary.to_hex(),
                 secondary: club.colors.secondary.to_hex(),
             },
+            badge_shape: Some(club.badge_shape.code().to_string()),
+            badge_pattern: Some(club.badge_pattern.code().to_string()),
+            badge_motif: Some(club.badge_motif.code().to_string()),
+            home_kit_pattern: Some(club.home_kit_pattern.code().to_string()),
+            away_primary_color: Some(club.away_primary_color.to_hex()),
+            away_secondary_color: Some(club.away_secondary_color.to_hex()),
+            away_kit_pattern: Some(club.away_kit_pattern.code().to_string()),
+            badge_established: club.badge_established.map(i64::from),
+            badge_text: club.badge_text.clone(),
             identity: Some({
                 let identity = club.identity.clone().unwrap_or_else(|| {
                     let code = world

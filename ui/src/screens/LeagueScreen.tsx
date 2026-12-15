@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { commands } from "../bindings";
+import { ClubBadge } from "../components/ClubBadge";
 import {
   EditorActions,
   EmptyState,
@@ -409,6 +410,18 @@ export function LeagueScreen({
                       </td>
                       <td className="px-2">
                         <div className="flex min-w-0 items-center gap-2">
+                          <ClubBadge
+                            shortName={row.shortName}
+                            primaryColor={row.primaryColor}
+                            secondaryColor={row.secondaryColor}
+                            badgeShape={row.badgeShape}
+                            badgePattern={row.badgePattern}
+                            badgeMotif={row.badgeMotif}
+                            badgeEstablished={row.badgeEstablished}
+                            badgeText={row.badgeText}
+                            size="xs"
+                            className="shrink-0"
+                          />
                           <span className="w-8 shrink-0 text-[12px] tabnum text-faint">
                             {row.shortName}
                           </span>

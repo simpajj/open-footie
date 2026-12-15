@@ -318,33 +318,6 @@ export function EntityLink({
   );
 }
 
-export function Crest({
-  primary,
-  secondary,
-  size = 28,
-  label,
-}: {
-  primary: string;
-  secondary: string;
-  size?: number;
-  label?: string;
-}) {
-  return (
-    <span
-      className="relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[7px] border border-white/10 shadow-[inset_0_0_0_1px_rgba(0,0,0,0.35)]"
-      style={{
-        width: size,
-        height: size,
-        background: `linear-gradient(135deg, ${primary} 0 52%, ${secondary} 52% 100%)`,
-      }}
-      title={label}
-    >
-      <span className="absolute inset-[3px] rounded-[4px] border border-black/25" />
-      <span className="absolute inset-x-0 top-0 h-1/2 bg-white/5" />
-    </span>
-  );
-}
-
 export function Kbd({ children }: { children: ReactNode }) {
   return (
     <kbd className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-line bg-ink-800 px-1 text-[12px] font-medium text-muted">

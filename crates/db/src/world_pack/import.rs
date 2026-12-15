@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 use sim_core::{
-    berger_schedule_seeded, schedule_seed, Attributes, Club, ClubColors, ClubIdentity, Fixture,
-    GameDate, HiddenAttributes, IdentityPreset, League, Nation, Player, PlayerArchetype,
+    berger_schedule_seeded, derive_club_visual_identity_with_name, schedule_seed, Attributes,
+    BadgeMotif, BadgePattern, BadgeShape, Club, ClubColors, ClubIdentity, Color, Fixture, GameDate,
+    HiddenAttributes, IdentityPreset, KitPattern, League, Nation, Player, PlayerArchetype,
     SquadEthos, Stadium, TacticalAxes, World,
 };
 
@@ -147,6 +148,35 @@ struct PreparedWorld {
     links: Vec<LeagueLinkRecord>,
 }
 
+fn optional_enum<T>(
+    club_id: &str,
+    field: &str,
+    value: Option<&str>,
+    parse: impl Fn(&str) -> Option<T>,
+    fallback: T,
+) -> Result<T, WorldPackError> {
+    match value {
+        Some(text) => parse(text).ok_or_else(|| {
+            WorldPackError::InvalidPack(format!("club '{club_id}' has unknown {field} '{text}'"))
+        }),
+        None => Ok(fallback),
+    }
+}
+
+fn optional_color(
+    club_id: &str,
+    field: &str,
+    value: Option<&str>,
+    fallback: Color,
+) -> Result<Color, WorldPackError> {
+    match value {
+        Some(text) => parse_color(text).ok_or_else(|| {
+            WorldPackError::InvalidPack(format!("club '{club_id}' has invalid {field} '{text}'"))
+        }),
+        None => Ok(fallback),
+    }
+}
+
 fn build_world(pack: &WorldPackFiles) -> Result<PreparedWorld, WorldPackError> {
     let start_date = GameDate::parse_iso(&pack.manifest.start_date)
         .map_err(|error| WorldPackError::InvalidPack(format!("invalid start_date: {error}")))?;
@@ -216,8 +246,24 @@ fn build_world(pack: &WorldPackFiles) -> Result<PreparedWorld, WorldPackError> {
         .clubs
         .iter()
         .map(|club| {
+            let id = lookup(&club_ids, &club.id, "club")?;
+            let colors = ClubColors {
+                primary: parse_color(&club.colors.primary).ok_or_else(|| {
+                    WorldPackError::InvalidPack(format!(
+                        "club '{}' has invalid primary color",
+                        club.id
+                    ))
+                })?,
+                secondary: parse_color(&club.colors.secondary).ok_or_else(|| {
+                    WorldPackError::InvalidPack(format!(
+                        "club '{}' has invalid secondary color",
+                        club.id
+                    ))
+                })?,
+            };
+            let seeded = derive_club_visual_identity_with_name(id, colors, &club.name);
             Ok(Club {
-                id: lookup(&club_ids, &club.id, "club")?,
+                id,
                 nation_id: lookup(&nation_ids, &club.nation_id, "nation")?,
                 league_id: lookup(&league_ids, &club.league_id, "league")?,
                 name: club.name.clone(),
@@ -229,19 +275,68 @@ fn build_world(pack: &WorldPackFiles) -> Result<PreparedWorld, WorldPackError> {
                     name: club.stadium.name.clone(),
                     capacity: checked_u32(club.stadium.capacity, "stadium capacity")?,
                 },
-                colors: ClubColors {
-                    primary: parse_color(&club.colors.primary).ok_or_else(|| {
-                        WorldPackError::InvalidPack(format!(
-                            "club '{}' has invalid primary color",
-                            club.id
-                        ))
-                    })?,
-                    secondary: parse_color(&club.colors.secondary).ok_or_else(|| {
-                        WorldPackError::InvalidPack(format!(
-                            "club '{}' has invalid secondary color",
-                            club.id
-                        ))
-                    })?,
+                colors,
+                badge_shape: optional_enum(
+                    &club.id,
+                    "badge_shape",
+                    club.badge_shape.as_deref(),
+                    BadgeShape::from_code,
+                    seeded.badge_shape,
+                )?,
+                badge_pattern: optional_enum(
+                    &club.id,
+                    "badge_pattern",
+                    club.badge_pattern.as_deref(),
+                    BadgePattern::from_code,
+                    seeded.badge_pattern,
+                )?,
+                badge_motif: optional_enum(
+                    &club.id,
+                    "badge_motif",
+                    club.badge_motif.as_deref(),
+                    BadgeMotif::from_code,
+                    seeded.badge_motif,
+                )?,
+                home_kit_pattern: optional_enum(
+                    &club.id,
+                    "home_kit_pattern",
+                    club.home_kit_pattern.as_deref(),
+                    KitPattern::from_code,
+                    seeded.home_kit_pattern,
+                )?,
+                away_primary_color: optional_color(
+                    &club.id,
+                    "away_primary_color",
+                    club.away_primary_color.as_deref(),
+                    seeded.away_primary_color,
+                )?,
+                away_secondary_color: optional_color(
+                    &club.id,
+                    "away_secondary_color",
+                    club.away_secondary_color.as_deref(),
+                    seeded.away_secondary_color,
+                )?,
+                away_kit_pattern: optional_enum(
+                    &club.id,
+                    "away_kit_pattern",
+                    club.away_kit_pattern.as_deref(),
+                    KitPattern::from_code,
+                    seeded.away_kit_pattern,
+                )?,
+                badge_established: match club.badge_established {
+                    Some(year) => Some(checked_u16(year, "badge established year")?),
+                    None => seeded.badge_established,
+                },
+                badge_text: match &club.badge_text {
+                    Some(text) => {
+                        let trimmed = text.trim();
+                        if trimmed.is_empty() {
+                            None
+                        } else {
+                            Some(trimmed.to_string())
+                        }
+                    }
+                    None => seeded.badge_text,
                 },
                 identity: match &club.identity {
                     Some(identity) => Some(ClubIdentity {
@@ -556,6 +651,11 @@ fn lookup(map: &HashMap<String, u32>, slug: &str, kind: &str) -> Result<u32, Wor
 fn checked_u8(value: i64, field: &str) -> Result<u8, WorldPackError> {
     u8::try_from(value)
         .map_err(|_| WorldPackError::InvalidPack(format!("{field} value {value} is not a u8")))
+}
+
+fn checked_u16(value: i64, field: &str) -> Result<u16, WorldPackError> {
+    u16::try_from(value)
+        .map_err(|_| WorldPackError::InvalidPack(format!("{field} {value} is out of range")))
 }
 
 fn checked_u32(value: i64, field: &str) -> Result<u32, WorldPackError> {
