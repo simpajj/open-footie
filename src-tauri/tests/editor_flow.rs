@@ -3,7 +3,10 @@
 
 use db::Database;
 use openfootie_lib::career_dto::AttributeView;
-use openfootie_lib::editor::{self, ClubEditorRequest, ForceTransferRequest, PlayerEditorRequest};
+use openfootie_lib::editor::{
+    self, BulkEditorActionView, BulkEditorRequest, BulkEditorScopeView, ClubEditorRequest,
+    ForceTransferRequest, PlayerEditorRequest,
+};
 use openfootie_lib::state::AppState;
 use sim_core::{Game, InjurySeverity, InjuryStatus, NewGameConfig, Player, StopReason};
 
@@ -100,6 +103,125 @@ fn ironman_lock_rejects_editor_commands_without_writing() {
     )
     .expect_err("ironman transfer must fail");
     assert!(error.contains("locked"));
+
+    let error = editor::apply_bulk_editor_action(
+        &mut state,
+        BulkEditorRequest {
+            action: BulkEditorActionView::RestoreStamina,
+            scope: BulkEditorScopeView::FirstTeam,
+        },
+    )
+    .expect_err("ironman bulk edit must fail");
+    assert!(error.contains("locked"));
+    assert!(state.database.list_saves().expect("saves").is_empty());
+}
+
+#[test]
+fn bulk_editor_actions_change_the_target_squad_and_persist_once() {
+    let mut state = fresh_state(true);
+    let user_club = state.game.user_club_id;
+    for player in state
+        .game
+        .world
+        .players
+        .iter_mut()
+        .filter(|player| player.club_id == Some(user_club))
+    {
+        player.fitness = 35;
+        player.morale = 4;
+    }
+    let senior_ids: Vec<u32> = state
+        .game
+        .world
+        .senior_players_of_club(user_club)
+        .map(|player| player.id)
+        .collect();
+    let academy_ids: Vec<u32> = state
+        .game
+        .world
+        .academy_players_of_club(user_club)
+        .map(|player| player.id)
+        .collect();
+    let injured = senior_ids[0];
+    state.game.injuries.insert(
+        injured,
+        InjuryStatus {
+            player_id: injured,
+            club_id: user_club,
+            severity: InjurySeverity::Minor,
+            days_remaining: 9,
+            occurred_on: state.game.date,
+        },
+    );
+
+    let result = editor::apply_bulk_editor_action(
+        &mut state,
+        BulkEditorRequest {
+            action: BulkEditorActionView::RestoreStamina,
+            scope: BulkEditorScopeView::FirstTeam,
+        },
+    )
+    .expect("restore stamina");
+    assert_eq!(result.affected, senior_ids.len() as u32);
+    assert!(senior_ids
+        .iter()
+        .all(|id| state.game.world.player(*id).expect("player").fitness == 100));
+    assert!(academy_ids
+        .iter()
+        .all(|id| state.game.world.player(*id).expect("player").fitness == 35));
+
+    editor::apply_bulk_editor_action(
+        &mut state,
+        BulkEditorRequest {
+            action: BulkEditorActionView::MaxMorale,
+            scope: BulkEditorScopeView::FirstTeam,
+        },
+    )
+    .expect("max morale");
+    assert!(senior_ids
+        .iter()
+        .all(|id| state.game.world.player(*id).expect("player").morale == 20));
+
+    let healed = editor::apply_bulk_editor_action(
+        &mut state,
+        BulkEditorRequest {
+            action: BulkEditorActionView::HealInjuries,
+            scope: BulkEditorScopeView::FirstTeam,
+        },
+    )
+    .expect("heal injuries");
+    assert_eq!(healed.affected, 1);
+    assert!(!state.game.injuries.contains_key(&injured));
+
+    let save_id = state.save_id.expect("bulk action created a save slot");
+    let loaded = state.database.load_game(save_id).expect("load saved game");
+    assert!(senior_ids
+        .iter()
+        .all(|id| loaded.game.world.player(*id).expect("player").fitness == 100));
+    assert!(!loaded.game.injuries.contains_key(&injured));
+
+    // The academy action must not touch the senior squad.
+    for id in &academy_ids {
+        let player = state
+            .game
+            .world
+            .players
+            .iter_mut()
+            .find(|p| p.id == *id)
+            .unwrap();
+        player.morale = 3;
+    }
+    editor::apply_bulk_editor_action(
+        &mut state,
+        BulkEditorRequest {
+            action: BulkEditorActionView::MaxMorale,
+            scope: BulkEditorScopeView::Academy,
+        },
+    )
+    .expect("academy max morale");
+    assert!(academy_ids
+        .iter()
+        .all(|id| state.game.world.player(*id).expect("player").morale == 20));
 }
 
 #[test]

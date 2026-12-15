@@ -5,6 +5,7 @@ import type { ClubEditorRequest } from "../bindings";
 import {
   ConditionBar,
   Crest,
+  EditorActions,
   EntityLink,
   ErrorBlock,
   LoadingBlock,
@@ -13,6 +14,8 @@ import {
   Panel,
   PencilButton,
   PositionBadge,
+  SavedPill,
+  dirtyFieldClass,
   type Navigate,
 } from "../components/ui";
 import { cn, formatDate, formatMoney, ratingClass } from "../lib/format";
@@ -59,8 +62,10 @@ export function ClubScreen({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editor, setEditor] = useState<ClubEditorState | null>(null);
+  const [baseline, setBaseline] = useState<ClubEditorState | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -74,6 +79,7 @@ export function ClubScreen({
         if (!cancelled) {
           setClub(next);
           setEditor(clubEditorState(next));
+          setBaseline(clubEditorState(next));
         }
       })
       .catch((cause: unknown) => {
@@ -86,6 +92,26 @@ export function ClubScreen({
       cancelled = true;
     };
   }, [clubId]);
+
+  useEffect(() => {
+    if (!saved) return;
+    const timer = window.setTimeout(() => setSaved(false), 2400);
+    return () => window.clearTimeout(timer);
+  }, [saved]);
+
+  useEffect(() => {
+    if (!editorOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        if (baseline) setEditor(baseline);
+        setSaveError(null);
+        setEditorOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editorOpen, baseline]);
 
   if (loading) {
     return (
@@ -106,9 +132,17 @@ export function ClubScreen({
   }
 
   const starters = new Set(club.players.filter((player) => player.starter).map((player) => player.id));
+  const dirty =
+    editor !== null && baseline !== null && JSON.stringify(editor) !== JSON.stringify(baseline);
 
-  const saveEditor = async () => {
-    if (!editor) return;
+  const closeEditor = () => {
+    if (baseline) setEditor(baseline);
+    setSaveError(null);
+    setEditorOpen(false);
+  };
+
+  const saveEditor = async (closeAfter: boolean) => {
+    if (!editor || !dirty || saving) return;
     setSaving(true);
     setSaveError(null);
     try {
@@ -116,7 +150,10 @@ export function ClubScreen({
       const next = await commands.updateClub(request);
       setClub(next);
       setEditor(clubEditorState(next));
+      setBaseline(clubEditorState(next));
+      setSaved(true);
       onClubUpdated();
+      if (closeAfter) setEditorOpen(false);
     } catch (cause) {
       setSaveError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -151,11 +188,19 @@ export function ClubScreen({
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {saved ? <SavedPill /> : null}
           {editorEnabled ? (
             <PencilButton
               label={editorOpen ? "Close editor" : "Edit club"}
               active={editorOpen}
-              onClick={() => setEditorOpen((value) => !value)}
+              onClick={() => {
+                if (editorOpen) {
+                  closeEditor();
+                } else {
+                  if (baseline) setEditor(baseline);
+                  setEditorOpen(true);
+                }
+              }}
             />
           ) : null}
           <button
@@ -198,7 +243,10 @@ export function ClubScreen({
                 onChange={(event) =>
                   setEditor((current) => (current ? { ...current, name: event.target.value } : current))
                 }
-                className="h-7 border border-line bg-ink-950 px-2 text-[13px] tracking-normal text-paper outline-none focus:border-gold/50"
+                className={cn(
+                  "h-7 border px-2 text-[13px] tracking-normal text-paper outline-none focus:border-gold/50",
+                  dirtyFieldClass(Boolean(editor && baseline && editor.name !== baseline.name)),
+                )}
               />
             </label>
             <label className="flex flex-col gap-1 text-[13px] text-faint">
@@ -209,7 +257,10 @@ export function ClubScreen({
                 onChange={(event) =>
                   setEditor((current) => (current ? { ...current, shortName: event.target.value } : current))
                 }
-                className="h-7 border border-line bg-ink-950 px-2 text-[13px] tracking-normal text-paper outline-none focus:border-gold/50"
+                className={cn(
+                  "h-7 border px-2 text-[13px] tracking-normal text-paper outline-none focus:border-gold/50",
+                  dirtyFieldClass(Boolean(editor && baseline && editor.shortName !== baseline.shortName)),
+                )}
               />
             </label>
             <label className="flex flex-col gap-1 text-[13px] text-faint">
@@ -222,7 +273,10 @@ export function ClubScreen({
                 onChange={(event) =>
                   setEditor((current) => (current ? { ...current, reputation: Number(event.target.value) } : current))
                 }
-                className="h-7 border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-gold/50"
+                className={cn(
+                  "h-7 border px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-gold/50",
+                  dirtyFieldClass(Boolean(editor && baseline && editor.reputation !== baseline.reputation)),
+                )}
               />
             </label>
             <label className="flex flex-col gap-1 text-[13px] text-faint">
@@ -234,7 +288,10 @@ export function ClubScreen({
                 onChange={(event) =>
                   setEditor((current) => (current ? { ...current, balance: Number(event.target.value) } : current))
                 }
-                className="h-7 border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-gold/50"
+                className={cn(
+                  "h-7 border px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-gold/50",
+                  dirtyFieldClass(Boolean(editor && baseline && editor.balance !== baseline.balance)),
+                )}
               />
             </label>
             <label className="flex flex-col gap-1 text-[13px] text-faint">
@@ -246,7 +303,10 @@ export function ClubScreen({
                 onChange={(event) =>
                   setEditor((current) => (current ? { ...current, wageBudget: Number(event.target.value) } : current))
                 }
-                className="h-7 border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-gold/50"
+                className={cn(
+                  "h-7 border px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-gold/50",
+                  dirtyFieldClass(Boolean(editor && baseline && editor.wageBudget !== baseline.wageBudget)),
+                )}
               />
             </label>
             <label className="flex flex-col gap-1 text-[13px] text-faint">
@@ -256,7 +316,10 @@ export function ClubScreen({
                 onChange={(event) =>
                   setEditor((current) => (current ? { ...current, stadiumName: event.target.value } : current))
                 }
-                className="h-7 border border-line bg-ink-950 px-2 text-[13px] tracking-normal text-paper outline-none focus:border-gold/50"
+                className={cn(
+                  "h-7 border px-2 text-[13px] tracking-normal text-paper outline-none focus:border-gold/50",
+                  dirtyFieldClass(Boolean(editor && baseline && editor.stadiumName !== baseline.stadiumName)),
+                )}
               />
             </label>
             <label className="flex flex-col gap-1 text-[13px] text-faint">
@@ -268,7 +331,10 @@ export function ClubScreen({
                 onChange={(event) =>
                   setEditor((current) => (current ? { ...current, stadiumCapacity: Number(event.target.value) } : current))
                 }
-                className="h-7 border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-gold/50"
+                className={cn(
+                  "h-7 border px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-gold/50",
+                  dirtyFieldClass(Boolean(editor && baseline && editor.stadiumCapacity !== baseline.stadiumCapacity)),
+                )}
               />
             </label>
             <div className="grid grid-cols-2 gap-2">
@@ -281,14 +347,20 @@ export function ClubScreen({
                     onChange={(event) =>
                       setEditor((current) => (current ? { ...current, primaryColor: event.target.value.toUpperCase() } : current))
                     }
-                    className="h-7 w-7 border border-line bg-ink-950 p-0.5"
+                    className={cn(
+                      "h-7 w-7 border p-0.5",
+                      dirtyFieldClass(Boolean(editor && baseline && editor.primaryColor !== baseline.primaryColor)),
+                    )}
                   />
                   <input
                     value={editor.primaryColor}
                     onChange={(event) =>
                       setEditor((current) => (current ? { ...current, primaryColor: event.target.value } : current))
                     }
-                    className="h-7 min-w-0 flex-1 border border-line bg-ink-950 px-1 text-[13px] tabnum text-paper outline-none focus:border-gold/50"
+                    className={cn(
+                      "h-7 min-w-0 flex-1 border px-1 text-[13px] tabnum text-paper outline-none focus:border-gold/50",
+                      dirtyFieldClass(Boolean(editor && baseline && editor.primaryColor !== baseline.primaryColor)),
+                    )}
                   />
                 </span>
               </label>
@@ -301,32 +373,34 @@ export function ClubScreen({
                     onChange={(event) =>
                       setEditor((current) => (current ? { ...current, secondaryColor: event.target.value.toUpperCase() } : current))
                     }
-                    className="h-7 w-7 border border-line bg-ink-950 p-0.5"
+                    className={cn(
+                      "h-7 w-7 border p-0.5",
+                      dirtyFieldClass(Boolean(editor && baseline && editor.secondaryColor !== baseline.secondaryColor)),
+                    )}
                   />
                   <input
                     value={editor.secondaryColor}
                     onChange={(event) =>
                       setEditor((current) => (current ? { ...current, secondaryColor: event.target.value } : current))
                     }
-                    className="h-7 min-w-0 flex-1 border border-line bg-ink-950 px-1 text-[13px] tabnum text-paper outline-none focus:border-gold/50"
+                    className={cn(
+                      "h-7 min-w-0 flex-1 border px-1 text-[13px] tabnum text-paper outline-none focus:border-gold/50",
+                      dirtyFieldClass(Boolean(editor && baseline && editor.secondaryColor !== baseline.secondaryColor)),
+                    )}
                   />
                 </span>
               </label>
             </div>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-2">
-            <p className="text-[13px] leading-relaxed text-faint">
-              Balance is the club&apos;s spendable cash. Colours use hex values.
-            </p>
-            <button
-              type="button"
-              onClick={() => void saveEditor()}
-              disabled={saving}
-              className="h-7 border border-gold/50 bg-gold/15 px-3 text-[12px] font-semibold tracking-[0.1em] text-gold hover:bg-gold/25 disabled:opacity-50"
-            >
-              {saving ? "Saving…" : "Apply changes"}
-            </button>
-          </div>
+          <EditorActions
+            dirty={dirty}
+            saving={saving}
+            saved={saved}
+            hint="Balance is the club's spendable cash. Colours use hex values."
+            onSave={() => void saveEditor(false)}
+            onSaveClose={() => void saveEditor(true)}
+            onCancel={closeEditor}
+          />
         </Panel>
       ) : null}
 

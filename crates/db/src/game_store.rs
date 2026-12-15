@@ -275,9 +275,12 @@ mod tests {
         let mut value = serde_json::to_value(&game).expect("serialize game");
         let object = value.as_object_mut().expect("game object");
         for key in [
+            "match_details",
             "academy_stats",
             "academy_matches",
             "academy_goals",
+            "academy_matches_by_club",
+            "academy_goals_by_club",
             "season_facility_investment",
             "season_facility_upkeep",
         ] {
