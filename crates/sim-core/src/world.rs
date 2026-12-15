@@ -208,7 +208,45 @@ pub struct MatchResult {
     pub away_goals: u8,
 }
 
-/// One league fixture. `result` is `None` until the match has been played.
+/// Which competition a fixture belongs to. League fixtures default so world
+/// packs and pre-cup saves load unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FixtureCompetition {
+    #[default]
+    League,
+    DomesticCup,
+    ContinentalCup,
+}
+
+/// Knockout stage tag for cup fixtures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CupStage {
+    Group,
+    Preliminary,
+    RoundOf32,
+    RoundOf16,
+    QuarterFinal,
+    SemiFinal,
+    Final,
+}
+
+impl CupStage {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Group => "Group Stage",
+            Self::Preliminary => "Preliminary Round",
+            Self::RoundOf32 => "Round of 32",
+            Self::RoundOf16 => "Round of 16",
+            Self::QuarterFinal => "Quarter-Final",
+            Self::SemiFinal => "Semi-Final",
+            Self::Final => "Final",
+        }
+    }
+}
+
+/// One league or cup fixture. `result` is `None` until the match has been played.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fixture {
@@ -220,6 +258,22 @@ pub struct Fixture {
     pub home_club_id: ClubId,
     pub away_club_id: ClubId,
     pub result: Option<MatchResult>,
+    #[serde(default)]
+    pub competition: FixtureCompetition,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cup_id: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<CupStage>,
+}
+
+impl Fixture {
+    pub fn is_league(&self) -> bool {
+        self.competition == FixtureCompetition::League
+    }
+
+    pub fn is_cup(&self) -> bool {
+        self.competition != FixtureCompetition::League
+    }
 }
 
 impl Fixture {
@@ -771,12 +825,6 @@ impl World {
                     fixture.id
                 )));
             }
-            let league = leagues.get(&fixture.league_id).ok_or_else(|| {
-                WorldError::Invalid(format!(
-                    "fixture {} references missing league {}",
-                    fixture.id, fixture.league_id
-                ))
-            })?;
             let home = clubs.get(&fixture.home_club_id).ok_or_else(|| {
                 WorldError::Invalid(format!(
                     "fixture {} references missing home club {}",
@@ -789,15 +837,30 @@ impl World {
                     fixture.id, fixture.away_club_id
                 ))
             })?;
-            // Historical fixtures keep the division they were played in. Once
-            // promotion and relegation move a club, only current-season fixtures
-            // must agree with today's league membership.
-            let current_season_fixture = fixture.season_start_year >= self.season_start_year;
-            if current_season_fixture
-                && (home.league_id != league.id || away.league_id != league.id)
+            if fixture.competition == FixtureCompetition::League {
+                let league = leagues.get(&fixture.league_id).ok_or_else(|| {
+                    WorldError::Invalid(format!(
+                        "fixture {} references missing league {}",
+                        fixture.id, fixture.league_id
+                    ))
+                })?;
+                // Historical fixtures keep the division they were played in. Once
+                // promotion and relegation move a club, only current-season fixtures
+                // must agree with today's league membership.
+                let current_season_fixture = fixture.season_start_year >= self.season_start_year;
+                if current_season_fixture
+                    && (home.league_id != league.id || away.league_id != league.id)
+                {
+                    return Err(WorldError::Invalid(format!(
+                        "fixture {} mixes clubs from another league",
+                        fixture.id
+                    )));
+                }
+            } else if fixture.competition == FixtureCompetition::DomesticCup
+                && home.nation_id != away.nation_id
             {
                 return Err(WorldError::Invalid(format!(
-                    "fixture {} mixes clubs from another league",
+                    "domestic cup fixture {} crosses nations",
                     fixture.id
                 )));
             }

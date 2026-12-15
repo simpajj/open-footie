@@ -135,6 +135,10 @@ pub struct LiveMatchView {
     pub date_iso: String,
     pub venue: String,
     pub minute: u8,
+    pub max_minute: u8,
+    pub extra_time: bool,
+    pub shootout_home: Option<u8>,
+    pub shootout_away: Option<u8>,
     pub finished: bool,
     pub paused: bool,
     pub committed: bool,
@@ -207,6 +211,16 @@ fn live_match_view_from_report(
         date_iso: setup.date.to_iso(),
         venue: setup.venue_name.clone(),
         minute: report.minute,
+        max_minute: session.max_minute(),
+        extra_time: report.extra_time,
+        shootout_home: report
+            .shootout
+            .as_ref()
+            .map(|shootout| shootout.home_penalties),
+        shootout_away: report
+            .shootout
+            .as_ref()
+            .map(|shootout| shootout.away_penalties),
         finished: report.finished,
         paused,
         committed,

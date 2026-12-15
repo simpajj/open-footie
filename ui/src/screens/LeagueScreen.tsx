@@ -18,8 +18,10 @@ import {
   dirtyFieldClass,
   type Navigate,
 } from "../components/ui";
+import { CupCompetitionView } from "./CupCompetitionView";
 import { cn, ratingClass, sortLabel } from "../lib/format";
 import type {
+  Cups,
   Fixture,
   LeagueClubStatRow,
   LeagueLeaders,
@@ -119,6 +121,9 @@ export function LeagueScreen({
   onLeagueUpdated: () => void;
 }) {
   const [leagueId, setLeagueId] = useState(initialLeagueId ?? userLeagueId);
+  const [cupSelection, setCupSelection] = useState("none");
+  const [cups, setCups] = useState<Cups | null>(null);
+  const [cupsLoading, setCupsLoading] = useState(true);
   const [table, setTable] = useState<LeagueTable | null>(
     leagueId === userLeagueId ? initialTable : null,
   );
@@ -151,8 +156,26 @@ export function LeagueScreen({
   useEffect(() => {
     if (initialLeagueId && initialLeagueId !== leagueId) {
       setLeagueId(initialLeagueId);
+      setCupSelection("none");
     }
   }, [initialLeagueId, leagueId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setCupsLoading(true);
+    void commands
+      .getCups()
+      .then((next) => {
+        if (!cancelled) setCups(next);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setCupsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialTable]);
 
   useEffect(() => {
     if (leagueId === userLeagueId) {
@@ -425,7 +448,7 @@ export function LeagueScreen({
         </div>
         <div className="flex items-center gap-2">
           {saved ? <SavedPill /> : null}
-          {editorEnabled && league ? (
+          {cupSelection === "none" && editorEnabled && league ? (
             <PencilButton
               label={editorOpen ? "Close editor" : "Edit league"}
               active={editorOpen}
@@ -441,20 +464,34 @@ export function LeagueScreen({
             />
           ) : null}
           <label className="flex items-center gap-2 text-[13px] text-faint">
-            Division
+            Competition
             <select
-              value={leagueId}
+              value={cupSelection === "none" ? `league:${leagueId}` : cupSelection}
               onChange={(event) => {
-                setLeagueId(Number(event.target.value));
+                const value = event.target.value;
                 setEditorOpen(false);
+                if (value.startsWith("league:")) {
+                  setCupSelection("none");
+                  setLeagueId(Number(value.slice("league:".length)));
+                } else {
+                  setCupSelection(value);
+                }
               }}
-              className="h-8 rounded-md border border-line bg-ink-900 px-2 text-[13px] text-paper outline-none focus:border-emerald-400/40"
+              className="h-8 max-w-[260px] rounded-md border border-line bg-ink-900 px-2 text-[13px] text-paper outline-none focus:border-emerald-400/40"
             >
               {leagues.map((entry) => (
-                <option key={entry.id} value={entry.id}>
+                <option key={entry.id} value={`league:${entry.id}`}>
                   {entry.nation} · {entry.name}
                 </option>
               ))}
+              {(cups?.domestic ?? []).map((cup) => (
+                <option key={`domestic:${cup.id}`} value={`domestic:${cup.id}`}>
+                  {cup.nationName} · {cup.name}
+                </option>
+              ))}
+              {cups?.continental ? (
+                <option value="continental">{cups.continental.name}</option>
+              ) : null}
             </select>
           </label>
         </div>
@@ -462,7 +499,7 @@ export function LeagueScreen({
 
       {error ? <ErrorBlock message={error} /> : null}
 
-      {editorEnabled && league && editorOpen ? (
+      {cupSelection === "none" && editorEnabled && league && editorOpen ? (
         <Panel
           title="League editor"
           bodyClassName="flex flex-col gap-2 p-3"
@@ -507,6 +544,18 @@ export function LeagueScreen({
         </Panel>
       ) : null}
 
+      {cupSelection !== "none" ? (
+        <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+          <CupCompetitionView
+            cups={cups}
+            selection={cupSelection}
+            userClubId={userClubId}
+            loading={cupsLoading}
+            onNavigate={onNavigate}
+          />
+        </div>
+      ) : (
+      <>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Segmented
           options={[
@@ -805,6 +854,8 @@ export function LeagueScreen({
           />
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }

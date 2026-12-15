@@ -250,6 +250,9 @@ pub fn generate_world_with_free_agents(config: &WorldGenConfig, free_agents: usi
                     home_club_id: scheduled.home,
                     away_club_id: scheduled.away,
                     result: None,
+                    competition: crate::FixtureCompetition::League,
+                    cup_id: None,
+                    stage: None,
                 });
                 next_fixture_id += 1;
             }

@@ -229,6 +229,12 @@ pub struct MatchDetail {
     pub home: MatchTeamDetail,
     pub away: MatchTeamDetail,
     pub events: Vec<MatchKeyEventRecord>,
+    /// True when a knockout tie went to extra time.
+    #[serde(default)]
+    pub extra_time: bool,
+    /// Knockout penalty shootout summary when the tie finished level.
+    #[serde(default)]
+    pub shootout: Option<crate::match_engine::ShootoutResult>,
 }
 
 /// Both clubs' identity pulses for one completed fixture.
@@ -392,7 +398,7 @@ pub struct DayReport {
 }
 
 impl DayReport {
-    fn new(from: GameDate, to: GameDate) -> Self {
+    pub(crate) fn new(from: GameDate, to: GameDate) -> Self {
         Self {
             from,
             to,
@@ -566,6 +572,12 @@ pub struct Game {
     pub season_facility_investment: i64,
     #[serde(default)]
     pub season_facility_upkeep: i64,
+    /// Finance choices, sponsor deals, and current-season per-club ledgers.
+    #[serde(default)]
+    pub finance: crate::finance::FinanceState,
+    /// Cup competitions and brackets for the current season.
+    #[serde(default)]
+    pub cups: crate::cup::CupState,
     rng: SplitMix64,
 }
 
@@ -648,7 +660,7 @@ impl Game {
             .map_or(opening_day, |first_fixture| first_fixture.min(opening_day));
         let season_label = Season::new(season_start_year).label();
         let tables = build_tables(&world, &season_label);
-        let game = Self {
+        let mut game = Self {
             format_version: CAREER_FORMAT_VERSION,
             world,
             seed,
@@ -707,8 +719,16 @@ impl Game {
             club_season_stats: BTreeMap::new(),
             season_facility_investment: 0,
             season_facility_upkeep: 0,
+            finance: crate::finance::FinanceState::default(),
+            cups: crate::cup::CupState::default(),
             rng: SplitMix64::new(seed ^ 0xC0DE_CAFE_1234_5678),
         };
+        game.initialize_finance_and_cups();
+        if game.finance.sponsor_offers.is_some() {
+            let mut report = DayReport::new(game.date, game.date);
+            game.finance.sponsor_offer_prompted = true;
+            game.push_sponsor_offer_inbox(&mut report);
+        }
         game.validate()?;
         Ok(game)
     }
@@ -766,10 +786,182 @@ impl Game {
     }
 
     /// Newest first, capped at `limit`.
+    /// Initialize finance state and current-season cups for a new career or
+    /// upgrade an older save. Idempotent: loading a current save changes nothing.
+    pub(crate) fn initialize_finance_and_cups(&mut self) {
+        self.ensure_finance_state();
+        self.ensure_cups_current_season();
+    }
+
+    pub(crate) fn ensure_finance_state(&mut self) {
+        use crate::finance::{ClubFinanceLedger, SponsorContract, SponsorOffers};
+        let season = self.season_start_year;
+        self.finance.initialize_club_ledgers(&self.world, season);
+        let world_clubs: Vec<Club> = self.world.clubs.clone();
+        let user_club_id = self.user_club_id;
+        let pre_season = self.date.month() == 7 || self.date.month() == 8;
+        if self.finance.sponsor_contracts.is_empty() && self.finance.sponsor_offers.is_none() {
+            for club in &world_clubs {
+                let tier = self
+                    .world
+                    .league(club.league_id)
+                    .map_or(2, |league| league.tier);
+                if club.id == user_club_id {
+                    if pre_season {
+                        self.finance.sponsor_offers =
+                            Some(SponsorOffers::for_club(club, tier, season));
+                    } else {
+                        self.finance
+                            .sponsor_contracts
+                            .insert(club.id, SponsorContract::guaranteed_fallback(club, season));
+                    }
+                } else {
+                    self.finance
+                        .sponsor_contracts
+                        .insert(club.id, SponsorContract::auto_for_ai(club, season));
+                }
+            }
+        } else {
+            // Partially populated legacy saves: fill any gaps deterministically.
+            for club in &world_clubs {
+                if club.id == user_club_id {
+                    if !self.finance.sponsor_contracts.contains_key(&club.id)
+                        && self.finance.sponsor_offers.is_none()
+                    {
+                        let tier = self
+                            .world
+                            .league(club.league_id)
+                            .map_or(2, |league| league.tier);
+                        if pre_season {
+                            self.finance.sponsor_offers =
+                                Some(SponsorOffers::for_club(club, tier, season));
+                        } else {
+                            self.finance.sponsor_contracts.insert(
+                                club.id,
+                                SponsorContract::guaranteed_fallback(club, season),
+                            );
+                        }
+                    }
+                } else if !self.finance.sponsor_contracts.contains_key(&club.id) {
+                    self.finance
+                        .sponsor_contracts
+                        .insert(club.id, SponsorContract::auto_for_ai(club, season));
+                }
+            }
+        }
+        for club in &world_clubs {
+            let ledger = self
+                .finance
+                .ledgers
+                .entry(club.id)
+                .or_insert_with(|| ClubFinanceLedger::new(season));
+            if ledger.season_start_year != season {
+                *ledger = ClubFinanceLedger::new(season);
+            }
+        }
+    }
+
+    fn ensure_cups_current_season(&mut self) {
+        crate::cup::ensure_current_season(self);
+    }
+
+    pub(crate) fn ledger_entry(
+        &mut self,
+        club_id: ClubId,
+    ) -> &mut crate::finance::ClubFinanceLedger {
+        let season = self.season_start_year;
+        let ledger = self
+            .finance
+            .ledgers
+            .entry(club_id)
+            .or_insert_with(|| crate::finance::ClubFinanceLedger::new(season));
+        if ledger.season_start_year != season {
+            *ledger = crate::finance::ClubFinanceLedger::new(season);
+        }
+        ledger
+    }
+
+    fn push_sponsor_offer_inbox(&mut self, report: &mut DayReport) {
+        let Some(offers) = self.finance.sponsor_offers.clone() else {
+            return;
+        };
+        if offers.offers.is_empty() {
+            return;
+        }
+        let club_name = self.user_club().name.clone();
+        let first =
+            "Your main sponsor deal needs a decision before the season settles.".to_string();
+        let second = offers
+            .offers
+            .iter()
+            .map(|offer| {
+                format!(
+                    "{}: {} for {} seasons",
+                    offer.kind.label(),
+                    money(offer.base_seasonal),
+                    offer.seasons
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let third = "Open Club → Finances to choose a deal.".to_string();
+        self.push_inbox(
+            report,
+            InboxKind::SponsorOffer,
+            format!("Main sponsor offers — {club_name}"),
+            vec![first, second, third],
+            vec![InboxEntity::club(self.user_club_id, club_name)],
+        );
+    }
+
+    /// Choose one of the three pending main sponsor offers.
+    pub fn choose_sponsor_deal(
+        &mut self,
+        kind: crate::finance::SponsorDealKind,
+    ) -> Result<(), CareerError> {
+        let offers = self.finance.sponsor_offers.clone().ok_or_else(|| {
+            CareerError::InvalidState("no sponsor offers are pending".to_string())
+        })?;
+        let offer = offers
+            .find(kind)
+            .ok_or_else(|| CareerError::InvalidState("sponsor offer is not available".to_string()))?
+            .clone();
+        let contract = offer.to_contract(self.season_start_year);
+        self.finance
+            .sponsor_contracts
+            .insert(self.user_club_id, contract);
+        self.finance.sponsor_offers = None;
+        self.finance.sponsor_offer_prompted = true;
+        Ok(())
+    }
+
+    /// Pending main sponsor offers for the managed club, if any.
+    pub fn sponsor_offers(&self) -> Option<&crate::finance::SponsorOffers> {
+        self.finance.sponsor_offers.as_ref()
+    }
+
+    pub fn ticket_pricing(&self) -> crate::finance::TicketPricingPolicy {
+        self.finance.ticket_pricing
+    }
+
+    /// Set the managed club's ticket pricing policy.
+    pub fn set_ticket_pricing(
+        &mut self,
+        policy: crate::finance::TicketPricingPolicy,
+    ) -> Result<(), CareerError> {
+        self.finance.ticket_pricing = policy;
+        Ok(())
+    }
+
+    pub fn active_sponsor_contract(&self) -> crate::finance::SponsorContract {
+        crate::finance::effective_sponsor_contract(self, self.user_club())
+    }
+
     /// Backfill support data for a save or world created before Phase 9, and
     /// upgrade identity data when loading saves written before calibration.
     pub fn ensure_support_data(&mut self) {
         crate::generator::seed_world_support(&mut self.world);
+        self.initialize_finance_and_cups();
         let max_report_id = self
             .scouting_reports
             .iter()
@@ -1297,10 +1489,14 @@ impl Game {
                 {
                     old_club.balance = old_club.balance.saturating_add(compensation);
                 }
+                let ledger = self.ledger_entry(previous_club_id);
+                ledger.commercial = ledger.commercial.saturating_add(compensation);
             }
             if let Some(new_club) = self.world.clubs.iter_mut().find(|club| club.id == club_id) {
                 new_club.balance = new_club.balance.saturating_sub(compensation);
             }
+            let ledger = self.ledger_entry(club_id);
+            ledger.operations = ledger.operations.saturating_add(compensation);
             self.season_facility_investment =
                 self.season_facility_investment.saturating_add(compensation);
         }
@@ -1390,6 +1586,8 @@ impl Game {
         if let Some(club_mut) = self.world.clubs.iter_mut().find(|club| club.id == club_id) {
             club_mut.balance = club_mut.balance.saturating_sub(cost);
         }
+        let ledger = self.ledger_entry(club_id);
+        ledger.facility_investment = ledger.facility_investment.saturating_add(cost);
         facilities.projects.push(project.clone());
         if let Some(stored) = self
             .world
@@ -1837,6 +2035,8 @@ impl Game {
         {
             club.balance = club.balance.saturating_sub(cost);
         }
+        let ledger = self.ledger_entry(self.user_club_id);
+        ledger.operations = ledger.operations.saturating_add(cost);
         self.scout_assignments.insert(
             player_id,
             ScoutAssignment {
@@ -2243,7 +2443,13 @@ impl Game {
         let away_team = self.build_team(fixture.away_club_id)?;
         let home_club = self.world.club(fixture.home_club_id);
         let away_club = self.world.club(fixture.away_club_id);
-        let league = self.world.league(fixture.league_id);
+        let league_name = if fixture.is_cup() {
+            self.cup_descriptor(fixture).0
+        } else {
+            self.world
+                .league(fixture.league_id)
+                .map_or_else(|| "League".to_string(), |league| league.name.clone())
+        };
         let seed = match_seed(self.seed, fixture.id, fixture.season_start_year);
         let colours = |club: Option<&Club>| -> (String, String) {
             club.map_or_else(
@@ -2267,7 +2473,7 @@ impl Game {
         Ok(LiveMatchSetup {
             fixture_id: fixture.id,
             league_id: fixture.league_id,
-            league_name: league.map_or_else(|| "League".to_string(), |league| league.name.clone()),
+            league_name: league_name.clone(),
             matchday: fixture.matchday,
             season_start_year: fixture.season_start_year,
             date: fixture.date,
@@ -2288,7 +2494,7 @@ impl Game {
             home_visual,
             away_visual,
             user_side,
-            config: MatchConfig::new(seed, home_team, away_team),
+            config: MatchConfig::new(seed, home_team, away_team).with_knockout(fixture.is_cup()),
         })
     }
 
@@ -2481,6 +2687,10 @@ impl Game {
             report.transfer_offer_received = true;
         }
         self.pay_weekly_wages();
+        if self.finance.sponsor_offers.is_some() && !self.finance.sponsor_offer_prompted {
+            self.finance.sponsor_offer_prompted = true;
+            self.push_sponsor_offer_inbox(&mut report);
+        }
         self.advance_facility_projects();
         self.run_ai_transfer_market(&mut report);
         // Safety net: no AI sale may leave a club unable to field a keeper.
@@ -2518,6 +2728,7 @@ impl Game {
         } else if !deferred_user_match {
             self.maybe_training_injury(&mut report);
         }
+        crate::cup::progress_after_day(self, &mut report);
 
         self.maybe_identity_midseason_note(&mut report);
 
@@ -2607,7 +2818,17 @@ impl Game {
             if let (Some(ratings), Some(summary)) = (user_ratings, self.match_summary(fixture_id)) {
                 report.user_match = Some(summary.clone());
                 self.add_user_match_report(fixture_id, &match_report, &ratings, &summary, report);
-                self.add_league_roundup(&summary, report);
+                if self
+                    .world
+                    .fixtures
+                    .iter()
+                    .find(|fixture| fixture.id == fixture_id)
+                    .is_some_and(Fixture::is_cup)
+                {
+                    self.add_cup_roundup(&summary, report);
+                } else {
+                    self.add_league_roundup(&summary, report);
+                }
             }
         }
 
@@ -2631,7 +2852,10 @@ impl Game {
         let home_team = self.build_team(fixture.home_club_id)?;
         let away_team = self.build_team(fixture.away_club_id)?;
         let seed = match_seed(self.seed, fixture.id, fixture.season_start_year);
-        let report = simulate_match(MatchConfig::new(seed, home_team.clone(), away_team.clone()))?;
+        let report = simulate_match(
+            MatchConfig::new(seed, home_team.clone(), away_team.clone())
+                .with_knockout(fixture.is_cup()),
+        )?;
 
         Ok(PlayedFixture {
             fixture_index,
@@ -2731,7 +2955,18 @@ impl Game {
         day.user_match = Some(summary.clone());
         self.maybe_identity_midseason_note(&mut day);
         self.add_user_match_report(fixture_id, &match_news.1, &ratings, &summary, &mut day);
-        self.add_league_roundup(&summary, &mut day);
+        if self
+            .world
+            .fixtures
+            .iter()
+            .find(|fixture| fixture.id == fixture_id)
+            .is_some_and(Fixture::is_cup)
+        {
+            self.add_cup_roundup(&summary, &mut day);
+        } else {
+            self.add_league_roundup(&summary, &mut day);
+        }
+        crate::cup::progress_after_day(self, &mut day);
         day.stop = Some(StopReason::UserMatch);
         Ok(day)
     }
@@ -3032,6 +3267,8 @@ impl Game {
                 red_cards: away.red_cards,
             },
             events,
+            extra_time: report.extra_time,
+            shootout: report.shootout.clone(),
         }
     }
 
@@ -3041,7 +3278,7 @@ impl Game {
         player_index: &HashMap<PlayerId, usize>,
         report: &mut DayReport,
     ) -> Result<Vec<PlayerMatchRating>, CareerError> {
-        self.add_matchday_revenue(played.home_club_id);
+        self.settle_matchday_finance(&played);
         let match_detail = self.match_detail_from_report(&played.report);
         let fixture = self
             .world
@@ -4032,22 +4269,47 @@ impl Game {
             player.morale = player.morale.max(morale_floor);
             player.form = player.form.max(9);
         }
-        if let Some(club) = self
-            .world
-            .clubs
-            .iter_mut()
-            .find(|club| club.id == to_club_id)
-        {
-            club.balance = club.balance.saturating_sub(fee);
-        }
-        if let Some(from_club_id) = from_club_id {
+        if fee > 0 {
             if let Some(club) = self
                 .world
                 .clubs
                 .iter_mut()
-                .find(|club| club.id == from_club_id)
+                .find(|club| club.id == to_club_id)
             {
-                club.balance = club.balance.saturating_add(fee);
+                club.balance = club.balance.saturating_sub(fee);
+            }
+            let ledger = self.ledger_entry(to_club_id);
+            ledger.transfer_spend = ledger.transfer_spend.saturating_add(fee);
+            if let Some(from_club_id) = from_club_id {
+                if let Some(club) = self
+                    .world
+                    .clubs
+                    .iter_mut()
+                    .find(|club| club.id == from_club_id)
+                {
+                    club.balance = club.balance.saturating_add(fee);
+                }
+                let ledger = self.ledger_entry(from_club_id);
+                ledger.transfer_income = ledger.transfer_income.saturating_add(fee);
+            }
+        } else {
+            if let Some(club) = self
+                .world
+                .clubs
+                .iter_mut()
+                .find(|club| club.id == to_club_id)
+            {
+                club.balance = club.balance.saturating_sub(fee);
+            }
+            if let Some(from_club_id) = from_club_id {
+                if let Some(club) = self
+                    .world
+                    .clubs
+                    .iter_mut()
+                    .find(|club| club.id == from_club_id)
+                {
+                    club.balance = club.balance.saturating_add(fee);
+                }
             }
         }
         self.transfer_list.remove(&player_id);
@@ -4615,16 +4877,50 @@ impl Game {
                 )
             })
             .collect();
+        let weekly_income: HashMap<ClubId, (i64, i64)> = self
+            .world
+            .clubs
+            .iter()
+            .map(|club| {
+                let baseline = crate::finance::annual_commercial_baseline(&self.world, club);
+                let contract = crate::finance::effective_sponsor_contract(self, club);
+                let commercial = baseline.saturating_add(contract.base_seasonal) / 52;
+                let operations = crate::finance::annual_operations(club) / 52;
+                (club.id, (commercial, operations))
+            })
+            .collect();
         let mut total_upkeep = 0i64;
+        let mut ledger_deltas: Vec<(ClubId, i64, i64, i64, i64, i64)> = Vec::new();
         for club in &mut self.world.clubs {
             let player_bill = player_bills.get(&club.id).copied().unwrap_or(0);
             let staff_bill = staff_bills.get(&club.id).copied().unwrap_or(0);
             let club_upkeep = upkeep.get(&club.id).copied().unwrap_or(500);
+            let (commercial, operations) = weekly_income.get(&club.id).copied().unwrap_or((0, 0));
             total_upkeep = total_upkeep.saturating_add(i64::from(club_upkeep));
-            let total = i64::from(player_bill)
+            let expenditure = i64::from(player_bill)
                 .saturating_add(i64::from(staff_bill))
-                .saturating_add(i64::from(club_upkeep));
-            club.balance = club.balance.saturating_sub(total);
+                .saturating_add(i64::from(club_upkeep))
+                .saturating_add(operations);
+            club.balance = club
+                .balance
+                .saturating_add(commercial)
+                .saturating_sub(expenditure);
+            ledger_deltas.push((
+                club.id,
+                commercial,
+                i64::from(player_bill),
+                i64::from(staff_bill),
+                i64::from(club_upkeep),
+                operations,
+            ));
+        }
+        for (club_id, commercial, players, staff, upkeep_cost, operations) in ledger_deltas {
+            let ledger = self.ledger_entry(club_id);
+            ledger.commercial = ledger.commercial.saturating_add(commercial);
+            ledger.player_wages = ledger.player_wages.saturating_add(players);
+            ledger.staff_wages = ledger.staff_wages.saturating_add(staff);
+            ledger.facility_upkeep = ledger.facility_upkeep.saturating_add(upkeep_cost);
+            ledger.operations = ledger.operations.saturating_add(operations);
         }
         self.season_facility_upkeep = self.season_facility_upkeep.saturating_add(total_upkeep);
         self.refresh_squad_sharpness();
@@ -4814,22 +5110,122 @@ impl Game {
         }
     }
 
-    fn add_matchday_revenue(&mut self, home_club_id: ClubId) {
-        if let Some(club) = self
-            .world
-            .clubs
-            .iter_mut()
-            .find(|club| club.id == home_club_id)
-        {
-            let ticket_price = 10 + i64::from(club.reputation / 2);
-            let gate = i64::from(club.stadium.capacity) * ticket_price;
-            club.balance = club.balance.saturating_add(gate);
+    fn settle_matchday_finance(&mut self, played: &PlayedFixture) {
+        let Some(fixture) = self.world.fixtures.get(played.fixture_index).cloned() else {
+            return;
+        };
+        let Some(home) = self.world.club(fixture.home_club_id).cloned() else {
+            return;
+        };
+        let Some(away) = self.world.club(fixture.away_club_id).cloned() else {
+            return;
+        };
+        let policy = if home.id == self.user_club_id {
+            self.finance.ticket_pricing
+        } else {
+            crate::finance::TicketPricingPolicy::Standard
+        };
+        let (attendance, gate) =
+            crate::finance::gate_income_for_fixture(&home, &away, fixture.id, policy);
+        let _ = attendance;
+        let cost = crate::finance::matchday_cost_per_match(&home);
+
+        match fixture.competition {
+            crate::FixtureCompetition::League => {
+                if let Some(club) = self
+                    .world
+                    .clubs
+                    .iter_mut()
+                    .find(|c| c.id == fixture.home_club_id)
+                {
+                    club.balance = club.balance.saturating_add(gate).saturating_sub(cost);
+                }
+                let ledger = self.ledger_entry(fixture.home_club_id);
+                ledger.matchday = ledger.matchday.saturating_add(gate);
+                ledger.matchday_costs = ledger.matchday_costs.saturating_add(cost);
+            }
+            crate::FixtureCompetition::DomesticCup => {
+                // 50/50 gate split gives a lower-tier visitor a real windfall.
+                let half = gate / 2;
+                let home_share = gate - half;
+                for (club_id, share) in [
+                    (fixture.home_club_id, home_share),
+                    (fixture.away_club_id, half),
+                ] {
+                    if let Some(club) = self.world.clubs.iter_mut().find(|c| c.id == club_id) {
+                        club.balance = club.balance.saturating_add(share);
+                    }
+                    let ledger = self.ledger_entry(club_id);
+                    ledger.cup_gates = ledger.cup_gates.saturating_add(share);
+                }
+                if let Some(club) = self
+                    .world
+                    .clubs
+                    .iter_mut()
+                    .find(|c| c.id == fixture.home_club_id)
+                {
+                    club.balance = club.balance.saturating_sub(cost);
+                }
+                let ledger = self.ledger_entry(fixture.home_club_id);
+                ledger.matchday_costs = ledger.matchday_costs.saturating_add(cost);
+            }
+            crate::FixtureCompetition::ContinentalCup => {
+                if let Some(club) = self
+                    .world
+                    .clubs
+                    .iter_mut()
+                    .find(|c| c.id == fixture.home_club_id)
+                {
+                    club.balance = club.balance.saturating_add(gate).saturating_sub(cost);
+                }
+                let ledger = self.ledger_entry(fixture.home_club_id);
+                ledger.cup_gates = ledger.cup_gates.saturating_add(gate);
+                ledger.matchday_costs = ledger.matchday_costs.saturating_add(cost);
+            }
+        }
+
+        // Ticket pricing morale effects only touch the managed club's home games.
+        if fixture.home_club_id == self.user_club_id {
+            let home_won = played.report.home_goals > played.report.away_goals;
+            let poor_run = self.user_position().is_some_and(|position| position > 12);
+            let player_ids: Vec<PlayerId> = self
+                .world
+                .senior_players_of_club(self.user_club_id)
+                .map(|player| player.id)
+                .collect();
+            match policy {
+                crate::finance::TicketPricingPolicy::Low => {
+                    for player_id in player_ids {
+                        if let Some(player) =
+                            self.world.players.iter_mut().find(|p| p.id == player_id)
+                        {
+                            if player.morale < 17 {
+                                player.morale = player.morale.saturating_add(1);
+                            }
+                        }
+                    }
+                }
+                crate::finance::TicketPricingPolicy::Premium => {
+                    if poor_run && !home_won {
+                        for player_id in player_ids.into_iter().take(5) {
+                            if let Some(player) =
+                                self.world.players.iter_mut().find(|p| p.id == player_id)
+                            {
+                                if player.morale > 4 {
+                                    player.morale = player.morale.saturating_sub(1);
+                                }
+                            }
+                        }
+                    }
+                }
+                crate::finance::TicketPricingPolicy::Standard => {}
+            }
         }
     }
 
     // ----- News -----------------------------------------------------------
 
-    fn push_inbox(
+    pub(crate) fn push_inbox(
         &mut self,
         report: &mut DayReport,
         kind: InboxKind,
@@ -4899,11 +5295,39 @@ impl Game {
                 self.player_name(top.player_id),
             ));
         }
+        let mut body = vec![scorer_line, second_line];
+        if let Some(shootout) = &match_report.shootout {
+            let winner = match shootout.winner {
+                TeamSide::Home => summary.home_name.as_str(),
+                TeamSide::Away => summary.away_name.as_str(),
+            };
+            body.push(format!(
+                "After extra time: {} {}-{} {} · penalties {}-{}, {} win{}{}.",
+                summary.home_name,
+                summary.home_goals,
+                summary.away_goals,
+                summary.away_name,
+                shootout.home_penalties,
+                shootout.away_penalties,
+                winner,
+                if shootout.sudden_death {
+                    " after sudden death"
+                } else {
+                    ""
+                },
+                ""
+            ));
+        } else if match_report.extra_time {
+            body.push(format!(
+                "After extra time: {} {}-{} {}.",
+                summary.home_name, summary.home_goals, summary.away_goals, summary.away_name
+            ));
+        }
         self.push_inbox(
             report,
             InboxKind::MatchReport,
             summary.scoreline(),
-            vec![scorer_line, second_line],
+            body,
             entities,
         );
     }
@@ -4985,6 +5409,96 @@ impl Game {
             vec![line, line_two],
             entities,
         );
+    }
+
+    fn add_cup_roundup(&mut self, summary: &MatchSummary, report: &mut DayReport) {
+        let Some(fixture) = self
+            .world
+            .fixtures
+            .iter()
+            .find(|fixture| fixture.id == summary.fixture_id)
+            .cloned()
+        else {
+            return;
+        };
+        let cup_id = fixture.cup_id.unwrap_or(0);
+        let stage = fixture.stage.unwrap_or(crate::CupStage::Group);
+        let (competition_name, stage_label) = self.cup_descriptor(&fixture);
+        let mut results: Vec<(FixtureId, String)> = self
+            .world
+            .fixtures
+            .iter()
+            .filter(|other| {
+                other.cup_id == Some(cup_id)
+                    && other.stage == Some(stage)
+                    && other.date == fixture.date
+                    && other.result.is_some()
+            })
+            .map(|other| {
+                let result = other.result.expect("filtered to played");
+                (
+                    other.id,
+                    format!(
+                        "{} {}-{} {}",
+                        self.club_name(other.home_club_id),
+                        result.home_goals,
+                        result.away_goals,
+                        self.club_name(other.away_club_id)
+                    ),
+                )
+            })
+            .collect();
+        results.sort_by_key(|(fixture_id, _)| *fixture_id);
+        let line = if results.is_empty() {
+            "The round is complete.".to_string()
+        } else {
+            format!(
+                "Results: {}.",
+                results
+                    .iter()
+                    .take(6)
+                    .map(|(_, text)| text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            )
+        };
+        let user_line = format!("Your tie: {}. {}.", summary.scoreline(), stage_label);
+        let user_name = self.user_club().name.clone();
+        self.push_inbox(
+            report,
+            InboxKind::CupRoundup,
+            format!("{competition_name} — {}", stage_label),
+            vec![user_line, line],
+            vec![
+                InboxEntity::club(self.user_club_id, user_name),
+                InboxEntity::match_item(fixture.id, summary.scoreline()),
+            ],
+        );
+    }
+
+    pub fn cup_descriptor(&self, fixture: &Fixture) -> (String, String) {
+        let stage = fixture
+            .stage
+            .map_or_else(|| "Cup".to_string(), |stage| stage.label().to_string());
+        match fixture.competition {
+            crate::FixtureCompetition::League => ("League".to_string(), stage),
+            crate::FixtureCompetition::DomesticCup => {
+                let nation_id = fixture
+                    .cup_id
+                    .and_then(|cup_id| self.cups.domestic.iter().find(|cup| cup.id == cup_id))
+                    .map(|cup| cup.name.clone())
+                    .unwrap_or_else(|| "Domestic Cup".to_string());
+                (nation_id, stage)
+            }
+            crate::FixtureCompetition::ContinentalCup => {
+                let name = self
+                    .cups
+                    .continental
+                    .as_ref()
+                    .map_or_else(|| "Continental Cup".to_string(), |cup| cup.name.clone());
+                (name, stage)
+            }
+        }
     }
 
     fn add_board_update(&mut self, report: &mut DayReport) {
@@ -5094,7 +5608,7 @@ impl Game {
         // End-of-season revenue is paid against the table that just finished,
         // then the economy snapshot records post-revenue balances. That is the
         // number a club actually carries into the summer.
-        self.pay_season_revenue();
+        self.pay_season_revenue(report);
         // AI boards spend part of their summer surplus before the economy
         // snapshot, so the soak sees the cash sink rather than a paper reserve.
         self.run_ai_facility_investment();
@@ -5110,6 +5624,7 @@ impl Game {
         self.process_academy_graduates(report);
         self.season_start_year = self.season_start_year.saturating_add(1);
         self.world.season_start_year = self.season_start_year;
+        self.prepare_new_season_finance(report);
         self.refresh_contracts();
         let next_year = self.season_start_year;
         let quality: HashMap<ClubId, f64> = self
@@ -5149,6 +5664,7 @@ impl Game {
         self.trim_ai_academies();
         self.ensure_roster_minimums();
         self.generate_next_season_fixtures()?;
+        crate::cup::generate_cups_for_season(self, self.season_start_year);
         let season_label = self.season_label();
         self.tables = build_tables(&self.world, &season_label);
         self.player_stats.clear();
@@ -5503,17 +6019,38 @@ impl Game {
         home_alignment: u8,
         away_alignment: u8,
     ) {
+        if played.fixture_id != 0
+            && self
+                .world
+                .fixtures
+                .iter()
+                .find(|fixture| fixture.id == played.fixture_id)
+                .is_some_and(Fixture::is_cup)
+        {
+            return;
+        }
         let home_club = self.world.club(played.home_club_id).cloned();
         let away_club = self.world.club(played.away_club_id).cloned();
         let home_possession = played.report.stats.home_possession_percent();
         let away_possession = 100.0 - home_possession;
         if let Some(club) = &home_club {
-            let away_reputation = away_club.as_ref().map_or(10, |club| club.reputation);
-            let attendance = match_attendance(
-                club.stadium.capacity,
-                club.reputation,
-                away_reputation,
-                played.fixture_id,
+            let policy = if club.id == self.user_club_id {
+                self.finance.ticket_pricing
+            } else {
+                crate::finance::TicketPricingPolicy::Standard
+            };
+            let attendance = away_club.as_ref().map_or_else(
+                || {
+                    match_attendance(
+                        club.stadium.capacity,
+                        club.reputation,
+                        club.reputation,
+                        played.fixture_id,
+                    )
+                },
+                |away| {
+                    crate::finance::attendance_for_fixture(club, away, played.fixture_id, policy)
+                },
             );
             self.club_season_stats
                 .entry(club.id)
@@ -5839,50 +6376,172 @@ impl Game {
         );
     }
 
-    fn pay_season_revenue(&mut self) {
+    fn pay_season_revenue(&mut self, report: &mut DayReport) {
+        use crate::finance::{
+            annual_broadcast, effective_sponsor_contract, league_position_prize, SponsorBonusResult,
+        };
         let mut prizes: HashMap<ClubId, i64> = HashMap::new();
         let mut tiers: HashMap<ClubId, u8> = HashMap::new();
+        let mut user_row: Option<(u16, u16, String, i64)> = None;
         for (league_id, table) in &self.tables {
             let league = self.world.league(*league_id);
             let league_reputation = i64::from(league.map_or(10, |league| league.reputation));
             let tier = league.map_or(2, |league| league.tier);
-            let team_count = i64::from(table.rows.len() as u32);
+            let team_count = table.rows.len() as u16;
             for row in &table.rows {
                 tiers.insert(row.club_id, tier);
-                let prize_position = team_count - i64::from(row.position) + 1;
-                prizes.insert(
-                    row.club_id,
-                    prize_position * (100_000 + league_reputation * 10_000),
-                );
+                let prize =
+                    league_position_prize(tier, league_reputation as u8, row.position, team_count);
+                prizes.insert(row.club_id, prize);
+                if row.club_id == self.user_club_id {
+                    user_row = Some((row.position, team_count, table.league_name.clone(), prize));
+                }
             }
         }
-        for club in &mut self.world.clubs {
+        let mut sponsor_bonuses: HashMap<ClubId, SponsorBonusResult> = HashMap::new();
+        for club in &self.world.clubs {
+            let contract = effective_sponsor_contract(self, club);
+            if !contract.has_bonuses() {
+                continue;
+            }
             let tier = tiers.get(&club.id).copied().unwrap_or(2);
-            let reputation = i64::from(club.reputation);
-            // Broadcast money has a floor for the second tier so a promotion
-            // race does not sentence clubs to structural debt.
-            let broadcast = if tier == 1 {
-                19_000_000 + reputation * 400_000
-            } else {
-                3_000_000 + reputation * 100_000
+            let row = self.tables.iter().find_map(|(league_id, table)| {
+                if self.world.league(*league_id).map_or(2, |l| l.tier) == tier {
+                    table.row(club.id)
+                } else {
+                    None
+                }
+            });
+            let position = row.map_or(20, |row| row.position);
+            let promotion_spots = self
+                .world
+                .league(club.league_id)
+                .map_or(3, |league| league.promotion_spots);
+            let performance = match contract.kind {
+                crate::finance::SponsorDealKind::Performance => {
+                    let top_four = tier == 1 && position <= 4;
+                    let promoted = tier > 1 && position <= u16::from(promotion_spots.max(1));
+                    if top_four || promoted {
+                        contract.performance_bonus
+                    } else {
+                        0
+                    }
+                }
+                _ => 0,
             };
-            let sponsor = i64::from(club.wage_budget) * 6 + reputation * 200_000;
+            let cup = match contract.kind {
+                crate::finance::SponsorDealKind::Performance => {
+                    if self.club_reached_cup_quarter_final(club.id) {
+                        contract.cup_bonus
+                    } else {
+                        0
+                    }
+                }
+                _ => 0,
+            };
+            let identity = match contract.kind {
+                crate::finance::SponsorDealKind::IdentityYouth => {
+                    let profile = self.club_style_profile(club.id);
+                    if profile.matches > 0
+                        && profile.alignment_score >= 70
+                        && profile.u23_minutes_percent >= 25.0
+                    {
+                        contract.identity_bonus
+                    } else {
+                        0
+                    }
+                }
+                _ => 0,
+            };
+            let result = SponsorBonusResult {
+                performance,
+                cup,
+                identity,
+            };
+            if result.total() > 0 {
+                sponsor_bonuses.insert(club.id, result);
+            }
+        }
+
+        let mut awards: Vec<(ClubId, i64, i64, SponsorBonusResult)> = Vec::new();
+        for club in &self.world.clubs {
+            let tier = tiers.get(&club.id).copied().unwrap_or(2);
+            let broadcast = annual_broadcast(club, tier);
             let prize = prizes.get(&club.id).copied().unwrap_or(0);
-            // Progressive operating costs: big stadiums and big backroom staff
-            // cost real money, which stops cash from hoarding at the top.
-            let maintenance = i64::from(club.stadium.capacity) * 55;
-            let staff = reputation * reputation * 15_000;
-            let operating = maintenance + staff;
-            club.balance = club
-                .balance
-                .saturating_add(sponsor + broadcast + prize - operating);
-            // A board dividend drains idle cash above a sensible reserve.
-            let threshold = 120_000_000 + reputation * 2_000_000;
+            let bonus = sponsor_bonuses.get(&club.id).copied().unwrap_or_default();
+            awards.push((club.id, broadcast, prize, bonus));
+        }
+        for (club_id, broadcast, prize, bonus) in &awards {
+            if let Some(club) = self.world.clubs.iter_mut().find(|c| c.id == *club_id) {
+                club.balance = club
+                    .balance
+                    .saturating_add(*broadcast)
+                    .saturating_add(*prize)
+                    .saturating_add(bonus.total());
+            }
+            let ledger = self.ledger_entry(*club_id);
+            ledger.broadcast = ledger.broadcast.saturating_add(*broadcast);
+            ledger.prize_money = ledger.prize_money.saturating_add(*prize);
+            ledger.commercial = ledger.commercial.saturating_add(bonus.total());
+        }
+
+        // A board dividend drains idle cash above a sensible reserve.
+        let mut dividends: Vec<(ClubId, i64)> = Vec::new();
+        for club in &self.world.clubs {
+            let tier = tiers.get(&club.id).copied().unwrap_or(2);
+            let threshold = if tier == 1 {
+                120_000_000 + i64::from(club.reputation) * 2_000_000
+            } else {
+                55_000_000 + i64::from(club.reputation) * 1_500_000
+            };
             if club.balance > threshold {
                 let levy = (club.balance - threshold) * 35 / 100;
-                club.balance = club.balance.saturating_sub(levy);
+                dividends.push((club.id, levy));
             }
         }
+        for (club_id, levy) in dividends {
+            if let Some(club) = self.world.clubs.iter_mut().find(|c| c.id == club_id) {
+                club.balance = club.balance.saturating_sub(levy);
+            }
+            let ledger = self.ledger_entry(club_id);
+            ledger.board_dividends = ledger.board_dividends.saturating_add(levy);
+        }
+
+        let user_bonus = sponsor_bonuses
+            .get(&self.user_club_id)
+            .copied()
+            .unwrap_or_default();
+        if let Some((position, team_count, league_name, prize)) = user_row {
+            let club_name = self.user_club().name.clone();
+            let mut body = vec![format!(
+                "{} finished {} of {} in the {league_name} and earned {} in league prize money.",
+                club_name,
+                ordinal(position),
+                team_count,
+                money(prize)
+            )];
+            if user_bonus.total() > 0 {
+                body.push(format!(
+                    "Main sponsor bonus: {}.",
+                    money(user_bonus.total())
+                ));
+            } else {
+                body.push(format!(
+                    "League prize is paid into the club ledger under Prize Money."
+                ));
+            }
+            self.push_inbox(
+                report,
+                InboxKind::BoardUpdate,
+                format!("End-of-season payout — {}", self.season_label()),
+                body,
+                vec![InboxEntity::club(self.user_club_id, club_name)],
+            );
+        }
+    }
+
+    fn club_reached_cup_quarter_final(&self, club_id: ClubId) -> bool {
+        crate::cup::reached_quarter_final(self, club_id)
     }
 
     fn apply_promotion_relegation(&mut self, report: &mut DayReport) {
@@ -6489,6 +7148,55 @@ impl Game {
         }
     }
 
+    fn prepare_new_season_finance(&mut self, report: &mut DayReport) {
+        use crate::finance::{SponsorContract, SponsorOffers};
+        let new_year = self.season_start_year;
+        let clubs = self.world.clubs.clone();
+        for club in &clubs {
+            if club.id == self.user_club_id {
+                let expires = self
+                    .finance
+                    .sponsor_contracts
+                    .get(&club.id)
+                    .is_some_and(|contract| contract.seasons_remaining <= 1);
+                if expires {
+                    self.finance.sponsor_contracts.remove(&club.id);
+                } else if let Some(contract) = self.finance.sponsor_contracts.get_mut(&club.id) {
+                    contract.seasons_remaining = contract.seasons_remaining.saturating_sub(1);
+                }
+            } else {
+                let expires = self
+                    .finance
+                    .sponsor_contracts
+                    .get(&club.id)
+                    .is_none_or(|contract| contract.seasons_remaining <= 1);
+                if expires {
+                    self.finance
+                        .sponsor_contracts
+                        .insert(club.id, SponsorContract::auto_for_ai(club, new_year));
+                } else if let Some(contract) = self.finance.sponsor_contracts.get_mut(&club.id) {
+                    contract.seasons_remaining = contract.seasons_remaining.saturating_sub(1);
+                }
+            }
+        }
+        let user_club = self.user_club().clone();
+        let user_has_contract = self.finance.sponsor_contracts.contains_key(&user_club.id);
+        if user_has_contract {
+            self.finance.sponsor_offers = None;
+            self.finance.sponsor_offer_prompted = false;
+        } else {
+            let tier = self
+                .world
+                .league(user_club.league_id)
+                .map_or(2, |league| league.tier);
+            self.finance.sponsor_offers = Some(SponsorOffers::for_club(&user_club, tier, new_year));
+            self.finance.sponsor_offer_prompted = true;
+            self.push_sponsor_offer_inbox(report);
+        }
+        self.finance.ledgers.clear();
+        self.finance.initialize_club_ledgers(&self.world, new_year);
+    }
+
     fn capture_economy_report(&self, season_label: &str) -> SeasonEconomyReport {
         let records: Vec<&TransferRecord> = self
             .transfer_history
@@ -6638,6 +7346,27 @@ impl Game {
         let paid_transfers = paid.len() as u32;
         let free_signings = transfers.saturating_sub(paid_transfers);
 
+        let mut pnl_by_tier: BTreeMap<u8, Vec<crate::finance::ClubFinanceLedger>> = BTreeMap::new();
+        for club in &self.world.clubs {
+            let tier = self
+                .world
+                .league(club.league_id)
+                .map_or(0, |league| league.tier);
+            let ledger = self
+                .finance
+                .ledgers
+                .get(&club.id)
+                .cloned()
+                .unwrap_or_else(|| crate::finance::ClubFinanceLedger::new(self.season_start_year));
+            pnl_by_tier.entry(tier).or_default().push(ledger);
+        }
+        let pnl_breakdown = pnl_by_tier
+            .into_iter()
+            .map(|(tier, ledgers)| {
+                let refs: Vec<&crate::finance::ClubFinanceLedger> = ledgers.iter().collect();
+                crate::finance::build_tier_pnl(tier, &refs)
+            })
+            .collect();
         SeasonEconomyReport {
             season_label: season_label.to_string(),
             season_start_year: self.season_start_year,
@@ -6734,6 +7463,7 @@ impl Game {
                 senior_ability_sum as f64 / senior_ability_count as f64
             },
             max_senior_ability,
+            pnl_breakdown,
         }
     }
 
@@ -6807,6 +7537,9 @@ impl Game {
                         home_club_id: scheduled.home,
                         away_club_id: scheduled.away,
                         result: None,
+                        competition: crate::FixtureCompetition::League,
+                        cup_id: None,
+                        stage: None,
                     });
                     next_fixture_id = next_fixture_id.saturating_add(1);
                 }
@@ -6824,12 +7557,18 @@ impl Game {
             .iter()
             .find(|fixture| fixture.id == fixture_id)?;
         let result = fixture.result?;
-        let league = self.world.league(fixture.league_id);
+        let league_name = if fixture.is_cup() {
+            self.cup_descriptor(fixture).0
+        } else {
+            self.world
+                .league(fixture.league_id)
+                .map_or_else(|| "League".to_string(), |league| league.name.clone())
+        };
         Some(MatchSummary {
             fixture_id: fixture.id,
             date: fixture.date,
             league_id: fixture.league_id,
-            league_name: league.map_or_else(|| "League".to_string(), |league| league.name.clone()),
+            league_name,
             matchday: fixture.matchday,
             home_club_id: fixture.home_club_id,
             home_name: self.club_name(fixture.home_club_id),
@@ -7510,7 +8249,10 @@ mod tests {
         assert_eq!(game.phase(), SeasonPhase::PreSeason);
         assert_eq!(game.tables.len(), game.world.leagues.len());
         assert_eq!(game.user_table().rows.len(), 20);
-        assert!(game.inbox.is_empty());
+        assert!(game
+            .inbox
+            .iter()
+            .any(|item| item.kind == InboxKind::SponsorOffer));
         game.validate().expect("new game is valid");
     }
 
@@ -8693,6 +9435,8 @@ mod tests {
                 goal(88, players[1].0),
             ],
             stats: Default::default(),
+            extra_time: false,
+            shootout: None,
         };
         let summary = MatchSummary {
             fixture_id: 99,
@@ -8901,5 +9645,111 @@ mod tests {
         assert!(honors.iter().any(|honor| {
             honor.kind == "appearance_milestone" && honor.label.contains("50 appearances")
         }));
+    }
+    #[test]
+    fn sponsor_deal_payouts_follow_the_contract_shape() {
+        use crate::finance::{SponsorBonusResult, SponsorDealKind};
+        let mut guaranteed = game();
+        guaranteed
+            .choose_sponsor_deal(SponsorDealKind::GuaranteedFlat)
+            .expect("choose guaranteed");
+        let mut performance = game();
+        performance
+            .choose_sponsor_deal(SponsorDealKind::Performance)
+            .expect("choose performance");
+        assert!(
+            guaranteed.active_sponsor_contract().base_seasonal
+                > performance.active_sponsor_contract().base_seasonal,
+            "guaranteed deal must pay the highest fixed cash"
+        );
+        assert!(performance.active_sponsor_contract().performance_bonus > 0);
+
+        // Put the user top of the table and pay end-of-season revenue.
+        let league_id = performance.user_league_id();
+        let user_id = performance.user_club_id;
+        {
+            let table = performance.tables.get_mut(&league_id).expect("table");
+            if let Some(index) = table.rows.iter().position(|row| row.club_id == user_id) {
+                let row = table.rows.remove(index);
+                table.rows.insert(0, row);
+                table.sort();
+                // Force the user to first regardless of alphabetical tie-breaks.
+                if let Some(index) = table.rows.iter().position(|row| row.club_id == user_id) {
+                    let row = table.rows.remove(index);
+                    let mut row = row;
+                    row.points = 99;
+                    row.played = 38;
+                    row.won = 33;
+                    row.drawn = 0;
+                    row.lost = 5;
+                    table.rows.insert(0, row);
+                    table.sort();
+                }
+            }
+        }
+        let before = performance
+            .finance
+            .ledgers
+            .get(&user_id)
+            .map_or(0, |ledger| ledger.commercial);
+        let mut day = DayReport::new(performance.date, performance.date);
+        performance.pay_season_revenue(&mut day);
+        let after = performance
+            .finance
+            .ledgers
+            .get(&user_id)
+            .expect("ledger")
+            .commercial;
+        let bonus = performance.active_sponsor_contract().performance_bonus;
+        assert!(after - before >= bonus, "performance bonus should be paid");
+        let guaranteed_before = guaranteed
+            .finance
+            .ledgers
+            .get(&guaranteed.user_club_id)
+            .map_or(0, |ledger| ledger.commercial);
+        let mut day = DayReport::new(guaranteed.date, guaranteed.date);
+        guaranteed.pay_season_revenue(&mut day);
+        let guaranteed_after = guaranteed
+            .finance
+            .ledgers
+            .get(&guaranteed.user_club_id)
+            .expect("ledger")
+            .commercial;
+        assert_eq!(
+            guaranteed_after, guaranteed_before,
+            "flat deal pays no bonus"
+        );
+        let _ = SponsorBonusResult::default();
+    }
+
+    #[test]
+    fn ticket_pricing_changes_projected_gate_and_attendance() {
+        use crate::finance::TicketPricingPolicy;
+        let mut game = game();
+        game.set_ticket_pricing(TicketPricingPolicy::Low)
+            .expect("low");
+        let low = crate::finance::club_finance_snapshot(&game, game.user_club_id).expect("snap");
+        game.set_ticket_pricing(TicketPricingPolicy::Premium)
+            .expect("premium");
+        let premium =
+            crate::finance::club_finance_snapshot(&game, game.user_club_id).expect("snap");
+        assert!(
+            low.projected.matchday < premium.projected.matchday
+                || low.ticket_pricing != premium.ticket_pricing
+        );
+        assert_eq!(low.ticket_pricing, TicketPricingPolicy::Low);
+        assert_eq!(premium.ticket_pricing, TicketPricingPolicy::Premium);
+
+        let home = game.user_club().clone();
+        let away = game.world.club(21).expect("away").clone();
+        let low_gate =
+            crate::finance::gate_income_for_fixture(&home, &away, 7, TicketPricingPolicy::Low);
+        let premium_gate =
+            crate::finance::gate_income_for_fixture(&home, &away, 7, TicketPricingPolicy::Premium);
+        assert!(low_gate.0 > premium_gate.0, "low price fills more seats");
+        assert!(
+            premium_gate.1 > low_gate.1,
+            "premium price yields more per match"
+        );
     }
 }

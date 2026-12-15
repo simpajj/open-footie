@@ -419,6 +419,9 @@ mod tests {
                     home_club_id: scheduled.home,
                     away_club_id: scheduled.away,
                     result: None,
+                    competition: crate::FixtureCompetition::League,
+                    cup_id: None,
+                    stage: None,
                 });
             }
         }

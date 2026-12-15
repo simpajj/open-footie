@@ -279,6 +279,62 @@ fn run_multi_season(seed: u64, seasons: u8) -> Result<(), String> {
     }
 
     print_economy_summary(&game.economy_reports);
+    print_pnl_breakdown(&game.economy_reports);
+    let pnl_issues: Vec<String> = game
+        .economy_reports
+        .iter()
+        .flat_map(|report| {
+            sim_core::pnl_sanity_issues(report)
+                .into_iter()
+                .map(move |issue| format!("{}: {issue}", report.season_label))
+        })
+        .collect();
+    println!();
+    println!("P&L SANITY CHECK");
+    if let Some(report) = game.economy_reports.last() {
+        for tier in &report.pnl_breakdown {
+            let margin_ok = tier.median_operating_margin_ex_transfers >= 0;
+            let net_ok = tier.median_net_cash_change > -50_000_000;
+            let deficit_ok = tier.avg_operating_margin_ex_transfers > -25_000_000;
+            println!(
+                "  Tier {} median op margin {:>8}  {:<4}  target >= 0M",
+                tier.tier,
+                money_compact(tier.median_operating_margin_ex_transfers),
+                if margin_ok { "PASS" } else { "FAIL" }
+            );
+            println!(
+                "  Tier {} median net cash  {:>8}  {:<4}  target > -50M",
+                tier.tier,
+                money_compact(tier.median_net_cash_change),
+                if net_ok { "PASS" } else { "FAIL" }
+            );
+            println!(
+                "  Tier {} avg op margin    {:>8}  {:<4}  target > -25M",
+                tier.tier,
+                money_compact(tier.avg_operating_margin_ex_transfers),
+                if deficit_ok { "PASS" } else { "FAIL" }
+            );
+            let costs_ok = tier.avg_player_wages > 0
+                && tier.avg_staff_wages > 0
+                && tier.avg_facility_upkeep > 0
+                && tier.avg_operations > 0
+                && tier.avg_matchday_costs <= tier.avg_matchday.max(1).saturating_mul(3);
+            println!(
+                "  Tier {} cost scale       {:>8}  {:<4}  target wages/upkeep/ops positive, matchday costs <= 3x gate",
+                tier.tier,
+                money_compact(tier.avg_total_expenditure),
+                if costs_ok { "PASS" } else { "FAIL" }
+            );
+        }
+    }
+    if pnl_issues.is_empty() {
+        println!("  All-season P&L checks  PASS");
+    } else {
+        for issue in &pnl_issues {
+            println!("  FAIL  {issue}");
+        }
+        return Err(format!("P&L sanity check failed: {}", pnl_issues[0]));
+    }
 
     println!();
     println!("OFF-SEASON AWARDS — PER SEASON");
@@ -508,6 +564,50 @@ fn print_phase7_checks(summaries: &[SeasonSummary], reports: &[SeasonEconomyRepo
         money_compact(latest.p90_fee),
         money_compact(latest.record_fee)
     );
+}
+
+fn print_pnl_breakdown(reports: &[SeasonEconomyReport]) {
+    let Some(report) = reports.last() else {
+        return;
+    };
+    println!();
+    println!(
+        "PER-TIER FULL-SEASON P&L BREAKDOWN — {}",
+        report.season_label
+    );
+    println!("  Average per club by tier (income and expenditure in £M)");
+    for tier in &report.pnl_breakdown {
+        println!("  Tier {} · {} clubs", tier.tier, tier.clubs);
+        println!(
+            "    Income       Matchday {:>6.1}  Commercial {:>6.1}  Broadcast {:>6.1}  Prize {:>6.1}  Cup gates {:>6.1}  Transfers in {:>6.1}  TOTAL {:>6.1}",
+            tier.avg_matchday as f64 / 1_000_000.0,
+            tier.avg_commercial as f64 / 1_000_000.0,
+            tier.avg_broadcast as f64 / 1_000_000.0,
+            tier.avg_prize_money as f64 / 1_000_000.0,
+            tier.avg_cup_gates as f64 / 1_000_000.0,
+            tier.avg_transfers_in as f64 / 1_000_000.0,
+            tier.avg_total_income as f64 / 1_000_000.0,
+        );
+        println!(
+            "    Expenditure  Player wages {:>6.1}  Staff wages {:>6.1}  Upkeep {:>6.1}  Matchday costs {:>6.1}  Operations {:>6.1}  Dividends {:>6.1}  Transfers out {:>6.1}  Facility invest {:>6.1}  TOTAL {:>6.1}",
+            tier.avg_player_wages as f64 / 1_000_000.0,
+            tier.avg_staff_wages as f64 / 1_000_000.0,
+            tier.avg_facility_upkeep as f64 / 1_000_000.0,
+            tier.avg_matchday_costs as f64 / 1_000_000.0,
+            tier.avg_operations as f64 / 1_000_000.0,
+            tier.avg_board_dividends as f64 / 1_000_000.0,
+            tier.avg_transfers_out as f64 / 1_000_000.0,
+            tier.avg_facility_investment as f64 / 1_000_000.0,
+            tier.avg_total_expenditure as f64 / 1_000_000.0,
+        );
+        println!(
+            "    Operating margin ex-transfers  avg {:>6.1}M  median {:>6.1}M  ·  Net cash change  avg {:>6.1}M  median {:>6.1}M",
+            tier.avg_operating_margin_ex_transfers as f64 / 1_000_000.0,
+            tier.median_operating_margin_ex_transfers as f64 / 1_000_000.0,
+            tier.avg_net_cash_change as f64 / 1_000_000.0,
+            tier.median_net_cash_change as f64 / 1_000_000.0,
+        );
+    }
 }
 
 fn compact_economy_row(report: &SeasonEconomyReport) -> String {

@@ -154,7 +154,11 @@ fn preview_side(
         badge_established: visual.badge_established,
         badge_text: visual.badge_text,
         league_position: position,
-        form: career_dto::form_for(game, team.club_id, league_id, date),
+        form: if league_id == 0 {
+            Vec::new()
+        } else {
+            career_dto::form_for(game, team.club_id, league_id, date)
+        },
         formation: tactics.formation,
         mentality: tactics.mentality,
         passing: tactics.passing,
@@ -173,10 +177,7 @@ pub fn match_preview(game: &Game, fixture_id: u32) -> Result<MatchPreviewView, S
     let setup = game
         .live_match_setup(fixture_id)
         .map_err(|error| error.to_string())?;
-    let league_name = game
-        .world
-        .league(setup.league_id)
-        .map_or_else(|| "League".to_string(), |league| league.name.clone());
+    let league_name = setup.league_name.clone();
     let home = preview_side(
         game,
         &setup.config.home,
@@ -213,7 +214,8 @@ pub fn match_preview(game: &Game, fixture_id: u32) -> Result<MatchPreviewView, S
 
 use crate::game_dto::{
     ClubFinanceSummaryView, ClubOptionView, ClubPreviewPlayerView, FinanceLineView,
-    LeagueLeaderView, LeagueLeadersView, NationOptionView, WorldOptionsView, WorldSearchResultView,
+    LeagueLeaderView, LeagueLeadersView, NationOptionView, SponsorContractView, SponsorOfferView,
+    WorldOptionsView, WorldSearchResultView,
 };
 
 fn position_group_code(position: Position) -> &'static str {
@@ -826,126 +828,216 @@ pub fn league_leaders(game: &Game, league_id: u32, limit: u32) -> Option<LeagueL
     })
 }
 
-fn transfer_totals(game: &Game, club_id: u32) -> (i64, i64) {
-    let mut incoming = 0i64;
-    let mut outgoing = 0i64;
-    for record in &game.transfer_history {
-        if record.season_start_year != game.season_start_year {
-            continue;
-        }
-        if record.to_club_id == club_id {
-            outgoing = outgoing.saturating_add(record.fee);
-        }
-        if record.from_club_id == Some(club_id) {
-            incoming = incoming.saturating_add(record.fee);
-        }
-    }
-    (incoming, outgoing)
-}
-
-/// Season-to-date cash-flow estimate for the finances screen. The inputs are
-/// existing simulation numbers; the split is presentation and is labelled as an
-/// estimate in the UI.
+/// Season-to-date ledger and compact projected full-season run rate for the
+/// finances screen. Both halves read the same finance model used by the soak.
 pub fn finance_summary(game: &Game, club: &Club) -> ClubFinanceSummaryView {
-    let weeks_elapsed = (game.days_simulated / 7).max(1);
-    let home_matches_played = game
-        .world
-        .fixtures
-        .iter()
-        .filter(|fixture| {
-            fixture.season_start_year == game.season_start_year
-                && fixture.home_club_id == club.id
-                && fixture.result.is_some()
-        })
-        .count() as u32;
-    let player_wage_spend: i64 = game
-        .world
-        .senior_players_of_club(club.id)
-        .map(|player| i64::from(player.wage))
-        .sum();
-    let staff_wage_spend: i64 = i64::from(game.staff_wage_bill(club.id));
-    let weekly_wage_spend = player_wage_spend.saturating_add(staff_wage_spend);
-    let facility_upkeep = i64::from(game.facility_upkeep_weekly(club.id));
-    let (transfer_income, transfer_spend) = transfer_totals(game, club.id);
-    let ticket_price = i64::from(club.reputation.clamp(1, 20)) + 12;
-    let matchday_income = i64::from(home_matches_played)
-        .saturating_mul(i64::from(club.stadium.capacity))
-        .saturating_mul(ticket_price);
-    let commercial_income = i64::from(club.reputation)
-        .saturating_mul(180_000)
-        .saturating_mul(i64::from(weeks_elapsed))
-        / 52;
-
-    let matchday_cost = i64::from(home_matches_played)
-        .saturating_mul(i64::from(club.stadium.capacity))
-        .saturating_mul(3);
-    let operations = i64::from(club.reputation)
-        .saturating_mul(35_000)
-        .saturating_mul(i64::from(weeks_elapsed))
-        / 52;
-
+    use sim_core::finance::club_finance_snapshot;
+    let snapshot = club_finance_snapshot(game, club.id).unwrap_or_else(|| {
+        let season = game.season_start_year;
+        sim_core::ClubFinanceSnapshot {
+            season_label: game.season_label(),
+            weeks_elapsed: 1,
+            home_matches_played: 0,
+            actual: sim_core::ClubFinanceLedger::new(season),
+            projected: sim_core::ClubFinanceLedger::new(season),
+            weekly_wage_bill: 0,
+            annual_wage_bill: 0,
+            ticket_pricing: sim_core::TicketPricingPolicy::Standard,
+            sponsor_contract: sim_core::SponsorContract::guaranteed_fallback(club, season),
+            sponsor_offer_active: false,
+            sponsor_offers: Vec::new(),
+        }
+    });
+    let line = |label: &str, amount: i64, hint: String| FinanceLineView {
+        label: label.to_string(),
+        amount,
+        hint,
+    };
+    let actual = &snapshot.actual;
+    let projected = &snapshot.projected;
     let income = vec![
-        FinanceLineView {
-            label: "Matchday".to_string(),
-            amount: matchday_income,
-            hint: format!("{home_matches_played} home games · est. gate"),
-        },
-        FinanceLineView {
-            label: "Commercial".to_string(),
-            amount: commercial_income,
-            hint: "Sponsors and matchday hospitality".to_string(),
-        },
-        FinanceLineView {
-            label: "Transfers in".to_string(),
-            amount: transfer_income,
-            hint: "Fees received this season".to_string(),
-        },
+        line(
+            "Matchday",
+            actual.matchday,
+            format!(
+                "{} home league games · gate receipts",
+                snapshot.home_matches_played
+            ),
+        ),
+        line(
+            "Commercial",
+            actual.commercial,
+            "Sponsor base, baseline commercial income, and bonuses".to_string(),
+        ),
+        line(
+            "Broadcast",
+            actual.broadcast,
+            "League broadcast distribution".to_string(),
+        ),
+        line(
+            "Prize Money",
+            actual.prize_money,
+            "League and cup prize payouts banked this season".to_string(),
+        ),
+        line(
+            "Cup Gates",
+            actual.cup_gates,
+            "Cup gate receipts, including 50/50 domestic splits".to_string(),
+        ),
+        line(
+            "Transfers",
+            actual.transfer_income,
+            "Fees received this season".to_string(),
+        ),
     ];
     let expenditure = vec![
-        FinanceLineView {
-            label: "Player wages".to_string(),
-            amount: player_wage_spend.saturating_mul(i64::from(weeks_elapsed)),
-            hint: format!("{} weeks at the current senior bill", weeks_elapsed),
-        },
-        FinanceLineView {
-            label: "Staff wages".to_string(),
-            amount: staff_wage_spend.saturating_mul(i64::from(weeks_elapsed)),
-            hint: "Backroom wages, paid weekly".to_string(),
-        },
-        FinanceLineView {
-            label: "Facility upkeep".to_string(),
-            amount: facility_upkeep.saturating_mul(i64::from(weeks_elapsed)),
-            hint: "Training, academy, and stadium running costs".to_string(),
-        },
-        FinanceLineView {
-            label: "Transfers out".to_string(),
-            amount: transfer_spend,
-            hint: "Fees paid this season".to_string(),
-        },
-        FinanceLineView {
-            label: "Matchday costs".to_string(),
-            amount: matchday_cost,
-            hint: "Stewarding, pitch, and staff".to_string(),
-        },
-        FinanceLineView {
-            label: "Operations".to_string(),
-            amount: operations,
-            hint: "Academy, travel, and administration".to_string(),
-        },
+        line(
+            "Player Wages",
+            actual.player_wages,
+            "Paid weekly from the senior wage bill".to_string(),
+        ),
+        line(
+            "Staff Wages",
+            actual.staff_wages,
+            "Paid weekly from backroom wages".to_string(),
+        ),
+        line(
+            "Facility Upkeep",
+            actual.facility_upkeep,
+            "Training, academy, and stadium running costs".to_string(),
+        ),
+        line(
+            "Matchday Costs",
+            actual.matchday_costs,
+            "Stewarding, pitch, and matchday staff".to_string(),
+        ),
+        line(
+            "Operations",
+            actual.operations,
+            "Administration, travel, and academy running costs".to_string(),
+        ),
+        line(
+            "Board Dividends",
+            actual.board_dividends,
+            "Cash swept by the board above the reserve".to_string(),
+        ),
+        line(
+            "Transfers",
+            actual.transfer_spend,
+            "Fees paid this season".to_string(),
+        ),
+        line(
+            "Facility Investment",
+            actual.facility_investment,
+            "Capital spend on facility projects".to_string(),
+        ),
     ];
-    let total_income = income.iter().map(|line| line.amount).sum();
-    let total_expenditure = expenditure.iter().map(|line| line.amount).sum();
+    let projected_income = vec![
+        line(
+            "Matchday",
+            projected.matchday,
+            "Projected league home gate".to_string(),
+        ),
+        line(
+            "Commercial",
+            projected.commercial,
+            "Annual sponsor and commercial baseline".to_string(),
+        ),
+        line(
+            "Broadcast",
+            projected.broadcast,
+            "Annual league broadcast".to_string(),
+        ),
+        line(
+            "Prize Money",
+            projected.prize_money,
+            "Projected league position prize".to_string(),
+        ),
+        line(
+            "Cup Gates",
+            projected.cup_gates,
+            "Cup gate run-rate".to_string(),
+        ),
+        line("Transfers", 0, "Excluded from run rate".to_string()),
+    ];
+    let projected_expenditure = vec![
+        line(
+            "Player Wages",
+            projected.player_wages,
+            "Current senior bill × 52".to_string(),
+        ),
+        line(
+            "Staff Wages",
+            projected.staff_wages,
+            "Current backroom bill × 52".to_string(),
+        ),
+        line(
+            "Facility Upkeep",
+            projected.facility_upkeep,
+            "Current upkeep × 52".to_string(),
+        ),
+        line(
+            "Matchday Costs",
+            projected.matchday_costs,
+            "Scheduled league home games".to_string(),
+        ),
+        line(
+            "Operations",
+            projected.operations,
+            "Annual administration and running cost".to_string(),
+        ),
+        line("Board Dividends", 0, "Depends on final cash".to_string()),
+        line("Transfers", 0, "Excluded from run rate".to_string()),
+        line(
+            "Facility Investment",
+            0,
+            "Depends on project decisions".to_string(),
+        ),
+    ];
 
     ClubFinanceSummaryView {
-        season_label: game.season_label(),
-        weeks_elapsed,
-        home_matches_played,
+        season_label: snapshot.season_label.clone(),
+        weeks_elapsed: snapshot.weeks_elapsed,
+        home_matches_played: snapshot.home_matches_played,
+        total_income: actual.total_income(),
+        total_expenditure: actual.total_expenditure(),
+        net: actual.net_cash_change(),
+        annual_wage_bill: snapshot.annual_wage_bill,
         income,
         expenditure,
-        total_income,
-        total_expenditure,
-        net: total_income - total_expenditure,
-        annual_wage_bill: weekly_wage_spend.saturating_mul(52),
+        projected_total_income: projected.total_income(),
+        projected_total_expenditure: projected.total_expenditure(),
+        projected_net: projected.net_cash_change(),
+        projected_operating_margin: projected.operating_margin_ex_transfers(),
+        projected_income,
+        projected_expenditure,
+        ticket_pricing: snapshot.ticket_pricing.code().to_string(),
+        ticket_policy_hint: snapshot.ticket_pricing.hint().to_string(),
+        sponsor_contract: SponsorContractView {
+            kind: snapshot.sponsor_contract.kind.code().to_string(),
+            label: snapshot.sponsor_contract.kind.label().to_string(),
+            name: snapshot.sponsor_contract.name.clone(),
+            base_seasonal: snapshot.sponsor_contract.base_seasonal,
+            seasons_remaining: snapshot.sponsor_contract.seasons_remaining,
+            has_bonuses: snapshot.sponsor_contract.has_bonuses(),
+        },
+        sponsor_offer_active: snapshot.sponsor_offer_active,
+        sponsor_offers: snapshot
+            .sponsor_offers
+            .iter()
+            .map(|offer| SponsorOfferView {
+                kind: offer.kind.code().to_string(),
+                label: offer.kind.label().to_string(),
+                name: offer.name.clone(),
+                base_seasonal: offer.base_seasonal,
+                seasons: offer.seasons,
+                headline: offer.headline.clone(),
+                detail: offer.detail.clone(),
+                performance_bonus: offer.performance_bonus,
+                cup_bonus: offer.cup_bonus,
+                identity_bonus: offer.identity_bonus,
+            })
+            .collect(),
     }
 }
 
@@ -999,8 +1091,11 @@ mod tests {
         let summary = finance_summary(&game, game.user_club());
         assert!(summary.total_income >= 0);
         assert!(summary.annual_wage_bill > 0);
-        assert_eq!(summary.income.len(), 3);
+        assert_eq!(summary.income.len(), 6);
         assert!(summary.expenditure.len() >= 5);
+        assert_eq!(summary.sponsor_offers.len(), 3);
+        assert!(summary.projected_total_income > 0);
+        assert!(summary.projected_total_expenditure > 0);
     }
 
     #[test]

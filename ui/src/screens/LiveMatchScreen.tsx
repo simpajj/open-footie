@@ -584,8 +584,13 @@ function MatchClock({ live }: { live: LiveMatch }) {
   if (finished) {
     return (
       <span className="inline-flex h-8 items-center gap-2 rounded-full border border-line bg-ink-850 px-3 text-[15px] font-semibold tabnum tracking-[0.06em] text-paper">
-        FT
-        <span className="text-[12px] font-medium text-faint">90'</span>
+        {live.shootoutHome !== null && live.shootoutHome !== undefined ? "PENS" : "FT"}
+        <span className="text-[12px] font-medium text-faint">
+          {live.minute}'
+          {live.shootoutHome !== null && live.shootoutHome !== undefined
+            ? ` · ${live.shootoutHome}–${live.shootoutAway ?? 0}`
+            : ""}
+        </span>
       </span>
     );
   }

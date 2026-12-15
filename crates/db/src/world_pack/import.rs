@@ -607,6 +607,9 @@ fn build_fixtures(
                     home_club_id: scheduled.home,
                     away_club_id: scheduled.away,
                     result: None,
+                    competition: sim_core::FixtureCompetition::League,
+                    cup_id: None,
+                    stage: None,
                 });
                 next_fixture_id = next_fixture_id.saturating_add(1);
             }
