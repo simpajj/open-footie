@@ -84,6 +84,14 @@ export const commands = {
 	setTransferListed: (request: TransferListRequest, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("set_transfer_listed", { request }, options),
 	/** Send a three-to-seven-day scouting brief. Exact numbers stay hidden until it lands. */
 	startScouting: (request: ScoutRequest, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("start_scouting", { request }, options),
+	/** Assign or edit one hired scout's scouting focus. */
+	setScoutingAssignment: (request: ScoutingAssignmentRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("set_scouting_assignment", { request }, options),
+	/** Pause or resume a hired scout's focus. */
+	pauseScoutingAssignment: (scoutId: number, paused: boolean, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("pause_scouting_assignment", { scoutId, paused }, options),
+	/** Remove a scout's assignment entirely. */
+	clearScoutingAssignment: (scoutId: number, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("clear_scouting_assignment", { scoutId }, options),
+	/** Hide or restore one structured scouting report in the feed. */
+	setScoutingReportDismissed: (reportId: number, dismissed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("set_scouting_report_dismissed", { reportId, dismissed }, options),
 	/** The effective XI and tactical instructions. */
 	getTactics: (options?: InvokeOptions) => __TAURI_INVOKE<TacticsView_Serialize>("get_tactics", undefined, options),
 	/** Save formation, instructions, and an optional explicit XI. */
@@ -550,6 +558,9 @@ export type ClubOperationsView_Deserialize = {
 	stadiumLevel: number,
 	trainingLevel: number,
 	youthLevel: number,
+	scoutingLevel: number,
+	scoutCount: number,
+	scoutCap: number,
 	facilityUpkeepWeekly: number,
 	staffWageWeekly: number,
 	playerWageWeekly: number,
@@ -573,6 +584,9 @@ export type ClubOperationsView_Serialize = {
 	stadiumLevel: number,
 	trainingLevel: number,
 	youthLevel: number,
+	scoutingLevel: number,
+	scoutCount: number,
+	scoutCap: number,
 	facilityUpkeepWeekly: number,
 	staffWageWeekly: number,
 	playerWageWeekly: number,
@@ -1037,7 +1051,7 @@ export type FacilityProjectView = {
 	daysRemaining: number,
 };
 
-export type FacilityTrackView = "training_ground" | "youth_academy" | "stadium";
+export type FacilityTrackView = "training_ground" | "youth_academy" | "scouting_network" | "stadium";
 
 /**  One line of the season-to-date cash-flow estimate. */
 export type FinanceLineView = {
@@ -2394,8 +2408,182 @@ export type ScoutAssignmentView = {
 	cost: number,
 };
 
+export type ScoutFocusView = ScoutFocusView_Serialize | ScoutFocusView_Deserialize;
+
+export type ScoutFocusView_Deserialize = {
+	scoutId: number,
+	scoutName: string,
+	judgingAbility: number,
+	judgingPotential: number,
+	regionSpecialty: number,
+	regionSpecialtyName: string,
+	assignment?: ScoutingAssignmentView_Deserialize | null,
+};
+
+export type ScoutFocusView_Serialize = {
+	scoutId: number,
+	scoutName: string,
+	judgingAbility: number,
+	judgingPotential: number,
+	regionSpecialty: number,
+	regionSpecialtyName: string,
+	assignment: ScoutingAssignmentView_Serialize | null,
+};
+
 export type ScoutRequest = {
 	playerId: number,
+};
+
+export type ScoutingAssignmentRequest = ScoutingAssignmentRequest_Serialize | ScoutingAssignmentRequest_Deserialize;
+
+export type ScoutingAssignmentRequest_Deserialize = {
+	scoutId: number,
+	targetNation?: number | null,
+	targetLeague?: number | null,
+	/**  `any`, `gk`, `def`, `mid`, or `att`. */
+	positionGroup: string,
+	/**  `any`, `wonderkids`, `prime`, or `experienced`. */
+	ageBracket: string,
+	expiringContractsOnly: boolean,
+	fitsClubIdentityOnly: boolean,
+	paused: boolean,
+};
+
+export type ScoutingAssignmentRequest_Serialize = {
+	scoutId: number,
+	targetNation: number | null,
+	targetLeague: number | null,
+	/**  `any`, `gk`, `def`, `mid`, or `att`. */
+	positionGroup: string,
+	/**  `any`, `wonderkids`, `prime`, or `experienced`. */
+	ageBracket: string,
+	expiringContractsOnly: boolean,
+	fitsClubIdentityOnly: boolean,
+	paused: boolean,
+};
+
+export type ScoutingAssignmentView = ScoutingAssignmentView_Serialize | ScoutingAssignmentView_Deserialize;
+
+export type ScoutingAssignmentView_Deserialize = {
+	scoutId: number,
+	scoutName: string,
+	targetNation?: number | null,
+	targetNationName?: string | null,
+	targetLeague?: number | null,
+	targetLeagueName?: string | null,
+	positionGroup: string,
+	positionGroupLabel: string,
+	ageBracket: string,
+	ageBracketLabel: string,
+	expiringContractsOnly: boolean,
+	fitsClubIdentityOnly: boolean,
+	paused: boolean,
+	daysUntilEvaluation: number,
+	reportsFiled: number,
+};
+
+export type ScoutingAssignmentView_Serialize = {
+	scoutId: number,
+	scoutName: string,
+	targetNation: number | null,
+	targetNationName: string | null,
+	targetLeague: number | null,
+	targetLeagueName: string | null,
+	positionGroup: string,
+	positionGroupLabel: string,
+	ageBracket: string,
+	ageBracketLabel: string,
+	expiringContractsOnly: boolean,
+	fitsClubIdentityOnly: boolean,
+	paused: boolean,
+	daysUntilEvaluation: number,
+	reportsFiled: number,
+};
+
+export type ScoutingLeagueView = {
+	id: number,
+	name: string,
+	nationId: number,
+	nationName: string,
+	tier: number,
+};
+
+export type ScoutingNationView = {
+	id: number,
+	name: string,
+	code: string,
+};
+
+export type ScoutingReportView = ScoutingReportView_Serialize | ScoutingReportView_Deserialize;
+
+export type ScoutingReportView_Deserialize = {
+	id: number,
+	playerId: number,
+	playerName: string,
+	clubId?: number | null,
+	clubName: string,
+	nation: string,
+	position: string,
+	positionLabel: string,
+	positionGroup: string,
+	age: number,
+	scoutId: number,
+	scoutName: string,
+	createdOn: string,
+	createdOnIso: string,
+	judgingAbility: number,
+	judgingPotential: number,
+	abilityLow: number,
+	abilityHigh: number,
+	attributesLow: AttributeView,
+	attributesHigh: AttributeView,
+	potentialBand: string,
+	potentialBandLabel: string,
+	grade: string,
+	pros: string[],
+	cons: string[],
+	estimatedFee: number,
+	estimatedWage: number,
+	suggestedRole: string,
+	suggestedRoleLabel: string,
+	dismissed: boolean,
+	transferListed: boolean,
+	freeAgent: boolean,
+};
+
+export type ScoutingReportView_Serialize = {
+	id: number,
+	playerId: number,
+	playerName: string,
+	clubId: number | null,
+	clubName: string,
+	nation: string,
+	position: string,
+	positionLabel: string,
+	positionGroup: string,
+	age: number,
+	scoutId: number,
+	scoutName: string,
+	createdOn: string,
+	createdOnIso: string,
+	judgingAbility: number,
+	judgingPotential: number,
+	abilityLow: number,
+	abilityHigh: number,
+	attributesLow: AttributeView,
+	attributesHigh: AttributeView,
+	potentialBand: string,
+	potentialBandLabel: string,
+	grade: string,
+	pros: string[],
+	cons: string[],
+	estimatedFee: number,
+	estimatedWage: number,
+	suggestedRole: string,
+	suggestedRoleLabel: string,
+	dismissed: boolean,
+	transferListed: boolean,
+	freeAgent: boolean,
 };
 
 /**
@@ -2508,7 +2696,7 @@ export type StaffEditorRequest_Serialize = {
 	clubId: number | null,
 };
 
-export type StaffRoleView = "assistant_manager" | "first_team_coach" | "goalkeeping_coach" | "head_of_youth";
+export type StaffRoleView = "assistant_manager" | "first_team_coach" | "goalkeeping_coach" | "head_of_youth" | "scout";
 
 export type StaffView = StaffView_Serialize | StaffView_Deserialize;
 
@@ -2521,6 +2709,10 @@ export type StaffView_Deserialize = {
 	role: StaffRoleView,
 	roleLabel: string,
 	rating: number,
+	judgingAbility: number,
+	judgingPotential: number,
+	regionSpecialty?: number | null,
+	regionSpecialtyName?: string | null,
 	wageWeekly: number,
 	contractExpiry: string,
 	contractExpiryIso: string,
@@ -2529,6 +2721,8 @@ export type StaffView_Deserialize = {
 	/**  Compensation owed to the current club when poaching. */
 	compensation: number,
 	effectHint: string,
+	/**  Compact focus summary for hired scouts. */
+	assignmentSummary?: string | null,
 };
 
 export type StaffView_Serialize = {
@@ -2540,6 +2734,10 @@ export type StaffView_Serialize = {
 	role: StaffRoleView,
 	roleLabel: string,
 	rating: number,
+	judgingAbility: number,
+	judgingPotential: number,
+	regionSpecialty: number | null,
+	regionSpecialtyName: string | null,
 	wageWeekly: number,
 	contractExpiry: string,
 	contractExpiryIso: string,
@@ -2548,6 +2746,8 @@ export type StaffView_Serialize = {
 	/**  Compensation owed to the current club when poaching. */
 	compensation: number,
 	effectHint: string,
+	/**  Compact focus summary for hired scouts. */
+	assignmentSummary: string | null,
 };
 
 export type StartFacilityUpgradeRequest = {
@@ -2679,6 +2879,12 @@ export type TransferMarketView_Deserialize = {
 	negotiations: TransferNegotiationView_Deserialize[],
 	offers: TransferOfferView[],
 	scouting: ScoutAssignmentView[],
+	scoutCap: number,
+	scoutCount: number,
+	scoutFocus: ScoutFocusView_Deserialize[],
+	scoutingReports: ScoutingReportView_Deserialize[],
+	scoutingNations: ScoutingNationView[],
+	scoutingLeagues: ScoutingLeagueView[],
 };
 
 export type TransferMarketView_Serialize = {
@@ -2692,6 +2898,12 @@ export type TransferMarketView_Serialize = {
 	negotiations: TransferNegotiationView_Serialize[],
 	offers: TransferOfferView[],
 	scouting: ScoutAssignmentView[],
+	scoutCap: number,
+	scoutCount: number,
+	scoutFocus: ScoutFocusView_Serialize[],
+	scoutingReports: ScoutingReportView_Serialize[],
+	scoutingNations: ScoutingNationView[],
+	scoutingLeagues: ScoutingLeagueView[],
 };
 
 export type TransferNegotiationView = TransferNegotiationView_Serialize | TransferNegotiationView_Deserialize;

@@ -268,8 +268,9 @@ impl Database {
             let mut insert = transaction.prepare(
                 "INSERT INTO staff (
                      world_id, id, name, nationality_id, age, role, rating,
+                     judging_ability, judging_potential, region_specialty,
                      wage_weekly, contract_expiry, club_id
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             )?;
             for member in &world.staff {
                 insert.execute(params![
@@ -280,6 +281,9 @@ impl Database {
                     i64::from(member.age),
                     member.role.code(),
                     i64::from(member.rating),
+                    i64::from(member.judging_ability),
+                    i64::from(member.judging_potential),
+                    member.region_specialty.map(i64::from),
                     i64::from(member.wage_weekly),
                     member.contract_expiry.to_iso(),
                     member.club_id.map(i64::from)
@@ -290,15 +294,16 @@ impl Database {
         {
             let mut insert = transaction.prepare(
                 "INSERT INTO club_facilities (
-                     world_id, club_id, training_level, youth_level
-                 ) VALUES (?1, ?2, ?3, ?4)",
+                     world_id, club_id, training_level, youth_level, scouting_level
+                 ) VALUES (?1, ?2, ?3, ?4, ?5)",
             )?;
             for facilities in &world.facilities {
                 insert.execute(params![
                     world_id,
                     i64::from(facilities.club_id),
                     i64::from(facilities.training_level),
-                    i64::from(facilities.youth_level)
+                    i64::from(facilities.youth_level),
+                    i64::from(facilities.scouting_level)
                 ])?;
             }
         }
@@ -706,8 +711,9 @@ impl Database {
         let mut staff = Vec::new();
         {
             let mut statement = self.connection.prepare(
-                "SELECT id, name, nationality_id, age, role, rating, wage_weekly,
-                        contract_expiry, club_id
+                "SELECT id, name, nationality_id, age, role, rating,
+                        judging_ability, judging_potential, region_specialty,
+                        wage_weekly, contract_expiry, club_id
                  FROM staff WHERE world_id = ?1 ORDER BY id",
             )?;
             let mut rows = statement.query([world_id])?;
@@ -724,9 +730,12 @@ impl Database {
                     age: u8_column(row, 3)?,
                     role,
                     rating: u8_column(row, 5)?,
-                    wage_weekly: u32_column(row, 6)?,
-                    contract_expiry: parse_date(row, 7)?,
-                    club_id: optional_u32_column(row, 8)?,
+                    judging_ability: u8_column(row, 6)?,
+                    judging_potential: u8_column(row, 7)?,
+                    region_specialty: optional_u32_column(row, 8)?,
+                    wage_weekly: u32_column(row, 9)?,
+                    contract_expiry: parse_date(row, 10)?,
+                    club_id: optional_u32_column(row, 11)?,
                 });
             }
         }
@@ -734,7 +743,7 @@ impl Database {
         let mut facilities = Vec::new();
         {
             let mut statement = self.connection.prepare(
-                "SELECT club_id, training_level, youth_level
+                "SELECT club_id, training_level, youth_level, scouting_level
                  FROM club_facilities WHERE world_id = ?1 ORDER BY club_id",
             )?;
             let mut rows = statement.query([world_id])?;
@@ -743,6 +752,7 @@ impl Database {
                     club_id: u32_column(row, 0)?,
                     training_level: u8_column(row, 1)?,
                     youth_level: u8_column(row, 2)?,
+                    scouting_level: u8_column(row, 3)?,
                     projects: Vec::new(),
                 });
             }

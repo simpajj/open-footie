@@ -29,6 +29,7 @@ pub mod match_engine;
 pub mod operations;
 mod rng;
 pub mod schedule;
+pub mod scouting;
 pub mod stats;
 pub mod visual;
 pub mod world;
@@ -83,16 +84,25 @@ pub use match_engine::{
     TacticalMatrixReport, Tactics, TeamMatchStats, TeamSide, Zone, LENGTH_ZONES, WIDTH_LANES,
 };
 pub use operations::{
-    assistant_morale_bonus, assistant_recovery_bonus, default_club_facilities,
-    facility_upgrade_days, facility_upgrade_preview, goalkeeper_development_factor,
-    outfield_development_factor, stadium_level, stadium_upgrade_cost, stadium_upgrade_days,
-    stadium_upkeep_weekly, training_upgrade_cost, weekly_facility_upkeep, youth_development_factor,
-    youth_upgrade_cost, ClubFacilities, FacilityProject, FacilityTrack, SquadTier, Staff, StaffId,
-    StaffRole, MAX_FACILITY_LEVEL, MAX_STADIUM_CAPACITY,
+    assistant_morale_bonus, assistant_recovery_bonus, best_scout_for_club, default_club_facilities,
+    default_scouting_level, facility_upgrade_days, facility_upgrade_preview,
+    goalkeeper_development_factor, max_scouts_for_level, outfield_development_factor,
+    scout_count_for_club, scouting_upgrade_cost, scouting_upgrade_days, scouting_upkeep_weekly,
+    stadium_level, stadium_upgrade_cost, stadium_upgrade_days, stadium_upkeep_weekly,
+    training_upgrade_cost, weekly_facility_upkeep, youth_development_factor, youth_upgrade_cost,
+    ClubFacilities, FacilityProject, FacilityTrack, SquadTier, Staff, StaffId, StaffRole,
+    MAX_FACILITY_LEVEL, MAX_SCOUTING_LEVEL, MAX_STADIUM_CAPACITY,
 };
 pub use schedule::{
     berger_schedule, berger_schedule_seeded, schedule_seed, verify_league_schedule, ScheduleError,
     ScheduledMatch, ScheduledRound,
+};
+pub use scouting::{
+    ability_spread_for_judging_ability, assignment_first_delay_days, assignment_interval_days,
+    attribute_spread_for_judging_ability, build_scouting_report, contract_expires_soon,
+    estimate_fee, potential_band_for, scout_grade, scout_pros_cons, PotentialBand, ReportInput,
+    ScoutGrade, ScoutingAgeBracket, ScoutingAssignment, ScoutingPositionGroup, ScoutingReport,
+    EXPIRING_CONTRACT_DAYS,
 };
 pub use stats::{
     league_club_stats, league_player_stats, match_attendance, ClubSeasonStats, LeagueClubStatLine,

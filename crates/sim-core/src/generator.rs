@@ -12,8 +12,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::attributes::{Attributes, HiddenAttributes, PlayerArchetype, Position, PositionGroup};
 use crate::operations::{
-    default_club_facilities, staff_name, SquadTier, Staff, StaffRole, STAFF_FIRST_NAMES,
-    STAFF_LAST_NAMES,
+    default_club_facilities, default_scouting_level, max_scouts_for_level, staff_name, SquadTier,
+    Staff, StaffRole, MAX_SCOUTING_LEVEL, STAFF_FIRST_NAMES, STAFF_LAST_NAMES,
 };
 use crate::rng::SplitMix64;
 use crate::schedule::{berger_schedule_seeded, schedule_seed};
@@ -421,17 +421,31 @@ pub fn seed_world_support(world: &mut World) {
                 .push(default_club_facilities(*club_id, reputation));
         }
     }
+    let club_reputations: HashMap<ClubId, u8> = world
+        .clubs
+        .iter()
+        .map(|club| (club.id, club.reputation))
+        .collect();
+    for facilities in &mut world.facilities {
+        if !(1..=MAX_SCOUTING_LEVEL).contains(&facilities.scouting_level) {
+            let reputation = club_reputations
+                .get(&facilities.club_id)
+                .copied()
+                .unwrap_or(10);
+            facilities.scouting_level = default_scouting_level(reputation);
+        }
+    }
     world
         .facilities
         .sort_by_key(|facilities| facilities.club_id);
 
-    // Signed staff fill only roles that are currently empty, so a partially
-    // staffed imported world keeps its authored people.
+    // Signed staff fill only backroom roles that are currently empty, so a
+    // partially staffed imported world keeps its authored people.
     for club_id in &club_ids {
         let Some(club) = world.club(*club_id).cloned() else {
             continue;
         };
-        for role in StaffRole::ALL {
+        for role in StaffRole::BACKROOM_ROLES {
             if world.staff_in_role(*club_id, role).is_some() {
                 continue;
             }
@@ -462,6 +476,105 @@ pub fn seed_world_support(world: &mut World) {
                 )
                 .expect("staff contract date is valid"),
                 club_id: Some(*club_id),
+                judging_ability: rating,
+                judging_potential: rating,
+                region_specialty: None,
+            });
+        }
+    }
+
+    // Normalise any authored scouts missing a region specialty on load.
+    let staff_nations: Vec<(usize, NationId)> = world
+        .staff
+        .iter()
+        .enumerate()
+        .filter_map(|(index, member)| {
+            if member.role == StaffRole::Scout && member.region_specialty.is_none() {
+                let fallback = world
+                    .club(member.club_id.unwrap_or(0))
+                    .map_or(member.nationality_id, |club| club.nation_id);
+                Some((index, fallback))
+            } else {
+                None
+            }
+        })
+        .collect();
+    for (index, nation_id) in staff_nations {
+        world.staff[index].region_specialty = Some(nation_id);
+    }
+
+    // Every club starts with a small scouting network scaled to reputation:
+    // one scout for smaller clubs, two for established top-flight sides. Never
+    // exceed the facility's scout cap, even for an authored world pack.
+    let nation_ids: Vec<NationId> = world.nations.iter().map(|nation| nation.id).collect();
+    for club_id in &club_ids {
+        let Some(club) = world.club(*club_id).cloned() else {
+            continue;
+        };
+        let cap = max_scouts_for_level(
+            world
+                .facilities_of_club(*club_id)
+                .map_or(1, |facilities| facilities.scouting_level),
+        );
+        let mut existing: Vec<usize> = world
+            .staff
+            .iter()
+            .enumerate()
+            .filter(|(_, member)| {
+                member.club_id == Some(*club_id) && member.role == StaffRole::Scout
+            })
+            .map(|(index, _)| index)
+            .collect();
+        if existing.len() > cap {
+            for index in existing.drain(cap..) {
+                world.staff[index].club_id = None;
+            }
+        }
+        if !existing.is_empty() {
+            continue;
+        }
+        let desired = if club.reputation >= 12 { 2 } else { 1 };
+        for slot in 0..desired.min(cap) {
+            let id = next_staff_id(world);
+            let reputation = i16::from(club.reputation);
+            let base = 5 + reputation / 3;
+            let judging_ability = (base + rng.range_i32(-2, 3) as i16).clamp(1, 20) as u8;
+            let judging_potential = (base + 1 + rng.range_i32(-2, 3) as i16).clamp(1, 20) as u8;
+            let rating =
+                ((u16::from(judging_ability) + u16::from(judging_potential) + 1) / 2).max(1) as u8;
+            let wage =
+                120 + u32::from(rating) * u32::from(rating) * 10 + u32::from(club.reputation) * 8;
+            let age = rng.range_u8(32, 60);
+            let years = rng.range_u16(2, 4);
+            let region_specialty = if slot == 0 || nation_ids.is_empty() {
+                Some(club.nation_id)
+            } else {
+                let home_index = nation_ids
+                    .iter()
+                    .position(|id| *id == club.nation_id)
+                    .unwrap_or(0);
+                Some(nation_ids[(home_index + slot) % nation_ids.len()])
+            };
+            let name =
+                staff_name_for_nation(world, club.nation_id, &mut used_staff_names, &mut rng);
+            world.staff.push(Staff {
+                id,
+                name,
+                nationality_id: club.nation_id,
+                age,
+                role: StaffRole::Scout,
+                rating,
+                wage_weekly: wage,
+                contract_expiry: GameDate::new(
+                    world.season_start_year.saturating_add(years),
+                    6,
+                    30,
+                )
+                .expect("scout contract date is valid"),
+                club_id: Some(*club_id),
+                judging_ability,
+                judging_potential,
+                region_specialty,
             });
         }
     }
@@ -473,8 +586,12 @@ pub fn seed_world_support(world: &mut World) {
         .filter(|member| member.club_id.is_none())
         .count();
     for index in free_staff..36 {
-        let nation_id = world.nations[index % world.nations.len().max(1)].id;
-        let role = StaffRole::ALL[index % StaffRole::ALL.len()];
+        let nation_id = if world.nations.is_empty() {
+            0
+        } else {
+            world.nations[index % world.nations.len()].id
+        };
+        let role = StaffRole::BACKROOM_ROLES[index % StaffRole::BACKROOM_ROLES.len()];
         let rating = rng.range_u8(5, 18);
         let wage = 300 + u32::from(rating) * u32::from(rating) * 55;
         let age = rng.range_u8(30, 62);
@@ -491,7 +608,47 @@ pub fn seed_world_support(world: &mut World) {
             contract_expiry: GameDate::new(world.season_start_year.saturating_add(2), 6, 30)
                 .expect("free staff contract date is valid"),
             club_id: None,
+            judging_ability: rating,
+            judging_potential: rating,
+            region_specialty: None,
         });
+    }
+
+    // Dedicated free-agent scouts so the hiring market always has real choice.
+    let free_scout_target = 12usize;
+    let mut free_scouts = world
+        .staff
+        .iter()
+        .filter(|member| member.club_id.is_none() && member.role == StaffRole::Scout)
+        .count();
+    while free_scouts < free_scout_target && !nation_ids.is_empty() {
+        let index = free_scouts;
+        let nation_id = nation_ids[index % nation_ids.len()];
+        let region_specialty = nation_ids[(index + 1) % nation_ids.len()];
+        let judging_ability = rng.range_u8(5, 18);
+        let judging_potential = rng.range_u8(5, 18);
+        let rating =
+            ((u16::from(judging_ability) + u16::from(judging_potential) + 1) / 2).max(1) as u8;
+        let wage = 120 + u32::from(rating) * u32::from(rating) * 10;
+        let age = rng.range_u8(30, 62);
+        let id = next_staff_id(world);
+        let name = staff_name_for_nation(world, nation_id, &mut used_staff_names, &mut rng);
+        world.staff.push(Staff {
+            id,
+            name,
+            nationality_id: nation_id,
+            age,
+            role: StaffRole::Scout,
+            rating,
+            wage_weekly: wage,
+            contract_expiry: GameDate::new(world.season_start_year.saturating_add(2), 6, 30)
+                .expect("free scout contract date is valid"),
+            club_id: None,
+            judging_ability,
+            judging_potential,
+            region_specialty: Some(region_specialty),
+        });
+        free_scouts += 1;
     }
 
     // Only seed an academy where the world does not already carry one. This
@@ -2241,7 +2398,20 @@ mod tests {
 
         for club in &world.clubs {
             let staff: Vec<&Staff> = world.staff_of_club(club.id).collect();
-            assert_eq!(staff.len(), StaffRole::ALL.len());
+            let backroom = staff
+                .iter()
+                .filter(|member| member.role != StaffRole::Scout)
+                .count();
+            let scouts = staff
+                .iter()
+                .filter(|member| member.role == StaffRole::Scout)
+                .count();
+            assert_eq!(backroom, StaffRole::BACKROOM_ROLES.len());
+            assert!(
+                (1..=2).contains(&scouts),
+                "{} has {scouts} scouts",
+                club.name
+            );
             let surnames: HashSet<&str> = staff
                 .iter()
                 .filter_map(|member| member.name.split_whitespace().last())

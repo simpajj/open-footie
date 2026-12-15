@@ -296,6 +296,21 @@ impl World {
             });
         }
         crate::visual::ensure_world_visual_identities(&mut pack.world);
+        let club_reputations: HashMap<ClubId, u8> = pack
+            .world
+            .clubs
+            .iter()
+            .map(|club| (club.id, club.reputation))
+            .collect();
+        for facilities in &mut pack.world.facilities {
+            if !(1..=crate::operations::MAX_SCOUTING_LEVEL).contains(&facilities.scouting_level) {
+                let reputation = club_reputations
+                    .get(&facilities.club_id)
+                    .copied()
+                    .unwrap_or(10);
+                facilities.scouting_level = crate::operations::default_scouting_level(reputation);
+            }
+        }
         pack.world.validate()?;
         Ok(pack.world)
     }
@@ -603,6 +618,12 @@ impl World {
         }
 
         for member in &self.staff {
+            if member.role != StaffRole::Scout && member.region_specialty.is_some() {
+                return Err(WorldError::Invalid(format!(
+                    "staff member {} has a scouting region but is not a scout",
+                    member.id
+                )));
+            }
             if member.name.trim().is_empty() {
                 return Err(WorldError::Invalid(format!(
                     "staff member {} has an empty name",
@@ -625,6 +646,22 @@ impl World {
             }
             check_scale("staff age", member.age, 18, 70)?;
             check_scale("staff rating", member.rating, 1, 20)?;
+            check_scale("staff judging ability", member.judging_ability, 1, 20)?;
+            check_scale("staff judging potential", member.judging_potential, 1, 20)?;
+            if let Some(region) = member.region_specialty {
+                if !nations.contains_key(&region) {
+                    return Err(WorldError::Invalid(format!(
+                        "staff member {} references missing region nation {region}",
+                        member.id
+                    )));
+                }
+            }
+            if member.role == StaffRole::Scout && member.region_specialty.is_none() {
+                return Err(WorldError::Invalid(format!(
+                    "scout {} has no region specialty",
+                    member.id
+                )));
+            }
             if member.wage_weekly == 0 {
                 return Err(WorldError::Invalid(format!(
                     "staff member {} has no wage",
@@ -633,9 +670,12 @@ impl World {
             }
         }
         let mut staff_roles: HashSet<(ClubId, StaffRole)> = HashSet::new();
+        let mut scout_counts: HashMap<ClubId, usize> = HashMap::new();
         for member in &self.staff {
             if let Some(club_id) = member.club_id {
-                if !staff_roles.insert((club_id, member.role)) {
+                if member.role == StaffRole::Scout {
+                    *scout_counts.entry(club_id).or_insert(0) += 1;
+                } else if !staff_roles.insert((club_id, member.role)) {
                     return Err(WorldError::Invalid(format!(
                         "club {club_id} has more than one {}",
                         member.role.label()
@@ -663,6 +703,20 @@ impl World {
                 1,
                 crate::operations::MAX_FACILITY_LEVEL,
             )?;
+            check_scale(
+                "scouting level",
+                facilities.scouting_level,
+                1,
+                crate::operations::MAX_SCOUTING_LEVEL,
+            )?;
+            let cap = crate::operations::max_scouts_for_level(facilities.scouting_level);
+            let employed = scout_counts.get(&facilities.club_id).copied().unwrap_or(0);
+            if employed > cap {
+                return Err(WorldError::Invalid(format!(
+                    "club {} employs {employed} scouts for a cap of {cap}",
+                    facilities.club_id
+                )));
+            }
             let mut tracks = HashSet::new();
             for project in &facilities.projects {
                 if !tracks.insert(project.track) {
@@ -676,7 +730,7 @@ impl World {
                     "project target level",
                     project.target_level,
                     1,
-                    crate::operations::MAX_FACILITY_LEVEL,
+                    project.track.max_level(),
                 )?;
                 if project.cost < 0 {
                     return Err(WorldError::Invalid(format!(
@@ -690,6 +744,23 @@ impl World {
                         facilities.club_id
                     )));
                 }
+            }
+        }
+
+        // Scout caps apply even when a pack omits an explicit facilities row
+        // and falls back to deterministic reputation defaults.
+        for club in &self.clubs {
+            let scouting_level = self.facilities_of_club(club.id).map_or_else(
+                || crate::operations::default_scouting_level(club.reputation),
+                |facilities| facilities.scouting_level,
+            );
+            let cap = crate::operations::max_scouts_for_level(scouting_level);
+            let employed = scout_counts.get(&club.id).copied().unwrap_or(0);
+            if employed > cap {
+                return Err(WorldError::Invalid(format!(
+                    "club {} employs {employed} scouts for a cap of {cap}",
+                    club.id
+                )));
             }
         }
 

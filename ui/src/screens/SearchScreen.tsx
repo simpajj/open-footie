@@ -25,8 +25,9 @@ import {
 } from "../components/ui";
 import { attributeClass, cn, formatCompactMoney, formatMoney } from "../lib/format";
 import type { PlayerSummary, TransferMarket } from "../lib/models";
+import { ScoutingTab } from "./ScoutingTab";
 
-type Tab = "search" | "shortlist" | "centre";
+type Tab = "search" | "shortlist" | "centre" | "scouting";
 type SortKey = "name" | "age" | "ability" | "value" | "rating" | "goals";
 type SortDirection = "asc" | "desc";
 
@@ -34,6 +35,7 @@ const TABS: Array<{ value: Tab; label: string }> = [
   { value: "search", label: "Player search" },
   { value: "shortlist", label: "Shortlist" },
   { value: "centre", label: "Transfer centre" },
+  { value: "scouting", label: "Scouting" },
 ];
 
 const POSITION_OPTIONS = [
@@ -311,11 +313,17 @@ export function SearchScreen({
         ? `${entry.label}${players ? ` · ${players.length.toLocaleString("en-GB")}` : ""}`
         : entry.value === "shortlist"
           ? `${entry.label} · ${shortlist.size}`
-          : `${entry.label}${
-              market
-                ? ` · ${market.offers.length + market.negotiations.length}`
-                : ""
-            }`,
+          : entry.value === "scouting"
+            ? `${entry.label}${
+                market
+                  ? ` · ${market.scoutingReports.filter((report) => !report.dismissed).length}`
+                  : ""
+              }`
+            : `${entry.label}${
+                market
+                  ? ` · ${market.offers.length + market.negotiations.length}`
+                  : ""
+              }`,
   }));
 
   return (
@@ -328,7 +336,9 @@ export function SearchScreen({
               ? "Player search"
               : tab === "shortlist"
                 ? "Shortlist"
-                : "Transfer centre"}
+                : tab === "scouting"
+                  ? "Scouting"
+                  : "Transfer centre"}
           </h1>
           <p className="mt-1 text-[13px] text-muted">
             {market ? (
@@ -361,6 +371,16 @@ export function SearchScreen({
           onAction={runAction}
           onRefresh={refreshMarket}
           userListedPlayers={userListedPlayers}
+        />
+      ) : tab === "scouting" ? (
+        <ScoutingTab
+          market={market}
+          busy={actionBusy}
+          error={scoutError ?? marketError}
+          shortlist={shortlist}
+          onNavigate={onNavigate}
+          onToggleShortlist={onToggleShortlist}
+          onAction={runAction}
         />
       ) : (
         <>
