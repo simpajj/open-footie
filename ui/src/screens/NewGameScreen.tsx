@@ -10,9 +10,9 @@ import {
   SparkIcon,
   TrophyIcon,
 } from "../components/icons";
+import { ClubBadge } from "../components/ClubBadge";
 import {
   Badge,
-  Crest,
   EmptyState,
   ErrorBlock,
   LoadingBlock,
@@ -721,7 +721,17 @@ export function NewGameScreen({
                               : "hover:bg-ink-800",
                           )}
                         >
-                          <Crest primary={club.primaryColor} secondary={club.secondaryColor} size={22} />
+                          <ClubBadge
+                            shortName={club.shortName}
+                            primaryColor={club.primaryColor}
+                            secondaryColor={club.secondaryColor}
+                            badgeShape={club.badgeShape}
+                            badgePattern={club.badgePattern}
+                            badgeMotif={club.badgeMotif}
+                            badgeEstablished={club.badgeEstablished}
+                            badgeText={club.badgeText}
+                            size="sm"
+                          />
                           <span className="min-w-0 flex-1">
                             <span
                               className={cn(
@@ -746,11 +756,17 @@ export function NewGameScreen({
                   <div className="panel shrink-0 p-3">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-3">
-                        <Crest
-                          primary={selectedClub.primaryColor}
-                          secondary={selectedClub.secondaryColor}
-                          size={40}
-                          label={selectedClub.name}
+                        <ClubBadge
+                          shortName={selectedClub.shortName}
+                          primaryColor={selectedClub.primaryColor}
+                          secondaryColor={selectedClub.secondaryColor}
+                          badgeShape={selectedClub.badgeShape}
+                          badgePattern={selectedClub.badgePattern}
+                          badgeMotif={selectedClub.badgeMotif}
+                          badgeEstablished={selectedClub.badgeEstablished}
+                          badgeText={selectedClub.badgeText}
+                          size="md"
+                          title={selectedClub.name}
                         />
                         <div className="min-w-0">
                           <p className="truncate text-[15px] font-semibold text-paper">
@@ -872,11 +888,17 @@ export function NewGameScreen({
             <SectionLabel>Ready to go</SectionLabel>
             {selectedClub ? (
               <div className="mt-3 flex items-center gap-3">
-                <Crest
-                  primary={selectedClub.primaryColor}
-                  secondary={selectedClub.secondaryColor}
-                  size={42}
-                  label={selectedClub.name}
+                <ClubBadge
+                  shortName={selectedClub.shortName}
+                  primaryColor={selectedClub.primaryColor}
+                  secondaryColor={selectedClub.secondaryColor}
+                  badgeShape={selectedClub.badgeShape}
+                  badgePattern={selectedClub.badgePattern}
+                  badgeMotif={selectedClub.badgeMotif}
+                  badgeEstablished={selectedClub.badgeEstablished}
+                  badgeText={selectedClub.badgeText}
+                  size="md"
+                  title={selectedClub.name}
                 />
                 <div className="min-w-0">
                   <p className="truncate text-[14px] font-semibold text-paper">{selectedClub.name}</p>

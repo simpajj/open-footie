@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { commands, events } from "./bindings";
+import { ClubBadge } from "./components/ClubBadge";
 import { CommandPalette } from "./components/CommandPalette";
 import { SimProgressOverlay } from "./components/SimProgressOverlay";
 import {
@@ -16,7 +17,7 @@ import {
   TransferIcon,
   WalletIcon,
 } from "./components/icons";
-import { Crest, ErrorBlock, LoadingBlock, Panel } from "./components/ui";
+import { ErrorBlock, LoadingBlock, Panel } from "./components/ui";
 import { cn, daysBetween, formatMoney, ordinal } from "./lib/format";
 import { useRouteHistory, type Route } from "./lib/history";
 import type {
@@ -892,11 +893,17 @@ export default function App() {
           className="flex min-w-0 shrink items-center gap-2.5 rounded-md px-1 py-1 text-left hover:bg-ink-800/60"
           title="Open Squad & Tactics"
         >
-          <Crest
-            primary={club?.primaryColor ?? "#10b981"}
-            secondary={club?.secondaryColor ?? "#0b0f14"}
-            size={32}
-            label={engine?.clubName}
+          <ClubBadge
+            shortName={club?.shortName ?? "OFT"}
+            primaryColor={club?.primaryColor ?? "#10b981"}
+            secondaryColor={club?.secondaryColor ?? "#0b0f14"}
+            badgeShape={club?.badgeShape ?? "heater"}
+            badgePattern={club?.badgePattern ?? "halves"}
+            badgeMotif={club?.badgeMotif ?? "monogram"}
+            badgeEstablished={club?.badgeEstablished}
+            badgeText={club?.badgeText}
+            size="sm"
+            title={engine?.clubName}
           />
           <div className="min-w-0">
             <p className="truncate text-[13px] font-semibold leading-tight text-paper">

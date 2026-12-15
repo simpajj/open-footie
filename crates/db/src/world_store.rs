@@ -8,8 +8,9 @@ use std::path::Path;
 
 use rusqlite::{params, OptionalExtension, Row};
 use sim_core::{
-    default_formation_for_club, ensure_world_identities, seed_ai_identity, Club, ClubColors,
-    ClubFacilities, ClubIdentity, Color, FacilityProject, FacilityTrack, Fixture, IdentityPreset,
+    default_formation_for_club, ensure_world_identities, ensure_world_visual_identities,
+    seed_ai_identity, BadgeMotif, BadgePattern, BadgeShape, Club, ClubColors, ClubFacilities,
+    ClubIdentity, Color, FacilityProject, FacilityTrack, Fixture, IdentityPreset, KitPattern,
     League, MatchResult, Nation, Player, SquadEthos, Stadium, Staff, StaffRole, TacticalAxes,
     World, WORLD_FORMAT_VERSION,
 };
@@ -114,8 +115,13 @@ impl Database {
                 "INSERT INTO clubs (
                      world_id, id, nation_id, league_id, name, short_name, reputation,
                      balance, wage_budget, stadium_name, stadium_capacity,
-                     primary_color, secondary_color
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                     primary_color, secondary_color, badge_shape, badge_pattern,
+                     badge_motif, home_kit_pattern, away_primary_color,
+                     away_secondary_color, away_kit_pattern, badge_established, badge_text
+                 ) VALUES (
+                     ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+                     ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22
+                 )",
             )?;
             for club in &world.clubs {
                 insert.execute(params![
@@ -131,7 +137,16 @@ impl Database {
                     &club.stadium.name,
                     i64::from(club.stadium.capacity),
                     club.colors.primary.to_hex(),
-                    club.colors.secondary.to_hex()
+                    club.colors.secondary.to_hex(),
+                    club.badge_shape.code(),
+                    club.badge_pattern.code(),
+                    club.badge_motif.code(),
+                    club.home_kit_pattern.code(),
+                    club.away_primary_color.to_hex(),
+                    club.away_secondary_color.to_hex(),
+                    club.away_kit_pattern.code(),
+                    club.badge_established.map(i64::from),
+                    club.badge_text.as_deref()
                 ])?;
             }
         }
@@ -480,7 +495,10 @@ impl Database {
         {
             let mut statement = self.connection.prepare(
                 "SELECT id, nation_id, league_id, name, short_name, reputation, balance,
-                        wage_budget, stadium_name, stadium_capacity, primary_color, secondary_color
+                        wage_budget, stadium_name, stadium_capacity, primary_color, secondary_color,
+                        badge_shape, badge_pattern, badge_motif, home_kit_pattern,
+                        away_primary_color, away_secondary_color, away_kit_pattern,
+                        badge_established, badge_text
                  FROM clubs WHERE world_id = ?1 ORDER BY id",
             )?;
             let mut rows = statement.query([world_id])?;
@@ -488,6 +506,52 @@ impl Database {
                 let id = u32_column(row, 0)?;
                 let primary_color: String = row.get(10)?;
                 let secondary_color: String = row.get(11)?;
+                let badge_shape_code: String = row.get(12)?;
+                let badge_pattern_code: String = row.get(13)?;
+                let badge_motif_code: String = row.get(14)?;
+                let home_kit_pattern_code: String = row.get(15)?;
+                let away_primary_color: String = row.get(16)?;
+                let away_secondary_color: String = row.get(17)?;
+                let away_kit_pattern_code: String = row.get(18)?;
+                let badge_shape = BadgeShape::from_code(&badge_shape_code).ok_or_else(|| {
+                    DbError::CorruptWorld(format!(
+                        "club {id} has unknown badge shape {badge_shape_code}"
+                    ))
+                })?;
+                let badge_pattern =
+                    BadgePattern::from_code(&badge_pattern_code).ok_or_else(|| {
+                        DbError::CorruptWorld(format!(
+                            "club {id} has unknown badge pattern {badge_pattern_code}"
+                        ))
+                    })?;
+                let badge_motif = BadgeMotif::from_code(&badge_motif_code).ok_or_else(|| {
+                    DbError::CorruptWorld(format!(
+                        "club {id} has unknown badge motif {badge_motif_code}"
+                    ))
+                })?;
+                let home_kit_pattern =
+                    KitPattern::from_code(&home_kit_pattern_code).ok_or_else(|| {
+                        DbError::CorruptWorld(format!(
+                            "club {id} has unknown home kit pattern {home_kit_pattern_code}"
+                        ))
+                    })?;
+                let away_kit_pattern =
+                    KitPattern::from_code(&away_kit_pattern_code).ok_or_else(|| {
+                        DbError::CorruptWorld(format!(
+                            "club {id} has unknown away kit pattern {away_kit_pattern_code}"
+                        ))
+                    })?;
+                let badge_established = row
+                    .get::<_, Option<i64>>(19)?
+                    .map(|year| {
+                        u16::try_from(year).map_err(|_| {
+                            DbError::CorruptWorld(format!(
+                                "club {id} has invalid badge established year {year}"
+                            ))
+                        })
+                    })
+                    .transpose()?;
+                let badge_text: Option<String> = row.get(20)?;
                 clubs.push(Club {
                     id,
                     nation_id: u32_column(row, 1)?,
@@ -505,6 +569,15 @@ impl Database {
                         primary: color(&primary_color, id)?,
                         secondary: color(&secondary_color, id)?,
                     },
+                    badge_shape,
+                    badge_pattern,
+                    badge_motif,
+                    home_kit_pattern,
+                    away_primary_color: color(&away_primary_color, id)?,
+                    away_secondary_color: color(&away_secondary_color, id)?,
+                    away_kit_pattern,
+                    badge_established,
+                    badge_text,
                     identity: None,
                 });
             }
@@ -753,6 +826,7 @@ impl Database {
             staff,
             facilities,
         };
+        ensure_world_visual_identities(&mut world);
         ensure_world_identities(&mut world);
         world
             .validate()
@@ -862,6 +936,31 @@ mod tests {
                 let _ = fs::remove_file(PathBuf::from(format!("{}{suffix}", self.path.display())));
             }
         }
+    }
+
+    #[test]
+    fn legacy_world_rows_backfill_visual_identity_on_load() {
+        let world = generate_world(&WorldGenConfig::default());
+        let mut database = Database::open_in_memory().expect("in-memory database");
+        let world_id = database.save_world(&world).expect("save generated world");
+        database
+            .connection()
+            .execute(
+                "UPDATE clubs SET
+                     badge_shape = 'heater', badge_pattern = 'solid', badge_motif = 'monogram',
+                     home_kit_pattern = 'solid', away_primary_color = '#000000',
+                     away_secondary_color = '#000000', away_kit_pattern = 'solid',
+                     badge_established = NULL, badge_text = NULL
+                 WHERE world_id = ?1",
+                [world_id],
+            )
+            .expect("reset rows to the legacy sentinel");
+        let loaded = database.load_world(world_id).expect("load legacy world");
+        assert_eq!(loaded.clubs, world.clubs);
+        assert!(loaded.clubs.iter().all(|club| {
+            !club.visual_identity().is_legacy_sentinel()
+                && sim_core::contrast_ratio(club.away_primary_color, club.colors.primary) >= 4.5
+        }));
     }
 
     #[test]

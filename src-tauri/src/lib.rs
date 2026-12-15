@@ -19,6 +19,7 @@ pub mod startup;
 pub mod state;
 pub mod status;
 pub mod transfer_dto;
+pub mod visual_dto;
 pub mod world_pack_commands;
 pub mod world_pack_dto;
 

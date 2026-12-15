@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 
 import { BallIcon } from "../components/icons";
 import { commands } from "../bindings";
+import { ClubBadge } from "../components/ClubBadge";
 import {
   ConditionBar,
-  Crest,
   ErrorBlock,
   LoadingBlock,
   Panel,
@@ -648,11 +648,17 @@ function TeamHeader({
         )}
       >
         {side === "home" ? (
-          <Crest
-            primary={team.primaryColor}
-            secondary={team.secondaryColor}
-            size={36}
-            label={team.name}
+          <ClubBadge
+            shortName={team.shortName}
+            primaryColor={team.primaryColor}
+            secondaryColor={team.secondaryColor}
+            badgeShape={team.badgeShape}
+            badgePattern={team.badgePattern}
+            badgeMotif={team.badgeMotif}
+            badgeEstablished={team.badgeEstablished}
+            badgeText={team.badgeText}
+            size="md"
+            title={team.name}
           />
         ) : null}
         <div className="min-w-0">
@@ -678,11 +684,17 @@ function TeamHeader({
           </div>
         </div>
         {side === "away" ? (
-          <Crest
-            primary={team.primaryColor}
-            secondary={team.secondaryColor}
-            size={36}
-            label={team.name}
+          <ClubBadge
+            shortName={team.shortName}
+            primaryColor={team.primaryColor}
+            secondaryColor={team.secondaryColor}
+            badgeShape={team.badgeShape}
+            badgePattern={team.badgePattern}
+            badgeMotif={team.badgeMotif}
+            badgeEstablished={team.badgeEstablished}
+            badgeText={team.badgeText}
+            size="md"
+            title={team.name}
           />
         ) : null}
       </div>
@@ -793,11 +805,17 @@ function LiveCommentaryBanner({
     >
       <div className={cn("flex items-center justify-between gap-3", goalFlash && "goal-flash-text")}>
         <div className="flex min-w-0 items-center gap-2">
-          <Crest
-            primary={activeTeam.primaryColor}
-            secondary={activeTeam.secondaryColor}
-            size={goalFlash ? 24 : 22}
-            label={activeTeam.name}
+          <ClubBadge
+            shortName={activeTeam.shortName}
+            primaryColor={activeTeam.primaryColor}
+            secondaryColor={activeTeam.secondaryColor}
+            badgeShape={activeTeam.badgeShape}
+            badgePattern={activeTeam.badgePattern}
+            badgeMotif={activeTeam.badgeMotif}
+            badgeEstablished={activeTeam.badgeEstablished}
+            badgeText={activeTeam.badgeText}
+            size="sm"
+            title={activeTeam.name}
           />
           <span
             className={cn(

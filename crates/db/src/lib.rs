@@ -93,6 +93,16 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "identity_legacy_backfill",
         sql: include_str!("../migrations/0011_identity_legacy_backfill.sql"),
     },
+    Migration {
+        version: 12,
+        name: "club_visual_identity",
+        sql: include_str!("../migrations/0012_club_visual_identity.sql"),
+    },
+    Migration {
+        version: 13,
+        name: "badge_details",
+        sql: include_str!("../migrations/0013_badge_details.sql"),
+    },
 ];
 
 /// Highest schema version this build of the app understands.

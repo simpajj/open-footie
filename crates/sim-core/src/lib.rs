@@ -30,6 +30,7 @@ pub mod operations;
 mod rng;
 pub mod schedule;
 pub mod stats;
+pub mod visual;
 pub mod world;
 
 pub use analytics::{
@@ -90,6 +91,11 @@ pub use schedule::{
     ScheduledMatch, ScheduledRound,
 };
 pub use stats::{LeagueTable, LeagueTableRow, PlayerMatchRating, PlayerSeasonStats, TopScorer};
+pub use visual::{
+    contrast_ratio, derive_club_visual_identity, derive_club_visual_identity_with_name,
+    ensure_world_visual_identities, relative_luminance, BadgeMotif, BadgePattern, BadgeShape,
+    ClubVisualIdentity, KitPattern,
+};
 pub use world::{
     Club, ClubColors, ClubId, Color, Fixture, FixtureId, League, LeagueId, MatchResult, Nation,
     NationId, Player, PlayerId, Stadium, World, WorldError, WorldPack, WORLD_FORMAT_VERSION,

@@ -3,7 +3,8 @@ import { useState } from "react";
 import { cn, formatDate } from "../lib/format";
 import type { SaveSummary } from "../lib/models";
 import { ArrowRightIcon, FolderIcon, PlayIcon, ShieldIcon } from "../components/icons";
-import { Crest, EmptyState, LoadingBlock } from "../components/ui";
+import { ClubBadge } from "../components/ClubBadge";
+import { EmptyState, LoadingBlock } from "../components/ui";
 
 export function TitleScreen({
   saves,
@@ -50,7 +51,16 @@ export function TitleScreen({
                 className="group w-full rounded-lg border border-emerald-400/35 bg-emerald-400/[0.08] px-3 py-3 text-left transition-colors hover:bg-emerald-400/[0.13] disabled:opacity-60"
               >
                 <div className="flex items-center gap-3">
-                  <Crest primary="#10b981" secondary="#0b0f14" size={34} label={latest.clubName} />
+                  <ClubBadge
+                    shortName={latest.clubName.slice(0, 3)}
+                    primaryColor="#10b981"
+                    secondaryColor="#0b0f14"
+                    badgeShape="heater"
+                    badgePattern="halves"
+                    badgeMotif="monogram"
+                    size="md"
+                    title={latest.clubName}
+                  />
                   <span className="min-w-0 flex-1">
                     <span className="block text-[12px] font-semibold text-paper">
                       Continue Latest Save
@@ -111,7 +121,15 @@ export function TitleScreen({
                           disabled={loading}
                           className="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-ink-850 disabled:opacity-45"
                         >
-                          <Crest primary="#334155" secondary="#0b0f14" size={26} />
+                          <ClubBadge
+                            shortName={save.clubName.slice(0, 3)}
+                            primaryColor="#334155"
+                            secondaryColor="#0b0f14"
+                            badgeShape="classic_shield"
+                            badgePattern="solid"
+                            badgeMotif="monogram"
+                            size="sm"
+                          />
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-[12px] text-paper">{save.name}</span>
                             <span className="block truncate text-[13px] tabnum text-muted">

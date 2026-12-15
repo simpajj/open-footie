@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { commands } from "../bindings";
+import { ClubBadge } from "../components/ClubBadge";
+import { ClubKit } from "../components/ClubKit";
 import {
   ConditionBar,
-  Crest,
   ErrorBlock,
   FormPills,
   LoadingBlock,
@@ -451,7 +452,27 @@ function PreviewTeamHeader({
       )}
     >
       {align === "home" ? (
-        <Crest primary={side.primaryColor} secondary={side.secondaryColor} size={40} label={side.name} />
+        <span className="flex shrink-0 items-center gap-2">
+          <ClubBadge
+            shortName={side.shortName}
+            primaryColor={side.primaryColor}
+            secondaryColor={side.secondaryColor}
+            badgeShape={side.badgeShape}
+            badgePattern={side.badgePattern}
+            badgeMotif={side.badgeMotif}
+            badgeEstablished={side.badgeEstablished}
+            badgeText={side.badgeText}
+            size="md"
+            title={side.name}
+          />
+          <ClubKit
+            primaryColor={side.primaryColor}
+            secondaryColor={side.secondaryColor}
+            pattern={side.homeKitPattern}
+            size="sm"
+            label={`${side.name} kit`}
+          />
+        </span>
       ) : null}
       <div className="min-w-0">
         <p className="truncate text-[15px] font-medium text-paper">{side.name}</p>
@@ -460,7 +481,27 @@ function PreviewTeamHeader({
         </p>
       </div>
       {align === "away" ? (
-        <Crest primary={side.primaryColor} secondary={side.secondaryColor} size={40} label={side.name} />
+        <span className="flex shrink-0 items-center gap-2">
+          <ClubKit
+            primaryColor={side.primaryColor}
+            secondaryColor={side.secondaryColor}
+            pattern={side.homeKitPattern}
+            size="sm"
+            label={`${side.name} kit`}
+          />
+          <ClubBadge
+            shortName={side.shortName}
+            primaryColor={side.primaryColor}
+            secondaryColor={side.secondaryColor}
+            badgeShape={side.badgeShape}
+            badgePattern={side.badgePattern}
+            badgeMotif={side.badgeMotif}
+            badgeEstablished={side.badgeEstablished}
+            badgeText={side.badgeText}
+            size="md"
+            title={side.name}
+          />
+        </span>
       ) : null}
     </div>
   );

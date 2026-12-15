@@ -15,6 +15,8 @@ use sim_core::{
 
 use specta::Type;
 
+use crate::visual_dto::{BadgeMotifView, BadgePatternView, BadgeShapeView, KitPatternView};
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LivePlayerView {
@@ -41,6 +43,15 @@ pub struct LiveTeamView {
     pub short_name: String,
     pub primary_color: String,
     pub secondary_color: String,
+    pub badge_shape: BadgeShapeView,
+    pub badge_pattern: BadgePatternView,
+    pub badge_motif: BadgeMotifView,
+    pub home_kit_pattern: KitPatternView,
+    pub away_primary_color: String,
+    pub away_secondary_color: String,
+    pub away_kit_pattern: KitPatternView,
+    pub badge_established: Option<u16>,
+    pub badge_text: Option<String>,
     pub score: u8,
     pub is_user: bool,
     pub players: Vec<LivePlayerView>,
@@ -208,6 +219,15 @@ fn live_match_view_from_report(
             short_name: setup.home_short.clone(),
             primary_color: setup.home_primary.clone(),
             secondary_color: setup.home_secondary.clone(),
+            badge_shape: setup.home_visual.badge_shape.into(),
+            badge_pattern: setup.home_visual.badge_pattern.into(),
+            badge_motif: setup.home_visual.badge_motif.into(),
+            home_kit_pattern: setup.home_visual.home_kit_pattern.into(),
+            away_primary_color: setup.home_visual.away_primary_color.to_hex(),
+            away_secondary_color: setup.home_visual.away_secondary_color.to_hex(),
+            away_kit_pattern: setup.home_visual.away_kit_pattern.into(),
+            badge_established: setup.home_visual.badge_established,
+            badge_text: setup.home_visual.badge_text.clone(),
             score: report.home_goals,
             is_user: user_side == TeamSide::Home,
             players: player_views(home_states, &home_ratings),
@@ -218,6 +238,15 @@ fn live_match_view_from_report(
             short_name: setup.away_short.clone(),
             primary_color: setup.away_primary.clone(),
             secondary_color: setup.away_secondary.clone(),
+            badge_shape: setup.away_visual.badge_shape.into(),
+            badge_pattern: setup.away_visual.badge_pattern.into(),
+            badge_motif: setup.away_visual.badge_motif.into(),
+            home_kit_pattern: setup.away_visual.home_kit_pattern.into(),
+            away_primary_color: setup.away_visual.away_primary_color.to_hex(),
+            away_secondary_color: setup.away_visual.away_secondary_color.to_hex(),
+            away_kit_pattern: setup.away_visual.away_kit_pattern.into(),
+            badge_established: setup.away_visual.badge_established,
+            badge_text: setup.away_visual.badge_text.clone(),
             score: report.away_goals,
             is_user: user_side == TeamSide::Away,
             players: player_views(away_states, &away_ratings),
@@ -571,6 +600,20 @@ mod tests {
             home_secondary: "#FFFFFF".to_string(),
             away_primary: "#AA0000".to_string(),
             away_secondary: "#000000".to_string(),
+            home_visual: sim_core::derive_club_visual_identity(
+                1,
+                sim_core::ClubColors {
+                    primary: sim_core::Color::rgb(17, 34, 51),
+                    secondary: sim_core::Color::rgb(255, 255, 255),
+                },
+            ),
+            away_visual: sim_core::derive_club_visual_identity(
+                2,
+                sim_core::ClubColors {
+                    primary: sim_core::Color::rgb(170, 0, 0),
+                    secondary: sim_core::Color::rgb(0, 0, 0),
+                },
+            ),
             user_side: TeamSide::Home,
             config: MatchConfig::new(42, home, away),
         };

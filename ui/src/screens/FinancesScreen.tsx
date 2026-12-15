@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 
 import { commands } from "../bindings";
+import { ClubBadge } from "../components/ClubBadge";
 import {
-  Crest,
   EmptyState,
   EntityLink,
   ErrorBlock,
@@ -76,11 +76,17 @@ export function FinancesScreen({
       {!embedded ? (
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <Crest
-            primary={club.primaryColor}
-            secondary={club.secondaryColor}
-            size={42}
-            label={club.name}
+          <ClubBadge
+            shortName={club.shortName}
+            primaryColor={club.primaryColor}
+            secondaryColor={club.secondaryColor}
+            badgeShape={club.badgeShape}
+            badgePattern={club.badgePattern}
+            badgeMotif={club.badgeMotif}
+            badgeEstablished={club.badgeEstablished}
+            badgeText={club.badgeText}
+            size="md"
+            title={club.name}
           />
           <div className="min-w-0">
             <SectionLabel>Club finances</SectionLabel>

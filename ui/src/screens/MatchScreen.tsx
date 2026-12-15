@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { commands } from "../bindings";
+import { ClubBadge } from "../components/ClubBadge";
 import {
   EmptyState,
   EntityLink,
@@ -14,6 +15,7 @@ import { cn, formatDate, ordinal } from "../lib/format";
 import type { LiveMatch, MatchIdentityPulse, MatchReport } from "../lib/models";
 
 type Side = "home" | "away";
+type ReportClubProfile = MatchReport["home"];
 
 type ReportEvent = {
   minute: number;
@@ -271,6 +273,13 @@ export function MatchScreen({
             clubId={report.home.clubId}
             name={report.home.clubName}
             short={report.home.clubShort}
+            primaryColor={report.home.primaryColor}
+            secondaryColor={report.home.secondaryColor}
+            badgeShape={report.home.badgeShape}
+            badgePattern={report.home.badgePattern}
+            badgeMotif={report.home.badgeMotif}
+            badgeEstablished={report.home.badgeEstablished}
+            badgeText={report.home.badgeText}
             position={report.home.position}
             form={report.home.form}
             side="home"
@@ -294,6 +303,13 @@ export function MatchScreen({
             clubId={report.away.clubId}
             name={report.away.clubName}
             short={report.away.clubShort}
+            primaryColor={report.away.primaryColor}
+            secondaryColor={report.away.secondaryColor}
+            badgeShape={report.away.badgeShape}
+            badgePattern={report.away.badgePattern}
+            badgeMotif={report.away.badgeMotif}
+            badgeEstablished={report.away.badgeEstablished}
+            badgeText={report.away.badgeText}
             position={report.away.position}
             form={report.away.form}
             side="away"
@@ -576,6 +592,13 @@ function MatchTeamLink({
   clubId,
   name,
   short,
+  primaryColor,
+  secondaryColor,
+  badgeShape,
+  badgePattern,
+  badgeMotif,
+  badgeEstablished,
+  badgeText,
   position,
   form,
   side,
@@ -584,11 +607,32 @@ function MatchTeamLink({
   clubId: number;
   name: string;
   short: string;
+  primaryColor: string;
+  secondaryColor: string;
+  badgeShape: ReportClubProfile["badgeShape"];
+  badgePattern: ReportClubProfile["badgePattern"];
+  badgeMotif: ReportClubProfile["badgeMotif"];
+  badgeEstablished: ReportClubProfile["badgeEstablished"];
+  badgeText: ReportClubProfile["badgeText"];
   position: number | null;
   form: string[];
   side: Side;
   onNavigate: Navigate;
 }) {
+  const badge = (
+    <ClubBadge
+      shortName={short}
+      primaryColor={primaryColor}
+      secondaryColor={secondaryColor}
+      badgeShape={badgeShape}
+      badgePattern={badgePattern}
+      badgeMotif={badgeMotif}
+      badgeEstablished={badgeEstablished}
+      badgeText={badgeText}
+      size="md"
+      title={name}
+    />
+  );
   return (
     <div
       className={cn(
@@ -596,14 +640,19 @@ function MatchTeamLink({
         side === "home" ? "items-start text-left" : "items-end text-right",
       )}
     >
-      <span className="text-[12px] tabnum tracking-[0.16em] text-faint">{short}</span>
-      <EntityLink
-        kind="club"
-        id={clubId}
-        label={name}
-        onNavigate={onNavigate}
-        className="max-w-full text-base font-medium"
-      />
+      <div className={cn("flex items-center gap-2.5", side === "away" && "flex-row-reverse")}>
+        {badge}
+        <div className="min-w-0">
+          <span className="block text-[12px] tabnum tracking-[0.16em] text-faint">{short}</span>
+          <EntityLink
+            kind="club"
+            id={clubId}
+            label={name}
+            onNavigate={onNavigate}
+            className="block max-w-full text-base font-medium"
+          />
+        </div>
+      </div>
       <span className="text-[13px] text-faint">
         {position ? `${position}${position === 1 ? "ST" : position === 2 ? "ND" : position === 3 ? "RD" : "TH"} in the table` : "Unplaced"}
       </span>

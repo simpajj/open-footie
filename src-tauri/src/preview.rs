@@ -8,11 +8,17 @@ use std::collections::HashMap;
 
 use db::WorldPackFiles;
 use serde::{Deserialize, Serialize};
-use sim_core::{Club, Game, MatchPlayer, MatchTeam, Player, Position, PositionGroup, TeamSide};
+use sim_core::{
+    BadgeMotif, BadgePattern, BadgeShape, Club, ClubColors, ClubVisualIdentity, Color, Game,
+    KitPattern, MatchPlayer, MatchTeam, Player, Position, PositionGroup, TeamSide,
+};
 use specta::Type;
 
 use crate::career_dto;
 use crate::live_dto;
+use crate::visual_dto::{
+    BadgeMotifView, BadgePatternView, BadgeShapeView, ClubVisualView, KitPatternView,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -40,6 +46,15 @@ pub struct MatchPreviewSideView {
     pub short_name: String,
     pub primary_color: String,
     pub secondary_color: String,
+    pub badge_shape: BadgeShapeView,
+    pub badge_pattern: BadgePatternView,
+    pub badge_motif: BadgeMotifView,
+    pub home_kit_pattern: KitPatternView,
+    pub away_primary_color: String,
+    pub away_secondary_color: String,
+    pub away_kit_pattern: KitPatternView,
+    pub badge_established: Option<u16>,
+    pub badge_text: Option<String>,
     pub league_position: Option<u16>,
     pub form: Vec<String>,
     pub formation: String,
@@ -109,12 +124,35 @@ fn preview_side(
         .league_table(league_id)
         .and_then(|table| table.position_of(team.club_id));
     let tactics = live_dto::tactics_view(team.tactics);
+    let visual = game
+        .world
+        .club(team.club_id)
+        .map(ClubVisualView::from)
+        .unwrap_or_else(|| {
+            let primary = Color::from_hex(primary).unwrap_or(Color::rgb(51, 65, 85));
+            let secondary = Color::from_hex(secondary).unwrap_or(Color::rgb(15, 23, 42));
+            let colors = ClubColors { primary, secondary };
+            ClubVisualView::from_parts(
+                primary,
+                secondary,
+                sim_core::derive_club_visual_identity_with_name(team.club_id, colors, &team.name),
+            )
+        });
     MatchPreviewSideView {
         club_id: team.club_id,
         name: team.name.clone(),
         short_name: short_name.to_string(),
-        primary_color: primary.to_string(),
-        secondary_color: secondary.to_string(),
+        primary_color: visual.primary_color,
+        secondary_color: visual.secondary_color,
+        badge_shape: visual.badge_shape,
+        badge_pattern: visual.badge_pattern,
+        badge_motif: visual.badge_motif,
+        home_kit_pattern: visual.home_kit_pattern,
+        away_primary_color: visual.away_primary_color,
+        away_secondary_color: visual.away_secondary_color,
+        away_kit_pattern: visual.away_kit_pattern,
+        badge_established: visual.badge_established,
+        badge_text: visual.badge_text,
         league_position: position,
         form: career_dto::form_for(game, team.club_id, league_id, date),
         formation: tactics.formation,
@@ -293,6 +331,15 @@ pub fn world_club_options(game: &Game) -> Vec<ClubOptionView> {
                 reputation: club.reputation,
                 primary_color: club.colors.primary.to_hex(),
                 secondary_color: club.colors.secondary.to_hex(),
+                badge_shape: club.badge_shape.into(),
+                badge_pattern: club.badge_pattern.into(),
+                badge_motif: club.badge_motif.into(),
+                home_kit_pattern: club.home_kit_pattern.into(),
+                away_primary_color: club.away_primary_color.to_hex(),
+                away_secondary_color: club.away_secondary_color.to_hex(),
+                away_kit_pattern: club.away_kit_pattern.into(),
+                badge_established: club.badge_established,
+                badge_text: club.badge_text.clone(),
                 stadium_name: club.stadium.name.clone(),
                 stadium_capacity: club.stadium.capacity,
                 balance: club.balance,
@@ -423,8 +470,10 @@ pub fn pack_club_options(pack: &WorldPackFiles) -> Vec<ClubOptionView> {
                 )
                 .collect();
             let reputation = u8::try_from(club.reputation).unwrap_or(1).clamp(1, 20);
+            let club_id = u32::try_from(index + 1).unwrap_or(u32::MAX);
+            let visual = pack_club_visual(club, club_id);
             ClubOptionView {
-                id: u32::try_from(index + 1).unwrap_or(u32::MAX),
+                id: club_id,
                 name: club.name.clone(),
                 short_name: club.short_name.clone(),
                 league_id: league_ids
@@ -442,8 +491,17 @@ pub fn pack_club_options(pack: &WorldPackFiles) -> Vec<ClubOptionView> {
                     .unwrap_or("Unknown")
                     .to_string(),
                 reputation,
-                primary_color: club.colors.primary.clone(),
-                secondary_color: club.colors.secondary.clone(),
+                primary_color: visual.primary_color,
+                secondary_color: visual.secondary_color,
+                badge_shape: visual.badge_shape,
+                badge_pattern: visual.badge_pattern,
+                badge_motif: visual.badge_motif,
+                home_kit_pattern: visual.home_kit_pattern,
+                away_primary_color: visual.away_primary_color,
+                away_secondary_color: visual.away_secondary_color,
+                away_kit_pattern: visual.away_kit_pattern,
+                badge_established: visual.badge_established,
+                badge_text: visual.badge_text,
                 stadium_name: club.stadium.name.clone(),
                 stadium_capacity: u32::try_from(club.stadium.capacity).unwrap_or(0),
                 balance: club.balance,
@@ -469,6 +527,56 @@ pub fn pack_club_options(pack: &WorldPackFiles) -> Vec<ClubOptionView> {
             .then_with(|| first.name.cmp(&second.name))
     });
     options
+}
+
+fn pack_club_visual(club: &db::PackClub, club_id: u32) -> ClubVisualView {
+    let primary = Color::from_hex(&club.colors.primary).unwrap_or(Color::rgb(51, 65, 85));
+    let secondary = Color::from_hex(&club.colors.secondary).unwrap_or(Color::rgb(15, 23, 42));
+    let colors = ClubColors { primary, secondary };
+    let seeded = sim_core::derive_club_visual_identity_with_name(club_id, colors, &club.name);
+    let visual = ClubVisualIdentity {
+        badge_shape: club
+            .badge_shape
+            .as_deref()
+            .and_then(BadgeShape::from_code)
+            .unwrap_or(seeded.badge_shape),
+        badge_pattern: club
+            .badge_pattern
+            .as_deref()
+            .and_then(BadgePattern::from_code)
+            .unwrap_or(seeded.badge_pattern),
+        badge_motif: club
+            .badge_motif
+            .as_deref()
+            .and_then(BadgeMotif::from_code)
+            .unwrap_or(seeded.badge_motif),
+        home_kit_pattern: club
+            .home_kit_pattern
+            .as_deref()
+            .and_then(KitPattern::from_code)
+            .unwrap_or(seeded.home_kit_pattern),
+        away_primary_color: club
+            .away_primary_color
+            .as_deref()
+            .and_then(Color::from_hex)
+            .unwrap_or(seeded.away_primary_color),
+        away_secondary_color: club
+            .away_secondary_color
+            .as_deref()
+            .and_then(Color::from_hex)
+            .unwrap_or(seeded.away_secondary_color),
+        away_kit_pattern: club
+            .away_kit_pattern
+            .as_deref()
+            .and_then(KitPattern::from_code)
+            .unwrap_or(seeded.away_kit_pattern),
+        badge_established: club
+            .badge_established
+            .and_then(|year| u16::try_from(year).ok())
+            .or(seeded.badge_established),
+        badge_text: club.badge_text.clone().or(seeded.badge_text),
+    };
+    ClubVisualView::from_parts(primary, secondary, visual)
 }
 
 fn index_league_id(league_ids: &HashMap<&str, u32>, slug: &str) -> u32 {

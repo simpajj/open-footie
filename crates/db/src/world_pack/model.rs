@@ -137,6 +137,29 @@ pub struct PackClub {
     pub wage_budget: i64,
     pub stadium: PackStadium,
     pub colors: PackClubColors,
+    /// Optional visual identity fields. Older v1 packs omit all of them and
+    /// receive deterministic defaults seeded from the club's numeric id and
+    /// home colours on import.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge_shape: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge_pattern: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge_motif: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_kit_pattern: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away_primary_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away_secondary_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away_kit_pattern: Option<String>,
+    /// Optional established year printed on the badge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge_established: Option<i64>,
+    /// Optional short inscription printed on the badge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge_text: Option<String>,
     /// Optional identity block. Older v1 packs omit it and receive deterministic
     /// defaults on import.
     #[serde(default, skip_serializing_if = "Option::is_none")]
