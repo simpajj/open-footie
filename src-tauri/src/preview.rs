@@ -7,7 +7,140 @@
 use std::collections::HashMap;
 
 use db::WorldPackFiles;
-use sim_core::{Club, Game, Player, Position, PositionGroup};
+use serde::{Deserialize, Serialize};
+use sim_core::{Club, Game, MatchTeam, Player, Position, PositionGroup, TeamSide};
+use specta::Type;
+
+use crate::career_dto;
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchPreviewPlayerView {
+    pub id: u32,
+    pub name: String,
+    pub position: String,
+    pub position_group: String,
+    /// Kick-off condition, 0-100.
+    pub condition: u8,
+    /// 1-20, with 10 neutral.
+    pub form: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchPreviewSideView {
+    pub club_id: u32,
+    pub name: String,
+    pub short_name: String,
+    pub primary_color: String,
+    pub secondary_color: String,
+    pub league_position: Option<u16>,
+    pub form: Vec<String>,
+    pub formation: String,
+    pub xi: Vec<MatchPreviewPlayerView>,
+}
+
+/// Everything the pre-match screen needs without creating a live session.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchPreviewView {
+    pub fixture_id: u32,
+    pub league_name: String,
+    pub matchday: u16,
+    pub date_iso: String,
+    pub venue: String,
+    /// `home` or `away` for the manager's club.
+    pub user_side: String,
+    pub home: MatchPreviewSideView,
+    pub away: MatchPreviewSideView,
+}
+
+fn preview_xi(team: &MatchTeam) -> Vec<MatchPreviewPlayerView> {
+    team.starters
+        .iter()
+        .filter_map(|player_id| team.player(*player_id))
+        .map(|player| MatchPreviewPlayerView {
+            id: player.id,
+            name: player.name.clone(),
+            position: player.position.code().to_string(),
+            position_group: position_group_code(player.position).to_string(),
+            condition: player.fitness,
+            form: player.form,
+        })
+        .collect()
+}
+
+fn preview_side(
+    game: &Game,
+    team: &MatchTeam,
+    short_name: &str,
+    league_id: u32,
+    date: sim_core::GameDate,
+    primary: &str,
+    secondary: &str,
+) -> MatchPreviewSideView {
+    let position = game
+        .league_table(league_id)
+        .and_then(|table| table.position_of(team.club_id));
+    MatchPreviewSideView {
+        club_id: team.club_id,
+        name: team.name.clone(),
+        short_name: short_name.to_string(),
+        primary_color: primary.to_string(),
+        secondary_color: secondary.to_string(),
+        league_position: position,
+        form: career_dto::form_for(game, team.club_id, league_id, date),
+        formation: team.tactics.formation.code().to_string(),
+        xi: preview_xi(team),
+    }
+}
+
+/// Build the pre-match header and projected XIs for the user's pending fixture.
+///
+/// Uses the same team-sheet builder as the live session, so the projected XI is
+/// exactly the eleven that will walk out. Nothing is committed and no RNG is
+/// consumed.
+pub fn match_preview(game: &Game, fixture_id: u32) -> Result<MatchPreviewView, String> {
+    let setup = game
+        .live_match_setup(fixture_id)
+        .map_err(|error| error.to_string())?;
+    let league_name = game
+        .world
+        .league(setup.league_id)
+        .map_or_else(|| "League".to_string(), |league| league.name.clone());
+    let home = preview_side(
+        game,
+        &setup.config.home,
+        &setup.home_short,
+        setup.league_id,
+        setup.date,
+        &setup.home_primary,
+        &setup.home_secondary,
+    );
+    let away = preview_side(
+        game,
+        &setup.config.away,
+        &setup.away_short,
+        setup.league_id,
+        setup.date,
+        &setup.away_primary,
+        &setup.away_secondary,
+    );
+    Ok(MatchPreviewView {
+        fixture_id: setup.fixture_id,
+        league_name,
+        matchday: setup.matchday,
+        date_iso: setup.date.to_iso(),
+        venue: setup.venue_name,
+        user_side: match setup.user_side {
+            TeamSide::Home => "home",
+            TeamSide::Away => "away",
+        }
+        .to_string(),
+        home,
+        away,
+    })
+}
 
 use crate::game_dto::{
     ClubFinanceSummaryView, ClubOptionView, ClubPreviewPlayerView, FinanceLineView,
@@ -729,6 +862,37 @@ mod tests {
         assert!(summary.annual_wage_bill > 0);
         assert_eq!(summary.income.len(), 3);
         assert!(summary.expenditure.len() >= 5);
+    }
+
+    #[test]
+    fn match_preview_lists_the_exact_projected_xis() {
+        let mut game = game();
+        for _ in 0..20 {
+            game.advance_to_matchday().expect("continue");
+            if game.pending_user_fixture().is_some() {
+                break;
+            }
+        }
+        let fixture_id = game.pending_user_fixture().expect("pending fixture").id;
+        let preview = match_preview(&game, fixture_id).expect("preview");
+
+        assert_eq!(preview.fixture_id, fixture_id);
+        assert_eq!(preview.home.xi.len(), 11);
+        assert_eq!(preview.away.xi.len(), 11);
+        assert!(preview.home.form.len() <= 5);
+        assert!(preview.away.form.len() <= 5);
+        assert!(!preview.league_name.is_empty());
+        assert!(!preview.venue.is_empty());
+        assert!(preview.matchday >= 1);
+        let user_club = game.user_club_id;
+        let user_side_matches = (preview.user_side == "home" && preview.home.club_id == user_club)
+            || (preview.user_side == "away" && preview.away.club_id == user_club);
+        assert!(user_side_matches, "user side must match the user club");
+        assert!(preview
+            .home
+            .xi
+            .iter()
+            .all(|player| !player.name.is_empty() && (1..=100).contains(&player.condition)));
     }
 
     #[test]

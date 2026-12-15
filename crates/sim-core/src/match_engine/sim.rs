@@ -2197,6 +2197,54 @@ mod tests {
     }
 
     #[test]
+    fn substitutions_are_allowed_in_both_halves() {
+        let tactics = Tactics::default();
+        let home = team(12, tactics, 1);
+        let bench = home.bench();
+        let first_on = bench[0];
+        let first_off = home.starters[5];
+        let second_on = bench[1];
+        let second_off = home.starters[6];
+        let mut session =
+            MatchSession::new(MatchConfig::new(11, home, team(12, tactics, 2))).expect("session");
+
+        session.advance_to(20).expect("twenty minutes");
+        session
+            .substitute(TeamSide::Home, first_off, first_on)
+            .expect("first-half substitution");
+        let first_half = session.player_states(TeamSide::Home);
+        assert!(
+            first_half
+                .iter()
+                .any(|player| player.player_id == first_on && player.on_pitch),
+            "the substitute must be on the pitch in the first half"
+        );
+        assert!(session.report().events.iter().any(|event| matches!(
+            event,
+            MatchEvent::Substitution { player_off, player_on, .. }
+                if *player_off == first_off && *player_on == first_on && event.minute() == 20
+        )));
+
+        session.advance_to(60).expect("sixty minutes");
+        session
+            .substitute(TeamSide::Home, second_off, second_on)
+            .expect("second-half substitution");
+        let second_half = session.player_states(TeamSide::Home);
+        assert!(
+            second_half
+                .iter()
+                .any(|player| player.player_id == second_on && player.on_pitch),
+            "the substitute must be on the pitch in the second half"
+        );
+        assert!(session.report().events.iter().any(|event| matches!(
+            event,
+            MatchEvent::Substitution { player_off, player_on, .. }
+                if *player_off == second_off && *player_on == second_on && event.minute() == 60
+        )));
+        assert_eq!(session.substitutions_left(TeamSide::Home), 3);
+    }
+
+    #[test]
     fn player_states_track_pitch_and_stamina_without_touching_the_rng() {
         let tactics = Tactics::default();
         let home = team(12, tactics, 1);

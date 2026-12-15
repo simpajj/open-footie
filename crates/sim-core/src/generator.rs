@@ -16,7 +16,7 @@ use crate::operations::{
     STAFF_LAST_NAMES,
 };
 use crate::rng::SplitMix64;
-use crate::schedule::berger_schedule;
+use crate::schedule::{berger_schedule_seeded, schedule_seed};
 use crate::world::{
     Club, ClubColors, ClubId, Color, Fixture, League, Nation, NationId, Player, PlayerId, Stadium,
     World,
@@ -221,8 +221,11 @@ pub fn generate_world_with_free_agents(config: &WorldGenConfig, free_agents: usi
             .filter(|club| club.league_id == league.id)
             .map(|club| club.id)
             .collect();
-        let rounds = berger_schedule(&team_ids)
-            .expect("every generated division has an even, non-empty team count");
+        let rounds = berger_schedule_seeded(
+            &team_ids,
+            schedule_seed(config.seed, season_start_year, league.id),
+        )
+        .expect("every generated division has an even, non-empty team count");
 
         for round in rounds {
             let date = first_kickoff.add_days(u32::from(round.matchday - 1) * 7);
@@ -1934,6 +1937,56 @@ mod tests {
             assert_eq!(world.fixtures_for_league(league.id).count(), 380);
         }
         assert_eq!(world.free_agents().count(), 40);
+    }
+
+    #[test]
+    fn generated_fixtures_alternate_home_and_away_fairly() {
+        let world = world();
+        for league in &world.leagues {
+            let mut sequences: HashMap<ClubId, Vec<char>> = world
+                .clubs_in_league(league.id)
+                .map(|club| (club.id, Vec::new()))
+                .collect();
+            for fixture in world.fixtures_for_league(league.id) {
+                sequences
+                    .get_mut(&fixture.home_club_id)
+                    .expect("home club is in the league")
+                    .push('H');
+                sequences
+                    .get_mut(&fixture.away_club_id)
+                    .expect("away club is in the league")
+                    .push('A');
+            }
+
+            for (club_id, sequence) in sequences {
+                let longest_home = sequence
+                    .iter()
+                    .fold((0, 0), |(longest, current), result| {
+                        let next = if *result == 'H' { current + 1 } else { 0 };
+                        (longest.max(next), next)
+                    })
+                    .0;
+                let longest_away = sequence
+                    .iter()
+                    .fold((0, 0), |(longest, current), result| {
+                        let next = if *result == 'A' { current + 1 } else { 0 };
+                        (longest.max(next), next)
+                    })
+                    .0;
+                assert!(
+                    longest_home <= 2,
+                    "club {club_id} has a {longest_home}-match home streak: {sequence:?}"
+                );
+                assert!(
+                    longest_away <= 2,
+                    "club {club_id} has a {longest_away}-match away streak: {sequence:?}"
+                );
+                assert!(
+                    sequence[..3].contains(&'H') && sequence[..3].contains(&'A'),
+                    "club {club_id} must have both venues in the first three matchdays: {sequence:?}"
+                );
+            }
+        }
     }
 
     #[test]

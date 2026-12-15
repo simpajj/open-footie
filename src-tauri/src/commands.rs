@@ -4,12 +4,13 @@
 //! mirror the result into a Specta DTO, and let the generated TypeScript do the
 //! rest. No simulation or SQL lives here.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use db::{LiveMatchRecord, LoadedGame};
 use sim_core::{Game, MatchResult, MatchSession, NewGameConfig};
-use tauri::State;
+use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::advance;
 use crate::career_dto::{
     self, ClubView, FixtureView, LeagueSummaryView, MatchReportView, PlayerProfileView,
     PlayerSummaryView, SquadView, TacticsRequest, TacticsView,
@@ -27,7 +28,7 @@ use crate::operations_dto::{
 };
 use crate::preview;
 use crate::startup::seed_welcome_inbox;
-use crate::state::{AppState, LiveMatchState};
+use crate::state::{AdvanceControl, AppState, LiveMatchState};
 use crate::status::{build_status, AppStatus};
 use crate::transfer_dto::{
     self, ScoutRequest, TransferBidRequest, TransferListRequest, TransferMarketView,
@@ -165,33 +166,63 @@ pub fn save_game(
     Ok(SaveSummaryView::from(summary))
 }
 
-/// Advance until the next actionable stop: match, injury, bid, month, or season.
-#[tauri::command]
-pub fn advance_day(state: State<'_, Mutex<AppState>>) -> Result<AdvanceReportView, String> {
+struct AdvanceSlot(Arc<AdvanceControl>);
+
+impl Drop for AdvanceSlot {
+    fn drop(&mut self) {
+        self.0.finish();
+    }
+}
+
+/// Advance the career on a background worker and stream `sim://progress`.
+fn run_advance(app: &AppHandle, defer_user_match: bool) -> Result<AdvanceReportView, String> {
+    let control = app.state::<Arc<AdvanceControl>>().inner().clone();
+    if !control.try_start() {
+        return Err("the calendar is already advancing".to_string());
+    }
+    let _slot = AdvanceSlot(control.clone());
+
+    let state = app.state::<Mutex<AppState>>();
     let mut state = state
         .lock()
         .map_err(|_| "application state is unavailable".to_string())?;
-    let (report, auto_saved) = {
-        let AppState {
-            game,
-            database,
-            auto_save_enabled,
-            ..
-        } = &mut *state;
-        let report = game.advance_day().map_err(|error| error.to_string())?;
 
-        // Monthly auto-save is a safety net, never a replacement for a named save.
-        let auto_saved = if *auto_save_enabled && report.month_changed {
-            let summary = database
-                .auto_save_game(game)
-                .map_err(|error| error.to_string())?;
-            Some(SaveSummaryView::from(summary))
-        } else {
-            None
-        };
-        (report, auto_saved)
-    };
-    Ok(AdvanceReportView::from_report(report, auto_saved, None))
+    let AppState {
+        game,
+        database,
+        auto_save_enabled,
+        ..
+    } = &mut *state;
+    let outcome = advance::advance_career(
+        game,
+        database,
+        *auto_save_enabled,
+        defer_user_match,
+        &control,
+        |progress| {
+            if let Err(error) = app.emit("sim://progress", &progress) {
+                eprintln!("warning: could not emit sim progress: {error}");
+            }
+        },
+    )?;
+    let pending_match = pending_fixture_view(game);
+    drop(state);
+
+    Ok(AdvanceReportView::from_report(
+        outcome.report,
+        outcome.auto_saved.map(SaveSummaryView::from),
+        pending_match,
+    ))
+}
+
+/// Advance until the next actionable stop: match, injury, bid, month, or season.
+/// The simulation runs on a blocking worker thread. The invoke resolves with the
+/// final report while `sim://progress` events keep the Processing overlay alive.
+#[tauri::command]
+pub async fn advance_day(app: AppHandle) -> Result<AdvanceReportView, String> {
+    tauri::async_runtime::spawn_blocking(move || run_advance(&app, false))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 /// Advance to the user's next kick-off without playing it. Background fixtures
@@ -199,37 +230,16 @@ pub fn advance_day(state: State<'_, Mutex<AppState>>) -> Result<AdvanceReportVie
 /// session can own it. This is the header Continue used by the matchday UI;
 /// `advance_day` remains the instant-simulation path.
 #[tauri::command]
-pub fn advance_to_matchday(state: State<'_, Mutex<AppState>>) -> Result<AdvanceReportView, String> {
-    let mut state = state
-        .lock()
-        .map_err(|_| "application state is unavailable".to_string())?;
-    let (report, auto_saved, pending_match) = {
-        let AppState {
-            game,
-            database,
-            auto_save_enabled,
-            ..
-        } = &mut *state;
-        let report = game
-            .advance_to_matchday()
-            .map_err(|error| error.to_string())?;
-        let pending_match = pending_fixture_view(game);
+pub async fn advance_to_matchday(app: AppHandle) -> Result<AdvanceReportView, String> {
+    tauri::async_runtime::spawn_blocking(move || run_advance(&app, true))
+        .await
+        .map_err(|error| error.to_string())?
+}
 
-        let auto_saved = if *auto_save_enabled && report.month_changed {
-            let summary = database
-                .auto_save_game(game)
-                .map_err(|error| error.to_string())?;
-            Some(SaveSummaryView::from(summary))
-        } else {
-            None
-        };
-        (report, auto_saved, pending_match)
-    };
-    Ok(AdvanceReportView::from_report(
-        report,
-        auto_saved,
-        pending_match,
-    ))
+/// Ask the background Continue worker to stop after the day it is processing.
+#[tauri::command]
+pub fn cancel_advance(control: State<'_, Arc<AdvanceControl>>) -> bool {
+    control.request_cancel()
 }
 
 /// Start, or re-open, the live session for the user's pending fixture.
@@ -356,7 +366,8 @@ pub fn advance_live_match(
     }
 }
 
-/// Change mentality, passing, or pressing at a pause or half-time.
+/// Change formation, mentality, passing, or pressing. Instructions apply from
+/// the next simulated minute, so the match can keep running.
 #[tauri::command]
 pub fn set_live_tactics(
     state: State<'_, Mutex<AppState>>,
@@ -372,18 +383,15 @@ pub fn set_live_tactics(
     if live.committed {
         return Err("the match is already finished".to_string());
     }
-    if !live.paused {
-        return Err("pause the match before changing tactics".to_string());
-    }
-    let current = live.session.tactics(live.setup.user_side);
-    let tactics = live_dto::parse_live_tactics(current, &request)?;
+    let tactics = live_dto::parse_live_tactics(&request)?;
     live.session
         .apply_tactics(live.setup.user_side, tactics)
         .map_err(|error| error.to_string())?;
     Ok(live_view(live))
 }
 
-/// Make one of the five allowed substitutions while paused.
+/// Make one of the five allowed substitutions while paused. The UI pauses
+/// automatically when the manager opens the substitution picker.
 #[tauri::command]
 pub fn substitute_live(
     state: State<'_, Mutex<AppState>>,
@@ -437,6 +445,19 @@ pub fn instant_result_live_match(
     } else {
         Err("the match did not reach full time".to_string())
     }
+}
+
+/// Build the pre-match header, form, and projected XIs without starting the
+/// clock or creating a live session.
+#[tauri::command]
+pub fn get_match_preview(
+    state: State<'_, Mutex<AppState>>,
+    fixture_id: u32,
+) -> Result<preview::MatchPreviewView, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    preview::match_preview(&state.game, fixture_id)
 }
 
 /// Read a finished live snapshot persisted in SQLite.
