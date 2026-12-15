@@ -7,7 +7,10 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
-use sim_core::{Attributes, GameDate, IdentityPreset, Position, SquadEthos};
+use sim_core::{
+    Attributes, BadgeMotif, BadgePattern, BadgeShape, GameDate, IdentityPreset, KitPattern,
+    Position, SquadEthos,
+};
 
 use super::derive::default_hidden_attributes;
 use super::model::{
@@ -581,6 +584,94 @@ fn validate_clubs(
                     Some(field),
                     format!("'{value}' is not a valid #RRGGBB color"),
                 );
+            }
+        }
+
+        if let Some(value) = &club.badge_shape {
+            if BadgeShape::from_code(value).is_none() {
+                issues.entity_issue(
+                    PackFile::Clubs,
+                    &club.id,
+                    Some("badge_shape"),
+                    format!("unknown badge shape '{value}'"),
+                );
+            }
+        }
+        if let Some(value) = &club.badge_pattern {
+            if BadgePattern::from_code(value).is_none() {
+                issues.entity_issue(
+                    PackFile::Clubs,
+                    &club.id,
+                    Some("badge_pattern"),
+                    format!("unknown badge pattern '{value}'"),
+                );
+            }
+        }
+        if let Some(value) = &club.badge_motif {
+            if BadgeMotif::from_code(value).is_none() {
+                issues.entity_issue(
+                    PackFile::Clubs,
+                    &club.id,
+                    Some("badge_motif"),
+                    format!("unknown badge motif '{value}'"),
+                );
+            }
+        }
+        if let Some(value) = &club.home_kit_pattern {
+            if KitPattern::from_code(value).is_none() {
+                issues.entity_issue(
+                    PackFile::Clubs,
+                    &club.id,
+                    Some("home_kit_pattern"),
+                    format!("unknown home kit pattern '{value}'"),
+                );
+            }
+        }
+        if let Some(value) = &club.away_kit_pattern {
+            if KitPattern::from_code(value).is_none() {
+                issues.entity_issue(
+                    PackFile::Clubs,
+                    &club.id,
+                    Some("away_kit_pattern"),
+                    format!("unknown away kit pattern '{value}'"),
+                );
+            }
+        }
+        if let Some(year) = club.badge_established {
+            check_range(
+                PackFile::Clubs,
+                &club.id,
+                "badge_established",
+                year,
+                1800,
+                2100,
+                issues,
+            );
+        }
+        if let Some(text) = &club.badge_text {
+            let trimmed = text.trim();
+            if trimmed.is_empty() || trimmed.chars().count() > 20 {
+                issues.entity_issue(
+                    PackFile::Clubs,
+                    &club.id,
+                    Some("badge_text"),
+                    "badge text must be 1-20 characters".to_string(),
+                );
+            }
+        }
+        for (field, value) in [
+            ("away_primary_color", club.away_primary_color.as_deref()),
+            ("away_secondary_color", club.away_secondary_color.as_deref()),
+        ] {
+            if let Some(value) = value {
+                if parse_color(value).is_none() {
+                    issues.entity_issue(
+                        PackFile::Clubs,
+                        &club.id,
+                        Some(field),
+                        format!("'{value}' is not a valid #RRGGBB color"),
+                    );
+                }
             }
         }
 

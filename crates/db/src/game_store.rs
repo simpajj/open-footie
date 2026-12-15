@@ -452,6 +452,60 @@ mod tests {
     }
 
     #[test]
+    fn legacy_save_without_visual_identity_is_seeded_deterministically() {
+        let game = fresh_game();
+        let expected = game.world.clubs.clone();
+        let mut value = serde_json::to_value(&game).expect("serialize game");
+        if let Some(clubs) = value
+            .get_mut("world")
+            .and_then(|world| world.get_mut("clubs"))
+            .and_then(|clubs| clubs.as_array_mut())
+        {
+            for club in clubs {
+                let Some(club) = club.as_object_mut() else {
+                    continue;
+                };
+                for key in [
+                    "badge_shape",
+                    "badge_pattern",
+                    "badge_motif",
+                    "home_kit_pattern",
+                    "away_primary_color",
+                    "away_secondary_color",
+                    "away_kit_pattern",
+                    "badge_established",
+                    "badge_text",
+                ] {
+                    club.remove(key);
+                }
+            }
+        }
+        let legacy_json = serde_json::to_string(&value).expect("legacy json");
+        let database = Database::open_in_memory().expect("database");
+        database
+            .connection()
+            .execute(
+                "INSERT INTO game_saves (
+                     name, manager_name, club_id, club_name, season_label, game_date,
+                     format_version, is_auto, editor_enabled, state_json
+                 ) VALUES ('Legacy visual', 'Old Manager', 1, 'Old Club', '2025/26',
+                           '2025-07-01', 1, 0, 1, ?1)",
+                [&legacy_json],
+            )
+            .expect("insert legacy save");
+        let loaded = database.load_game(1).expect("legacy save loads");
+        assert_eq!(loaded.game.world.clubs, expected);
+        loaded.game.validate().expect("seeded legacy game is valid");
+        for club in &loaded.game.world.clubs {
+            assert!(sim_core::contrast_ratio(club.away_primary_color, club.colors.primary) >= 4.5);
+            assert_eq!(
+                club.visual_identity(),
+                sim_core::derive_club_visual_identity_with_name(club.id, club.colors, &club.name)
+            );
+        }
+    }
+
+    #[test]
     fn saving_the_same_name_updates_one_slot() {
         let mut game = fresh_game();
         let mut database = Database::open_in_memory().expect("database");

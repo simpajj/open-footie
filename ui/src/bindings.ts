@@ -63,9 +63,9 @@ export const commands = {
 	/** Read a finished live snapshot persisted in SQLite. */
 	getLiveMatchReport: (fixtureId: number, options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize | null>("get_live_match_report", { fixtureId }, options),
 	/** The newest inbox items, newest first. */
-	getInbox: (limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<InboxItemView[]>("get_inbox", { limit }, options),
+	getInbox: (limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<InboxItemView_Serialize[]>("get_inbox", { limit }, options),
 	/** The current table for any loaded league. */
-	getLeagueTable: (leagueId: number, options?: InvokeOptions) => __TAURI_INVOKE<LeagueTableView>("get_league_table", { leagueId }, options),
+	getLeagueTable: (leagueId: number, options?: InvokeOptions) => __TAURI_INVOKE<LeagueTableView_Serialize>("get_league_table", { leagueId }, options),
 	/** The user's squad with condition, morale, form, ratings, and values. */
 	getSquad: (options?: InvokeOptions) => __TAURI_INVOKE<SquadView_Serialize>("get_squad", undefined, options),
 	/** Full profile for one player, including attributes, contract, and injury. */
@@ -113,13 +113,13 @@ export const commands = {
 	/** Mark every inbox story as read and return the number that changed. */
 	markAllInboxRead: (options?: InvokeOptions) => __TAURI_INVOKE<number>("mark_all_inbox_read", undefined, options),
 	/** Selector data for New Game and the force-transfer drawer. */
-	getWorldOptions: (options?: InvokeOptions) => __TAURI_INVOKE<WorldOptionsView>("get_world_options", undefined, options),
+	getWorldOptions: (options?: InvokeOptions) => __TAURI_INVOKE<WorldOptionsView_Serialize>("get_world_options", undefined, options),
 	/**
 	 * Club previews for a procedural world that has not started yet. The preview
 	 * world is generated from the chosen seed so club colours, stadiums, and
 	 * budgets match the career exactly when it begins.
 	 */
-	getWorldOptionsForSeed: (seed: number, seasonStartYear: number, options?: InvokeOptions) => __TAURI_INVOKE<WorldOptionsView>("get_world_options_for_seed", { seed, seasonStartYear }, options),
+	getWorldOptionsForSeed: (seed: number, seasonStartYear: number, options?: InvokeOptions) => __TAURI_INVOKE<WorldOptionsView_Serialize>("get_world_options_for_seed", { seed, seasonStartYear }, options),
 	/** Player, club, and league name search for the global command palette. */
 	searchWorld: (query: string, limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<WorldSearchResultView[]>("search_world", { query, limit }, options),
 	/** Top scorers, assisters, and rated players for one division. */
@@ -151,7 +151,7 @@ export const commands = {
 	restorePlayerFitness: (playerId: number, options?: InvokeOptions) => __TAURI_INVOKE<PlayerProfileView_Serialize>("restore_player_fitness", { playerId }, options),
 	setPlayerMorale: (request: SetMoraleRequest, options?: InvokeOptions) => __TAURI_INVOKE<PlayerProfileView_Serialize>("set_player_morale", { request }, options),
 	forceTransferPlayer: (request: ForceTransferRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PlayerProfileView_Serialize>("force_transfer_player", { request }, options),
-	updateClub: (request: ClubEditorRequest, options?: InvokeOptions) => __TAURI_INVOKE<ClubView_Serialize>("update_club", { request }, options),
+	updateClub: (request: ClubEditorRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ClubView_Serialize>("update_club", { request }, options),
 	updateLeague: (request: LeagueEditorRequest, options?: InvokeOptions) => __TAURI_INVOKE<LeagueSummaryView>("update_league", { request }, options),
 	updateFacilityLevels: (request: FacilityEditorRequest, options?: InvokeOptions) => __TAURI_INVOKE<ClubOperationsView_Serialize>("update_facility_levels", { request }, options),
 	updateStaff: (request: StaffEditorRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ClubOperationsView_Serialize>("update_staff", { request }, options),
@@ -269,7 +269,7 @@ export type AdvanceReportView_Deserialize = {
 	stop?: StopReasonView | null,
 	userMatch?: MatchSummaryView | null,
 	pendingMatch?: PendingFixtureView | null,
-	newInbox: InboxItemView[],
+	newInbox: InboxItemView_Deserialize[],
 	monthChanged: boolean,
 	seasonChanged: boolean,
 	autoSaved?: SaveSummaryView | null,
@@ -285,7 +285,7 @@ export type AdvanceReportView_Serialize = {
 	stop: StopReasonView | null,
 	userMatch: MatchSummaryView | null,
 	pendingMatch: PendingFixtureView | null,
-	newInbox: InboxItemView[],
+	newInbox: InboxItemView_Serialize[],
 	monthChanged: boolean,
 	seasonChanged: boolean,
 	autoSaved: SaveSummaryView | null,
@@ -327,6 +327,12 @@ export type AttributeView = {
 	stamina: number,
 	strength: number,
 };
+
+export type BadgeMotifView = "monogram" | "star" | "crown" | "ball" | "laurel" | "lion" | "eagle" | "stag" | "anchor" | "oak" | "none";
+
+export type BadgePatternView = "solid" | "halves" | "vertical_stripes" | "sash" | "quarters" | "chevron";
+
+export type BadgeShapeView = "heater" | "modern_crest" | "roundel" | "pointed" | "classic_shield";
 
 export type BulkEditorActionView = "restore_stamina" | "max_morale" | "heal_injuries";
 
@@ -381,7 +387,9 @@ export type ClubAnalyticsView_Serialize = {
 	players: PlayerIdentityAuditView_Serialize[],
 };
 
-export type ClubEditorRequest = {
+export type ClubEditorRequest = ClubEditorRequest_Serialize | ClubEditorRequest_Deserialize;
+
+export type ClubEditorRequest_Deserialize = {
 	clubId: number,
 	name: string,
 	shortName: string,
@@ -392,6 +400,37 @@ export type ClubEditorRequest = {
 	stadiumCapacity: number,
 	primaryColor: string,
 	secondaryColor: string,
+	badgeShape: BadgeShapeView,
+	badgePattern: BadgePatternView,
+	badgeMotif: BadgeMotifView,
+	homeKitPattern: KitPatternView,
+	awayPrimaryColor: string,
+	awaySecondaryColor: string,
+	awayKitPattern: KitPatternView,
+	badgeEstablished?: number | null,
+	badgeText?: string | null,
+};
+
+export type ClubEditorRequest_Serialize = {
+	clubId: number,
+	name: string,
+	shortName: string,
+	reputation: number,
+	balance: number,
+	wageBudget: number,
+	stadiumName: string,
+	stadiumCapacity: number,
+	primaryColor: string,
+	secondaryColor: string,
+	badgeShape: BadgeShapeView,
+	badgePattern: BadgePatternView,
+	badgeMotif: BadgeMotifView,
+	homeKitPattern: KitPatternView,
+	awayPrimaryColor: string,
+	awaySecondaryColor: string,
+	awayKitPattern: KitPatternView,
+	badgeEstablished: number | null,
+	badgeText: string | null,
 };
 
 export type ClubFinanceSummaryView = {
@@ -537,7 +576,14 @@ export type ClubOperationsView_Serialize = {
  *  and the packed-world preview. The preview fields make the three-pane club
  *  picker useful without loading a whole club payload per selection.
  */
-export type ClubOptionView = {
+export type ClubOptionView = ClubOptionView_Serialize | ClubOptionView_Deserialize;
+
+/**
+ *  One club in a selector. Used by the New Game screen, force-transfer modal,
+ *  and the packed-world preview. The preview fields make the three-pane club
+ *  picker useful without loading a whole club payload per selection.
+ */
+export type ClubOptionView_Deserialize = {
 	id: number,
 	name: string,
 	shortName: string,
@@ -547,6 +593,47 @@ export type ClubOptionView = {
 	reputation: number,
 	primaryColor: string,
 	secondaryColor: string,
+	badgeShape: BadgeShapeView,
+	badgePattern: BadgePatternView,
+	badgeMotif: BadgeMotifView,
+	homeKitPattern: KitPatternView,
+	awayPrimaryColor: string,
+	awaySecondaryColor: string,
+	awayKitPattern: KitPatternView,
+	badgeEstablished?: number | null,
+	badgeText?: string | null,
+	stadiumName: string,
+	stadiumCapacity: number,
+	balance: number,
+	wageBudget: number,
+	boardExpectation: string,
+	topPlayers: ClubPreviewPlayerView[],
+};
+
+/**
+ *  One club in a selector. Used by the New Game screen, force-transfer modal,
+ *  and the packed-world preview. The preview fields make the three-pane club
+ *  picker useful without loading a whole club payload per selection.
+ */
+export type ClubOptionView_Serialize = {
+	id: number,
+	name: string,
+	shortName: string,
+	leagueId: number,
+	leagueName: string,
+	nation: string,
+	reputation: number,
+	primaryColor: string,
+	secondaryColor: string,
+	badgeShape: BadgeShapeView,
+	badgePattern: BadgePatternView,
+	badgeMotif: BadgeMotifView,
+	homeKitPattern: KitPatternView,
+	awayPrimaryColor: string,
+	awaySecondaryColor: string,
+	awayKitPattern: KitPatternView,
+	badgeEstablished: number | null,
+	badgeText: string | null,
 	stadiumName: string,
 	stadiumCapacity: number,
 	balance: number,
@@ -576,6 +663,17 @@ export type ClubRefView_Deserialize = {
 	leagueId: number,
 	leagueName: string,
 	position?: number | null,
+	primaryColor: string,
+	secondaryColor: string,
+	badgeShape: BadgeShapeView,
+	badgePattern: BadgePatternView,
+	badgeMotif: BadgeMotifView,
+	homeKitPattern: KitPatternView,
+	awayPrimaryColor: string,
+	awaySecondaryColor: string,
+	awayKitPattern: KitPatternView,
+	badgeEstablished?: number | null,
+	badgeText?: string | null,
 };
 
 export type ClubRefView_Serialize = {
@@ -585,6 +683,17 @@ export type ClubRefView_Serialize = {
 	leagueId: number,
 	leagueName: string,
 	position: number | null,
+	primaryColor: string,
+	secondaryColor: string,
+	badgeShape: BadgeShapeView,
+	badgePattern: BadgePatternView,
+	badgeMotif: BadgeMotifView,
+	homeKitPattern: KitPatternView,
+	awayPrimaryColor: string,
+	awaySecondaryColor: string,
+	awayKitPattern: KitPatternView,
+	badgeEstablished: number | null,
+	badgeText: string | null,
 };
 
 export type ClubView = ClubView_Serialize | ClubView_Deserialize;
@@ -608,6 +717,15 @@ export type ClubView_Deserialize = {
 	stadiumCapacity: number,
 	primaryColor: string,
 	secondaryColor: string,
+	badgeShape: BadgeShapeView,
+	badgePattern: BadgePatternView,
+	badgeMotif: BadgeMotifView,
+	homeKitPattern: KitPatternView,
+	awayPrimaryColor: string,
+	awaySecondaryColor: string,
+	awayKitPattern: KitPatternView,
+	badgeEstablished?: number | null,
+	badgeText?: string | null,
 	isUserClub: boolean,
 	identity: ClubIdentitySummaryView,
 	players: PlayerSummaryView_Deserialize[],
@@ -632,9 +750,60 @@ export type ClubView_Serialize = {
 	stadiumCapacity: number,
 	primaryColor: string,
 	secondaryColor: string,
+	badgeShape: BadgeShapeView,
+	badgePattern: BadgePatternView,
+	badgeMotif: BadgeMotifView,
+	homeKitPattern: KitPatternView,
+	awayPrimaryColor: string,
+	awaySecondaryColor: string,
+	awayKitPattern: KitPatternView,
+	badgeEstablished: number | null,
+	badgeText: string | null,
 	isUserClub: boolean,
 	identity: ClubIdentitySummaryView,
 	players: PlayerSummaryView_Serialize[],
+};
+
+/**
+ *  Reusable visual identity block for nested inbox entities and lightweight
+ *  previews. Main club DTOs expose the same values as flat camelCase fields.
+ */
+export type ClubVisualView = ClubVisualView_Serialize | ClubVisualView_Deserialize;
+
+/**
+ *  Reusable visual identity block for nested inbox entities and lightweight
+ *  previews. Main club DTOs expose the same values as flat camelCase fields.
+ */
+export type ClubVisualView_Deserialize = {
+	primaryColor: string,
+	secondaryColor: string,
+	badgeShape: BadgeShapeView,
+	badgePattern: BadgePatternView,
+	badgeMotif: BadgeMotifView,
+	homeKitPattern: KitPatternView,
+	awayPrimaryColor: string,
+	awaySecondaryColor: string,
+	awayKitPattern: KitPatternView,
+	badgeEstablished?: number | null,
+	badgeText?: string | null,
+};
+
+/**
+ *  Reusable visual identity block for nested inbox entities and lightweight
+ *  previews. Main club DTOs expose the same values as flat camelCase fields.
+ */
+export type ClubVisualView_Serialize = {
+	primaryColor: string,
+	secondaryColor: string,
+	badgeShape: BadgeShapeView,
+	badgePattern: BadgePatternView,
+	badgeMotif: BadgeMotifView,
+	homeKitPattern: KitPatternView,
+	awayPrimaryColor: string,
+	awaySecondaryColor: string,
+	awayKitPattern: KitPatternView,
+	badgeEstablished: number | null,
+	badgeText: string | null,
 };
 
 export type ContractView = ContractView_Serialize | ContractView_Deserialize;
@@ -801,9 +970,31 @@ export type FixtureView_Deserialize = {
 	homeClubId: number,
 	homeName: string,
 	homeShort: string,
+	homePrimaryColor: string,
+	homeSecondaryColor: string,
+	homeBadgeShape: BadgeShapeView,
+	homeBadgePattern: BadgePatternView,
+	homeBadgeMotif: BadgeMotifView,
+	homeHomeKitPattern: KitPatternView,
+	homeAwayPrimaryColor: string,
+	homeAwaySecondaryColor: string,
+	homeAwayKitPattern: KitPatternView,
+	homeBadgeEstablished?: number | null,
+	homeBadgeText?: string | null,
 	awayClubId: number,
 	awayName: string,
 	awayShort: string,
+	awayPrimaryColor: string,
+	awaySecondaryColor: string,
+	awayBadgeShape: BadgeShapeView,
+	awayBadgePattern: BadgePatternView,
+	awayBadgeMotif: BadgeMotifView,
+	awayHomeKitPattern: KitPatternView,
+	awayAwayPrimaryColor: string,
+	awayAwaySecondaryColor: string,
+	awayAwayKitPattern: KitPatternView,
+	awayBadgeEstablished?: number | null,
+	awayBadgeText?: string | null,
 	homeGoals?: number | null,
 	awayGoals?: number | null,
 	played: boolean,
@@ -820,9 +1011,31 @@ export type FixtureView_Serialize = {
 	homeClubId: number,
 	homeName: string,
 	homeShort: string,
+	homePrimaryColor: string,
+	homeSecondaryColor: string,
+	homeBadgeShape: BadgeShapeView,
+	homeBadgePattern: BadgePatternView,
+	homeBadgeMotif: BadgeMotifView,
+	homeHomeKitPattern: KitPatternView,
+	homeAwayPrimaryColor: string,
+	homeAwaySecondaryColor: string,
+	homeAwayKitPattern: KitPatternView,
+	homeBadgeEstablished: number | null,
+	homeBadgeText: string | null,
 	awayClubId: number,
 	awayName: string,
 	awayShort: string,
+	awayPrimaryColor: string,
+	awaySecondaryColor: string,
+	awayBadgeShape: BadgeShapeView,
+	awayBadgePattern: BadgePatternView,
+	awayBadgeMotif: BadgeMotifView,
+	awayHomeKitPattern: KitPatternView,
+	awayAwayPrimaryColor: string,
+	awayAwaySecondaryColor: string,
+	awayAwayKitPattern: KitPatternView,
+	awayBadgeEstablished: number | null,
+	awayBadgeText: string | null,
 	homeGoals: number | null,
 	awayGoals: number | null,
 	played: boolean,
@@ -1001,19 +1214,47 @@ export type ImportWorldPackRequest_Serialize = {
 	allowAutofill: boolean,
 };
 
-export type InboxEntityView = {
+export type InboxEntityView = InboxEntityView_Serialize | InboxEntityView_Deserialize;
+
+export type InboxEntityView_Deserialize = {
 	kind: EntityKindView,
 	id: number,
 	label: string,
+	/**  Visual identity for club entities, when the entity points at a club. */
+	clubVisual?: ClubVisualView_Deserialize | null,
+	/**  Three-letter club code for monogram badges on club entities. */
+	clubShortName?: string | null,
 };
 
-export type InboxItemView = {
+export type InboxEntityView_Serialize = {
+	kind: EntityKindView,
+	id: number,
+	label: string,
+	/**  Visual identity for club entities, when the entity points at a club. */
+	clubVisual: ClubVisualView_Serialize | null,
+	/**  Three-letter club code for monogram badges on club entities. */
+	clubShortName: string | null,
+};
+
+export type InboxItemView = InboxItemView_Serialize | InboxItemView_Deserialize;
+
+export type InboxItemView_Deserialize = {
 	id: number,
 	date: string,
 	kind: InboxKindView,
 	headline: string,
 	body: string[],
-	entities: InboxEntityView[],
+	entities: InboxEntityView_Deserialize[],
+	read: boolean,
+};
+
+export type InboxItemView_Serialize = {
+	id: number,
+	date: string,
+	kind: InboxKindView,
+	headline: string,
+	body: string[],
+	entities: InboxEntityView_Serialize[],
 	read: boolean,
 };
 
@@ -1051,6 +1292,8 @@ export type InspectWorldPackRequest_Serialize = {
 	packDir: string,
 	allowAutofill: boolean,
 };
+
+export type KitPatternView = "solid" | "stripes" | "hoops" | "sash" | "halves" | "contrast_sleeves";
 
 export type LeagueEditorRequest = {
 	leagueId: number,
@@ -1090,7 +1333,9 @@ export type LeagueSummaryView = {
 	isUserLeague: boolean,
 };
 
-export type LeagueTableRowView = {
+export type LeagueTableRowView = LeagueTableRowView_Serialize | LeagueTableRowView_Deserialize;
+
+export type LeagueTableRowView_Deserialize = {
 	position: number,
 	clubId: number,
 	clubName: string,
@@ -1103,13 +1348,59 @@ export type LeagueTableRowView = {
 	goalsAgainst: number,
 	goalDifference: number,
 	points: number,
+	primaryColor: string,
+	secondaryColor: string,
+	badgeShape: BadgeShapeView,
+	badgePattern: BadgePatternView,
+	badgeMotif: BadgeMotifView,
+	homeKitPattern: KitPatternView,
+	awayPrimaryColor: string,
+	awaySecondaryColor: string,
+	awayKitPattern: KitPatternView,
+	badgeEstablished?: number | null,
+	badgeText?: string | null,
 };
 
-export type LeagueTableView = {
+export type LeagueTableRowView_Serialize = {
+	position: number,
+	clubId: number,
+	clubName: string,
+	shortName: string,
+	played: number,
+	won: number,
+	drawn: number,
+	lost: number,
+	goalsFor: number,
+	goalsAgainst: number,
+	goalDifference: number,
+	points: number,
+	primaryColor: string,
+	secondaryColor: string,
+	badgeShape: BadgeShapeView,
+	badgePattern: BadgePatternView,
+	badgeMotif: BadgeMotifView,
+	homeKitPattern: KitPatternView,
+	awayPrimaryColor: string,
+	awaySecondaryColor: string,
+	awayKitPattern: KitPatternView,
+	badgeEstablished: number | null,
+	badgeText: string | null,
+};
+
+export type LeagueTableView = LeagueTableView_Serialize | LeagueTableView_Deserialize;
+
+export type LeagueTableView_Deserialize = {
 	leagueId: number,
 	leagueName: string,
 	seasonLabel: string,
-	rows: LeagueTableRowView[],
+	rows: LeagueTableRowView_Deserialize[],
+};
+
+export type LeagueTableView_Serialize = {
+	leagueId: number,
+	leagueName: string,
+	seasonLabel: string,
+	rows: LeagueTableRowView_Serialize[],
 };
 
 export type LiveBallView = {
@@ -1295,6 +1586,15 @@ export type LiveTeamView_Deserialize = {
 	shortName: string,
 	primaryColor: string,
 	secondaryColor: string,
+	badgeShape: BadgeShapeView,
+	badgePattern: BadgePatternView,
+	badgeMotif: BadgeMotifView,
+	homeKitPattern: KitPatternView,
+	awayPrimaryColor: string,
+	awaySecondaryColor: string,
+	awayKitPattern: KitPatternView,
+	badgeEstablished?: number | null,
+	badgeText?: string | null,
 	score: number,
 	isUser: boolean,
 	players: LivePlayerView_Deserialize[],
@@ -1306,6 +1606,15 @@ export type LiveTeamView_Serialize = {
 	shortName: string,
 	primaryColor: string,
 	secondaryColor: string,
+	badgeShape: BadgeShapeView,
+	badgePattern: BadgePatternView,
+	badgeMotif: BadgeMotifView,
+	homeKitPattern: KitPatternView,
+	awayPrimaryColor: string,
+	awaySecondaryColor: string,
+	awayKitPattern: KitPatternView,
+	badgeEstablished: number | null,
+	badgeText: string | null,
 	score: number,
 	isUser: boolean,
 	players: LivePlayerView_Serialize[],
@@ -1352,6 +1661,15 @@ export type MatchPreviewSideView_Deserialize = {
 	shortName: string,
 	primaryColor: string,
 	secondaryColor: string,
+	badgeShape: BadgeShapeView,
+	badgePattern: BadgePatternView,
+	badgeMotif: BadgeMotifView,
+	homeKitPattern: KitPatternView,
+	awayPrimaryColor: string,
+	awaySecondaryColor: string,
+	awayKitPattern: KitPatternView,
+	badgeEstablished?: number | null,
+	badgeText?: string | null,
 	leaguePosition?: number | null,
 	form: string[],
 	formation: string,
@@ -1368,6 +1686,15 @@ export type MatchPreviewSideView_Serialize = {
 	shortName: string,
 	primaryColor: string,
 	secondaryColor: string,
+	badgeShape: BadgeShapeView,
+	badgePattern: BadgePatternView,
+	badgeMotif: BadgeMotifView,
+	homeKitPattern: KitPatternView,
+	awayPrimaryColor: string,
+	awaySecondaryColor: string,
+	awayKitPattern: KitPatternView,
+	badgeEstablished: number | null,
+	badgeText: string | null,
 	leaguePosition: number | null,
 	form: string[],
 	formation: string,
@@ -1497,6 +1824,17 @@ export type MatchSideView_Deserialize = {
 	clubId: number,
 	clubName: string,
 	clubShort: string,
+	primaryColor: string,
+	secondaryColor: string,
+	badgeShape: BadgeShapeView,
+	badgePattern: BadgePatternView,
+	badgeMotif: BadgeMotifView,
+	homeKitPattern: KitPatternView,
+	awayPrimaryColor: string,
+	awaySecondaryColor: string,
+	awayKitPattern: KitPatternView,
+	badgeEstablished?: number | null,
+	badgeText?: string | null,
 	position?: number | null,
 	form: string[],
 	topScorer?: TopScorerView | null,
@@ -1506,6 +1844,17 @@ export type MatchSideView_Serialize = {
 	clubId: number,
 	clubName: string,
 	clubShort: string,
+	primaryColor: string,
+	secondaryColor: string,
+	badgeShape: BadgeShapeView,
+	badgePattern: BadgePatternView,
+	badgeMotif: BadgeMotifView,
+	homeKitPattern: KitPatternView,
+	awayPrimaryColor: string,
+	awaySecondaryColor: string,
+	awayKitPattern: KitPatternView,
+	badgeEstablished: number | null,
+	badgeText: string | null,
 	position: number | null,
 	form: string[],
 	topScorer: TopScorerView | null,
@@ -2254,9 +2603,18 @@ export type UpdateClubIdentityRequest = {
 };
 
 /**  Lists the current world's selector data for editor and new-game screens. */
-export type WorldOptionsView = {
+export type WorldOptionsView = WorldOptionsView_Serialize | WorldOptionsView_Deserialize;
+
+/**  Lists the current world's selector data for editor and new-game screens. */
+export type WorldOptionsView_Deserialize = {
 	nations: NationOptionView[],
-	clubs: ClubOptionView[],
+	clubs: ClubOptionView_Deserialize[],
+};
+
+/**  Lists the current world's selector data for editor and new-game screens. */
+export type WorldOptionsView_Serialize = {
+	nations: NationOptionView[],
+	clubs: ClubOptionView_Serialize[],
 };
 
 export type WorldPackExportView = {
@@ -2316,7 +2674,7 @@ export type WorldPackPreviewView_Deserialize = {
 	leagues: number,
 	clubs: number,
 	players: number,
-	clubOptions: ClubOptionView[],
+	clubOptions: ClubOptionView_Deserialize[],
 	issues: WorldPackIssueView_Deserialize[],
 };
 
@@ -2329,7 +2687,7 @@ export type WorldPackPreviewView_Serialize = {
 	leagues: number,
 	clubs: number,
 	players: number,
-	clubOptions: ClubOptionView[],
+	clubOptions: ClubOptionView_Serialize[],
 	issues: WorldPackIssueView_Serialize[],
 };
 

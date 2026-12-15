@@ -214,13 +214,14 @@ fn run_advance(app: &AppHandle, defer_user_match: bool) -> Result<AdvanceReportV
         },
     )?;
     let pending_match = pending_fixture_view(game);
-    drop(state);
-
-    Ok(AdvanceReportView::from_report(
+    let report = AdvanceReportView::from_report(
+        game,
         outcome.report,
         outcome.auto_saved.map(SaveSummaryView::from),
         pending_match,
-    ))
+    );
+    drop(state);
+    Ok(report)
 }
 
 /// Advance until the next actionable stop: match, injury, bid, month, or season.
@@ -618,7 +619,7 @@ pub fn get_inbox(
         .game
         .recent_inbox(limit)
         .into_iter()
-        .map(InboxItemView::from)
+        .map(|item| InboxItemView::from_game(&state.game, item))
         .collect())
 }
 
@@ -634,7 +635,7 @@ pub fn get_league_table(
     state
         .game
         .league_table(league_id)
-        .map(LeagueTableView::from)
+        .map(|table| LeagueTableView::from_game(&state.game, table))
         .ok_or_else(|| format!("league {league_id} is not loaded"))
 }
 

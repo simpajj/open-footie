@@ -17,6 +17,7 @@ use crate::operations::{
 };
 use crate::rng::SplitMix64;
 use crate::schedule::{berger_schedule_seeded, schedule_seed};
+use crate::visual::{BadgeMotif, BadgePattern, BadgeShape, ClubVisualIdentity, KitPattern};
 use crate::world::{
     Club, ClubColors, ClubId, Color, Fixture, League, Nation, NationId, Player, PlayerId, Stadium,
     World,
@@ -133,6 +134,15 @@ pub fn generate_world_with_free_agents(config: &WorldGenConfig, free_agents: usi
                         primary: Color::rgb(primary[0], primary[1], primary[2]),
                         secondary: Color::rgb(secondary[0], secondary[1], secondary[2]),
                     },
+                    badge_shape: BadgeShape::default(),
+                    badge_pattern: BadgePattern::default(),
+                    badge_motif: BadgeMotif::default(),
+                    home_kit_pattern: KitPattern::default(),
+                    away_primary_color: ClubVisualIdentity::default().away_primary_color,
+                    away_secondary_color: ClubVisualIdentity::default().away_secondary_color,
+                    away_kit_pattern: KitPattern::default(),
+                    badge_established: None,
+                    badge_text: None,
                     identity: None,
                 });
             }
@@ -389,6 +399,7 @@ fn build_player(
 /// only depends on durable world data, so a v1 world pack imported into a fresh
 /// database receives the same support staff and academy as the original world.
 pub fn seed_world_support(world: &mut World) {
+    crate::visual::ensure_world_visual_identities(world);
     crate::identity::ensure_world_identities(world);
     let mut rng = SplitMix64::new(world.seed ^ 0x51A7_5EED_0F1C_0FFE);
     let club_ids: Vec<ClubId> = world.clubs.iter().map(|club| club.id).collect();

@@ -16,6 +16,9 @@ use specta::Type;
 
 use crate::game_dto::MatchSummaryView;
 use crate::identity_dto::{self, ClubIdentitySummaryView, IdentityFitView, MatchIdentityPulseView};
+use crate::visual_dto::{
+    BadgeMotifView, BadgePatternView, BadgeShapeView, ClubVisualView, KitPatternView,
+};
 use sim_core::IdentityFitBaseline;
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Type)]
@@ -161,6 +164,17 @@ pub struct ClubRefView {
     pub league_id: u32,
     pub league_name: String,
     pub position: Option<u16>,
+    pub primary_color: String,
+    pub secondary_color: String,
+    pub badge_shape: BadgeShapeView,
+    pub badge_pattern: BadgePatternView,
+    pub badge_motif: BadgeMotifView,
+    pub home_kit_pattern: KitPatternView,
+    pub away_primary_color: String,
+    pub away_secondary_color: String,
+    pub away_kit_pattern: KitPatternView,
+    pub badge_established: Option<u16>,
+    pub badge_text: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -263,9 +277,31 @@ pub struct FixtureView {
     pub home_club_id: u32,
     pub home_name: String,
     pub home_short: String,
+    pub home_primary_color: String,
+    pub home_secondary_color: String,
+    pub home_badge_shape: BadgeShapeView,
+    pub home_badge_pattern: BadgePatternView,
+    pub home_badge_motif: BadgeMotifView,
+    pub home_home_kit_pattern: KitPatternView,
+    pub home_away_primary_color: String,
+    pub home_away_secondary_color: String,
+    pub home_away_kit_pattern: KitPatternView,
+    pub home_badge_established: Option<u16>,
+    pub home_badge_text: Option<String>,
     pub away_club_id: u32,
     pub away_name: String,
     pub away_short: String,
+    pub away_primary_color: String,
+    pub away_secondary_color: String,
+    pub away_badge_shape: BadgeShapeView,
+    pub away_badge_pattern: BadgePatternView,
+    pub away_badge_motif: BadgeMotifView,
+    pub away_home_kit_pattern: KitPatternView,
+    pub away_away_primary_color: String,
+    pub away_away_secondary_color: String,
+    pub away_away_kit_pattern: KitPatternView,
+    pub away_badge_established: Option<u16>,
+    pub away_badge_text: Option<String>,
     pub home_goals: Option<u8>,
     pub away_goals: Option<u8>,
     pub played: bool,
@@ -278,6 +314,17 @@ pub struct MatchSideView {
     pub club_id: u32,
     pub club_name: String,
     pub club_short: String,
+    pub primary_color: String,
+    pub secondary_color: String,
+    pub badge_shape: BadgeShapeView,
+    pub badge_pattern: BadgePatternView,
+    pub badge_motif: BadgeMotifView,
+    pub home_kit_pattern: KitPatternView,
+    pub away_primary_color: String,
+    pub away_secondary_color: String,
+    pub away_kit_pattern: KitPatternView,
+    pub badge_established: Option<u16>,
+    pub badge_text: Option<String>,
     pub position: Option<u16>,
     pub form: Vec<String>,
     pub top_scorer: Option<TopScorerView>,
@@ -373,6 +420,15 @@ pub struct ClubView {
     pub stadium_capacity: u32,
     pub primary_color: String,
     pub secondary_color: String,
+    pub badge_shape: BadgeShapeView,
+    pub badge_pattern: BadgePatternView,
+    pub badge_motif: BadgeMotifView,
+    pub home_kit_pattern: KitPatternView,
+    pub away_primary_color: String,
+    pub away_secondary_color: String,
+    pub away_kit_pattern: KitPatternView,
+    pub badge_established: Option<u16>,
+    pub badge_text: Option<String>,
     pub is_user_club: bool,
     pub identity: ClubIdentitySummaryView,
     pub players: Vec<PlayerSummaryView>,
@@ -571,6 +627,7 @@ pub fn player_profile(game: &Game, player_id: u32) -> Result<PlayerProfileView, 
     let club = player.club_id.and_then(|club_id| {
         let club = game.world.club(club_id)?;
         let league = game.world.league(club.league_id)?;
+        let visual = ClubVisualView::from(club);
         Some(ClubRefView {
             id: club.id,
             name: club.name.clone(),
@@ -580,6 +637,17 @@ pub fn player_profile(game: &Game, player_id: u32) -> Result<PlayerProfileView, 
             position: game
                 .league_table(league.id)
                 .and_then(|table| table.position_of(club.id)),
+            primary_color: visual.primary_color,
+            secondary_color: visual.secondary_color,
+            badge_shape: visual.badge_shape,
+            badge_pattern: visual.badge_pattern,
+            badge_motif: visual.badge_motif,
+            home_kit_pattern: visual.home_kit_pattern,
+            away_primary_color: visual.away_primary_color,
+            away_secondary_color: visual.away_secondary_color,
+            away_kit_pattern: visual.away_kit_pattern,
+            badge_established: visual.badge_established,
+            badge_text: visual.badge_text,
         })
     });
     Ok(PlayerProfileView {
@@ -754,9 +822,28 @@ pub fn leagues(game: &Game) -> Vec<LeagueSummaryView> {
     leagues
 }
 
+fn visual_or_fallback(club: Option<&Club>, club_id: u32) -> ClubVisualView {
+    match club {
+        Some(club) => ClubVisualView::from(club),
+        None => {
+            let colors = sim_core::ClubColors {
+                primary: sim_core::Color::rgb(51, 65, 85),
+                secondary: sim_core::Color::rgb(15, 23, 42),
+            };
+            ClubVisualView::from_parts(
+                colors.primary,
+                colors.secondary,
+                sim_core::derive_club_visual_identity(club_id, colors),
+            )
+        }
+    }
+}
+
 fn fixture_view(game: &Game, fixture: &Fixture, league: Option<&League>) -> FixtureView {
     let home = game.world.club(fixture.home_club_id);
     let away = game.world.club(fixture.away_club_id);
+    let home_visual = visual_or_fallback(home, fixture.home_club_id);
+    let away_visual = visual_or_fallback(away, fixture.away_club_id);
     let score: Option<MatchResult> = fixture.result;
     FixtureView {
         id: fixture.id,
@@ -768,9 +855,31 @@ fn fixture_view(game: &Game, fixture: &Fixture, league: Option<&League>) -> Fixt
         home_club_id: fixture.home_club_id,
         home_name: home.map_or_else(|| "Home".to_string(), |club| club.name.clone()),
         home_short: home.map_or_else(|| "HOM".to_string(), |club| club.short_name.clone()),
+        home_primary_color: home_visual.primary_color,
+        home_secondary_color: home_visual.secondary_color,
+        home_badge_shape: home_visual.badge_shape,
+        home_badge_pattern: home_visual.badge_pattern,
+        home_badge_motif: home_visual.badge_motif,
+        home_home_kit_pattern: home_visual.home_kit_pattern,
+        home_away_primary_color: home_visual.away_primary_color,
+        home_away_secondary_color: home_visual.away_secondary_color,
+        home_away_kit_pattern: home_visual.away_kit_pattern,
+        home_badge_established: home_visual.badge_established,
+        home_badge_text: home_visual.badge_text,
         away_club_id: fixture.away_club_id,
         away_name: away.map_or_else(|| "Away".to_string(), |club| club.name.clone()),
         away_short: away.map_or_else(|| "AWY".to_string(), |club| club.short_name.clone()),
+        away_primary_color: away_visual.primary_color,
+        away_secondary_color: away_visual.secondary_color,
+        away_badge_shape: away_visual.badge_shape,
+        away_badge_pattern: away_visual.badge_pattern,
+        away_badge_motif: away_visual.badge_motif,
+        away_home_kit_pattern: away_visual.home_kit_pattern,
+        away_away_primary_color: away_visual.away_primary_color,
+        away_away_secondary_color: away_visual.away_secondary_color,
+        away_away_kit_pattern: away_visual.away_kit_pattern,
+        away_badge_established: away_visual.badge_established,
+        away_badge_text: away_visual.badge_text,
         home_goals: score.map(|result| result.home_goals),
         away_goals: score.map(|result| result.away_goals),
         played: score.is_some(),
@@ -970,21 +1079,49 @@ pub fn match_report(game: &Game, fixture_id: u32) -> Result<MatchReportView, Str
     Ok(MatchReportView {
         fixture: fixture_view(game, fixture, league),
         venue,
-        home: MatchSideView {
-            club_id: home_club.id,
-            club_name: home_club.name.clone(),
-            club_short: home_club.short_name.clone(),
-            position: home_position,
-            form: home_form,
-            top_scorer: top_scorer(game, home_club.id),
+        home: {
+            let visual = ClubVisualView::from(home_club);
+            MatchSideView {
+                club_id: home_club.id,
+                club_name: home_club.name.clone(),
+                club_short: home_club.short_name.clone(),
+                primary_color: visual.primary_color,
+                secondary_color: visual.secondary_color,
+                badge_shape: visual.badge_shape,
+                badge_pattern: visual.badge_pattern,
+                badge_motif: visual.badge_motif,
+                home_kit_pattern: visual.home_kit_pattern,
+                away_primary_color: visual.away_primary_color,
+                away_secondary_color: visual.away_secondary_color,
+                away_kit_pattern: visual.away_kit_pattern,
+                badge_established: visual.badge_established,
+                badge_text: visual.badge_text,
+                position: home_position,
+                form: home_form,
+                top_scorer: top_scorer(game, home_club.id),
+            }
         },
-        away: MatchSideView {
-            club_id: away_club.id,
-            club_name: away_club.name.clone(),
-            club_short: away_club.short_name.clone(),
-            position: away_position,
-            form: away_form,
-            top_scorer: top_scorer(game, away_club.id),
+        away: {
+            let visual = ClubVisualView::from(away_club);
+            MatchSideView {
+                club_id: away_club.id,
+                club_name: away_club.name.clone(),
+                club_short: away_club.short_name.clone(),
+                primary_color: visual.primary_color,
+                secondary_color: visual.secondary_color,
+                badge_shape: visual.badge_shape,
+                badge_pattern: visual.badge_pattern,
+                badge_motif: visual.badge_motif,
+                home_kit_pattern: visual.home_kit_pattern,
+                away_primary_color: visual.away_primary_color,
+                away_secondary_color: visual.away_secondary_color,
+                away_kit_pattern: visual.away_kit_pattern,
+                badge_established: visual.badge_established,
+                badge_text: visual.badge_text,
+                position: away_position,
+                form: away_form,
+                top_scorer: top_scorer(game, away_club.id),
+            }
         },
         recent_meetings: meetings,
         user_fixture: fixture.home_club_id == game.user_club_id
@@ -1052,6 +1189,15 @@ pub fn club_view(game: &Game, club_id: u32) -> Result<ClubView, String> {
         stadium_capacity: club.stadium.capacity,
         primary_color: club.colors.primary.to_hex(),
         secondary_color: club.colors.secondary.to_hex(),
+        badge_shape: club.badge_shape.into(),
+        badge_pattern: club.badge_pattern.into(),
+        badge_motif: club.badge_motif.into(),
+        home_kit_pattern: club.home_kit_pattern.into(),
+        away_primary_color: club.away_primary_color.to_hex(),
+        away_secondary_color: club.away_secondary_color.to_hex(),
+        away_kit_pattern: club.away_kit_pattern.into(),
+        badge_established: club.badge_established,
+        badge_text: club.badge_text.clone(),
         is_user_club: club.id == game.user_club_id,
         identity: identity_dto::club_identity_summary(game, club_id),
         players,

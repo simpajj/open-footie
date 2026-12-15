@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { commands } from "../bindings";
+import { ClubBadge } from "../components/ClubBadge";
 import {
   EmptyState,
   EntityLink,
@@ -242,6 +243,18 @@ function MatchdayGroup({
             <td className="px-2 text-[13px] tabnum text-faint">{formatShortDate(fixture.dateIso)}</td>
             <td className="px-2 text-right">
               <div className="flex items-center justify-end gap-2">
+                <ClubBadge
+                  shortName={fixture.homeShort}
+                  primaryColor={fixture.homePrimaryColor}
+                  secondaryColor={fixture.homeSecondaryColor}
+                  badgeShape={fixture.homeBadgeShape}
+                  badgePattern={fixture.homeBadgePattern}
+                  badgeMotif={fixture.homeBadgeMotif}
+                  badgeEstablished={fixture.homeBadgeEstablished}
+                  badgeText={fixture.homeBadgeText}
+                  size="xs"
+                  className="shrink-0"
+                />
                 <span className="w-8 shrink-0 text-[12px] tabnum text-faint">{fixture.homeShort}</span>
                 <EntityLink
                   kind="club"
@@ -281,6 +294,18 @@ function MatchdayGroup({
                   )}
                 />
                 <span className="w-8 shrink-0 text-[12px] tabnum text-faint">{fixture.awayShort}</span>
+                <ClubBadge
+                  shortName={fixture.awayShort}
+                  primaryColor={fixture.awayPrimaryColor}
+                  secondaryColor={fixture.awaySecondaryColor}
+                  badgeShape={fixture.awayBadgeShape}
+                  badgePattern={fixture.awayBadgePattern}
+                  badgeMotif={fixture.awayBadgeMotif}
+                  badgeEstablished={fixture.awayBadgeEstablished}
+                  badgeText={fixture.awayBadgeText}
+                  size="xs"
+                  className="shrink-0"
+                />
               </div>
             </td>
             <td className="px-2 text-right text-[12px] uppercase tracking-[0.08em] text-faint">
