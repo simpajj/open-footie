@@ -18,7 +18,7 @@ the career save.
 ├── crates/sim-core     Pure Rust simulation. No Tauri, no SQLite. Headless by design.
 │   ├── src/world.rs          Nations, leagues, clubs, players, fixtures, JSON packs
 │   ├── src/generator.rs      Three-nation / 120-club procedural world generator
-│   ├── src/schedule.rs       Berger double round robin + integrity verifier
+│   ├── src/schedule.rs       Seeded Berger round robin, H/A alternation, verifier
 │   ├── src/match_engine/     Zone-and-tick match simulation, tactics, events
 │   ├── src/career.rs         Day-by-day calendar, Continue stops, transfers, rollover
 │   ├── src/market.rs         Values, contract demands, economy report snapshots
@@ -155,7 +155,9 @@ Only the extra unattached players differ, so the match soak remains identical.
 ## Generate a world
 
 The generator produces three fictional nations (Albion, Esperia, Norrland), two
-20-team divisions per nation, and a 38-matchday double round robin. It seeds
+20-team divisions per nation, and a 38-matchday double round robin with
+seeded fixture-order shuffling and at most two consecutive home or away games
+per club. It seeds
 teenage wonderkids with high potential, aging cult-hero strikers, clinical
 poachers, and bargain free agents.
 

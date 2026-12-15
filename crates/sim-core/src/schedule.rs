@@ -10,6 +10,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::rng::SplitMix64;
 use crate::{ClubId, Fixture, LeagueId};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,10 +27,53 @@ pub struct ScheduledRound {
     pub matches: Vec<ScheduledMatch>,
 }
 
+/// Derive a stable fixture-order seed for one league and season.
+///
+/// Keeping the shuffle seed separate from the live career RNG means fixture
+/// generation is reproducible from a save without consuming randomness that
+/// later events (injuries, transfers, youth intake) depend on.
+pub fn schedule_seed(world_seed: u64, season_start_year: u16, league_id: LeagueId) -> u64 {
+    world_seed
+        ^ u64::from(season_start_year).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ u64::from(league_id).wrapping_mul(0xD6E8_FEB8_6659_FD93)
+        ^ 0xA5A5_5A5A_C3C3_3C3C
+}
+
+fn shuffle_teams(teams: &mut [ClubId], seed: u64) {
+    let mut rng = SplitMix64::new(seed);
+    for index in (1..teams.len()).rev() {
+        let swap = rng.range_usize(0, index);
+        teams.swap(index, swap);
+    }
+}
+
+/// Build a seeded Berger schedule with a deterministic team-order shuffle.
+///
+/// The shuffle changes which clubs occupy the rotating ring positions each
+/// season, so every season does not repeat the same opening fixture order. The
+/// resulting schedule still has exactly one home and one away meeting for each
+/// pair.
+pub fn berger_schedule_seeded(
+    teams: &[ClubId],
+    seed: u64,
+) -> Result<Vec<ScheduledRound>, ScheduleError> {
+    let mut shuffled = teams.to_vec();
+    shuffle_teams(&mut shuffled, seed);
+    berger_schedule(&shuffled)
+}
+
 /// Build a complete double round robin using Berger tables.
 ///
 /// The returned rounds are ordered by matchday and include both legs. Matchday
 /// numbering starts at 1, so a 20-team league returns matchdays 1–38.
+///
+/// `ring[0]` is the fixed pivot. On even first-leg rounds the first-listed team
+/// hosts every pairing; on odd rounds the second-listed team hosts. That
+/// alternates the pivot home/away every round and gives every club clean
+/// home/away alternation without long streaks. The second leg repeats the same
+/// pairings in the same order with venues reversed. For four teams the uniform
+/// polarity would leave a club with three straight away games, so the non-pivot
+/// pairing always hosts the second-listed team and the second leg is reversed.
 pub fn berger_schedule(teams: &[ClubId]) -> Result<Vec<ScheduledRound>, ScheduleError> {
     if teams.len() < 2 {
         return Err(ScheduleError::TooFewTeams { teams: teams.len() });
@@ -40,6 +84,7 @@ pub fn berger_schedule(teams: &[ClubId]) -> Result<Vec<ScheduledRound>, Schedule
 
     let team_count = teams.len();
     let rounds_per_leg = team_count - 1;
+    let four_teams = team_count == 4;
     let mut ring = teams.to_vec();
     let mut schedule = Vec::with_capacity(rounds_per_leg * 2);
 
@@ -49,7 +94,11 @@ pub fn berger_schedule(teams: &[ClubId]) -> Result<Vec<ScheduledRound>, Schedule
         for pairing in 0..team_count / 2 {
             let first = ring[pairing];
             let second = ring[team_count - 1 - pairing];
-            let first_at_home = (round + pairing).is_multiple_of(2);
+            let first_at_home = if four_teams && pairing > 0 {
+                false
+            } else {
+                round.is_multiple_of(2)
+            };
             let (home, away) = if first_at_home {
                 (first, second)
             } else {
@@ -67,23 +116,38 @@ pub fn berger_schedule(teams: &[ClubId]) -> Result<Vec<ScheduledRound>, Schedule
         ring.insert(1, last);
     }
 
-    // Leg two: reverse the venues, keeping the same pairings.
-    for first_leg in 0..rounds_per_leg {
-        let matches = schedule[first_leg]
-            .matches
-            .iter()
-            .map(|fixture| ScheduledMatch {
-                home: fixture.away,
-                away: fixture.home,
-            })
-            .collect();
-        schedule.push(ScheduledRound {
-            matchday: (rounds_per_leg + first_leg + 1) as u16,
-            matches,
-        });
+    // Leg two: reverse the venues. Four-team leagues reverse the round order as
+    // well, because a same-order mirror cannot keep the boundary streak <= 2.
+    if four_teams {
+        for (offset, first_leg) in (0..rounds_per_leg).rev().enumerate() {
+            let matches = mirror_matches(&schedule[first_leg]);
+            schedule.push(ScheduledRound {
+                matchday: (rounds_per_leg + offset + 1) as u16,
+                matches,
+            });
+        }
+    } else {
+        for first_leg in 0..rounds_per_leg {
+            let matches = mirror_matches(&schedule[first_leg]);
+            schedule.push(ScheduledRound {
+                matchday: (rounds_per_leg + first_leg + 1) as u16,
+                matches,
+            });
+        }
     }
 
     Ok(schedule)
+}
+
+fn mirror_matches(round: &ScheduledRound) -> Vec<ScheduledMatch> {
+    round
+        .matches
+        .iter()
+        .map(|fixture| ScheduledMatch {
+            home: fixture.away,
+            away: fixture.home,
+        })
+        .collect()
 }
 
 /// Verify that the fixtures for one league form a complete double round robin.
@@ -312,6 +376,34 @@ mod tests {
         (1..=count).collect()
     }
 
+    fn result_sequences(rounds: &[ScheduledRound], teams: &[ClubId]) -> HashMap<ClubId, Vec<char>> {
+        let mut sequences: HashMap<ClubId, Vec<char>> =
+            teams.iter().map(|club_id| (*club_id, Vec::new())).collect();
+        for round in rounds {
+            for scheduled in &round.matches {
+                sequences
+                    .get_mut(&scheduled.home)
+                    .expect("home club is in the league")
+                    .push('H');
+                sequences
+                    .get_mut(&scheduled.away)
+                    .expect("away club is in the league")
+                    .push('A');
+            }
+        }
+        sequences
+    }
+
+    fn longest_run(results: &[char], target: char) -> usize {
+        let mut longest = 0;
+        let mut current = 0;
+        for result in results {
+            current = if *result == target { current + 1 } else { 0 };
+            longest = longest.max(current);
+        }
+        longest
+    }
+
     fn materialize(rounds: &[ScheduledRound], league_id: LeagueId) -> Vec<Fixture> {
         let start = GameDate::new(2025, 8, 9).expect("valid season start");
         let mut fixtures = Vec::new();
@@ -366,6 +458,103 @@ mod tests {
             let away_games = fixtures.iter().filter(|f| f.away_club_id == club).count();
             assert_eq!(home_games, 19, "club {club} home games");
             assert_eq!(away_games, 19, "club {club} away games");
+        }
+    }
+
+    #[test]
+    fn full_season_home_away_streaks_stay_within_two() {
+        for team_count in (4..=20).step_by(2) {
+            let teams = team_ids(team_count);
+            let rounds = berger_schedule(&teams).expect("even team count");
+            let fixtures = materialize(&rounds, 1);
+            verify_league_schedule(&fixtures, 1).expect("complete double round robin");
+            let sequences = result_sequences(&rounds, &teams);
+
+            for club_id in &teams {
+                let sequence = sequences.get(club_id).expect("club sequence");
+                assert_eq!(
+                    sequence.len(),
+                    2 * (team_count as usize - 1),
+                    "club {club_id} plays every matchday in a {team_count}-team league"
+                );
+                assert!(
+                    longest_run(sequence, 'H') <= 2,
+                    "club {club_id} has a home streak longer than two: {sequence:?}"
+                );
+                assert!(
+                    longest_run(sequence, 'A') <= 2,
+                    "club {club_id} has an away streak longer than two: {sequence:?}"
+                );
+                assert!(
+                    sequence[..3].contains(&'H') && sequence[..3].contains(&'A'),
+                    "club {club_id} must have both venues in the first three matchdays: {sequence:?}"
+                );
+            }
+
+            // The fixed pivot must alternate every round. This is the canonical
+            // Berger rule that anchors the whole home/away pattern, including
+            // across the Matchday 19 -> 20 leg boundary.
+            let pivot = sequences.get(&teams[0]).expect("pivot sequence");
+            assert!(
+                pivot.windows(2).all(|pair| pair[0] != pair[1]),
+                "pivot must alternate home and away every round: {pivot:?}"
+            );
+
+            // No three-match streak may cross the leg boundary (Matchday 19 -> 20
+            // for a 20-team league).
+            for club_id in &teams {
+                let sequence = sequences.get(club_id).expect("club sequence");
+                let boundary = &sequence[team_count as usize - 3..=team_count as usize];
+                assert!(
+                    boundary
+                        .windows(3)
+                        .any(|window| window[0] != window[1] || window[1] != window[2]),
+                    "club {club_id} has a streak across the legs: {boundary:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn seeded_shuffle_is_reproducible_and_changes_by_season() {
+        let teams = team_ids(20);
+        let mut first = teams.clone();
+        let mut repeat = teams.clone();
+        let seed = schedule_seed(42, 2025, 1);
+        shuffle_teams(&mut first, seed);
+        shuffle_teams(&mut repeat, seed);
+        assert_eq!(
+            first, repeat,
+            "the same season seed must reproduce the order"
+        );
+
+        let mut other_season = teams.clone();
+        shuffle_teams(&mut other_season, schedule_seed(42, 2026, 1));
+        assert_ne!(other_season, first, "a new season must reshuffle the order");
+
+        let schedule = berger_schedule_seeded(&teams, seed).expect("seeded schedule");
+        let repeated = berger_schedule_seeded(&teams, seed).expect("seeded schedule");
+        assert_eq!(schedule, repeated, "seeded schedules must be reproducible");
+
+        let fixtures = materialize(&schedule, 1);
+        verify_league_schedule(&fixtures, 1).expect("seeded schedule stays complete");
+        let sequences = result_sequences(&schedule, &teams);
+        for club_id in teams {
+            let home_games = fixtures
+                .iter()
+                .filter(|fixture| fixture.home_club_id == club_id)
+                .count();
+            let away_games = fixtures
+                .iter()
+                .filter(|fixture| fixture.away_club_id == club_id)
+                .count();
+            assert_eq!(home_games, 19, "club {club_id} home games");
+            assert_eq!(away_games, 19, "club {club_id} away games");
+
+            let sequence = sequences.get(&club_id).expect("club sequence");
+            assert!(longest_run(sequence, 'H') <= 2);
+            assert!(longest_run(sequence, 'A') <= 2);
+            assert!(sequence[..3].contains(&'H') && sequence[..3].contains(&'A'));
         }
     }
 

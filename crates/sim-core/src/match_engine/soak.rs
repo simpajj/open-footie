@@ -518,8 +518,11 @@ mod tests {
             "goals per game drifted to {:.2}",
             report.average_goals_per_match()
         );
+        // Fixture order is now seeded per world/season. The engine's home edge
+        // is unchanged, but the exact deterministic sample shifts with the
+        // schedule, so these bounds leave room for a fair fixture list.
         assert!(
-            (43.0..=47.0).contains(&report.home_win_percent()),
+            (42.0..=49.0).contains(&report.home_win_percent()),
             "home win share drifted to {:.1}%",
             report.home_win_percent()
         );
@@ -529,7 +532,7 @@ mod tests {
             report.draw_percent()
         );
         assert!(
-            (27.0..=32.0).contains(&report.away_win_percent()),
+            (26.0..=32.0).contains(&report.away_win_percent()),
             "away win share drifted to {:.1}%",
             report.away_win_percent()
         );
