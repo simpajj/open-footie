@@ -34,9 +34,10 @@ pub mod visual;
 pub mod world;
 
 pub use analytics::{
-    build_club_analytics, tactic_label, tactic_short_label, ClubAnalytics, IdentityGapSummary,
-    IdentityMatchLogEntry, PlayerIdentityAudit, RecruitmentPriority, UnitAttributeExpectation,
-    UnitReadiness,
+    build_club_analytics, tactic_label, tactic_short_label, ClubAnalytics, ContractHorizonGroup,
+    ContractHorizonPlayer, DepthChartCandidate, DepthChartSlot, IdentityGapSummary,
+    IdentityMatchLogEntry, PlayerIdentityAudit, RecruitmentPriority, SquadAgeProfile,
+    UnitAttributeExpectation, UnitReadiness, WageEfficiencyPlayer, WageEfficiencySummary,
 };
 pub use attributes::{Attributes, HiddenAttributes, PlayerArchetype, Position, PositionGroup};
 pub use career::{
@@ -65,7 +66,10 @@ pub use identity::{
     IdentityFitTier, IdentityPreset, IdentityTag, IdentityVerdict, MatchIdentityPulse,
     SeasonStyleAccumulator, SquadEthos, TacticalAxes,
 };
-pub use inbox::{EntityKind, InboxEntity, InboxItem, InboxKind, MAX_INBOX_ITEMS};
+pub use inbox::{
+    format_scorer_summary, group_goal_scorers, EntityKind, GroupedGoalScorer, InboxEntity,
+    InboxItem, InboxKind, MAX_INBOX_ITEMS,
+};
 pub use market::{
     club_tier, contract_demand, in_transfer_window, percentile_f64, percentile_i64, player_value,
     AwardWinner, DealLine, SeasonAwards, SeasonEconomyReport, SquadRole, SquadShape, TierBalance,
@@ -90,7 +94,11 @@ pub use schedule::{
     berger_schedule, berger_schedule_seeded, schedule_seed, verify_league_schedule, ScheduleError,
     ScheduledMatch, ScheduledRound,
 };
-pub use stats::{LeagueTable, LeagueTableRow, PlayerMatchRating, PlayerSeasonStats, TopScorer};
+pub use stats::{
+    league_club_stats, league_player_stats, match_attendance, ClubSeasonStats, LeagueClubStatLine,
+    LeaguePlayerStatLine, LeagueTable, LeagueTableRow, PlayerCareerHonor, PlayerCareerSeason,
+    PlayerMatchRating, PlayerSeasonStats, TopScorer,
+};
 pub use visual::{
     contrast_ratio, derive_club_visual_identity, derive_club_visual_identity_with_name,
     ensure_world_visual_identities, relative_luminance, BadgeMotif, BadgePattern, BadgeShape,

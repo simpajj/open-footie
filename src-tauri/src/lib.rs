@@ -17,6 +17,7 @@ pub mod preview;
 pub mod progress_dto;
 pub mod startup;
 pub mod state;
+pub mod stats_dto;
 pub mod status;
 pub mod transfer_dto;
 pub mod visual_dto;
@@ -90,6 +91,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_world_options_for_seed,
             commands::search_world,
             commands::get_league_leaders,
+            commands::get_league_player_stats,
+            commands::get_league_club_stats,
             commands::get_club_finance_summary,
             commands::get_club_operations,
             commands::get_available_staff,
@@ -244,6 +247,8 @@ mod tests {
             "getWorldOptionsForSeed",
             "searchWorld",
             "getLeagueLeaders",
+            "getLeaguePlayerStats",
+            "getLeagueClubStats",
             "getClubFinanceSummary",
             "getClubOperations",
             "getAvailableStaff",

@@ -115,7 +115,138 @@ impl Database {
 
         let summary = self.save_summary_by_name(name)?;
         self.sync_game_identity_rows(summary.id, game)?;
+        self.sync_game_history_rows(summary.id, game)?;
         Ok(summary)
+    }
+
+    /// Mirror career history, honors, and club season stats into SQLite.
+    fn sync_game_history_rows(&self, save_id: i64, game: &Game) -> Result<(), DbError> {
+        let connection = self.connection();
+        for table in [
+            "player_career_history",
+            "player_honors",
+            "club_season_stats",
+        ] {
+            connection.execute(
+                &format!("DELETE FROM {table} WHERE owner_kind = 'save' AND owner_id = ?1"),
+                [save_id],
+            )?;
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO player_career_history (
+                     owner_kind, owner_id, player_id, season_start_year, season_label,
+                     stint, club_id, club_name, league_id, league_name, apps, starts,
+                     minutes, goals, assists, clean_sheets, avg_rating, transfer_fee
+                 ) VALUES (
+                     'save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+                     ?13, ?14, ?15, ?16, ?17
+                 )",
+            )?;
+            let mut player_ids: Vec<u32> = game.player_career_history.keys().copied().collect();
+            player_ids.extend(
+                game.player_season_stints
+                    .keys()
+                    .copied()
+                    .filter(|player_id| !game.player_career_history.contains_key(player_id)),
+            );
+            player_ids.sort_unstable();
+            player_ids.dedup();
+            for player_id in player_ids {
+                let mut rows: Vec<&sim_core::PlayerCareerSeason> = game
+                    .player_career_history
+                    .get(&player_id)
+                    .map_or_else(Vec::new, |rows| rows.iter().collect());
+                if let Some(stints) = game.player_season_stints.get(&player_id) {
+                    rows.extend(stints.iter());
+                }
+                let mut stint_by_season: std::collections::HashMap<u16, i64> =
+                    std::collections::HashMap::new();
+                for row in rows {
+                    let next_stint = stint_by_season.entry(row.season_start_year).or_insert(0);
+                    let stint = *next_stint;
+                    *next_stint += 1;
+                    insert.execute(params![
+                        save_id,
+                        i64::from(player_id),
+                        i64::from(row.season_start_year),
+                        &row.season,
+                        stint,
+                        row.club_id.map(i64::from),
+                        &row.club_name,
+                        row.league_id.map(i64::from),
+                        &row.league_name,
+                        i64::from(row.apps),
+                        i64::from(row.starts),
+                        i64::from(row.minutes),
+                        i64::from(row.goals),
+                        i64::from(row.assists),
+                        i64::from(row.clean_sheets),
+                        row.avg_rating,
+                        row.transfer_fee
+                    ])?;
+                }
+            }
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO player_honors (
+                     owner_kind, owner_id, player_id, honor_index, season_start_year,
+                     season_label, kind, label, club_name
+                 ) VALUES ('save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?;
+            let mut player_ids: Vec<u32> = game.player_honors.keys().copied().collect();
+            player_ids.sort_unstable();
+            for player_id in player_ids {
+                if let Some(honors) = game.player_honors.get(&player_id) {
+                    for (index, honor) in honors.iter().enumerate() {
+                        insert.execute(params![
+                            save_id,
+                            i64::from(player_id),
+                            index as i64,
+                            i64::from(honor.season_start_year),
+                            &honor.season,
+                            &honor.kind,
+                            &honor.label,
+                            &honor.club_name
+                        ])?;
+                    }
+                }
+            }
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO club_season_stats (
+                     owner_kind, owner_id, club_id, season_start_year, matches,
+                     possession_sum, shots, goals_for, goals_against, clean_sheets,
+                     attendance_total, capacity_total, yellow_cards, red_cards,
+                     identity_alignment_sum, identity_matches
+                 ) VALUES (
+                     'save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+                     ?13, ?14, ?15
+                 )",
+            )?;
+            for stats in game.club_season_stats.values() {
+                insert.execute(params![
+                    save_id,
+                    i64::from(stats.club_id),
+                    i64::from(game.season_start_year),
+                    i64::from(stats.matches),
+                    stats.possession_sum,
+                    i64::from(stats.shots),
+                    i64::from(stats.goals_for),
+                    i64::from(stats.goals_against),
+                    i64::from(stats.clean_sheets),
+                    stats.attendance_total as i64,
+                    stats.capacity_total as i64,
+                    i64::from(stats.yellow_cards),
+                    i64::from(stats.red_cards),
+                    i64::from(stats.identity_alignment_sum),
+                    i64::from(stats.identity_matches)
+                ])?;
+            }
+        }
+        Ok(())
     }
 
     /// Keep the queryable identity tables in step with the JSON career payload.
@@ -268,9 +399,10 @@ impl Database {
         game.ensure_support_data();
         game.validate()
             .map_err(|error| DbError::CorruptSave(error.to_string()))?;
-        // Keep the queryable identity tables in sync after upgrading a legacy
-        // payload with deterministically seeded club identities.
+        // Keep the queryable identity and history tables in sync after
+        // upgrading a legacy payload with deterministic defaults.
         self.sync_game_identity_rows(save_id, &game)?;
+        self.sync_game_history_rows(save_id, &game)?;
         let mut summary = self.save_summary(save_id)?;
         if !summary.editor_enabled {
             game.editor_enabled = false;
@@ -751,6 +883,27 @@ mod tests {
             )
             .expect("history count");
         assert_eq!(history, 1);
+
+        let club_stats: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM club_season_stats
+                 WHERE owner_kind = 'save' AND owner_id = ?1",
+                [saved.id],
+                |row| row.get(0),
+            )
+            .expect("club stats count");
+        assert!(club_stats > 0, "played matches should persist club stats");
+        let career_rows: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM player_career_history
+                 WHERE owner_kind = 'save' AND owner_id = ?1",
+                [saved.id],
+                |row| row.get(0),
+            )
+            .expect("career history rows");
+        assert!(career_rows > 0, "active player stints should persist");
     }
 
     #[test]

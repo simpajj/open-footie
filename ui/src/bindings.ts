@@ -124,6 +124,10 @@ export const commands = {
 	searchWorld: (query: string, limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<WorldSearchResultView[]>("search_world", { query, limit }, options),
 	/** Top scorers, assisters, and rated players for one division. */
 	getLeagueLeaders: (leagueId: number, options?: InvokeOptions) => __TAURI_INVOKE<LeagueLeadersView>("get_league_leaders", { leagueId }, options),
+	/** Complete player stat table for one division. */
+	getLeaguePlayerStats: (leagueId: number, options?: InvokeOptions) => __TAURI_INVOKE<LeaguePlayerStatRowView[]>("get_league_player_stats", { leagueId }, options),
+	/** Accumulated club match stats for one division. */
+	getLeagueClubStats: (leagueId: number, options?: InvokeOptions) => __TAURI_INVOKE<LeagueClubStatRowView[]>("get_league_club_stats", { leagueId }, options),
 	/** Season-to-date cash-flow estimate for the club finances screen. */
 	getClubFinanceSummary: (clubId: number, options?: InvokeOptions) => __TAURI_INVOKE<ClubFinanceSummaryView>("get_club_finance_summary", { clubId }, options),
 	/** Club facilities, backroom staff, and the available staff market. */
@@ -367,6 +371,11 @@ export type ClubAnalyticsView_Deserialize = {
 	units: UnitReadinessView[],
 	priorities: RecruitmentPriorityView[],
 	players: PlayerIdentityAuditView_Deserialize[],
+	depthFormation: string,
+	depthChart: DepthChartSlotView_Deserialize[],
+	contractHorizon: ContractHorizonGroupView[],
+	ageProfile: SquadAgeProfileView,
+	wageEfficiency: WageEfficiencyView,
 };
 
 export type ClubAnalyticsView_Serialize = {
@@ -385,6 +394,11 @@ export type ClubAnalyticsView_Serialize = {
 	units: UnitReadinessView[],
 	priorities: RecruitmentPriorityView[],
 	players: PlayerIdentityAuditView_Serialize[],
+	depthFormation: string,
+	depthChart: DepthChartSlotView_Serialize[],
+	contractHorizon: ContractHorizonGroupView[],
+	ageProfile: SquadAgeProfileView,
+	wageEfficiency: WageEfficiencyView,
 };
 
 export type ClubEditorRequest = ClubEditorRequest_Serialize | ClubEditorRequest_Deserialize;
@@ -806,6 +820,22 @@ export type ClubVisualView_Serialize = {
 	badgeText: string | null,
 };
 
+export type ContractHorizonGroupView = {
+	year: number,
+	total: number,
+	starters: number,
+	players: ContractHorizonPlayerView[],
+};
+
+export type ContractHorizonPlayerView = {
+	playerId: number,
+	name: string,
+	position: string,
+	age: number,
+	starter: boolean,
+	wage: number,
+};
+
 export type ContractView = ContractView_Serialize | ContractView_Deserialize;
 
 export type ContractView_Deserialize = {
@@ -829,6 +859,64 @@ export type DatabaseStatus = {
 	journalMode: string,
 	location: string,
 	upToDate: boolean,
+};
+
+export type DepthChartCandidateView = DepthChartCandidateView_Serialize | DepthChartCandidateView_Deserialize;
+
+export type DepthChartCandidateView_Deserialize = {
+	playerId: number,
+	name: string,
+	age: number,
+	position: string,
+	identityTier: IdentityFitTierView,
+	identityTierLabel: string,
+	fitScore: number,
+	contractExpiry: string,
+	contractExpiryYear: number,
+	isAcademy: boolean,
+	isNatural: boolean,
+	isSecondary: boolean,
+	outOfPosition: boolean,
+	starterElsewhere?: string | null,
+};
+
+export type DepthChartCandidateView_Serialize = {
+	playerId: number,
+	name: string,
+	age: number,
+	position: string,
+	identityTier: IdentityFitTierView,
+	identityTierLabel: string,
+	fitScore: number,
+	contractExpiry: string,
+	contractExpiryYear: number,
+	isAcademy: boolean,
+	isNatural: boolean,
+	isSecondary: boolean,
+	outOfPosition: boolean,
+	starterElsewhere: string | null,
+};
+
+export type DepthChartSlotView = DepthChartSlotView_Serialize | DepthChartSlotView_Deserialize;
+
+export type DepthChartSlotView_Deserialize = {
+	position: string,
+	slotCount: number,
+	optionsCount: number,
+	thin: boolean,
+	first?: DepthChartCandidateView_Deserialize | null,
+	second?: DepthChartCandidateView_Deserialize | null,
+	third?: DepthChartCandidateView_Deserialize | null,
+};
+
+export type DepthChartSlotView_Serialize = {
+	position: string,
+	slotCount: number,
+	optionsCount: number,
+	thin: boolean,
+	first: DepthChartCandidateView_Serialize | null,
+	second: DepthChartCandidateView_Serialize | null,
+	third: DepthChartCandidateView_Serialize | null,
 };
 
 /**  The live career's current state. */
@@ -1295,6 +1383,23 @@ export type InspectWorldPackRequest_Serialize = {
 
 export type KitPatternView = "solid" | "stripes" | "hoops" | "sash" | "halves" | "contrast_sleeves";
 
+export type LeagueClubStatRowView = {
+	clubId: number,
+	clubName: string,
+	shortName: string,
+	played: number,
+	averagePossession: number | null,
+	shotsPerGame: number | null,
+	goalsFor: number,
+	goalsAgainst: number,
+	cleanSheets: number,
+	averageAttendance: number | null,
+	capacityFillPercent: number | null,
+	yellowCards: number,
+	redCards: number,
+	identityAlignment: number | null,
+};
+
 export type LeagueEditorRequest = {
 	leagueId: number,
 	name: string,
@@ -1320,6 +1425,25 @@ export type LeagueLeadersView = {
 	topScorers: LeagueLeaderView[],
 	topAssists: LeagueLeaderView[],
 	topRated: LeagueLeaderView[],
+};
+
+export type LeaguePlayerStatRowView = {
+	playerId: number,
+	playerName: string,
+	clubId: number,
+	clubName: string,
+	position: string,
+	positionGroup: string,
+	apps: number,
+	starts: number,
+	minutes: number,
+	goals: number,
+	assists: number,
+	goalContributions: number,
+	averageRating: number | null,
+	cleanSheets: number,
+	yellowCards: number,
+	redCards: number,
 };
 
 export type LeagueSummaryView = {
@@ -1973,6 +2097,52 @@ export type PendingFixtureView = {
 	leagueName: string,
 };
 
+export type PlayerCareerHonorView = {
+	season: string,
+	seasonStartYear: number,
+	kind: string,
+	label: string,
+	clubName: string,
+};
+
+export type PlayerCareerSeasonView = PlayerCareerSeasonView_Serialize | PlayerCareerSeasonView_Deserialize;
+
+export type PlayerCareerSeasonView_Deserialize = {
+	season: string,
+	seasonStartYear: number,
+	clubId?: number | null,
+	clubName: string,
+	leagueId?: number | null,
+	leagueName: string,
+	apps: number,
+	starts: number,
+	minutes: number,
+	goals: number,
+	assists: number,
+	cleanSheets: number,
+	avgRating: number | null,
+	transferFee?: number | null,
+	isCurrent: boolean,
+};
+
+export type PlayerCareerSeasonView_Serialize = {
+	season: string,
+	seasonStartYear: number,
+	clubId: number | null,
+	clubName: string,
+	leagueId: number | null,
+	leagueName: string,
+	apps: number,
+	starts: number,
+	minutes: number,
+	goals: number,
+	assists: number,
+	cleanSheets: number,
+	avgRating: number | null,
+	transferFee: number | null,
+	isCurrent: boolean,
+};
+
 export type PlayerEditorRequest = PlayerEditorRequest_Serialize | PlayerEditorRequest_Deserialize;
 
 export type PlayerEditorRequest_Deserialize = {
@@ -2067,6 +2237,8 @@ export type PlayerProfileView_Deserialize = {
 	contract: ContractView_Deserialize,
 	/**  Same transparent fit as the player summary, lifted for profile badges. */
 	identityFit: IdentityFitView,
+	history: PlayerCareerSeasonView_Deserialize[],
+	honors: PlayerCareerHonorView[],
 };
 
 export type PlayerProfileView_Serialize = {
@@ -2079,6 +2251,8 @@ export type PlayerProfileView_Serialize = {
 	contract: ContractView_Serialize,
 	/**  Same transparent fit as the player summary, lifted for profile badges. */
 	identityFit: IdentityFitView,
+	history: PlayerCareerSeasonView_Serialize[],
+	honors: PlayerCareerHonorView[],
 };
 
 export type PlayerSummaryView = PlayerSummaryView_Serialize | PlayerSummaryView_Deserialize;
@@ -2248,6 +2422,14 @@ export type SimProgressView = {
 	stage: string,
 	/**  Cumulative matches simulated during this Continue action. */
 	matchesSimulated: number,
+};
+
+export type SquadAgeProfileView = {
+	le21: number,
+	age2229: number,
+	age30Plus: number,
+	total: number,
+	averageAge: number | null,
 };
 
 export type SquadEthosOptionView = {
@@ -2600,6 +2782,28 @@ export type UpdateClubIdentityRequest = {
 	preset: IdentityPresetView,
 	axes: TacticalAxesView,
 	squadEthos: SquadEthosView,
+};
+
+export type WageEfficiencyPlayerView = {
+	playerId: number,
+	name: string,
+	position: string,
+	age: number,
+	wage: number,
+	apps: number,
+	averageRating: number | null,
+	identityTier: IdentityFitTierView,
+	identityTierLabel: string,
+	identityFitScore: number,
+	valueScore: number | null,
+	flags: string[],
+};
+
+export type WageEfficiencyView = {
+	topValue: WageEfficiencyPlayerView[],
+	concerns: WageEfficiencyPlayerView[],
+	squadAverageRating: number | null,
+	medianWage: number,
 };
 
 /**  Lists the current world's selector data for editor and new-game screens. */

@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::attributes::{Position, PositionGroup};
-use crate::match_engine::{MatchEvent, MatchReport, MatchTeam};
-use crate::{ClubId, LeagueId, PlayerId, TeamSide, World};
+use crate::match_engine::{MatchEvent, MatchReport, MatchTeam, TeamMatchStats};
+use crate::{ClubId, FixtureId, LeagueId, PlayerId, TeamSide, World};
 
 /// One club's line in a league table.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -264,6 +264,10 @@ pub struct PlayerSeasonStats {
     /// season awards and used to break keeper/defender ties.
     #[serde(default)]
     pub clean_sheets: u16,
+    #[serde(default)]
+    pub yellow_cards: u16,
+    #[serde(default)]
+    pub red_cards: u16,
 }
 
 impl PlayerSeasonStats {
@@ -279,6 +283,8 @@ impl PlayerSeasonStats {
             rating_total: 0.0,
             rating_count: 0,
             clean_sheets: 0,
+            yellow_cards: 0,
+            red_cards: 0,
         }
     }
 
@@ -308,6 +314,10 @@ pub struct PlayerMatchRating {
     /// Goals the player's own side conceded in that match.
     pub conceded: u8,
     pub rating: f64,
+    #[serde(default)]
+    pub yellow_cards: u16,
+    #[serde(default)]
+    pub red_cards: u16,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -320,6 +330,8 @@ struct RatingLine {
     assists: u16,
     conceded: u8,
     rating: f64,
+    yellow_cards: u16,
+    red_cards: u16,
 }
 
 /// Rate every player who appeared in a finished match.
@@ -348,6 +360,8 @@ pub fn rate_match(
                 assists: 0,
                 conceded: 0,
                 rating: 6.0,
+                yellow_cards: 0,
+                red_cards: 0,
             });
         }
     }
@@ -428,9 +442,15 @@ pub fn rate_match(
                 }
             }
             MatchEvent::YellowCard { player, .. } => {
+                if let Some(line) = lines.get_mut(player) {
+                    line.yellow_cards = line.yellow_cards.saturating_add(1);
+                }
                 add_rating(&mut lines, *player, -0.2);
             }
             MatchEvent::RedCard { player, .. } => {
+                if let Some(line) = lines.get_mut(player) {
+                    line.red_cards = line.red_cards.saturating_add(1);
+                }
                 add_rating(&mut lines, *player, -1.0);
             }
             MatchEvent::Substitution {
@@ -451,6 +471,8 @@ pub fn rate_match(
                     assists: 0,
                     conceded: 0,
                     rating: 6.0,
+                    yellow_cards: 0,
+                    red_cards: 0,
                 });
             }
             MatchEvent::Injury { .. }
@@ -501,6 +523,8 @@ pub fn rate_match(
             assists: line.assists,
             conceded: line.conceded,
             rating: line.rating,
+            yellow_cards: line.yellow_cards,
+            red_cards: line.red_cards,
         })
         .collect()
 }
@@ -536,6 +560,343 @@ pub fn record_match_stats(
         if rating.conceded == 0 {
             entry.clean_sheets = entry.clean_sheets.saturating_add(1);
         }
+        entry.yellow_cards = entry.yellow_cards.saturating_add(rating.yellow_cards);
+        entry.red_cards = entry.red_cards.saturating_add(rating.red_cards);
+    }
+}
+
+/// One archived season (or mid-season club stint) in a player's career history.
+///
+/// `season` is the display label (`2025/26`) and `season_start_year` keeps the
+/// rows sortable without parsing prose. `transfer_fee` is `Some` only when the
+/// player arrived at the club through a transfer that season.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlayerCareerSeason {
+    pub season: String,
+    pub season_start_year: u16,
+    pub club_id: Option<ClubId>,
+    pub club_name: String,
+    pub league_id: Option<LeagueId>,
+    pub league_name: String,
+    pub apps: u16,
+    pub starts: u16,
+    pub minutes: u16,
+    pub goals: u16,
+    pub assists: u16,
+    pub clean_sheets: u16,
+    pub avg_rating: f64,
+    pub transfer_fee: Option<i64>,
+}
+
+impl PlayerCareerSeason {
+    pub fn new(
+        season: String,
+        season_start_year: u16,
+        club_id: Option<ClubId>,
+        club_name: String,
+        league_id: Option<LeagueId>,
+        league_name: String,
+        transfer_fee: Option<i64>,
+    ) -> Self {
+        Self {
+            season,
+            season_start_year,
+            club_id,
+            club_name,
+            league_id,
+            league_name,
+            apps: 0,
+            starts: 0,
+            minutes: 0,
+            goals: 0,
+            assists: 0,
+            clean_sheets: 0,
+            avg_rating: 0.0,
+            transfer_fee,
+        }
+    }
+}
+
+/// Compact career honour or appearance milestone shown on the player profile.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayerCareerHonor {
+    pub season: String,
+    pub season_start_year: u16,
+    /// `league_title`, `golden_boot`, `player_of_season`, or `appearance_milestone`.
+    pub kind: String,
+    pub label: String,
+    pub club_name: String,
+}
+
+/// Season-level club totals accumulated from every simulated match.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClubSeasonStats {
+    pub club_id: ClubId,
+    pub matches: u16,
+    pub possession_sum: f64,
+    pub shots: u32,
+    pub goals_for: u16,
+    pub goals_against: u16,
+    pub clean_sheets: u16,
+    pub attendance_total: u64,
+    pub capacity_total: u64,
+    pub yellow_cards: u16,
+    pub red_cards: u16,
+    pub identity_alignment_sum: u32,
+    pub identity_matches: u16,
+}
+
+impl ClubSeasonStats {
+    pub fn new(club_id: ClubId) -> Self {
+        Self {
+            club_id,
+            matches: 0,
+            possession_sum: 0.0,
+            shots: 0,
+            goals_for: 0,
+            goals_against: 0,
+            clean_sheets: 0,
+            attendance_total: 0,
+            capacity_total: 0,
+            yellow_cards: 0,
+            red_cards: 0,
+            identity_alignment_sum: 0,
+            identity_matches: 0,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_match(
+        &mut self,
+        stats: &TeamMatchStats,
+        possession_percent: f64,
+        goals_for: u8,
+        goals_against: u8,
+        is_home: bool,
+        attendance: Option<(u64, u64)>,
+        identity_alignment: u8,
+    ) {
+        self.matches = self.matches.saturating_add(1);
+        self.possession_sum += possession_percent.clamp(0.0, 100.0);
+        self.shots = self.shots.saturating_add(u32::from(stats.shots));
+        self.goals_for = self.goals_for.saturating_add(u16::from(goals_for));
+        self.goals_against = self.goals_against.saturating_add(u16::from(goals_against));
+        if goals_against == 0 {
+            self.clean_sheets = self.clean_sheets.saturating_add(1);
+        }
+        if is_home {
+            if let Some((attendance, capacity)) = attendance {
+                self.attendance_total = self.attendance_total.saturating_add(attendance);
+                self.capacity_total = self.capacity_total.saturating_add(capacity);
+            }
+        }
+        self.yellow_cards = self.yellow_cards.saturating_add(stats.yellow_cards);
+        self.red_cards = self.red_cards.saturating_add(stats.red_cards);
+        self.identity_alignment_sum = self
+            .identity_alignment_sum
+            .saturating_add(u32::from(identity_alignment));
+        self.identity_matches = self.identity_matches.saturating_add(1);
+    }
+
+    pub fn average_possession(&self) -> f64 {
+        if self.matches == 0 {
+            0.0
+        } else {
+            self.possession_sum / f64::from(self.matches)
+        }
+    }
+
+    pub fn shots_per_game(&self) -> f64 {
+        if self.matches == 0 {
+            0.0
+        } else {
+            f64::from(self.shots) / f64::from(self.matches)
+        }
+    }
+
+    pub fn average_attendance(&self) -> f64 {
+        if self.capacity_total > 0 {
+            self.attendance_total as f64 / f64::from(self.matches.max(1))
+        } else {
+            0.0
+        }
+    }
+
+    pub fn capacity_fill_percent(&self) -> f64 {
+        if self.capacity_total == 0 {
+            0.0
+        } else {
+            100.0 * self.attendance_total as f64 / self.capacity_total as f64
+        }
+    }
+
+    pub fn identity_alignment(&self) -> f64 {
+        if self.identity_matches == 0 {
+            0.0
+        } else {
+            f64::from(self.identity_alignment_sum) / f64::from(self.identity_matches)
+        }
+    }
+}
+
+/// Deterministic display attendance for one fixture. It never feeds gate income
+/// or the match RNG, so adding it cannot move simulation results.
+pub fn match_attendance(
+    capacity: u32,
+    home_reputation: u8,
+    away_reputation: u8,
+    fixture_id: FixtureId,
+) -> u32 {
+    if capacity == 0 {
+        return 0;
+    }
+    let base = 45.0 + f64::from(home_reputation) * 1.8 + f64::from(away_reputation) * 0.5;
+    let hash = (u64::from(fixture_id)).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56;
+    let jitter = (hash % 9) as i64 - 4;
+    let fill = (base.round() as i64 + jitter).clamp(38, 99) as u32;
+    (u64::from(capacity) * u64::from(fill) / 100).min(u64::from(capacity)) as u32
+}
+
+/// One full league line for the Player Stats sub-tab.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LeaguePlayerStatLine {
+    pub player_id: PlayerId,
+    pub player_name: String,
+    pub club_id: ClubId,
+    pub club_name: String,
+    pub position: String,
+    pub position_group: String,
+    pub apps: u16,
+    pub starts: u16,
+    pub minutes: u16,
+    pub goals: u16,
+    pub assists: u16,
+    pub goal_contributions: u16,
+    pub average_rating: f64,
+    pub clean_sheets: u16,
+    pub yellow_cards: u16,
+    pub red_cards: u16,
+}
+
+/// Every player with an appearance in one league, sorted by goals then assists.
+pub fn league_player_stats(game: &crate::Game, league_id: LeagueId) -> Vec<LeaguePlayerStatLine> {
+    let mut rows: Vec<LeaguePlayerStatLine> = game
+        .player_stats
+        .values()
+        .filter(|line| line.apps > 0)
+        .filter_map(|line| {
+            let player = game.world.player(line.player_id)?;
+            let club_id = player.club_id?;
+            let club = game.world.club(club_id)?;
+            if club.league_id != league_id {
+                return None;
+            }
+            Some(LeaguePlayerStatLine {
+                player_id: player.id,
+                player_name: player.name.clone(),
+                club_id: club.id,
+                club_name: club.name.clone(),
+                position: player.position.code().to_string(),
+                position_group: position_group_code(player.position.group()).to_string(),
+                apps: line.apps,
+                starts: line.starts,
+                minutes: line.minutes,
+                goals: line.goals,
+                assists: line.assists,
+                goal_contributions: line.goals.saturating_add(line.assists),
+                average_rating: line.average_rating(),
+                clean_sheets: line.clean_sheets,
+                yellow_cards: line.yellow_cards,
+                red_cards: line.red_cards,
+            })
+        })
+        .collect();
+    rows.sort_by(|first, second| {
+        second
+            .goals
+            .cmp(&first.goals)
+            .then_with(|| second.assists.cmp(&first.assists))
+            .then_with(|| {
+                second
+                    .average_rating
+                    .partial_cmp(&first.average_rating)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .then_with(|| first.player_name.cmp(&second.player_name))
+            .then_with(|| first.player_id.cmp(&second.player_id))
+    });
+    rows
+}
+
+/// One league line for the Club Stats sub-tab.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LeagueClubStatLine {
+    pub club_id: ClubId,
+    pub club_name: String,
+    pub short_name: String,
+    pub played: u16,
+    pub average_possession: f64,
+    pub shots_per_game: f64,
+    pub goals_for: u16,
+    pub goals_against: u16,
+    pub clean_sheets: u16,
+    pub average_attendance: f64,
+    pub capacity_fill_percent: f64,
+    pub yellow_cards: u16,
+    pub red_cards: u16,
+    pub identity_alignment: f64,
+}
+
+/// Every club in one league with accumulated match stats, ordered by table rank.
+pub fn league_club_stats(game: &crate::Game, league_id: LeagueId) -> Vec<LeagueClubStatLine> {
+    let mut rows: Vec<LeagueClubStatLine> = game
+        .world
+        .clubs_in_league(league_id)
+        .map(|club| {
+            let stats = game.club_season_stats.get(&club.id);
+            let normalised = stats
+                .cloned()
+                .unwrap_or_else(|| ClubSeasonStats::new(club.id));
+            LeagueClubStatLine {
+                club_id: club.id,
+                club_name: club.name.clone(),
+                short_name: club.short_name.clone(),
+                played: normalised.matches,
+                average_possession: normalised.average_possession(),
+                shots_per_game: normalised.shots_per_game(),
+                goals_for: normalised.goals_for,
+                goals_against: normalised.goals_against,
+                clean_sheets: normalised.clean_sheets,
+                average_attendance: normalised.average_attendance(),
+                capacity_fill_percent: normalised.capacity_fill_percent(),
+                yellow_cards: normalised.yellow_cards,
+                red_cards: normalised.red_cards,
+                identity_alignment: normalised.identity_alignment(),
+            }
+        })
+        .collect();
+    rows.sort_by(|first, second| {
+        let first_table = game
+            .league_table(league_id)
+            .and_then(|table| table.position_of(first.club_id))
+            .unwrap_or(u16::MAX);
+        let second_table = game
+            .league_table(league_id)
+            .and_then(|table| table.position_of(second.club_id))
+            .unwrap_or(u16::MAX);
+        first_table
+            .cmp(&second_table)
+            .then_with(|| first.club_name.cmp(&second.club_name))
+    });
+    rows
+}
+
+fn position_group_code(group: PositionGroup) -> &'static str {
+    match group {
+        PositionGroup::Goalkeeper => "GK",
+        PositionGroup::Defence => "DEF",
+        PositionGroup::Midfield => "MID",
+        PositionGroup::Attack => "ATT",
     }
 }
 
@@ -687,6 +1048,8 @@ mod tests {
                 assists: 0,
                 conceded: 1,
                 rating: 7.4,
+                yellow_cards: 0,
+                red_cards: 0,
             },
             PlayerMatchRating {
                 player_id: 1,
@@ -697,6 +1060,8 @@ mod tests {
                 assists: 1,
                 conceded: 0,
                 rating: 6.6,
+                yellow_cards: 1,
+                red_cards: 0,
             },
         ];
         let mut stats = BTreeMap::new();
@@ -706,6 +1071,18 @@ mod tests {
         assert_eq!(line.goals, 1);
         assert_eq!(line.assists, 1);
         assert_eq!(line.minutes, 160);
+        assert_eq!(line.yellow_cards, 1);
+        assert_eq!(line.red_cards, 0);
         assert!((line.average_rating() - 7.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn attendance_is_deterministic_and_bounded_by_capacity() {
+        let capacity = 20_000;
+        let first = match_attendance(capacity, 12, 10, 42);
+        let second = match_attendance(capacity, 12, 10, 42);
+        assert_eq!(first, second);
+        assert!(first > 0 && first <= capacity);
+        assert!(match_attendance(capacity, 20, 20, 99) > match_attendance(capacity, 2, 2, 99));
     }
 }

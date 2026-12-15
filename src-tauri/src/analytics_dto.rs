@@ -102,6 +102,93 @@ pub struct PlayerIdentityAuditView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct DepthChartCandidateView {
+    pub player_id: u32,
+    pub name: String,
+    pub age: u8,
+    pub position: String,
+    pub identity_tier: IdentityFitTierView,
+    pub identity_tier_label: String,
+    pub fit_score: u8,
+    pub contract_expiry: String,
+    pub contract_expiry_year: u16,
+    pub is_academy: bool,
+    pub is_natural: bool,
+    pub is_secondary: bool,
+    pub out_of_position: bool,
+    pub starter_elsewhere: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DepthChartSlotView {
+    pub position: String,
+    pub slot_count: u8,
+    pub options_count: u16,
+    pub thin: bool,
+    pub first: Option<DepthChartCandidateView>,
+    pub second: Option<DepthChartCandidateView>,
+    pub third: Option<DepthChartCandidateView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ContractHorizonPlayerView {
+    pub player_id: u32,
+    pub name: String,
+    pub position: String,
+    pub age: u8,
+    pub starter: bool,
+    pub wage: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ContractHorizonGroupView {
+    pub year: u16,
+    pub total: u16,
+    pub starters: u16,
+    pub players: Vec<ContractHorizonPlayerView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SquadAgeProfileView {
+    pub le_21: u16,
+    pub age_22_29: u16,
+    pub age_30_plus: u16,
+    pub total: u16,
+    pub average_age: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WageEfficiencyPlayerView {
+    pub player_id: u32,
+    pub name: String,
+    pub position: String,
+    pub age: u8,
+    pub wage: u32,
+    pub apps: u16,
+    pub average_rating: f64,
+    pub identity_tier: IdentityFitTierView,
+    pub identity_tier_label: String,
+    pub identity_fit_score: u8,
+    pub value_score: f64,
+    pub flags: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WageEfficiencyView {
+    pub top_value: Vec<WageEfficiencyPlayerView>,
+    pub concerns: Vec<WageEfficiencyPlayerView>,
+    pub squad_average_rating: f32,
+    pub median_wage: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct ClubAnalyticsView {
     pub club_id: u32,
     pub club_name: String,
@@ -118,6 +205,11 @@ pub struct ClubAnalyticsView {
     pub units: Vec<UnitReadinessView>,
     pub priorities: Vec<RecruitmentPriorityView>,
     pub players: Vec<PlayerIdentityAuditView>,
+    pub depth_formation: String,
+    pub depth_chart: Vec<DepthChartSlotView>,
+    pub contract_horizon: Vec<ContractHorizonGroupView>,
+    pub age_profile: SquadAgeProfileView,
+    pub wage_efficiency: WageEfficiencyView,
 }
 
 fn verdict_label(verdict: IdentityVerdict) -> String {
@@ -147,6 +239,42 @@ fn ethos_view(ethos: SquadEthos) -> SquadEthosView {
 
 fn position_code(position: Position) -> String {
     position.code().to_string()
+}
+
+fn depth_candidate_view(candidate: sim_core::DepthChartCandidate) -> DepthChartCandidateView {
+    DepthChartCandidateView {
+        player_id: candidate.player_id,
+        name: candidate.name,
+        age: candidate.age,
+        position: position_code(candidate.position),
+        identity_tier: tier_view(candidate.identity_tier),
+        identity_tier_label: candidate.identity_tier.label().to_string(),
+        fit_score: candidate.fit_score,
+        contract_expiry: candidate.contract_expiry.to_string(),
+        contract_expiry_year: candidate.contract_expiry.year(),
+        is_academy: candidate.is_academy,
+        is_natural: candidate.is_natural,
+        is_secondary: candidate.is_secondary,
+        out_of_position: candidate.out_of_position,
+        starter_elsewhere: candidate.starter_elsewhere.map(position_code),
+    }
+}
+
+fn wage_player_view(player: sim_core::WageEfficiencyPlayer) -> WageEfficiencyPlayerView {
+    WageEfficiencyPlayerView {
+        player_id: player.player_id,
+        name: player.name,
+        position: position_code(player.position),
+        age: player.age,
+        wage: player.wage,
+        apps: player.apps,
+        average_rating: player.average_rating,
+        identity_tier: tier_view(player.identity_tier),
+        identity_tier_label: player.identity_tier.label().to_string(),
+        identity_fit_score: player.identity_fit_score,
+        value_score: player.value_score,
+        flags: player.flags,
+    }
 }
 
 impl From<ClubAnalytics> for ClubAnalyticsView {
@@ -252,6 +380,64 @@ impl From<ClubAnalytics> for ClubAnalyticsView {
                     reasons: player.reasons,
                 })
                 .collect(),
+            depth_formation: analytics.depth_formation,
+            depth_chart: analytics
+                .depth_chart
+                .into_iter()
+                .map(|slot| DepthChartSlotView {
+                    position: position_code(slot.position),
+                    slot_count: slot.slot_count,
+                    options_count: slot.options_count,
+                    thin: slot.thin,
+                    first: slot.first.map(depth_candidate_view),
+                    second: slot.second.map(depth_candidate_view),
+                    third: slot.third.map(depth_candidate_view),
+                })
+                .collect(),
+            contract_horizon: analytics
+                .contract_horizon
+                .into_iter()
+                .map(|group| ContractHorizonGroupView {
+                    year: group.year,
+                    total: group.total,
+                    starters: group.starters,
+                    players: group
+                        .players
+                        .into_iter()
+                        .map(|player| ContractHorizonPlayerView {
+                            player_id: player.player_id,
+                            name: player.name,
+                            position: position_code(player.position),
+                            age: player.age,
+                            starter: player.starter,
+                            wage: player.wage,
+                        })
+                        .collect(),
+                })
+                .collect(),
+            age_profile: SquadAgeProfileView {
+                le_21: analytics.age_profile.le_21,
+                age_22_29: analytics.age_profile.age_22_29,
+                age_30_plus: analytics.age_profile.age_30_plus,
+                total: analytics.age_profile.total,
+                average_age: analytics.age_profile.average_age,
+            },
+            wage_efficiency: WageEfficiencyView {
+                top_value: analytics
+                    .wage_efficiency
+                    .top_value
+                    .into_iter()
+                    .map(wage_player_view)
+                    .collect(),
+                concerns: analytics
+                    .wage_efficiency
+                    .concerns
+                    .into_iter()
+                    .map(wage_player_view)
+                    .collect(),
+                squad_average_rating: analytics.wage_efficiency.squad_average_rating,
+                median_wage: analytics.wage_efficiency.median_wage,
+            },
         }
     }
 }
@@ -292,5 +478,9 @@ mod tests {
         assert_eq!(view.units.len(), 4);
         assert!(!view.priorities.is_empty());
         assert!(!view.players.is_empty());
+        assert!(!view.depth_chart.is_empty());
+        assert!(view.depth_chart.iter().all(|slot| slot.first.is_some()));
+        assert!(!view.contract_horizon.is_empty());
+        assert_eq!(view.age_profile.total, view.players.len() as u16);
     }
 }
