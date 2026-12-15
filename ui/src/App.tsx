@@ -619,7 +619,7 @@ export default function App() {
       icon: TransferIcon,
     },
     {
-      route: { kind: "club_ops", tab: "facilities" },
+      route: { kind: "club_ops", tab: "profile" },
       label: "Club",
       active: activeKind === "club_ops",
       icon: WalletIcon,
@@ -681,11 +681,13 @@ export default function App() {
             onNavigate={push}
             onSetTactics={(change) => void setTacticsAndRefresh(change)}
             onAutoPick={() => void autoPick()}
-            onSquadChanged={() => {
-              void refreshGame().catch((cause: unknown) =>
-                setError(cause instanceof Error ? cause.message : String(cause)),
-              );
-            }}
+            onSquadChanged={() =>
+              refreshGame()
+                .then(() => undefined)
+                .catch((cause: unknown) =>
+                  setError(cause instanceof Error ? cause.message : String(cause)),
+                )
+            }
             editorEnabled={editorEnabled}
           />
         );

@@ -439,8 +439,8 @@ pub fn academy_squad(game: &Game) -> AcademySquadView {
         club_id: club.id,
         club_name: club.name.clone(),
         players,
-        matches: game.academy_matches,
-        goals: game.academy_goals,
+        matches: game.academy_matches_for(club.id),
+        goals: game.academy_goals_for(club.id),
         average_age,
         training_level: facilities.training_level,
         youth_level: facilities.youth_level,
@@ -488,5 +488,36 @@ mod tests {
             .map(|player| player.id)
             .collect();
         assert_eq!(ids, again);
+    }
+
+    #[test]
+    fn academy_summary_is_scoped_to_the_viewed_club() {
+        let mut game = Game::new(NewGameConfig::default()).expect("new game");
+        game.advance_days(9).expect("academy weeks run");
+        let user_club = game.user_club_id;
+        let academy = academy_squad(&game);
+        assert!(academy.matches > 0, "user academy should have played");
+        assert_eq!(academy.matches, game.academy_matches_for(user_club));
+        assert_eq!(academy.goals, game.academy_goals_for(user_club));
+
+        let world_matches: u32 = game.academy_matches_by_club.values().sum();
+        let world_goals: u32 = game.academy_goals_by_club.values().sum();
+        assert!(
+            world_matches > academy.matches,
+            "header must not show all {} world youth matches",
+            world_matches
+        );
+        assert!(
+            world_goals >= academy.goals,
+            "club goals {} cannot exceed world total {}",
+            academy.goals,
+            world_goals
+        );
+        assert!(
+            game.academy_goals_by_club
+                .iter()
+                .any(|(club_id, goals)| *club_id != user_club && *goals != academy.goals),
+            "other academies should have their own totals"
+        );
     }
 }

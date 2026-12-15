@@ -172,6 +172,46 @@ impl MatchSummary {
     }
 }
 
+/// Compact per-team match statistics kept with the career save.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatchTeamDetail {
+    pub shots: u16,
+    pub shots_on_target: u16,
+    pub fouls: u16,
+    pub yellow_cards: u16,
+    pub red_cards: u16,
+}
+
+/// One key moment from a completed match, with player names resolved so an
+/// older save can still render a readable timeline without the world graph.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatchKeyEventRecord {
+    pub minute: u8,
+    pub side: Option<TeamSide>,
+    /// `goal`, `yellow_card`, `red_card`, `substitution`, or `injury`.
+    pub kind: String,
+    pub player_id: Option<PlayerId>,
+    pub player_name: String,
+    /// Assist for a goal, or the incoming player for a substitution.
+    pub partner_id: Option<PlayerId>,
+    pub partner_name: Option<String>,
+    /// Card reason or injury severity label.
+    pub reason: Option<String>,
+    pub score_home: Option<u8>,
+    pub score_away: Option<u8>,
+}
+
+/// The rich report payload persisted for every completed fixture, whether it
+/// was played interactively or simulated in the background.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatchDetail {
+    /// Home possession in tenths of a percent (0-1000).
+    pub possession_home_tenths: u16,
+    pub home: MatchTeamDetail,
+    pub away: MatchTeamDetail,
+    pub events: Vec<MatchKeyEventRecord>,
+}
+
 /// Metadata and team sheets for the user's next interactively played match.
 ///
 /// The live session is built from this snapshot. It never mutates the career
@@ -442,13 +482,18 @@ pub struct Game {
     #[serde(default)]
     pub economy_reports: Vec<SeasonEconomyReport>,
     pub season_summaries: Vec<SeasonSummary>,
+    /// Compact reports for every fixture completed this season, covering both
+    /// interactive and background matches. Missing on saves predating the field.
+    #[serde(default)]
+    pub match_details: BTreeMap<FixtureId, MatchDetail>,
     /// Youth-team appearances and ratings for the academy tab.
     #[serde(default)]
     pub academy_stats: BTreeMap<PlayerId, PlayerSeasonStats>,
+    /// Club-scoped youth match and goal totals for the current season.
     #[serde(default)]
-    pub academy_matches: u32,
+    pub academy_matches_by_club: BTreeMap<ClubId, u32>,
     #[serde(default)]
-    pub academy_goals: u32,
+    pub academy_goals_by_club: BTreeMap<ClubId, u32>,
     /// Facility cash spent this season, captured in the economy report.
     #[serde(default)]
     pub season_facility_investment: i64,
@@ -576,9 +621,10 @@ impl Game {
             season_listed_moved: BTreeSet::new(),
             economy_reports: Vec::new(),
             season_summaries: Vec::new(),
+            match_details: BTreeMap::new(),
             academy_stats: BTreeMap::new(),
-            academy_matches: 0,
-            academy_goals: 0,
+            academy_matches_by_club: BTreeMap::new(),
+            academy_goals_by_club: BTreeMap::new(),
             season_facility_investment: 0,
             season_facility_upkeep: 0,
             rng: SplitMix64::new(seed ^ 0xC0DE_CAFE_1234_5678),
@@ -643,6 +689,37 @@ impl Game {
     /// Backfill support data for a save or world created before Phase 9.
     pub fn ensure_support_data(&mut self) {
         crate::generator::seed_world_support(&mut self.world);
+    }
+
+    /// Youth matches played by one club's academy this season.
+    ///
+    /// Older saves have no club-scoped map; fall back to the current academy
+    /// roster's appearance count so the header still reflects that club.
+    pub fn academy_matches_for(&self, club_id: ClubId) -> u32 {
+        if let Some(matches) = self.academy_matches_by_club.get(&club_id) {
+            return *matches;
+        }
+        self.academy_fallback_totals(club_id).0
+    }
+
+    /// Youth goals scored by one club's academy this season.
+    pub fn academy_goals_for(&self, club_id: ClubId) -> u32 {
+        if let Some(goals) = self.academy_goals_by_club.get(&club_id) {
+            return *goals;
+        }
+        self.academy_fallback_totals(club_id).1
+    }
+
+    fn academy_fallback_totals(&self, club_id: ClubId) -> (u32, u32) {
+        let mut matches = 0u32;
+        let mut goals = 0u32;
+        for player in self.world.academy_players_of_club(club_id) {
+            if let Some(line) = self.academy_stats.get(&player.id) {
+                matches = matches.max(u32::from(line.apps));
+                goals = goals.saturating_add(u32::from(line.goals));
+            }
+        }
+        (matches, goals)
     }
 
     // ----- Club operations: staff, academy, facilities ---------------------
@@ -2296,6 +2373,114 @@ impl Game {
         Tactics::with_formation(formation)
     }
 
+    fn match_detail_from_report(&self, report: &MatchReport) -> MatchDetail {
+        let mut events = Vec::new();
+        for event in &report.events {
+            let ctx = event.ctx();
+            match event {
+                MatchEvent::Goal {
+                    scorer,
+                    assist,
+                    score,
+                    ..
+                } => events.push(MatchKeyEventRecord {
+                    minute: ctx.minute,
+                    side: ctx.side,
+                    kind: "goal".to_string(),
+                    player_id: Some(*scorer),
+                    player_name: self.player_name(*scorer),
+                    partner_id: *assist,
+                    partner_name: assist.map(|player_id| self.player_name(player_id)),
+                    reason: None,
+                    score_home: Some(score.0),
+                    score_away: Some(score.1),
+                }),
+                MatchEvent::YellowCard { player, reason, .. } => {
+                    events.push(MatchKeyEventRecord {
+                        minute: ctx.minute,
+                        side: ctx.side,
+                        kind: "yellow_card".to_string(),
+                        player_id: Some(*player),
+                        player_name: self.player_name(*player),
+                        partner_id: None,
+                        partner_name: None,
+                        reason: Some(reason.label().to_string()),
+                        score_home: None,
+                        score_away: None,
+                    });
+                }
+                MatchEvent::RedCard { player, reason, .. } => {
+                    events.push(MatchKeyEventRecord {
+                        minute: ctx.minute,
+                        side: ctx.side,
+                        kind: "red_card".to_string(),
+                        player_id: Some(*player),
+                        player_name: self.player_name(*player),
+                        partner_id: None,
+                        partner_name: None,
+                        reason: Some(reason.label().to_string()),
+                        score_home: None,
+                        score_away: None,
+                    });
+                }
+                MatchEvent::Substitution {
+                    player_off,
+                    player_on,
+                    ..
+                } => events.push(MatchKeyEventRecord {
+                    minute: ctx.minute,
+                    side: ctx.side,
+                    kind: "substitution".to_string(),
+                    player_id: Some(*player_off),
+                    player_name: self.player_name(*player_off),
+                    partner_id: Some(*player_on),
+                    partner_name: Some(self.player_name(*player_on)),
+                    reason: None,
+                    score_home: None,
+                    score_away: None,
+                }),
+                MatchEvent::Injury {
+                    player, severity, ..
+                } => events.push(MatchKeyEventRecord {
+                    minute: ctx.minute,
+                    side: ctx.side,
+                    kind: "injury".to_string(),
+                    player_id: Some(*player),
+                    player_name: self.player_name(*player),
+                    partner_id: None,
+                    partner_name: None,
+                    reason: Some(severity.label().to_string()),
+                    score_home: None,
+                    score_away: None,
+                }),
+                _ => {}
+            }
+        }
+        let home = &report.stats.home;
+        let away = &report.stats.away;
+        let home_possession_tenths = (report.stats.home_possession_percent() * 10.0)
+            .round()
+            .clamp(0.0, 1000.0) as u16;
+        MatchDetail {
+            possession_home_tenths: home_possession_tenths,
+            home: MatchTeamDetail {
+                shots: home.shots,
+                shots_on_target: home.shots_on_target,
+                fouls: home.fouls,
+                yellow_cards: home.yellow_cards,
+                red_cards: home.red_cards,
+            },
+            away: MatchTeamDetail {
+                shots: away.shots,
+                shots_on_target: away.shots_on_target,
+                fouls: away.fouls,
+                yellow_cards: away.yellow_cards,
+                red_cards: away.red_cards,
+            },
+            events,
+        }
+    }
+
     fn commit_match(
         &mut self,
         played: PlayedFixture,
@@ -2303,6 +2488,7 @@ impl Game {
         report: &mut DayReport,
     ) -> Result<Vec<PlayerMatchRating>, CareerError> {
         self.add_matchday_revenue(played.home_club_id);
+        let match_detail = self.match_detail_from_report(&played.report);
         let fixture = self
             .world
             .fixtures
@@ -2321,6 +2507,7 @@ impl Game {
             away_goals: played.report.away_goals,
         };
         fixture.result = Some(result);
+        self.match_details.insert(played.fixture_id, match_detail);
 
         if let Some(table) = self.tables.get_mut(&played.league_id) {
             table.apply_result(
@@ -3744,10 +3931,12 @@ impl Game {
         for (home_id, away_id, home_players, home_avg, away_players, away_avg) in fixtures {
             let home_goals = academy_goals(home_avg, away_avg, &mut self.rng);
             let away_goals = academy_goals(away_avg, home_avg, &mut self.rng);
-            self.academy_matches = self.academy_matches.saturating_add(1);
-            self.academy_goals = self
-                .academy_goals
-                .saturating_add(u32::from(home_goals) + u32::from(away_goals));
+            for (club_id, scored) in [(home_id, home_goals), (away_id, away_goals)] {
+                let matches = self.academy_matches_by_club.entry(club_id).or_insert(0);
+                *matches = matches.saturating_add(1);
+                let goals = self.academy_goals_by_club.entry(club_id).or_insert(0);
+                *goals = goals.saturating_add(u32::from(scored));
+            }
             for (club_id, players, goals, conceded, strength) in [
                 (home_id, &home_players, home_goals, away_goals, home_avg),
                 (away_id, &away_players, away_goals, home_goals, away_avg),
@@ -4150,9 +4339,10 @@ impl Game {
         let season_label = self.season_label();
         self.tables = build_tables(&self.world, &season_label);
         self.player_stats.clear();
+        self.match_details.clear();
         self.academy_stats.clear();
-        self.academy_matches = 0;
-        self.academy_goals = 0;
+        self.academy_matches_by_club.clear();
+        self.academy_goals_by_club.clear();
         self.season_facility_investment = 0;
         self.season_facility_upkeep = 0;
         self.season_matches = 0;

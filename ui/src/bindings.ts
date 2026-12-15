@@ -147,6 +147,7 @@ export const commands = {
 	updateLeague: (request: LeagueEditorRequest, options?: InvokeOptions) => __TAURI_INVOKE<LeagueSummaryView>("update_league", { request }, options),
 	updateFacilityLevels: (request: FacilityEditorRequest, options?: InvokeOptions) => __TAURI_INVOKE<ClubOperationsView_Serialize>("update_facility_levels", { request }, options),
 	updateStaff: (request: StaffEditorRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ClubOperationsView_Serialize>("update_staff", { request }, options),
+	bulkEditSquad: (request: BulkEditorRequest, options?: InvokeOptions) => __TAURI_INVOKE<BulkEditorResultView>("bulk_edit_squad", { request }, options),
 	/**
 	 * Export a world (or the latest career save) from `db_path` to a five-file
 	 * JSON pack directory.
@@ -307,6 +308,21 @@ export type AttributeView = {
 	stamina: number,
 	strength: number,
 };
+
+export type BulkEditorActionView = "restore_stamina" | "max_morale" | "heal_injuries";
+
+export type BulkEditorRequest = {
+	action: BulkEditorActionView,
+	scope: BulkEditorScopeView,
+};
+
+export type BulkEditorResultView = {
+	action: BulkEditorActionView,
+	scope: BulkEditorScopeView,
+	affected: number,
+};
+
+export type BulkEditorScopeView = "first_team" | "academy";
 
 export type ClubEditorRequest = {
 	clubId: number,
@@ -1149,6 +1165,42 @@ export type MatchPreviewView_Serialize = {
 	away: MatchPreviewSideView_Serialize,
 };
 
+export type MatchReportEventView = MatchReportEventView_Serialize | MatchReportEventView_Deserialize;
+
+export type MatchReportEventView_Deserialize = {
+	minute: number,
+	/**  `home` or `away`; absent for match-wide events. */
+	side?: string | null,
+	/**  `goal`, `yellow_card`, `red_card`, `substitution`, or `injury`. */
+	kind: string,
+	playerId?: number | null,
+	playerName?: string | null,
+	/**  Assist for a goal, or the incoming player for a substitution. */
+	partnerId?: number | null,
+	partnerName?: string | null,
+	/**  Card reason or injury severity label. */
+	reason?: string | null,
+	scoreHome?: number | null,
+	scoreAway?: number | null,
+};
+
+export type MatchReportEventView_Serialize = {
+	minute: number,
+	/**  `home` or `away`; absent for match-wide events. */
+	side: string | null,
+	/**  `goal`, `yellow_card`, `red_card`, `substitution`, or `injury`. */
+	kind: string,
+	playerId: number | null,
+	playerName: string | null,
+	/**  Assist for a goal, or the incoming player for a substitution. */
+	partnerId: number | null,
+	partnerName: string | null,
+	/**  Card reason or injury severity label. */
+	reason: string | null,
+	scoreHome: number | null,
+	scoreAway: number | null,
+};
+
 export type MatchReportView = MatchReportView_Serialize | MatchReportView_Deserialize;
 
 export type MatchReportView_Deserialize = {
@@ -1161,6 +1213,13 @@ export type MatchReportView_Deserialize = {
 	userFixture: boolean,
 	/**  The user can start an interactive session for this fixture right now. */
 	liveAvailable: boolean,
+	/**
+	 *  Detailed comparison stats. `None` for saves created before match
+	 *  details were persisted.
+	 */
+	stats?: MatchStatsView | null,
+	/**  Chronological goals, cards, substitutions, and injuries. */
+	events: MatchReportEventView_Deserialize[],
 };
 
 export type MatchReportView_Serialize = {
@@ -1173,6 +1232,13 @@ export type MatchReportView_Serialize = {
 	userFixture: boolean,
 	/**  The user can start an interactive session for this fixture right now. */
 	liveAvailable: boolean,
+	/**
+	 *  Detailed comparison stats. `None` for saves created before match
+	 *  details were persisted.
+	 */
+	stats: MatchStatsView | null,
+	/**  Chronological goals, cards, substitutions, and injuries. */
+	events: MatchReportEventView_Serialize[],
 };
 
 export type MatchSideView = MatchSideView_Serialize | MatchSideView_Deserialize;
@@ -1195,6 +1261,13 @@ export type MatchSideView_Serialize = {
 	topScorer: TopScorerView | null,
 };
 
+export type MatchStatsView = {
+	possessionHome: number | null,
+	possessionAway: number | null,
+	home: MatchTeamStatsView,
+	away: MatchTeamStatsView,
+};
+
 export type MatchSummaryView = {
 	fixtureId: number,
 	date: string,
@@ -1208,6 +1281,14 @@ export type MatchSummaryView = {
 	homeGoals: number,
 	awayGoals: number,
 	scoreline: string,
+};
+
+export type MatchTeamStatsView = {
+	shots: number,
+	shotsOnTarget: number,
+	fouls: number,
+	yellowCards: number,
+	redCards: number,
 };
 
 export type NationOptionView = {

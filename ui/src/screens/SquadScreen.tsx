@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { commands } from "../bindings";
+import { CheckIcon } from "../components/icons";
 import {
   Badge,
   ConditionBar,
   EmptyState,
   EntityLink,
+  ErrorBlock,
   LoadingBlock,
   Metric,
   MoraleMeter,
@@ -141,13 +143,16 @@ export function SquadScreen({
   onNavigate: Navigate;
   onSetTactics: (change: TacticsChange) => void;
   onAutoPick: () => void;
-  onSquadChanged: () => void;
+  onSquadChanged: () => void | Promise<void>;
   editorEnabled: boolean;
 }) {
   const [view, setView] = useState<"first" | "academy">("first");
   const [academy, setAcademy] = useState<AcademySquad | null>(null);
   const [academyError, setAcademyError] = useState<string | null>(null);
   const [academyBusy, setAcademyBusy] = useState<string | null>(null);
+  const [bulkBusy, setBulkBusy] = useState<string | null>(null);
+  const [bulkError, setBulkError] = useState<string | null>(null);
+  const [bulkToast, setBulkToast] = useState<string | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
   const [selectedPlayerId, setSelectedPlayerId] = useState<number | null>(null);
   const [columnView, setColumnView] = useState<ColumnView>("readiness");
@@ -216,6 +221,41 @@ export function SquadScreen({
   useEffect(() => {
     if (view === "academy" && academy === null) void refreshAcademy();
   }, [view, academy, refreshAcademy]);
+
+  useEffect(() => {
+    if (!bulkToast) return;
+    const timer = window.setTimeout(() => setBulkToast(null), 2400);
+    return () => window.clearTimeout(timer);
+  }, [bulkToast]);
+
+  const runBulkAction = async (
+    action: "restore_stamina" | "max_morale" | "heal_injuries",
+    label: string,
+  ) => {
+    if (bulkBusy) return;
+    setBulkBusy(action);
+    setBulkError(null);
+    setBulkToast(null);
+    try {
+      const scope = view === "academy" ? "academy" : "first_team";
+      const result = await commands.bulkEditSquad({ action, scope });
+      if (scope === "academy") {
+        await refreshAcademy();
+      } else {
+        await onSquadChanged();
+        if (academy !== null) await refreshAcademy();
+      }
+      setBulkToast(
+        result.affected > 0
+          ? `${label} · ${result.affected} player${result.affected === 1 ? "" : "s"} updated`
+          : `${label} · no changes needed`,
+      );
+    } catch (cause) {
+      setBulkError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBulkBusy(null);
+    }
+  };
 
   const promote = async (playerId: number) => {
     setAcademyBusy(`promote-${playerId}`);
@@ -391,6 +431,44 @@ export function SquadScreen({
             : `${academy?.players.length ?? 0} prospects · ${academy?.matches ?? 0} youth matches`}
         </span>
       </div>
+
+      {editorEnabled ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-amber-400/20 bg-amber-400/[0.04] px-2.5 py-1.5">
+          <span className="text-[12px] font-semibold uppercase tracking-[0.14em] text-amber-300/90">
+            Bulk editor
+          </span>
+          <span className="text-[13px] text-faint">
+            {view === "academy" ? "Academy squad" : "First team"}
+          </span>
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={bulkBusy !== null}
+              onClick={() => void runBulkAction("restore_stamina", "Restore stamina")}
+              className="h-6 rounded border border-emerald-400/35 bg-emerald-400/10 px-2 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-40"
+            >
+              {bulkBusy === "restore_stamina" ? "Restoring…" : "Restore Stamina (100%)"}
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy !== null}
+              onClick={() => void runBulkAction("max_morale", "Max morale")}
+              className="h-6 rounded border border-amber-400/35 bg-amber-400/10 px-2 text-[13px] font-medium text-amber-300 hover:bg-amber-400/18 disabled:opacity-40"
+            >
+              {bulkBusy === "max_morale" ? "Applying…" : "Max Morale"}
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy !== null}
+              onClick={() => void runBulkAction("heal_injuries", "Heal all injuries")}
+              className="h-6 rounded border border-sky-400/35 bg-sky-400/10 px-2 text-[13px] font-medium text-sky-300 hover:bg-sky-400/18 disabled:opacity-40"
+            >
+              {bulkBusy === "heal_injuries" ? "Healing…" : "Heal All Injuries"}
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {bulkError ? <ErrorBlock message={bulkError} /> : null}
 
       {view === "academy" ? (
         <AcademyView
@@ -744,6 +822,15 @@ export function SquadScreen({
         </section>
       </div>
       )}
+      {bulkToast ? (
+        <div
+          role="status"
+          className="pointer-events-none fixed bottom-4 right-4 z-40 inline-flex items-center gap-2 rounded-md border border-emerald-400/40 bg-ink-900 px-3 py-2 text-[13px] font-medium text-emerald-200 shadow-xl"
+        >
+          <CheckIcon size={13} />
+          {bulkToast}
+        </div>
+      ) : null}
     </div>
   );
 }

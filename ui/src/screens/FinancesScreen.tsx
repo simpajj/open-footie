@@ -93,13 +93,6 @@ export function FinancesScreen({
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => onNavigate({ kind: "club", clubId: club.id })}
-          className="h-8 rounded-md border border-line bg-ink-850 px-2.5 text-[13px] text-muted hover:bg-ink-800 hover:text-paper"
-        >
-          Club profile
-        </button>
       </div>
       ) : null}
 
