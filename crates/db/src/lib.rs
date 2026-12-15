@@ -108,6 +108,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "career_history_and_club_stats",
         sql: include_str!("../migrations/0014_career_history_and_club_stats.sql"),
     },
+    Migration {
+        version: 15,
+        name: "scouting_network",
+        sql: include_str!("../migrations/0015_scouting_network.sql"),
+    },
 ];
 
 /// Highest schema version this build of the app understands.

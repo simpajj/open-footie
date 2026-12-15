@@ -7,7 +7,7 @@ export type Route =
   | { kind: "tactics" }
   | { kind: "league"; leagueId?: number }
   | { kind: "fixtures" }
-  | { kind: "search"; tab?: "search" | "shortlist" | "centre"; position?: string; fitsIdentity?: boolean }
+  | { kind: "search"; tab?: "search" | "shortlist" | "centre" | "scouting"; position?: string; fitsIdentity?: boolean }
   | { kind: "finances" }
   | { kind: "club_ops"; tab?: "profile" | "identity" | "analytics" | "facilities" | "staff" | "finances" }
   | { kind: "player"; playerId: number }
