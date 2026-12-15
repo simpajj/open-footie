@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { commands, events } from "./bindings";
 import { CommandPalette } from "./components/CommandPalette";
@@ -26,6 +26,7 @@ import type {
   Fixture,
   InboxItem,
   LeagueSummary,
+  LiveMatch,
   LeagueTable,
   PlayerSummary,
   SaveSummary,
@@ -75,6 +76,28 @@ type TacticsChange = {
   lineup: number[] | null;
 };
 
+type ActiveMatch = {
+  fixtureId: number;
+  minute: number;
+  homeScore: number;
+  awayScore: number;
+  paused: boolean;
+  finished: boolean;
+  committed: boolean;
+};
+
+function activeMatchFromLive(live: LiveMatch): ActiveMatch {
+  return {
+    fixtureId: live.fixtureId,
+    minute: live.minute,
+    homeScore: live.home.score,
+    awayScore: live.away.score,
+    paused: live.paused,
+    finished: live.finished,
+    committed: live.committed,
+  };
+}
+
 function isTypingTarget(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLInputElement ||
@@ -113,6 +136,65 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [saves, setSaves] = useState<SaveSummary[]>([]);
   const [savesLoading, setSavesLoading] = useState(true);
+  const [activeMatch, setActiveMatch] = useState<ActiveMatch | null>(null);
+
+  const activeMatchRef = useRef<ActiveMatch | null>(null);
+  const previousRouteKindRef = useRef(route.kind);
+
+  const updateActiveMatch = useCallback((live: LiveMatch) => {
+    const snapshot = activeMatchFromLive(live);
+    if (snapshot.committed || snapshot.finished) {
+      setActiveMatch(null);
+      return;
+    }
+    setActiveMatch((current) => {
+      if (
+        current &&
+        current.fixtureId === snapshot.fixtureId &&
+        current.minute === snapshot.minute &&
+        current.homeScore === snapshot.homeScore &&
+        current.awayScore === snapshot.awayScore &&
+        current.paused === snapshot.paused &&
+        current.finished === snapshot.finished &&
+        current.committed === snapshot.committed
+      ) {
+        return current;
+      }
+      return snapshot;
+    });
+  }, []);
+
+  useEffect(() => {
+    activeMatchRef.current = activeMatch;
+  }, [activeMatch]);
+
+  // Leaving a live match freezes the clock server-side and keeps the active
+  // match indicator alive so Return to Match reopens the exact session.
+  useEffect(() => {
+    const wasLive = previousRouteKindRef.current === "live";
+    previousRouteKindRef.current = route.kind;
+    if (!wasLive || route.kind === "live") return;
+    const current = activeMatchRef.current;
+    if (!current || current.finished || current.committed || current.paused) return;
+    void commands
+      .pauseLiveMatch()
+      .then((view) => updateActiveMatch(view))
+      .catch(() => undefined);
+  }, [route.kind, updateActiveMatch]);
+
+  // A kicked-off fixture always returns to the live screen, never the pre-match
+  // team sheet.
+  useEffect(() => {
+    if (
+      route.kind === "pre_match" &&
+      activeMatch &&
+      activeMatch.fixtureId === route.fixtureId &&
+      !activeMatch.finished &&
+      !activeMatch.committed
+    ) {
+      push({ kind: "live", fixtureId: route.fixtureId });
+    }
+  }, [route, activeMatch, push]);
 
   const refreshGame = useCallback(async (): Promise<AppStatus> => {
     const nextStatus = await commands.getAppStatus();
@@ -169,6 +251,7 @@ export default function App() {
         await commands.loadGame(saveId);
         const nextStatus = await refreshGame();
         setLastReport(null);
+        setActiveMatch(null);
         setCareerActive(true);
         reset(nextStatus.engine.unreadInbox > 0 ? { kind: "inbox" } : { kind: "squad" });
       } catch (cause) {
@@ -186,6 +269,7 @@ export default function App() {
     try {
       await refreshGame();
       setLastReport(null);
+      setActiveMatch(null);
       setCareerActive(true);
       reset({ kind: "inbox" });
       await loadSaves();
@@ -295,22 +379,34 @@ export default function App() {
         market.negotiations.some((negotiation) => negotiation.status === "countered")),
   );
 
+  const returnToMatch = Boolean(activeMatch && !inLiveMatch);
+  const activeMatchLabel =
+    activeMatch && !inLiveMatch
+      ? `Return to Match · ${activeMatch.minute}' (${activeMatch.homeScore}–${activeMatch.awayScore})`
+      : null;
   const continueLabel = inLiveMatch
     ? "Matchday live"
-    : inPreMatch
-      ? "Pre-match ready"
-      : urgent
-      ? "Action required"
-      : pendingFixture
-        ? "Matchday · Kick Off"
-        : nextFixture && engine
-          ? `Continue · Next: ${nextFixture.homeClubId === engine.clubId ? nextFixture.awayName : nextFixture.homeName} (${
-              nextFixture.homeClubId === engine.clubId ? "H" : "A"
-            }) in ${daysBetween(engine.dateIso, nextFixture.dateIso)}d`
-          : "Continue";
+    : activeMatchLabel
+      ? activeMatchLabel
+      : inPreMatch
+        ? "Pre-match ready"
+        : urgent
+          ? "Action required"
+          : pendingFixture
+            ? "Matchday · Kick Off"
+            : nextFixture && engine
+              ? `Continue · Next: ${nextFixture.homeClubId === engine.clubId ? nextFixture.awayName : nextFixture.homeName} (${
+                  nextFixture.homeClubId === engine.clubId ? "H" : "A"
+                }) in ${daysBetween(engine.dateIso, nextFixture.dateIso)}d`
+              : "Continue";
 
   const onContinue = () => {
-    if (inLiveMatch || inPreMatch) return;
+    if (inLiveMatch) return;
+    if (activeMatch) {
+      push({ kind: "live", fixtureId: activeMatch.fixtureId });
+      return;
+    }
+    if (inPreMatch) return;
     if (urgent) {
       push({ kind: "search", tab: "centre" });
       return;
@@ -723,8 +819,10 @@ export default function App() {
           <PreMatchScreen
             fixtureId={route.fixtureId}
             onNavigate={push}
+            onMatchStarted={updateActiveMatch}
             onFinished={() => {
               setLastReport(null);
+              setActiveMatch(null);
               void refreshGame().catch((cause: unknown) =>
                 setError(cause instanceof Error ? cause.message : String(cause)),
               );
@@ -736,8 +834,10 @@ export default function App() {
           <LiveMatchScreen
             fixtureId={route.fixtureId}
             onNavigate={push}
+            onMatchState={updateActiveMatch}
             onFinished={() => {
               setLastReport(null);
+              setActiveMatch(null);
               void refreshGame().catch((cause: unknown) =>
                 setError(cause instanceof Error ? cause.message : String(cause)),
               );
@@ -857,13 +957,15 @@ export default function App() {
           <button
             type="button"
             onClick={onContinue}
-            disabled={advancing || loading || inLiveMatch || inPreMatch || !status}
-            title="Continue (Space)"
+            disabled={advancing || loading || inLiveMatch || (!activeMatch && inPreMatch) || !status}
+            title={returnToMatch ? "Return to live match" : "Continue (Space)"}
             className={cn(
-              "group flex h-9 max-w-[320px] items-center justify-center gap-2 rounded-md border px-3 text-[13px] font-semibold transition-colors disabled:opacity-50",
-              urgent
-                ? "border-amber-400/45 bg-amber-400/10 text-amber-300 hover:bg-amber-400/20"
-                : "border-emerald-400/45 bg-emerald-400/12 text-emerald-300 hover:bg-emerald-400/20",
+              "group flex h-9 max-w-[360px] items-center justify-center gap-2 rounded-md border px-3 text-[13px] font-semibold transition-colors disabled:opacity-50",
+              returnToMatch
+                ? "border-amber-400/50 bg-amber-400/12 text-amber-200 hover:bg-amber-400/20"
+                : urgent
+                  ? "border-amber-400/45 bg-amber-400/10 text-amber-300 hover:bg-amber-400/20"
+                  : "border-emerald-400/45 bg-emerald-400/12 text-emerald-300 hover:bg-emerald-400/20",
             )}
           >
             {advancing ? (
@@ -872,7 +974,7 @@ export default function App() {
               "Matchday live"
             ) : (
               <>
-                {!urgent ? <PlayIcon size={11} /> : null}
+                {returnToMatch || !urgent ? <PlayIcon size={11} /> : null}
                 <span className="truncate">{continueLabel}</span>
               </>
             )}
@@ -910,13 +1012,22 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  if (lastReport.pendingMatch) {
+                  if (activeMatch) {
+                    push({ kind: "live", fixtureId: activeMatch.fixtureId });
+                  } else if (lastReport.pendingMatch) {
                     push({ kind: "pre_match", fixtureId: lastReport.pendingMatch.fixtureId });
                   }
                 }}
-                className="h-6 rounded border border-emerald-400/40 bg-emerald-400/12 px-2 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/20"
+                className={cn(
+                  "h-6 rounded border px-2 text-[13px] font-semibold",
+                  activeMatch
+                    ? "border-amber-400/50 bg-amber-400/12 text-amber-200 hover:bg-amber-400/20"
+                    : "border-emerald-400/40 bg-emerald-400/12 font-medium text-emerald-300 hover:bg-emerald-400/20",
+                )}
               >
-                Kick off
+                {activeMatch
+                  ? `Return to Match · ${activeMatch.minute}' (${activeMatch.homeScore}–${activeMatch.awayScore})`
+                  : "Kick off"}
               </button>
             </div>
           ) : null}

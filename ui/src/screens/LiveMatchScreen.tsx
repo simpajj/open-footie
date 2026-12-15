@@ -17,7 +17,12 @@ import {
   type CommentaryMode,
   type CommentaryTone,
 } from "../lib/commentary";
-import { cn, formatDate, ratingClass } from "../lib/format";
+import {
+  assignPlayersToFormation,
+  sortPlayersByPosition,
+} from "../lib/formation";
+import { cn, conditionClass, formatDate, ratingClass } from "../lib/format";
+import { familiarity } from "../lib/player";
 import type { LiveEvent, LiveMatch, LivePlayer, LiveTeam } from "../lib/models";
 
 type Speed = "slow" | "normal" | "fast" | "veryFast";
@@ -80,10 +85,12 @@ export function LiveMatchScreen({
   fixtureId,
   onNavigate,
   onFinished,
+  onMatchState,
 }: {
   fixtureId: number;
   onNavigate: Navigate;
   onFinished: () => void;
+  onMatchState?: (match: LiveMatch) => void;
 }) {
   const [live, setLive] = useState<LiveMatch | null>(null);
   const [loading, setLoading] = useState(true);
@@ -149,7 +156,7 @@ export function LiveMatchScreen({
     requestSeq.current = 0;
     appliedSeq.current = 0;
     void commands
-      .startLiveMatch(fixtureId)
+      .startLiveMatch({ fixtureId: fixtureId })
       .then((next) => {
         if (!cancelled) setLive(next);
       })
@@ -163,6 +170,11 @@ export function LiveMatchScreen({
       cancelled = true;
     };
   }, [fixtureId]);
+
+  // Keep the app shell's active-match indicator in sync with the live session.
+  useEffect(() => {
+    if (live) onMatchState?.(live);
+  }, [live, onMatchState]);
 
   // When the backend commits the result, refresh the career shell once. This
   // clears the stale Matchday banner even if the manager stays on the final screen.
@@ -422,10 +434,6 @@ export function LiveMatchScreen({
     <div className="relative flex h-full min-h-0 flex-col gap-2 overflow-y-auto pr-0.5 xl:overflow-hidden">
       {error ? <ErrorBlock message={error} /> : null}
 
-      <Scoreboard live={live} goalFlash={goalFlash} />
-
-      <LiveCommentaryBanner live={live} goalFlash={goalFlash} />
-
       <ControlBar
         live={live}
         speed={speed}
@@ -437,12 +445,38 @@ export function LiveMatchScreen({
         subSelectionActive={selectedOff !== null}
       />
 
-      <div className="grid min-h-0 gap-2 xl:flex-1 xl:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)]">
+      <Scoreboard live={live} goalFlash={goalFlash} />
+
+      <LiveCommentaryBanner live={live} goalFlash={goalFlash} />
+
+      <PitchZoneStrip live={live} />
+
+      <div className="grid min-h-0 gap-2 xl:flex-1 xl:grid-cols-[minmax(0,1.95fr)_minmax(300px,1fr)]">
+        <TouchlinePanel
+          live={live}
+          tab={tab}
+          onTab={setTab}
+          opponent={opponent}
+          userOnPitch={userOnPitch}
+          userBench={userBench}
+          substitutionsUsed={substitutionsUsed}
+          selectedOff={selectedOff}
+          busy={touchlineBusy}
+          attention={attention}
+          onSelectOff={selectSubstitutionOff}
+          onConfirmSub={confirmSubstitution}
+          onCancel={cancelSubstitution}
+          onDismissAttention={() => setAttention(null)}
+          onTactics={setLiveTactics}
+        />
+
         <div className="flex min-h-0 flex-col gap-2">
-          <PitchZoneStrip live={live} />
+          <Panel title="Match stats" bodyClassName="px-2.5 py-2" className="shrink-0">
+            <MatchStats live={live} />
+          </Panel>
           <Panel
             title="Match events"
-            className="min-h-[240px] xl:min-h-0 xl:flex-1"
+            className="min-h-[160px] xl:min-h-0 xl:flex-1"
             right={
               <span className="text-[12px] tracking-[0.1em] text-faint">
                 {mode === "full" ? "Shots & key moments" : "Key moments only"}
@@ -458,29 +492,6 @@ export function LiveMatchScreen({
               <EventsFeed live={live} feed={feed} />
             )}
           </Panel>
-        </div>
-
-        <div className="flex min-h-0 flex-col gap-2">
-          <Panel title="Match stats" bodyClassName="p-2.5">
-            <MatchStats live={live} />
-          </Panel>
-          <TouchlinePanel
-            live={live}
-            tab={tab}
-            onTab={setTab}
-            opponent={opponent}
-            userOnPitch={userOnPitch}
-            userBench={userBench}
-            substitutionsUsed={substitutionsUsed}
-            selectedOff={selectedOff}
-            busy={touchlineBusy}
-            attention={attention}
-            onSelectOff={selectSubstitutionOff}
-            onConfirmSub={confirmSubstitution}
-            onCancel={cancelSubstitution}
-            onDismissAttention={() => setAttention(null)}
-            onTactics={setLiveTactics}
-          />
         </div>
       </div>
 
@@ -532,26 +543,23 @@ export function LiveMatchScreen({
 function Scoreboard({ live, goalFlash }: { live: LiveMatch; goalFlash: GoalFlash | null }) {
   const active = !live.finished && !live.committed;
   const homePossession = live.ball.possession === "home";
-  const homeScoreKey = `${live.home.score}-${goalFlash?.side === "home" ? goalFlash.sequence : 0}`;
-  const awayScoreKey = `${live.away.score}-${goalFlash?.side === "away" ? goalFlash.sequence : 0}`;
+  const homeScore = Math.max(0, Math.trunc(Number(live.home.score) || 0));
+  const awayScore = Math.max(0, Math.trunc(Number(live.away.score) || 0));
   return (
     <Panel bodyClassName="p-0">
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 py-3">
         <TeamHeader team={live.home} side="home" possessing={active && homePossession} />
         <div className="flex min-w-[190px] flex-col items-center gap-1.5">
-          <p className="text-4xl font-semibold tabnum tracking-[0.04em] text-paper-bright">
-            <span
-              key={homeScoreKey}
-              className={cn(goalFlash?.side === "home" && "score-pop")}
-            >
-              {live.home.score}
+          <p
+            className="text-4xl font-semibold tabnum tracking-[0.04em] text-paper-bright"
+            aria-label={`${homeScore} to ${awayScore}`}
+          >
+            <span className={cn("inline-block", goalFlash?.side === "home" && "score-pop")}>
+              {homeScore}
             </span>
             <span className="mx-2 text-faint">–</span>
-            <span
-              key={awayScoreKey}
-              className={cn(goalFlash?.side === "away" && "score-pop")}
-            >
-              {live.away.score}
+            <span className={cn("inline-block", goalFlash?.side === "away" && "score-pop")}>
+              {awayScore}
             </span>
           </p>
           <MatchClock live={live} />
@@ -934,14 +942,14 @@ function PitchZoneStrip({ live }: { live: LiveMatch }) {
   const textColor = readableText(accent);
 
   return (
-    <div className="shrink-0 border border-line bg-ink-900 px-2.5 py-2">
-      <div className="flex items-center justify-between gap-2 text-[12px] tracking-[0.1em]">
+    <div className="shrink-0 border border-line bg-ink-900 px-2.5 py-1.5">
+      <div className="flex items-center justify-between gap-2 text-[12px] tracking-[0.08em]">
         <span className="text-faint">PITCH ZONE · MOMENTUM</span>
         <span className="truncate text-muted">
           {possessionTeam.shortName} · {lanes[lane]} · {["Home third", "Midfield", "Away third"][activeThird]}
         </span>
       </div>
-      <div className="relative mt-1 grid h-[26px] grid-cols-3 gap-px overflow-hidden border border-line-soft">
+      <div className="relative mt-1 grid h-[22px] grid-cols-3 gap-px overflow-hidden border border-line-soft">
         {["Home Third", "Midfield", "Away Third"].map((label, index) => (
           <div
             key={label}
@@ -974,7 +982,7 @@ function MatchStats({ live }: { live: LiveMatch }) {
   const homeColor = visibleKitColor(live.home.primaryColor);
   const awayColor = visibleKitColor(live.away.primaryColor);
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-1">
       <StatRow
         label="Possession"
         home={`${(live.stats.possessionHome ?? 50).toFixed(0)}%`}
@@ -1043,12 +1051,12 @@ function StatRow({
   const share = homeShare ?? (total === 0 ? 0.5 : numericHome / total);
   return (
     <div>
-      <div className="flex items-center justify-between text-[13px]">
+      <div className="flex items-center justify-between text-[12px]">
         <span className="w-10 text-left tabnum text-paper">{home}</span>
-        <span className="tracking-[0.1em] text-faint">{label}</span>
+        <span className="tracking-[0.08em] text-faint">{label}</span>
         <span className="w-10 text-right tabnum text-paper">{away}</span>
       </div>
-      <div className="mt-1 flex h-[5px] gap-[2px]">
+      <div className="mt-0.5 flex h-[4px] gap-[2px]">
         <div className="flex flex-1 justify-end rounded-l-full bg-ink-800">
           <div
             className="h-full rounded-l-full opacity-85"
@@ -1154,7 +1162,7 @@ function TouchlinePanel({
   return (
     <Panel
       title="Touchline"
-      className="min-h-[340px] xl:min-h-0 xl:flex-1"
+      className="min-h-[420px] xl:min-h-0 xl:flex-1"
       right={
         <span
           className={cn(
@@ -1225,7 +1233,12 @@ function TouchlinePanel({
         </div>
       ) : null}
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 flex-col",
+          tab === "team" ? "overflow-hidden" : "overflow-y-auto",
+        )}
+      >
         {tab === "team" ? (
           <MyTeamTab
             live={live}
@@ -1239,6 +1252,7 @@ function TouchlinePanel({
             substitutionsUsed={substitutionsUsed}
             onSelectOff={onSelectOff}
             onConfirmSub={onConfirmSub}
+            onTactics={onTactics}
           />
         ) : null}
         {tab === "opposition" ? <OppositionTab live={live} team={opponent} /> : null}
@@ -1262,6 +1276,7 @@ function MyTeamTab({
   substitutionsUsed,
   onSelectOff,
   onConfirmSub,
+  onTactics,
 }: {
   live: LiveMatch;
   userTeam: LiveTeam;
@@ -1274,93 +1289,303 @@ function MyTeamTab({
   substitutionsUsed: number;
   onSelectOff: (id: number) => void;
   onConfirmSub: (playerOn: number) => void;
+  onTactics: (
+    change: Partial<{ formation: string; mentality: string; passing: string; pressing: string }>,
+  ) => void;
 }) {
   const locked = live.finished || live.committed;
-  const sentOff = userTeam.players.filter((player) => player.sentOff);
+  const sortedOnPitch = sortPlayersByPosition(onPitch);
+  const sortedBench = sortPlayersByPosition(bench);
+  const sentOff = sortPlayersByPosition(userTeam.players.filter((player) => player.sentOff));
+  const outPlayer =
+    [...onPitch, ...sentOff].find((player) => player.id === selectedOff) ?? null;
+
   return (
-    <div className="pb-2">
-      <div className="flex items-center justify-between border-b border-line-soft bg-ink-900/40 px-2.5 py-1.5 text-[12px] tracking-[0.08em] text-faint">
-        <span>
-          {userTeam.name.toUpperCase()} · {live.userTactics.formation}
-        </span>
-        <span>Subs: {substitutionsUsed}/{live.maxSubstitutions}</span>
-      </div>
-      <div className="flex items-center gap-1.5 border-b border-line-soft px-2 py-1 text-[12px] font-semibold tracking-[0.08em] text-faint">
-        <span className="w-[30px] shrink-0">POS</span>
-        <span className="min-w-0 flex-1">NAME</span>
-        <span className="w-[58px] shrink-0 text-center">COND</span>
-        <span className="w-7 shrink-0 text-right">RAT</span>
-        <span className="w-[52px] shrink-0 text-right">SUB</span>
-      </div>
-      {onPitch.map((player) => (
-        <PitchPlayerRow
-          key={player.id}
-          player={player}
-          selected={selectedOff === player.id}
-          flagged={attentionId === player.id}
-          canSub={canSub}
-          onSub={() => onSelectOff(player.id)}
+    <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(0,0.94fr)_minmax(0,1.06fr)]">
+      <div className="flex min-h-0 flex-col gap-2 overflow-y-auto border-b border-line-soft p-2.5 lg:border-b-0 lg:border-r">
+        <InlineTactics live={live} busy={busy} onChange={onTactics} />
+        <TacticalPitch
+          live={live}
+          players={onPitch}
+          selectedOff={selectedOff}
+          attentionId={attentionId}
+          onSelect={onSelectOff}
         />
-      ))}
-
-      {sentOff.length > 0 ? (
-        <div className="border-b border-line-soft">
-          <div className="bg-red-400/10 px-2.5 py-1 text-[12px] font-semibold uppercase tracking-[0.1em] text-red-300">
-            Sent off · {sentOff.length}
-          </div>
-          {sentOff.map((player) => (
-            <div
-              key={player.id}
-              className={cn(
-                "flex h-[34px] items-center gap-1.5 border-b border-line-soft px-2 text-[13px]",
-                attentionId === player.id
-                  ? "bg-red-400/20 shadow-[inset_2px_0_0_#f87171]"
-                  : "bg-red-400/[0.06]",
-              )}
-            >
-              <PositionBadge
-                code={player.position}
-                group={player.positionGroup}
-                className="min-w-[28px] shrink-0 px-0.5"
-              />
-              <span className="min-w-0 flex-1 truncate font-medium text-red-200">{player.name}</span>
-              <span className="shrink-0 text-[12px] font-semibold tracking-[0.06em] text-red-300">
-                RED CARD
-              </span>
-            </div>
-          ))}
-        </div>
-      ) : null}
-
-      <div
-        className={cn(
-          "flex items-center justify-between border-y border-line-soft px-2.5 py-1.5 text-[12px] font-semibold tracking-[0.06em]",
-          selectedOff !== null
-            ? "bg-mint/10 text-mint"
-            : "bg-ink-900/40 text-faint",
-        )}
-      >
-        <span>BENCH · {bench.length}</span>
-        <span>
-          {selectedOff !== null
-            ? "Click Bring On to complete the change"
-            : live.substitutionsLeft === 0
-              ? "All substitutions used"
-              : "Select Sub beside an on-pitch player"}
-        </span>
       </div>
-      {bench.length === 0 ? (
-        <p className="px-2.5 py-2 text-[13px] text-muted">No fit substitutes left.</p>
-      ) : (
-        bench.map((player) => (
-          <BenchPlayerRow
+
+      <div className="min-h-0 overflow-y-auto">
+        <div className="flex items-center justify-between border-b border-line-soft bg-ink-900/40 px-2.5 py-1.5 text-[12px] tracking-[0.08em] text-faint">
+          <span>
+            {userTeam.name.toUpperCase()} · {live.userTactics.formation}
+          </span>
+          <span className="font-semibold tabnum text-paper">
+            Subs: {substitutionsUsed}/{live.maxSubstitutions}
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 border-b border-line-soft px-2 py-1 text-[12px] font-semibold tracking-[0.08em] text-faint">
+          <span className="w-[30px] shrink-0">POS</span>
+          <span className="min-w-0 flex-1">NAME</span>
+          <span className="w-[96px] shrink-0 text-center">COND</span>
+          <span className="w-7 shrink-0 text-right">RAT</span>
+          <span className="w-[52px] shrink-0 text-right">SUB</span>
+        </div>
+        {sortedOnPitch.map((player) => (
+          <PitchPlayerRow
             key={player.id}
             player={player}
-            disabled={selectedOff === null || busy || locked || live.substitutionsLeft === 0}
-            onBringOn={() => onConfirmSub(player.id)}
+            selected={selectedOff === player.id}
+            flagged={attentionId === player.id}
+            canSub={canSub}
+            onSub={() => onSelectOff(player.id)}
           />
-        ))
-      )}
+        ))}
+
+        {sentOff.length > 0 ? (
+          <div className="border-b border-line-soft">
+            <div className="bg-red-400/10 px-2.5 py-1 text-[12px] font-semibold uppercase tracking-[0.1em] text-red-300">
+              Sent off · {sentOff.length}
+            </div>
+            {sentOff.map((player) => (
+              <div
+                key={player.id}
+                className={cn(
+                  "flex h-[34px] items-center gap-1.5 border-b border-line-soft px-2 text-[13px]",
+                  attentionId === player.id
+                    ? "bg-red-400/20 shadow-[inset_2px_0_0_#f87171]"
+                    : "bg-red-400/[0.06]",
+                )}
+              >
+                <PositionBadge
+                  code={player.position}
+                  group={player.positionGroup}
+                  className="min-w-[28px] shrink-0 px-0.5"
+                />
+                <span className="min-w-0 flex-1 truncate font-medium text-red-200">
+                  {player.name}
+                </span>
+                <span className="shrink-0 text-[12px] font-semibold tracking-[0.06em] text-red-300">
+                  RED CARD
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        <div
+          className={cn(
+            "flex items-center justify-between border-y border-line-soft px-2.5 py-1.5 text-[12px] font-semibold tracking-[0.06em]",
+            selectedOff !== null ? "bg-mint/10 text-mint" : "bg-ink-900/40 text-faint",
+          )}
+        >
+          <span>BENCH · {sortedBench.length}</span>
+          <span>
+            {selectedOff !== null
+              ? "Pick a replacement and click Bring On"
+              : live.substitutionsLeft === 0
+                ? "All substitutions used"
+                : "Click Sub or a player on the pitch"}
+          </span>
+        </div>
+        {sortedBench.length === 0 ? (
+          <p className="px-2.5 py-2 text-[13px] text-muted">No fit substitutes left.</p>
+        ) : (
+          sortedBench.map((player) => {
+            const fit = outPlayer
+              ? familiarity(outPlayer.position, player.position) !== "out"
+              : true;
+            return (
+              <BenchPlayerRow
+                key={player.id}
+                player={player}
+                highlighted={selectedOff !== null}
+                fits={fit}
+                disabled={selectedOff === null || busy || locked || live.substitutionsLeft === 0}
+                onBringOn={() => onConfirmSub(player.id)}
+              />
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+}
+
+function InlineTactics({
+  live,
+  busy,
+  onChange,
+}: {
+  live: LiveMatch;
+  busy: boolean;
+  onChange: (
+    change: Partial<{ formation: string; mentality: string; passing: string; pressing: string }>,
+  ) => void;
+}) {
+  const locked = live.finished || live.committed || busy;
+  return (
+    <div className="grid shrink-0 grid-cols-2 gap-1.5">
+      <CompactSelect
+        label="Formation"
+        value={live.userTactics.formation}
+        options={FORMATIONS.map((value) => ({ value, label: value }))}
+        disabled={locked}
+        onChange={(value) => onChange({ formation: value })}
+      />
+      <CompactSelect
+        label="Mentality"
+        value={live.userTactics.mentality}
+        options={MENTALITIES.map((value) => ({
+          value,
+          label: value.charAt(0).toUpperCase() + value.slice(1),
+        }))}
+        disabled={locked}
+        onChange={(value) => onChange({ mentality: value })}
+      />
+      <CompactSelect
+        label="Passing"
+        value={live.userTactics.passing}
+        options={PASSING.map((value) => ({
+          value,
+          label: value.charAt(0).toUpperCase() + value.slice(1),
+        }))}
+        disabled={locked}
+        onChange={(value) => onChange({ passing: value })}
+      />
+      <CompactSelect
+        label="Pressing"
+        value={live.userTactics.pressing}
+        options={PRESSING.map((value) => ({
+          value,
+          label: value.charAt(0).toUpperCase() + value.slice(1),
+        }))}
+        disabled={locked}
+        onChange={(value) => onChange({ pressing: value })}
+      />
+    </div>
+  );
+}
+
+function CompactSelect({
+  label,
+  value,
+  options,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: Array<{ value: string; label: string }>;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="flex min-w-0 flex-col gap-0.5 text-[12px] text-faint">
+      <span className="uppercase tracking-[0.06em]">{label}</span>
+      <select
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+        className="h-7 min-w-0 rounded border border-line bg-ink-950 px-1.5 text-[12px] text-paper outline-none focus:border-mint/50 disabled:opacity-45"
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function TacticalPitch({
+  live,
+  players,
+  selectedOff,
+  attentionId,
+  onSelect,
+}: {
+  live: LiveMatch;
+  players: LivePlayer[];
+  selectedOff: number | null;
+  attentionId: number | null;
+  onSelect: (id: number) => void;
+}) {
+  const assigned = assignPlayersToFormation(
+    sortPlayersByPosition(players),
+    live.userTactics.formation,
+  );
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-1.5">
+      <div className="flex shrink-0 items-center justify-between text-[12px] uppercase tracking-[0.08em] text-faint">
+        <span>Live shape · {live.userTactics.formation}</span>
+        <span>{players.length} on pitch</span>
+      </div>
+      <div className="relative min-h-[230px] flex-1 overflow-hidden rounded-lg border border-emerald-400/15 bg-ink-950">
+        <div className="absolute inset-x-2 inset-y-2 rounded border border-emerald-400/14" />
+        <div className="absolute left-1/2 top-1/2 h-16 w-16 -translate-x-1/2 -translate-y-1/2 rounded-full border border-emerald-400/12" />
+        <div className="absolute left-1/2 top-1/2 h-px w-full -translate-y-1/2 bg-emerald-400/[0.08]" />
+        <div className="absolute left-1/2 top-0 h-[15%] w-[34%] -translate-x-1/2 border-x border-b border-emerald-400/12" />
+        <div className="absolute bottom-0 left-1/2 h-[15%] w-[48%] -translate-x-1/2 border-x border-t border-emerald-400/12" />
+        {assigned.map(({ slot, player }) => {
+          if (!player) return null;
+          const selected = selectedOff === player.id;
+          const flagged = attentionId === player.id;
+          const fit = familiarity(slot.position, player.position);
+          const surname = player.name.split(" ").slice(-1)[0] ?? player.name;
+          const condition = Math.round(player.stamina ?? 0);
+          return (
+            <button
+              key={slot.index}
+              type="button"
+              onClick={() => onSelect(player.id)}
+              title={`${player.name} · ${player.position} · ${slot.position} · condition ${condition}`}
+              className={cn(
+                "absolute z-10 flex w-[74px] -translate-x-1/2 -translate-y-1/2 flex-col gap-0.5 rounded-md border px-1.5 py-1 text-left transition-colors",
+                selected
+                  ? "border-amber-300/80 bg-amber-400/20 shadow-[0_0_14px_-4px_rgba(251,191,36,0.9)]"
+                  : flagged
+                    ? "border-red-400/70 bg-red-400/18"
+                    : fit === "out"
+                      ? "border-amber-400/30 bg-ink-900/95 hover:border-amber-300/60"
+                      : "border-white/10 bg-ink-900/95 hover:border-emerald-400/45",
+              )}
+              style={{ left: `${slot.x}%`, top: `${slot.y}%` }}
+            >
+              <span className="flex w-full items-center justify-between gap-1">
+                <span
+                  className={cn(
+                    "min-w-0 truncate text-[12px] font-semibold",
+                    selected ? "text-amber-100" : flagged ? "text-red-200" : "text-paper",
+                  )}
+                >
+                  {surname}
+                </span>
+                <span
+                  className={cn(
+                    "shrink-0 text-[12px] font-semibold tabnum",
+                    ratingClass(player.rating ?? 0),
+                  )}
+                >
+                  {player.rating == null ? "—" : player.rating.toFixed(1)}
+                </span>
+              </span>
+              <span className="flex w-full items-center gap-1">
+                <PositionBadge
+                  code={slot.position}
+                  className="h-[18px] min-w-[24px] rounded-sm px-0.5 text-[12px]"
+                />
+                <span className="truncate text-[12px] text-muted">{player.position}</span>
+              </span>
+              <span className="flex h-[4px] w-full overflow-hidden rounded-full bg-ink-700">
+                <span
+                  className={cn("block h-full rounded-full", conditionClass(condition))}
+                  style={{ width: `${Math.max(3, Math.min(100, condition))}%` }}
+                />
+              </span>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -1405,8 +1630,8 @@ function PitchPlayerRow({
       </span>
       <ConditionBar
         value={Math.round(player.stamina ?? 0)}
-        showValue={false}
-        className="w-[58px] shrink-0 scale-90 justify-center"
+        showValue
+        className="w-[96px] shrink-0 justify-center"
       />
       <span className={cn("w-7 shrink-0 text-right tabnum", ratingClass(player.rating ?? 0))}>
         {player.rating == null ? "—" : player.rating.toFixed(1)}
@@ -1432,10 +1657,14 @@ function PitchPlayerRow({
 
 function BenchPlayerRow({
   player,
+  highlighted,
+  fits,
   disabled,
   onBringOn,
 }: {
   player: LivePlayer;
+  highlighted: boolean;
+  fits: boolean;
   disabled: boolean;
   onBringOn: () => void;
 }) {
@@ -1444,6 +1673,8 @@ function BenchPlayerRow({
       className={cn(
         "flex h-[38px] items-center gap-1.5 border-b border-line-soft px-2 text-[13px]",
         disabled ? "text-muted" : "text-paper",
+        highlighted && fits && "bg-mint/[0.06] shadow-[inset_2px_0_0_#34d399]",
+        highlighted && !fits && "bg-amber-400/[0.05] shadow-[inset_2px_0_0_#fbbf24]",
       )}
     >
       <span className="w-[30px] shrink-0 text-[12px] tabnum text-faint">{player.position}</span>
@@ -1477,25 +1708,27 @@ function BenchPlayerRow({
 }
 
 function OppositionTab({ live, team }: { live: LiveMatch; team: LiveTeam }) {
-  const onPitch = team.players.filter((player) => player.onPitch);
+  const onPitch = sortPlayersByPosition(
+    team.players.filter((player) => player.onPitch || player.sentOff),
+  );
   return (
     <div className="pb-2">
-      <div className="flex items-center justify-between border-b border-line-soft bg-ink-900/40 px-2.5 py-1 text-[12px] tracking-[0.1em] text-faint">
+      <div className="flex items-center justify-between border-b border-line-soft bg-ink-900/40 px-2.5 py-1.5 text-[12px] tracking-[0.1em] text-faint">
         <span>
           {team.name.toUpperCase()} · {live.home.shortName} v {live.away.shortName}
         </span>
         <span className="text-[13px] font-semibold tabnum text-paper">{team.score}</span>
       </div>
-      <div className="flex items-center gap-1.5 border-b border-line-soft px-2 py-1 text-[12px] tracking-[0.1em] text-faint">
-        <span className="w-[28px] shrink-0">POS</span>
+      <div className="flex items-center gap-1.5 border-b border-line-soft px-2 py-1 text-[12px] font-semibold tracking-[0.08em] text-faint">
+        <span className="w-[30px] shrink-0">POS</span>
         <span className="min-w-0 flex-1">NAME</span>
-        <span className="w-[58px] shrink-0 text-center">COND</span>
-        <span className="w-7 shrink-0 text-right">RAT</span>
+        <span className="w-[96px] shrink-0 text-center">COND</span>
+        <span className="w-8 shrink-0 text-right">RAT</span>
       </div>
       {onPitch.map((player) => (
         <div
           key={player.id}
-          className="flex h-[30px] items-center gap-1.5 border-b border-line-soft px-2 text-[13px]"
+          className="flex h-[34px] items-center gap-1.5 border-b border-line-soft px-2 text-[13px]"
         >
           <PositionBadge
             code={player.position}
@@ -1508,10 +1741,10 @@ function OppositionTab({ live, team }: { live: LiveMatch; team: LiveTeam }) {
           </span>
           <ConditionBar
             value={Math.round(player.stamina ?? 0)}
-            showValue={false}
-            className="w-[58px] shrink-0 scale-90 justify-center"
+            showValue
+            className="w-[96px] shrink-0 justify-center"
           />
-          <span className={cn("w-7 shrink-0 text-right tabnum", ratingClass(player.rating ?? 0))}>
+          <span className={cn("w-8 shrink-0 text-right tabnum", ratingClass(player.rating ?? 0))}>
             {player.rating == null ? "—" : player.rating.toFixed(1)}
           </span>
         </div>

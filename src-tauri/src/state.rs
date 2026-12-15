@@ -62,6 +62,9 @@ pub struct LiveMatchState {
     pub session: MatchSession,
     pub paused: bool,
     pub committed: bool,
+    /// When pre-match tactics were edited just in time, full-time must not
+    /// overwrite the club's saved default instructions.
+    pub persist_tactics: bool,
 }
 
 /// Shared application state managed by Tauri.

@@ -35,7 +35,7 @@ export const commands = {
 	 */
 	getMatchPreview: (fixtureId: number, options?: InvokeOptions) => __TAURI_INVOKE<MatchPreviewView_Serialize>("get_match_preview", { fixtureId }, options),
 	/** Start, or re-open, the live session for the user's pending fixture. */
-	startLiveMatch: (fixtureId: number, options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize>("start_live_match", { fixtureId }, options),
+	startLiveMatch: (request: StartLiveMatchRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize>("start_live_match", { request }, options),
 	/** The current live snapshot, if a session exists. */
 	getLiveMatchState: (options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize | null>("get_live_match_state", undefined, options),
 	/** Pause the match before tactics or substitutions. */
@@ -1083,6 +1083,7 @@ export type MatchPreviewPlayerView = {
 	condition: number,
 	/**  1-20, with 10 neutral. */
 	form: number,
+	injured: boolean,
 };
 
 export type MatchPreviewSideView = MatchPreviewSideView_Serialize | MatchPreviewSideView_Deserialize;
@@ -1096,7 +1097,11 @@ export type MatchPreviewSideView_Deserialize = {
 	leaguePosition?: number | null,
 	form: string[],
 	formation: string,
+	mentality: string,
+	passing: string,
+	pressing: string,
 	xi: MatchPreviewPlayerView[],
+	bench: MatchPreviewPlayerView[],
 };
 
 export type MatchPreviewSideView_Serialize = {
@@ -1108,7 +1113,11 @@ export type MatchPreviewSideView_Serialize = {
 	leaguePosition: number | null,
 	form: string[],
 	formation: string,
+	mentality: string,
+	passing: string,
+	pressing: string,
 	xi: MatchPreviewPlayerView[],
+	bench: MatchPreviewPlayerView[],
 };
 
 /**  Everything the pre-match screen needs without creating a live session. */
@@ -1622,6 +1631,23 @@ export type StaffView_Serialize = {
 
 export type StartFacilityUpgradeRequest = {
 	track: FacilityTrackView,
+};
+
+/**  Optional pre-match edits that apply to this live match only. */
+export type StartLiveMatchRequest = StartLiveMatchRequest_Serialize | StartLiveMatchRequest_Deserialize;
+
+/**  Optional pre-match edits that apply to this live match only. */
+export type StartLiveMatchRequest_Deserialize = {
+	fixtureId: number,
+	tactics?: LiveTacticsRequest | null,
+	lineup?: number[] | null,
+};
+
+/**  Optional pre-match edits that apply to this live match only. */
+export type StartLiveMatchRequest_Serialize = {
+	fixtureId: number,
+	tactics: LiveTacticsRequest | null,
+	lineup: number[] | null,
 };
 
 export type StopReasonView = "user_match" | "injury_to_starter" | "transfer_offer" | "month_end" | "season_end";

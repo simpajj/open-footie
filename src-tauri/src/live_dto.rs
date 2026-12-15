@@ -154,6 +154,15 @@ pub struct LiveSubstitutionRequest {
     pub player_on: u32,
 }
 
+/// Optional pre-match edits that apply to this live match only.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StartLiveMatchRequest {
+    pub fixture_id: u32,
+    pub tactics: Option<LiveTacticsRequest>,
+    pub lineup: Option<Vec<u32>>,
+}
+
 /// Build the complete live snapshot. Read-only: calling this never advances the
 /// seeded session, so the UI can poll it without changing calibration.
 pub fn live_match_view(
@@ -445,7 +454,7 @@ fn position_group(position: Position) -> &'static str {
     }
 }
 
-fn tactics_view(tactics: Tactics) -> LiveTacticsView {
+pub(crate) fn tactics_view(tactics: Tactics) -> LiveTacticsView {
     LiveTacticsView {
         formation: tactics.formation.code().to_string(),
         mentality: mentality_code(tactics.mentality).to_string(),
