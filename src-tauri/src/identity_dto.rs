@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use sim_core::{
     ActualStyleProfile, ClubIdentity, ClubIdentityHistoryEntry, Game, IdentityFit, IdentityFitTier,
-    IdentityPreset, MatchIdentityPulse, Player, SquadEthos, TacticalAxes,
+    IdentityPreset, IdentityVerdict, MatchIdentityPulse, Player, SquadEthos, TacticalAxes,
 };
 use specta::Type;
 
@@ -286,6 +286,28 @@ pub struct IdentityPulseTagView {
     pub positive: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum IdentityVerdictView {
+    ExecutedToPlan,
+    RightIntentOffDay,
+    TacticalMismatch,
+    OutperformedIntent,
+    Legacy,
+}
+
+impl From<IdentityVerdict> for IdentityVerdictView {
+    fn from(verdict: IdentityVerdict) -> Self {
+        match verdict {
+            IdentityVerdict::ExecutedToPlan => Self::ExecutedToPlan,
+            IdentityVerdict::RightIntentOffDay => Self::RightIntentOffDay,
+            IdentityVerdict::TacticalMismatch => Self::TacticalMismatch,
+            IdentityVerdict::OutperformedIntent => Self::OutperformedIntent,
+            IdentityVerdict::Legacy => Self::Legacy,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MatchIdentityPulseView {
@@ -294,19 +316,38 @@ pub struct MatchIdentityPulseView {
     pub preset_label: String,
     pub alignment_score: u8,
     pub tactical_alignment: u8,
+    pub intent_score: u8,
+    pub outcome_score: u8,
     pub ethos_alignment: u8,
     pub axes: TacticalAxesView,
     pub tags: Vec<IdentityPulseTagView>,
+    pub verdict: IdentityVerdictView,
+    pub verdict_label: String,
+    pub verdict_detail: String,
+    pub is_legacy: bool,
 }
 
 impl From<&MatchIdentityPulse> for MatchIdentityPulseView {
     fn from(pulse: &MatchIdentityPulse) -> Self {
+        let legacy = pulse.is_legacy();
+        let verdict = if legacy {
+            IdentityVerdict::Legacy
+        } else {
+            pulse.verdict
+        };
+        let verdict_detail = if legacy && pulse.verdict_detail.is_empty() {
+            "Legacy pulse — recorded before intent/outcome tracking.".to_string()
+        } else {
+            pulse.verdict_detail.clone()
+        };
         Self {
             club_id: pulse.club_id,
             preset: pulse.preset.into(),
             preset_label: pulse.preset.label().to_string(),
             alignment_score: pulse.alignment_score,
             tactical_alignment: pulse.tactical_alignment,
+            intent_score: pulse.intent_score,
+            outcome_score: pulse.outcome_score,
             ethos_alignment: pulse.ethos_alignment,
             axes: pulse.axes.into(),
             tags: pulse
@@ -318,6 +359,10 @@ impl From<&MatchIdentityPulse> for MatchIdentityPulseView {
                     positive: tag.is_positive(),
                 })
                 .collect(),
+            verdict: verdict.into(),
+            verdict_label: verdict.label().to_string(),
+            verdict_detail,
+            is_legacy: legacy,
         }
     }
 }
@@ -452,6 +497,14 @@ pub fn identity_fit_view(game: &Game, player: &Player) -> IdentityFitView {
     IdentityFitView::from(game.identity_fit_for_player(player))
 }
 
+pub fn identity_fit_view_with_baseline(
+    game: &Game,
+    player: &Player,
+    baseline: &sim_core::IdentityFitBaseline,
+) -> IdentityFitView {
+    IdentityFitView::from(game.identity_fit_with_baseline(player, baseline))
+}
+
 pub fn pulse_view(pulse: &MatchIdentityPulse) -> MatchIdentityPulseView {
     MatchIdentityPulseView::from(pulse)
 }
@@ -475,6 +528,30 @@ mod tests {
         assert!(!view.out_of_possession.is_empty());
         assert_eq!(view.actual.matches, 0);
         assert!(!view.perk.active);
+    }
+
+    #[test]
+    fn legacy_zero_pulse_is_normalized_to_legacy_in_the_view() {
+        let pulse = MatchIdentityPulse {
+            club_id: 1,
+            preset: IdentityPreset::RelentlessAttack,
+            tactics: sim_core::Tactics::default(),
+            alignment_score: 0,
+            tactical_alignment: 0,
+            intent_score: 0,
+            outcome_score: 0,
+            ethos_alignment: 0,
+            axes: TacticalAxes::balanced(),
+            tags: Vec::new(),
+            verdict: IdentityVerdict::ExecutedToPlan,
+            verdict_detail: String::new(),
+        };
+        assert!(pulse.is_legacy());
+        let view = pulse_view(&pulse);
+        assert!(view.is_legacy);
+        assert_eq!(view.verdict, IdentityVerdictView::Legacy);
+        assert_eq!(view.verdict_label, "Legacy / N/A");
+        assert!(!view.verdict_detail.is_empty());
     }
 
     #[test]

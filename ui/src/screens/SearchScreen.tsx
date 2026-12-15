@@ -67,6 +67,8 @@ export function SearchScreen({
   onRetry,
   userClubId,
   initialTab,
+  initialPosition,
+  initialFitsIdentity,
   onChanged,
   onMarketChanged,
 }: {
@@ -80,12 +82,14 @@ export function SearchScreen({
   onRetry: () => void;
   userClubId: number;
   initialTab?: Tab;
+  initialPosition?: string;
+  initialFitsIdentity?: boolean;
   onChanged: () => void;
   onMarketChanged: (market: TransferMarket) => void;
 }) {
   const [tab, setTab] = useState<Tab>(initialTab ?? "search");
   const [query, setQuery] = useState("");
-  const [position, setPosition] = useState("");
+  const [position, setPosition] = useState(initialPosition ?? "");
   const [ageMin, setAgeMin] = useState("15");
   const [ageMax, setAgeMax] = useState("50");
   const [maxValue, setMaxValue] = useState("");
@@ -98,7 +102,7 @@ export function SearchScreen({
   const [freeAgentsOnly, setFreeAgentsOnly] = useState(false);
   const [shortlistOnly, setShortlistOnly] = useState(false);
   const [transferListedOnly, setTransferListedOnly] = useState(false);
-  const [fitsIdentityOnly, setFitsIdentityOnly] = useState(false);
+  const [fitsIdentityOnly, setFitsIdentityOnly] = useState(initialFitsIdentity ?? false);
   const [sortKey, setSortKey] = useState<SortKey>("ability");
   const [direction, setDirection] = useState<SortDirection>("desc");
   const [actionBusy, setActionBusy] = useState<string | null>(null);
@@ -108,6 +112,11 @@ export function SearchScreen({
   useEffect(() => {
     if (initialTab) setTab(initialTab);
   }, [initialTab]);
+
+  useEffect(() => {
+    if (initialPosition !== undefined) setPosition(initialPosition);
+    if (initialFitsIdentity !== undefined) setFitsIdentityOnly(initialFitsIdentity);
+  }, [initialPosition, initialFitsIdentity]);
 
   const refreshMarket = () => {
     void commands

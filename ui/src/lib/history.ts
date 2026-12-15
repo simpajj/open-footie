@@ -7,9 +7,9 @@ export type Route =
   | { kind: "tactics" }
   | { kind: "league"; leagueId?: number }
   | { kind: "fixtures" }
-  | { kind: "search"; tab?: "search" | "shortlist" | "centre" }
+  | { kind: "search"; tab?: "search" | "shortlist" | "centre"; position?: string; fitsIdentity?: boolean }
   | { kind: "finances" }
-  | { kind: "club_ops"; tab?: "profile" | "identity" | "facilities" | "staff" | "finances" }
+  | { kind: "club_ops"; tab?: "profile" | "identity" | "analytics" | "facilities" | "staff" | "finances" }
   | { kind: "player"; playerId: number }
   | { kind: "club"; clubId: number }
   | { kind: "match"; fixtureId: number }
@@ -38,7 +38,12 @@ export function routeKey(route: Route): string {
     case "league":
       return route.leagueId === undefined ? "league" : `league:${route.leagueId}`;
     case "search":
-      return route.tab === undefined ? "search" : `search:${route.tab}`;
+      return [
+        "search",
+        route.tab ?? "search",
+        route.position ?? "",
+        route.fitsIdentity ? "fit" : "",
+      ].join(":");
     case "new_game":
       return route.mode === undefined ? "new_game" : `new_game:${route.mode}`;
     case "club_ops":

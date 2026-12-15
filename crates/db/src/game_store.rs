@@ -157,8 +157,12 @@ impl Database {
                 "INSERT INTO match_identity_pulses (
                      owner_kind, owner_id, fixture_id, club_id, season_start_year,
                      matchday, alignment_score, possession, pressing, tempo,
-                     attacking_risk, tags_json
-                 ) VALUES ('save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                     attacking_risk, tags_json, intent_score, outcome_score,
+                     verdict, verdict_detail, formation, mentality, passing_style, pressing_style
+                 ) VALUES (
+                     'save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
+                     ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19
+                 )",
             )?;
             for (fixture_id, pair) in &game.match_identity_pulses {
                 let fixture = game
@@ -184,7 +188,15 @@ impl Database {
                         i64::from(pulse.axes.pressing),
                         i64::from(pulse.axes.tempo),
                         i64::from(pulse.axes.attacking_risk),
-                        tags_json
+                        tags_json,
+                        i64::from(pulse.intent_score),
+                        i64::from(pulse.outcome_score),
+                        pulse.verdict.code(),
+                        &pulse.verdict_detail,
+                        pulse.tactics.formation.code(),
+                        pulse.tactics.mentality.code(),
+                        pulse.tactics.passing.code(),
+                        pulse.tactics.pressing.code()
                     ])?;
                 }
             }
@@ -651,6 +663,30 @@ mod tests {
             )
             .expect("pulse count");
         assert!(pulses >= 2, "completed match should store both pulses");
+        let pulse_verdict: (i64, i64, String, String, String) = database
+            .connection()
+            .query_row(
+                "SELECT intent_score, outcome_score, verdict, formation, pressing_style
+                 FROM match_identity_pulses
+                 WHERE owner_kind = 'save' AND owner_id = ?1
+                 LIMIT 1",
+                [saved.id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .expect("pulse verdict columns");
+        assert!((0..=100).contains(&pulse_verdict.0));
+        assert!((0..=100).contains(&pulse_verdict.1));
+        assert!(!pulse_verdict.2.is_empty());
+        assert!(!pulse_verdict.3.is_empty());
+        assert!(!pulse_verdict.4.is_empty());
         let history: i64 = database
             .connection()
             .query_row(
@@ -661,6 +697,149 @@ mod tests {
             )
             .expect("history count");
         assert_eq!(history, 1);
+    }
+
+    #[test]
+    fn loading_legacy_identity_data_refreshes_axes_and_marks_legacy_pulses() {
+        let mut game = fresh_game();
+        let mut played = false;
+        for _ in 0..30 {
+            let report = game.advance_day().expect("continue");
+            if report.matches_played > 0 || report.user_match.is_some() {
+                played = true;
+                break;
+            }
+        }
+        assert!(played, "a matchday should be reached");
+        assert!(!game.match_identity_pulses.is_empty());
+
+        let user_club_id = game.user_club_id;
+        let mut value = serde_json::to_value(&game).expect("serialize game");
+        if let Some(pulses) = value
+            .get_mut("match_identity_pulses")
+            .and_then(|pulses| pulses.as_object_mut())
+        {
+            for pair in pulses.values_mut() {
+                for side in ["home", "away"] {
+                    if let Some(pulse) = pair.get_mut(side).and_then(|pulse| pulse.as_object_mut())
+                    {
+                        for key in [
+                            "intent_score",
+                            "outcome_score",
+                            "verdict",
+                            "verdict_detail",
+                            "tactics",
+                        ] {
+                            pulse.remove(key);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(clubs) = value
+            .get_mut("world")
+            .and_then(|world| world.get_mut("clubs"))
+            .and_then(|clubs| clubs.as_array_mut())
+        {
+            for club in clubs {
+                let Some(club) = club.as_object_mut() else {
+                    continue;
+                };
+                let club_id = club.get("id").and_then(|id| id.as_u64());
+                let Some(identity) = club
+                    .get_mut("identity")
+                    .and_then(|value| value.as_object_mut())
+                else {
+                    continue;
+                };
+                if club_id == Some(u64::from(user_club_id)) {
+                    identity.insert(
+                        "preset".to_string(),
+                        serde_json::Value::String("relentless_attack".to_string()),
+                    );
+                    identity.insert(
+                        "axes".to_string(),
+                        serde_json::json!({
+                            "possession": 60,
+                            "pressing": 82,
+                            "tempo": 86,
+                            "attacking_risk": 92
+                        }),
+                    );
+                }
+            }
+        }
+        let legacy_json = serde_json::to_string(&value).expect("legacy json");
+        let database = Database::open_in_memory().expect("database");
+        database
+            .connection()
+            .execute(
+                "INSERT INTO game_saves (
+                     name, manager_name, club_id, club_name, season_label, game_date,
+                     format_version, is_auto, editor_enabled, state_json
+                 ) VALUES ('Legacy 9', 'Old Manager', 1, 'Old Club', '2025/26',
+                           '2025-07-01', 1, 0, 1, ?1)",
+                [&legacy_json],
+            )
+            .expect("insert legacy save");
+        let loaded = database.load_game(1).expect("legacy save loads");
+        let identity = loaded.game.club_identity(user_club_id);
+        assert_eq!(identity.preset, sim_core::IdentityPreset::RelentlessAttack);
+        assert_eq!(identity.axes.possession, 45);
+        assert_eq!(
+            identity.axes,
+            sim_core::IdentityPreset::RelentlessAttack.axes()
+        );
+        let pulse = loaded
+            .game
+            .match_identity_pulses
+            .values()
+            .next()
+            .and_then(|pair| {
+                if pair.home.club_id == user_club_id {
+                    Some(&pair.home)
+                } else if pair.away.club_id == user_club_id {
+                    Some(&pair.away)
+                } else {
+                    None
+                }
+            })
+            .or_else(|| {
+                loaded
+                    .game
+                    .match_identity_pulses
+                    .values()
+                    .next()
+                    .map(|pair| &pair.home)
+            })
+            .expect("pulse");
+        assert_eq!(pulse.verdict, sim_core::IdentityVerdict::Legacy);
+        assert!(pulse.is_legacy());
+        assert_ne!(pulse.verdict, sim_core::IdentityVerdict::ExecutedToPlan);
+        assert!(pulse.verdict_detail.contains("Legacy"));
+
+        let (verdict, possession): (String, i64) = database
+            .connection()
+            .query_row(
+                "SELECT verdict, possession FROM match_identity_pulses
+                 WHERE owner_kind = 'save' AND owner_id = 1 LIMIT 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("synced pulse row");
+        assert_eq!(verdict, "legacy");
+        assert!(possession >= 0);
+
+        let synced_axes: (i64, i64) = database
+            .connection()
+            .query_row(
+                "SELECT possession, pressing FROM club_identities
+                 WHERE owner_kind = 'save' AND owner_id = 1 AND club_id = ?1",
+                [i64::from(user_club_id)],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("synced identity row");
+        assert_eq!(synced_axes, (45, 75));
     }
 
     #[test]
