@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 use sim_core::{
-    berger_schedule_seeded, schedule_seed, Attributes, Club, ClubColors, Fixture, GameDate,
-    HiddenAttributes, League, Nation, Player, PlayerArchetype, Stadium, World,
+    berger_schedule_seeded, schedule_seed, Attributes, Club, ClubColors, ClubIdentity, Fixture,
+    GameDate, HiddenAttributes, IdentityPreset, League, Nation, Player, PlayerArchetype,
+    SquadEthos, Stadium, TacticalAxes, World,
 };
 
 use super::derive::{default_hidden_attributes, default_wage, fill_minimum_squads};
@@ -241,6 +242,31 @@ fn build_world(pack: &WorldPackFiles) -> Result<PreparedWorld, WorldPackError> {
                             club.id
                         ))
                     })?,
+                },
+                identity: match &club.identity {
+                    Some(identity) => Some(ClubIdentity {
+                        preset: IdentityPreset::from_code(&identity.preset).ok_or_else(|| {
+                            WorldPackError::InvalidPack(format!(
+                                "club '{}' has unknown identity preset '{}'",
+                                club.id, identity.preset
+                            ))
+                        })?,
+                        axes: TacticalAxes::new(
+                            checked_u8(identity.possession, "identity possession")?,
+                            checked_u8(identity.pressing, "identity pressing")?,
+                            checked_u8(identity.tempo, "identity tempo")?,
+                            checked_u8(identity.attacking_risk, "identity attacking risk")?,
+                        ),
+                        squad_ethos: SquadEthos::from_code(&identity.squad_ethos).ok_or_else(
+                            || {
+                                WorldPackError::InvalidPack(format!(
+                                    "club '{}' has unknown squad ethos '{}'",
+                                    club.id, identity.squad_ethos
+                                ))
+                            },
+                        )?,
+                    }),
+                    None => None,
                 },
             })
         })

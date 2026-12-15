@@ -8,6 +8,7 @@ pub mod career_dto;
 pub mod commands;
 pub mod editor;
 pub mod game_dto;
+pub mod identity_dto;
 pub mod live_dto;
 pub mod native;
 pub mod operations_dto;
@@ -77,6 +78,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_fixtures,
             commands::get_match_report,
             commands::get_club,
+            commands::get_club_identity,
+            commands::update_club_identity,
+            commands::get_club_identity_history,
             commands::mark_inbox_read,
             commands::mark_all_inbox_read,
             commands::get_world_options,
@@ -227,6 +231,9 @@ mod tests {
             "getFixtures",
             "getMatchReport",
             "getClub",
+            "getClubIdentity",
+            "updateClubIdentity",
+            "getClubIdentityHistory",
             "markInboxRead",
             "markAllInboxRead",
             "getWorldOptions",

@@ -15,6 +15,7 @@ use sim_core::{
 use specta::Type;
 
 use crate::game_dto::MatchSummaryView;
+use crate::identity_dto::{self, ClubIdentitySummaryView, IdentityFitView, MatchIdentityPulseView};
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -132,6 +133,8 @@ pub struct PlayerSummaryView {
     pub youth_assists: u16,
     pub youth_average_rating: f64,
     pub youth_clean_sheets: u16,
+    /// Transparent, explainable fit against the managed club's identity.
+    pub identity_fit: IdentityFitView,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -144,6 +147,8 @@ pub struct PlayerProfileView {
     pub club: Option<ClubRefView>,
     pub injury: Option<InjuryView>,
     pub contract: ContractView,
+    /// Same transparent fit as the player summary, lifted for profile badges.
+    pub identity_fit: IdentityFitView,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -340,6 +345,10 @@ pub struct MatchReportView {
     pub stats: Option<MatchStatsView>,
     /// Chronological goals, cards, substitutions, and injuries.
     pub events: Vec<MatchReportEventView>,
+    /// Single-match identity pulse for the home side, when measured.
+    pub home_identity_pulse: Option<MatchIdentityPulseView>,
+    /// Single-match identity pulse for the away side, when measured.
+    pub away_identity_pulse: Option<MatchIdentityPulseView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -364,6 +373,7 @@ pub struct ClubView {
     pub primary_color: String,
     pub secondary_color: String,
     pub is_user_club: bool,
+    pub identity: ClubIdentitySummaryView,
     pub players: Vec<PlayerSummaryView>,
 }
 
@@ -494,6 +504,7 @@ pub(crate) fn summary(game: &Game, player: &Player, starters: &HashSet<u32>) -> 
         youth_assists: youth.map_or(0, |line| line.assists),
         youth_average_rating: youth.map_or(0.0, |line| line.average_rating()),
         youth_clean_sheets: youth.map_or(0, |line| line.clean_sheets),
+        identity_fit: identity_dto::identity_fit_view(game, player),
     }
 }
 
@@ -585,6 +596,7 @@ pub fn player_profile(game: &Game, player_id: u32) -> Result<PlayerProfileView, 
             expires_iso: player.contract_expires.to_iso(),
             squad_number: player.squad_number,
         },
+        identity_fit: identity_dto::identity_fit_view(game, player),
     })
 }
 
@@ -943,6 +955,9 @@ pub fn match_report(game: &Game, fixture_id: u32) -> Result<MatchReportView, Str
         })
         .unwrap_or_default();
 
+    let identity_pulses = game.match_identity_pulses.get(&fixture_id);
+    let home_identity_pulse = identity_pulses.map(|pair| identity_dto::pulse_view(&pair.home));
+    let away_identity_pulse = identity_pulses.map(|pair| identity_dto::pulse_view(&pair.away));
     Ok(MatchReportView {
         fixture: fixture_view(game, fixture, league),
         venue,
@@ -969,6 +984,8 @@ pub fn match_report(game: &Game, fixture_id: u32) -> Result<MatchReportView, Str
         league_name: league_name.to_string(),
         stats,
         events,
+        home_identity_pulse,
+        away_identity_pulse,
     })
 }
 
@@ -1026,6 +1043,7 @@ pub fn club_view(game: &Game, club_id: u32) -> Result<ClubView, String> {
         primary_color: club.colors.primary.to_hex(),
         secondary_color: club.colors.secondary.to_hex(),
         is_user_club: club.id == game.user_club_id,
+        identity: identity_dto::club_identity_summary(game, club_id),
         players,
     })
 }
@@ -1198,8 +1216,17 @@ mod tests {
             .events
             .iter()
             .all(|event| event.minute <= 90 && !event.kind.is_empty()));
+        let home_pulse = report.home_identity_pulse.expect("home pulse");
+        let away_pulse = report.away_identity_pulse.expect("away pulse");
+        assert!((2..=3).contains(&home_pulse.tags.len()));
+        assert!((2..=3).contains(&away_pulse.tags.len()));
         let club = club_view(&game, game.user_club_id).expect("club view");
         assert_eq!(club.players.len(), 22);
         assert!(club.is_user_club);
+        assert!(!club.identity.preset_label.is_empty());
+        assert!(club
+            .players
+            .iter()
+            .all(|player| !player.identity_fit.reasons.is_empty()));
     }
 }

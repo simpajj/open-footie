@@ -133,6 +133,7 @@ pub fn generate_world_with_free_agents(config: &WorldGenConfig, free_agents: usi
                         primary: Color::rgb(primary[0], primary[1], primary[2]),
                         secondary: Color::rgb(secondary[0], secondary[1], secondary[2]),
                     },
+                    identity: None,
                 });
             }
         }
@@ -388,6 +389,7 @@ fn build_player(
 /// only depends on durable world data, so a v1 world pack imported into a fresh
 /// database receives the same support staff and academy as the original world.
 pub fn seed_world_support(world: &mut World) {
+    crate::identity::ensure_world_identities(world);
     let mut rng = SplitMix64::new(world.seed ^ 0x51A7_5EED_0F1C_0FFE);
     let club_ids: Vec<ClubId> = world.clubs.iter().map(|club| club.id).collect();
     // Facilities exist on every generated or previously seeded world. Their
