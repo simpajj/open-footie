@@ -5,7 +5,7 @@
 //! or execution are the problem, and which position group is furthest from the
 //! active identity.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -104,6 +104,88 @@ pub struct PlayerIdentityAudit {
     pub reasons: Vec<String>,
 }
 
+/// One player option in a positional depth chart slot.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DepthChartCandidate {
+    pub player_id: PlayerId,
+    pub name: String,
+    pub age: u8,
+    pub position: Position,
+    pub identity_tier: IdentityFitTier,
+    pub fit_score: u8,
+    pub contract_expiry: GameDate,
+    pub is_academy: bool,
+    pub is_natural: bool,
+    pub is_secondary: bool,
+    pub out_of_position: bool,
+    /// Set when a fallback option is already the first-choice starter elsewhere.
+    pub starter_elsewhere: Option<Position>,
+}
+
+/// US-sports-style depth row for one distinct position in the active formation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DepthChartSlot {
+    pub position: Position,
+    /// How many starting slots ask for this position (e.g. two centre-backs).
+    pub slot_count: u8,
+    /// Senior natural/accomplished options available at this position.
+    pub options_count: u16,
+    pub thin: bool,
+    pub first: Option<DepthChartCandidate>,
+    pub second: Option<DepthChartCandidate>,
+    pub third: Option<DepthChartCandidate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContractHorizonPlayer {
+    pub player_id: PlayerId,
+    pub name: String,
+    pub position: Position,
+    pub age: u8,
+    pub starter: bool,
+    pub wage: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContractHorizonGroup {
+    pub year: u16,
+    pub total: u16,
+    pub starters: u16,
+    pub players: Vec<ContractHorizonPlayer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SquadAgeProfile {
+    pub le_21: u16,
+    pub age_22_29: u16,
+    pub age_30_plus: u16,
+    pub total: u16,
+    pub average_age: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WageEfficiencyPlayer {
+    pub player_id: PlayerId,
+    pub name: String,
+    pub position: Position,
+    pub age: u8,
+    pub wage: u32,
+    pub apps: u16,
+    pub average_rating: f64,
+    pub identity_tier: IdentityFitTier,
+    pub identity_fit_score: u8,
+    pub value_score: f64,
+    pub flags: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WageEfficiencySummary {
+    pub top_value: Vec<WageEfficiencyPlayer>,
+    pub concerns: Vec<WageEfficiencyPlayer>,
+    pub squad_average_rating: f32,
+    pub median_wage: u32,
+}
+
 /// Complete payload for the Club → Analytics tab.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClubAnalytics {
@@ -119,6 +201,11 @@ pub struct ClubAnalytics {
     pub units: Vec<UnitReadiness>,
     pub priorities: Vec<RecruitmentPriority>,
     pub players: Vec<PlayerIdentityAudit>,
+    pub depth_formation: String,
+    pub depth_chart: Vec<DepthChartSlot>,
+    pub contract_horizon: Vec<ContractHorizonGroup>,
+    pub age_profile: SquadAgeProfile,
+    pub wage_efficiency: WageEfficiencySummary,
 }
 
 fn unit_meta(group: PositionGroup) -> (&'static str, &'static str, &'static str) {
@@ -302,6 +389,166 @@ fn build_match_log(
     });
 
     (entries, gap_summary, identity)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SlotMatch {
+    Natural,
+    Secondary,
+    Out,
+}
+
+/// Positions a player can genuinely cover as a secondary role. Mirrors the
+/// player-profile secondary position map so depth counts stay honest.
+fn secondary_positions(position: Position) -> &'static [Position] {
+    use Position::*;
+    match position {
+        Goalkeeper => &[],
+        CentreBack => &[DefensiveMidfielder],
+        LeftBack => &[LeftWing, CentreMidfielder],
+        RightBack => &[RightWing, CentreMidfielder],
+        DefensiveMidfielder => &[CentreBack, CentreMidfielder],
+        CentreMidfielder => &[DefensiveMidfielder, AttackingMidfielder],
+        AttackingMidfielder => &[CentreMidfielder, Striker],
+        LeftWing => &[CentreMidfielder, Striker],
+        RightWing => &[CentreMidfielder, Striker],
+        Striker => &[AttackingMidfielder],
+    }
+}
+
+fn slot_match(player: &Player, slot_position: Position) -> SlotMatch {
+    if player.position == slot_position {
+        SlotMatch::Natural
+    } else if secondary_positions(player.position).contains(&slot_position) {
+        SlotMatch::Secondary
+    } else {
+        SlotMatch::Out
+    }
+}
+
+fn depth_match_rank(value: SlotMatch) -> u8 {
+    match value {
+        SlotMatch::Natural => 0,
+        SlotMatch::Secondary => 1,
+        SlotMatch::Out => 2,
+    }
+}
+
+fn required_depth_options(slot_count: u8) -> u16 {
+    if slot_count > 1 {
+        3
+    } else {
+        2
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn depth_candidate(
+    player: &Player,
+    _slot_position: Position,
+    identity: &ClubIdentity,
+    baseline: &IdentityFitBaseline,
+    is_academy: bool,
+    match_kind: SlotMatch,
+    starter_elsewhere: Option<Position>,
+) -> DepthChartCandidate {
+    let fit = evaluate_identity_fit_with_baseline(player, identity, baseline);
+    DepthChartCandidate {
+        player_id: player.id,
+        name: player.name.clone(),
+        age: player.age,
+        position: player.position,
+        identity_tier: fit.tier,
+        fit_score: identity_fit_score_with_baseline(player, identity, baseline),
+        contract_expiry: player.contract_expires,
+        is_academy,
+        is_natural: match_kind == SlotMatch::Natural,
+        is_secondary: match_kind == SlotMatch::Secondary,
+        out_of_position: match_kind == SlotMatch::Out,
+        starter_elsewhere,
+    }
+}
+
+fn sort_depth_candidates(
+    candidates: &mut [&Player],
+    slot_position: Position,
+    position_starters: &[PlayerId],
+) {
+    candidates.sort_by(|first, second| {
+        let first_starter = position_starters.contains(&first.id);
+        let second_starter = position_starters.contains(&second.id);
+        depth_match_rank(slot_match(first, slot_position))
+            .cmp(&depth_match_rank(slot_match(second, slot_position)))
+            .then_with(|| second_starter.cmp(&first_starter))
+            .then_with(|| {
+                second
+                    .hidden
+                    .current_ability
+                    .cmp(&first.hidden.current_ability)
+            })
+            .then_with(|| first.age.cmp(&second.age))
+            .then_with(|| first.name.cmp(&second.name))
+    });
+}
+
+fn pick_depth_normal<'a>(
+    senior_players: &[&'a Player],
+    slot_position: Position,
+    position_starters: &[PlayerId],
+    selected_ids: &HashSet<PlayerId>,
+    row_ids: &HashSet<PlayerId>,
+) -> Option<&'a Player> {
+    let mut candidates: Vec<&'a Player> = senior_players
+        .iter()
+        .copied()
+        .filter(|player| {
+            !row_ids.contains(&player.id)
+                && !selected_ids.contains(&player.id)
+                && slot_match(player, slot_position) != SlotMatch::Out
+        })
+        .collect();
+    sort_depth_candidates(&mut candidates, slot_position, position_starters);
+    candidates.first().copied()
+}
+
+fn pick_depth_fallback<'a>(
+    senior_players: &[&'a Player],
+    slot_position: Position,
+    position_starters: &[PlayerId],
+    row_ids: &HashSet<PlayerId>,
+    selected_ids: &HashSet<PlayerId>,
+    first_positions: &BTreeMap<PlayerId, Position>,
+) -> Option<(&'a Player, Option<Position>)> {
+    let allowed = |player: &Player| {
+        !row_ids.contains(&player.id)
+            && (first_positions.contains_key(&player.id) || !selected_ids.contains(&player.id))
+    };
+    let mut matching: Vec<&'a Player> = senior_players
+        .iter()
+        .copied()
+        .filter(|player| allowed(player) && slot_match(player, slot_position) != SlotMatch::Out)
+        .collect();
+    sort_depth_candidates(&mut matching, slot_position, position_starters);
+    if let Some(player) = matching.first().copied() {
+        return Some((player, first_positions.get(&player.id).copied()));
+    }
+    let mut others: Vec<&'a Player> = senior_players
+        .iter()
+        .copied()
+        .filter(|player| allowed(player))
+        .collect();
+    others.sort_by(|first, second| {
+        second
+            .hidden
+            .current_ability
+            .cmp(&first.hidden.current_ability)
+            .then_with(|| first.age.cmp(&second.age))
+            .then_with(|| first.name.cmp(&second.name))
+    });
+    others
+        .first()
+        .copied()
+        .map(|player| (player, first_positions.get(&player.id).copied()))
 }
 
 /// Build the analytics payload for one club.
@@ -574,6 +821,438 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
         .map(|(_, priority)| priority)
         .collect();
 
+    // Positional depth chart mapped to the club's active formation. Duplicate
+    // slots (e.g. two centre-backs) collapse into one row with a slot count.
+    let active_formation = if club_id == game.user_club_id {
+        game.user_tactics.formation
+    } else {
+        default_formation_for_club(club_id)
+    };
+    let ordered_starters: Vec<PlayerId> = if club_id == game.user_club_id {
+        game.user_starting_xi()
+    } else {
+        MatchTeam::from_world(
+            &game.world,
+            club_id,
+            Tactics::with_formation(active_formation),
+        )
+        .map(|team| team.starters)
+        .unwrap_or_default()
+    };
+    let mut position_starters: BTreeMap<Position, Vec<PlayerId>> = BTreeMap::new();
+    for (index, slot) in active_formation.slots().iter().enumerate() {
+        if let Some(player_id) = ordered_starters.get(index) {
+            position_starters
+                .entry(slot.position)
+                .or_default()
+                .push(*player_id);
+        }
+    }
+    let mut unique_positions: Vec<(Position, u8)> = Vec::new();
+    for slot in active_formation.slots() {
+        if let Some(entry) = unique_positions
+            .iter_mut()
+            .find(|(position, _)| *position == slot.position)
+        {
+            entry.1 = entry.1.saturating_add(1);
+        } else {
+            unique_positions.push((slot.position, 1));
+        }
+    }
+    let academy_players: Vec<&Player> = game
+        .world
+        .academy_players_of_club(club_id)
+        .filter(|player| player.age <= 19)
+        .collect();
+
+    // Choose one first-choice starter per distinct formation position before
+    // filling backups, so a starter in one slot cannot silently show up as a
+    // backup elsewhere while genuine cover exists.
+    let mut first_by_position: BTreeMap<Position, &Player> = BTreeMap::new();
+    let mut first_positions: BTreeMap<PlayerId, Position> = BTreeMap::new();
+    let mut reserved_first: HashSet<PlayerId> = HashSet::new();
+    for &(position, _) in &unique_positions {
+        let starters_for_position = position_starters
+            .get(&position)
+            .cloned()
+            .unwrap_or_default();
+        let actual_starter = starters_for_position
+            .iter()
+            .copied()
+            .find(|player_id| !reserved_first.contains(player_id))
+            .and_then(|player_id| {
+                senior_players
+                    .iter()
+                    .copied()
+                    .find(|player| player.id == player_id)
+            });
+        let chosen = actual_starter
+            .or_else(|| {
+                let mut candidates: Vec<&Player> = senior_players
+                    .iter()
+                    .copied()
+                    .filter(|player| {
+                        !reserved_first.contains(&player.id)
+                            && slot_match(player, position) != SlotMatch::Out
+                    })
+                    .collect();
+                sort_depth_candidates(&mut candidates, position, &starters_for_position);
+                candidates.first().copied()
+            })
+            .or_else(|| {
+                let mut candidates: Vec<&Player> = senior_players
+                    .iter()
+                    .copied()
+                    .filter(|player| !reserved_first.contains(&player.id))
+                    .collect();
+                sort_depth_candidates(&mut candidates, position, &starters_for_position);
+                candidates.first().copied()
+            });
+        if let Some(player) = chosen {
+            first_by_position.insert(position, player);
+            first_positions.insert(player.id, position);
+            reserved_first.insert(player.id);
+        }
+    }
+    let mut selected_ids: HashSet<PlayerId> = reserved_first.clone();
+
+    let mut depth_chart = Vec::with_capacity(unique_positions.len());
+    for (position, slot_count) in unique_positions {
+        let starters_for_position = position_starters
+            .get(&position)
+            .cloned()
+            .unwrap_or_default();
+        let matching_senior: Vec<&Player> = senior_players
+            .iter()
+            .copied()
+            .filter(|player| slot_match(player, position) != SlotMatch::Out)
+            .collect();
+        let options_count = matching_senior.len() as u16;
+        let required_options = required_depth_options(slot_count);
+        let Some(first_player) = first_by_position.get(&position).copied() else {
+            depth_chart.push(DepthChartSlot {
+                position,
+                slot_count,
+                options_count,
+                thin: options_count < required_options,
+                first: None,
+                second: None,
+                third: None,
+            });
+            continue;
+        };
+        let first = depth_candidate(
+            first_player,
+            position,
+            &identity,
+            &fit_baseline,
+            false,
+            slot_match(first_player, position),
+            None,
+        );
+        let mut row_ids: HashSet<PlayerId> = HashSet::new();
+        row_ids.insert(first_player.id);
+
+        let second = if let Some(player) = pick_depth_normal(
+            &senior_players,
+            position,
+            &starters_for_position,
+            &selected_ids,
+            &row_ids,
+        ) {
+            selected_ids.insert(player.id);
+            row_ids.insert(player.id);
+            Some(depth_candidate(
+                player,
+                position,
+                &identity,
+                &fit_baseline,
+                false,
+                slot_match(player, position),
+                None,
+            ))
+        } else if let Some((player, starter_elsewhere)) = pick_depth_fallback(
+            &senior_players,
+            position,
+            &starters_for_position,
+            &row_ids,
+            &selected_ids,
+            &first_positions,
+        ) {
+            selected_ids.insert(player.id);
+            row_ids.insert(player.id);
+            let starter_elsewhere = starter_elsewhere.filter(|other| *other != position);
+            Some(depth_candidate(
+                player,
+                position,
+                &identity,
+                &fit_baseline,
+                false,
+                slot_match(player, position),
+                starter_elsewhere,
+            ))
+        } else {
+            None
+        };
+
+        let third = if let Some(player) = pick_depth_normal(
+            &senior_players,
+            position,
+            &starters_for_position,
+            &selected_ids,
+            &row_ids,
+        ) {
+            selected_ids.insert(player.id);
+            row_ids.insert(player.id);
+            Some(depth_candidate(
+                player,
+                position,
+                &identity,
+                &fit_baseline,
+                false,
+                slot_match(player, position),
+                None,
+            ))
+        } else {
+            let mut academy: Vec<&Player> = academy_players
+                .iter()
+                .copied()
+                .filter(|player| {
+                    slot_match(player, position) != SlotMatch::Out
+                        && !selected_ids.contains(&player.id)
+                        && !row_ids.contains(&player.id)
+                })
+                .collect();
+            academy.sort_by(|first, second| {
+                depth_match_rank(slot_match(first, position))
+                    .cmp(&depth_match_rank(slot_match(second, position)))
+                    .then_with(|| second.hidden.potential.cmp(&first.hidden.potential))
+                    .then_with(|| {
+                        second
+                            .hidden
+                            .current_ability
+                            .cmp(&first.hidden.current_ability)
+                    })
+                    .then_with(|| first.age.cmp(&second.age))
+                    .then_with(|| first.name.cmp(&second.name))
+            });
+            if let Some(player) = academy.first().copied() {
+                selected_ids.insert(player.id);
+                row_ids.insert(player.id);
+                Some(depth_candidate(
+                    player,
+                    position,
+                    &identity,
+                    &fit_baseline,
+                    true,
+                    slot_match(player, position),
+                    None,
+                ))
+            } else if let Some((player, starter_elsewhere)) = pick_depth_fallback(
+                &senior_players,
+                position,
+                &starters_for_position,
+                &row_ids,
+                &selected_ids,
+                &first_positions,
+            ) {
+                selected_ids.insert(player.id);
+                row_ids.insert(player.id);
+                let starter_elsewhere = starter_elsewhere.filter(|other| *other != position);
+                Some(depth_candidate(
+                    player,
+                    position,
+                    &identity,
+                    &fit_baseline,
+                    false,
+                    slot_match(player, position),
+                    starter_elsewhere,
+                ))
+            } else {
+                None
+            }
+        };
+
+        depth_chart.push(DepthChartSlot {
+            position,
+            slot_count,
+            options_count,
+            thin: options_count < required_options,
+            first: Some(first),
+            second,
+            third,
+        });
+    }
+
+    let mut horizon_map: BTreeMap<u16, Vec<ContractHorizonPlayer>> = BTreeMap::new();
+    for player in &senior_players {
+        horizon_map
+            .entry(player.contract_expires.year())
+            .or_default()
+            .push(ContractHorizonPlayer {
+                player_id: player.id,
+                name: player.name.clone(),
+                position: player.position,
+                age: player.age,
+                starter: starters.contains(&player.id),
+                wage: player.wage,
+            });
+    }
+    let contract_horizon: Vec<ContractHorizonGroup> = horizon_map
+        .into_iter()
+        .map(|(year, mut players)| {
+            players.sort_by(|first, second| {
+                second
+                    .starter
+                    .cmp(&first.starter)
+                    .then_with(|| second.wage.cmp(&first.wage))
+                    .then_with(|| first.name.cmp(&second.name))
+            });
+            let total = players.len() as u16;
+            let starter_count = players.iter().filter(|player| player.starter).count() as u16;
+            ContractHorizonGroup {
+                year,
+                total,
+                starters: starter_count,
+                players,
+            }
+        })
+        .collect();
+    let total_squad = senior_players.len() as u16;
+    let le_21 = senior_players
+        .iter()
+        .filter(|player| player.age <= 21)
+        .count() as u16;
+    let age_22_29 = senior_players
+        .iter()
+        .filter(|player| (22..=29).contains(&player.age))
+        .count() as u16;
+    let age_30_plus = senior_players
+        .iter()
+        .filter(|player| player.age >= 30)
+        .count() as u16;
+    let age_profile = SquadAgeProfile {
+        le_21,
+        age_22_29,
+        age_30_plus,
+        total: total_squad,
+        average_age: if total_squad == 0 {
+            0.0
+        } else {
+            senior_players
+                .iter()
+                .map(|player| f32::from(player.age))
+                .sum::<f32>()
+                / f32::from(total_squad)
+        },
+    };
+
+    let audit_by_player: BTreeMap<PlayerId, (IdentityFitTier, u8)> = player_audit
+        .iter()
+        .map(|audit| (audit.player_id, (audit.tier, audit.fit_score)))
+        .collect();
+    let rated_players: Vec<f64> = senior_players
+        .iter()
+        .filter_map(|player| game.player_stats.get(&player.id))
+        .filter(|stats| stats.rating_count > 0)
+        .map(|stats| stats.average_rating())
+        .collect();
+    let squad_average_rating = if rated_players.is_empty() {
+        0.0
+    } else {
+        (rated_players.iter().sum::<f64>() / rated_players.len() as f64) as f32
+    };
+    let mut wages: Vec<u32> = senior_players.iter().map(|player| player.wage).collect();
+    wages.sort_unstable();
+    let median_wage = wages.get(wages.len() / 2).copied().unwrap_or(0);
+    let mut value_candidates: Vec<WageEfficiencyPlayer> = Vec::new();
+    let mut concern_candidates: Vec<(f64, WageEfficiencyPlayer)> = Vec::new();
+    for player in &senior_players {
+        let stats = game.player_stats.get(&player.id);
+        let apps = stats.map_or(0, |line| line.apps);
+        let rating = stats.map_or(0.0, |line| line.average_rating());
+        let (identity_tier, identity_fit_score) = audit_by_player
+            .get(&player.id)
+            .copied()
+            .unwrap_or((IdentityFitTier::Neutral, 0));
+        let wage = player.wage.max(500);
+        let value_score = if apps > 0 && rating > 0.0 {
+            ((rating - 5.0).max(0.1) * 10_000.0) / f64::from(wage)
+        } else {
+            0.0
+        };
+        let base = WageEfficiencyPlayer {
+            player_id: player.id,
+            name: player.name.clone(),
+            position: player.position,
+            age: player.age,
+            wage,
+            apps,
+            average_rating: rating,
+            identity_tier,
+            identity_fit_score,
+            value_score,
+            flags: Vec::new(),
+        };
+        if apps >= 3 && rating > 0.0 {
+            value_candidates.push(base.clone());
+        }
+        let mut flags = Vec::new();
+        if identity_tier == IdentityFitTier::Neutral {
+            flags.push("Misaligned with identity".to_string());
+        }
+        if apps >= 3
+            && rating > 0.0
+            && squad_average_rating > 0.0
+            && rating < f64::from(squad_average_rating) - 0.15
+        {
+            flags.push("Below squad average rating".to_string());
+        }
+        if wage >= median_wage && !flags.is_empty() {
+            let mut entry = base;
+            entry.flags = flags.clone();
+            let mut score = f64::from(wage) / 10_000.0 * (1.0 + flags.len() as f64 * 0.5);
+            if apps >= 3 && rating > 0.0 && squad_average_rating > 0.0 {
+                score += (f64::from(squad_average_rating) - rating).max(0.0) * 2.5;
+            }
+            concern_candidates.push((score, entry));
+        }
+    }
+    value_candidates.sort_by(|first, second| {
+        second
+            .value_score
+            .partial_cmp(&first.value_score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                second
+                    .average_rating
+                    .partial_cmp(&first.average_rating)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .then_with(|| first.wage.cmp(&second.wage))
+            .then_with(|| first.name.cmp(&second.name))
+    });
+    value_candidates.truncate(3);
+    concern_candidates.sort_by(|first, second| {
+        second
+            .0
+            .partial_cmp(&first.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| second.1.wage.cmp(&first.1.wage))
+            .then_with(|| first.1.name.cmp(&second.1.name))
+    });
+    let concerns: Vec<WageEfficiencyPlayer> = concern_candidates
+        .into_iter()
+        .take(3)
+        .map(|(_, entry)| entry)
+        .collect();
+    let wage_efficiency = WageEfficiencySummary {
+        top_value: value_candidates,
+        concerns,
+        squad_average_rating,
+        median_wage,
+    };
+
     Ok(ClubAnalytics {
         club_id,
         preset: identity.preset,
@@ -587,6 +1266,11 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
         units,
         priorities,
         players: player_audit,
+        depth_formation: active_formation.code().to_string(),
+        depth_chart,
+        contract_horizon,
+        age_profile,
+        wage_efficiency,
     })
 }
 
@@ -670,6 +1354,71 @@ mod tests {
         assert!(analytics.gap_summary.is_some());
         assert!(analytics.ethos_alignment <= 100);
         let _ = identity;
+
+        let first_ids: HashSet<PlayerId> = analytics
+            .depth_chart
+            .iter()
+            .filter_map(|slot| slot.first.as_ref().map(|candidate| candidate.player_id))
+            .collect();
+        assert_eq!(first_ids.len(), analytics.depth_chart.len());
+        for slot in &analytics.depth_chart {
+            let expected_options = game
+                .world
+                .senior_players_of_club(club_id)
+                .filter(|player| slot_match(player, slot.position) != SlotMatch::Out)
+                .count() as u16;
+            assert_eq!(slot.options_count, expected_options);
+            assert_eq!(
+                slot.thin,
+                slot.options_count < required_depth_options(slot.slot_count)
+            );
+            let active_formation = game.user_tactics.formation;
+            let is_formation_slot = active_formation
+                .slots()
+                .iter()
+                .any(|formation_slot| formation_slot.position == slot.position);
+            assert!(is_formation_slot);
+            for candidate in [&slot.first, &slot.second, &slot.third]
+                .into_iter()
+                .flatten()
+            {
+                if first_ids.contains(&candidate.player_id)
+                    && slot.first.as_ref().map(|first| first.player_id) != Some(candidate.player_id)
+                {
+                    assert!(candidate.starter_elsewhere.is_some());
+                }
+                if candidate.out_of_position {
+                    assert!(!candidate.is_natural && !candidate.is_secondary);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn depth_chart_only_counts_real_primary_and_secondary_positions() {
+        assert_eq!(required_depth_options(1), 2);
+        assert_eq!(required_depth_options(2), 3);
+        assert!(secondary_positions(Position::LeftBack).contains(&Position::LeftWing));
+        assert!(!secondary_positions(Position::CentreBack).contains(&Position::LeftBack));
+        assert!(!secondary_positions(Position::CentreBack).contains(&Position::CentreMidfielder));
+        assert!(secondary_positions(Position::CentreMidfielder)
+            .contains(&Position::DefensiveMidfielder));
+        let world = crate::generate_world(&crate::WorldGenConfig::default());
+        let centre_back = world
+            .players
+            .iter()
+            .find(|player| player.position == Position::CentreBack)
+            .expect("generated centre-back");
+        assert_eq!(slot_match(centre_back, Position::LeftBack), SlotMatch::Out);
+        let left_back = world
+            .players
+            .iter()
+            .find(|player| player.position == Position::LeftBack)
+            .expect("generated left-back");
+        assert_eq!(
+            slot_match(left_back, Position::CentreMidfielder),
+            SlotMatch::Secondary
+        );
     }
 
     #[test]

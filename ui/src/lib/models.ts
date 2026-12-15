@@ -7,6 +7,9 @@ import type {
   BadgeShapeView,
   ClubAnalyticsView_Serialize,
   ClubFinanceSummaryView,
+  ContractHorizonGroupView,
+  DepthChartCandidateView,
+  DepthChartSlotView_Serialize,
   ClubIdentityHistoryView_Serialize,
   ClubIdentitySummaryView,
   ClubIdentityView_Serialize,
@@ -27,8 +30,10 @@ import type {
   FacilityCardView_Serialize,
   AcademySquadView_Serialize,
   InboxItemView,
+  LeagueClubStatRowView,
   LeagueLeaderView,
   LeagueLeadersView,
+  LeaguePlayerStatRowView,
   LeagueSummaryView,
   LeagueTableView,
   LiveEventView_Serialize,
@@ -40,6 +45,8 @@ import type {
   MatchPreviewView_Serialize,
   MatchReportView_Serialize,
   PendingFixtureView,
+  PlayerCareerHonorView,
+  PlayerCareerSeasonView_Serialize,
   SimProgressView,
   PlayerIdentityAuditView_Serialize,
   PlayerProfileView_Serialize,
@@ -55,7 +62,10 @@ import type {
   TransferMarketView_Serialize,
   TransferNegotiationView_Serialize,
   TransferOfferView,
+  SquadAgeProfileView,
   UnitReadinessView,
+  WageEfficiencyPlayerView,
+  WageEfficiencyView,
   WorldOptionsView,
   WorldPackIssueView_Serialize,
   WorldSearchResultView,
@@ -74,6 +84,12 @@ export type Fixture = FixtureView_Serialize;
 export type MatchReport = MatchReportView_Serialize;
 export type Club = ClubView_Serialize;
 export type ClubAnalytics = ClubAnalyticsView_Serialize;
+export type DepthChartSlot = DepthChartSlotView_Serialize;
+export type DepthChartCandidate = DepthChartCandidateView;
+export type ContractHorizonGroup = ContractHorizonGroupView;
+export type SquadAgeProfile = SquadAgeProfileView;
+export type WageEfficiency = WageEfficiencyView;
+export type WageEfficiencyPlayer = WageEfficiencyPlayerView;
 export type IdentityMatchLogEntry = IdentityMatchLogView;
 export type IdentityGapSummary = IdentityGapSummaryView_Serialize;
 export type UnitReadiness = UnitReadinessView;
@@ -110,6 +126,10 @@ export type WorldOptions = WorldOptionsView;
 export type WorldSearchResult = WorldSearchResultView;
 export type LeagueLeaders = LeagueLeadersView;
 export type LeagueLeader = LeagueLeaderView;
+export type LeaguePlayerStatRow = LeaguePlayerStatRowView;
+export type LeagueClubStatRow = LeagueClubStatRowView;
+export type PlayerCareerSeason = PlayerCareerSeasonView_Serialize;
+export type PlayerCareerHonor = PlayerCareerHonorView;
 export type ClubFinanceSummary = ClubFinanceSummaryView;
 export type ClubOperations = ClubOperationsView_Serialize;
 export type FacilityCard = FacilityCardView_Serialize;

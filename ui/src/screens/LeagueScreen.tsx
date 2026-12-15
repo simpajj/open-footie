@@ -14,16 +14,48 @@ import {
   PositionBadge,
   SavedPill,
   SectionLabel,
+  Segmented,
   dirtyFieldClass,
   type Navigate,
 } from "../components/ui";
-import { cn, sortLabel } from "../lib/format";
+import { cn, ratingClass, sortLabel } from "../lib/format";
 import type {
   Fixture,
+  LeagueClubStatRow,
   LeagueLeaders,
+  LeaguePlayerStatRow,
   LeagueSummary,
   LeagueTable,
 } from "../lib/models";
+
+type LeagueView = "standings" | "player_stats" | "club_stats";
+type SortDirection = "asc" | "desc";
+type PlayerSortKey =
+  | "name"
+  | "club"
+  | "position"
+  | "apps"
+  | "starts"
+  | "minutes"
+  | "goals"
+  | "assists"
+  | "goalContributions"
+  | "rating"
+  | "cleanSheets"
+  | "yellow"
+  | "red";
+type ClubSortKey =
+  | "club"
+  | "played"
+  | "possession"
+  | "shots"
+  | "goalsFor"
+  | "goalsAgainst"
+  | "cleanSheets"
+  | "attendance"
+  | "fill"
+  | "cards"
+  | "identity";
 
 function buildForm(fixtures: Fixture[]): Map<number, string[]> {
   const form = new Map<number, string[]>();
@@ -44,6 +76,13 @@ function buildForm(fixtures: Fixture[]): Map<number, string[]> {
     form.set(clubId, results.slice(-5));
   }
   return form;
+}
+
+function alignmentTone(value: number): string {
+  if (value >= 75) return "text-emerald-300";
+  if (value >= 62) return "text-sky-300";
+  if (value >= 50) return "text-amber-300";
+  return "text-red-300";
 }
 
 function zoneFor(
@@ -90,6 +129,17 @@ export function LeagueScreen({
   const [loading, setLoading] = useState(leagueId !== userLeagueId);
   const [error, setError] = useState<string | null>(null);
   const [leadersError, setLeadersError] = useState<string | null>(null);
+  const [view, setView] = useState<LeagueView>("standings");
+  const [playerStats, setPlayerStats] = useState<LeaguePlayerStatRow[] | null>(null);
+  const [clubStats, setClubStats] = useState<LeagueClubStatRow[] | null>(null);
+  const [statsLoading, setStatsLoading] = useState(false);
+  const [statsError, setStatsError] = useState<string | null>(null);
+  const [positionFilter, setPositionFilter] = useState("ALL");
+  const [clubFilter, setClubFilter] = useState("ALL");
+  const [playerSort, setPlayerSort] = useState<PlayerSortKey>("goals");
+  const [playerDirection, setPlayerDirection] = useState<SortDirection>("desc");
+  const [clubSort, setClubSort] = useState<ClubSortKey>("played");
+  const [clubDirection, setClubDirection] = useState<SortDirection>("desc");
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorName, setEditorName] = useState("");
   const [editorReputation, setEditorReputation] = useState(10);
@@ -150,8 +200,150 @@ export function LeagueScreen({
     };
   }, [leagueId, table]);
 
+  useEffect(() => {
+    let cancelled = false;
+    setPlayerStats(null);
+    setClubStats(null);
+    setStatsError(null);
+    setStatsLoading(true);
+    void Promise.all([
+      commands.getLeaguePlayerStats(leagueId),
+      commands.getLeagueClubStats(leagueId),
+    ])
+      .then(([nextPlayers, nextClubs]) => {
+        if (cancelled) return;
+        setPlayerStats(nextPlayers);
+        setClubStats(nextClubs);
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled) {
+          setStatsError(cause instanceof Error ? cause.message : String(cause));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setStatsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [leagueId, table]);
+
   const form = useMemo(() => buildForm(fixtures), [fixtures]);
   const league = leagues.find((entry) => entry.id === leagueId) ?? null;
+
+  const playerRows = useMemo(() => {
+    const rows = (playerStats ?? []).filter((row) => {
+      if (positionFilter !== "ALL" && row.positionGroup !== positionFilter) return false;
+      if (clubFilter !== "ALL" && row.clubId !== Number(clubFilter)) return false;
+      return true;
+    });
+    const metric = (row: LeaguePlayerStatRow): number | string => {
+      switch (playerSort) {
+        case "name":
+          return row.playerName;
+        case "club":
+          return row.clubName;
+        case "position":
+          return row.position;
+        case "apps":
+          return row.apps;
+        case "starts":
+          return row.starts;
+        case "minutes":
+          return row.minutes;
+        case "goals":
+          return row.goals;
+        case "assists":
+          return row.assists;
+        case "goalContributions":
+          return row.goalContributions;
+        case "rating":
+          return row.averageRating ?? 0;
+        case "cleanSheets":
+          return row.cleanSheets;
+        case "yellow":
+          return row.yellowCards;
+        case "red":
+          return row.redCards;
+      }
+    };
+    return [...rows].sort((first, second) => {
+      const a = metric(first);
+      const b = metric(second);
+      let comparison =
+        typeof a === "string" && typeof b === "string"
+          ? a.localeCompare(b)
+          : Number(a) - Number(b);
+      if (comparison === 0) comparison = first.playerName.localeCompare(second.playerName);
+      return playerDirection === "asc" ? comparison : -comparison;
+    });
+  }, [playerStats, positionFilter, clubFilter, playerSort, playerDirection]);
+
+  const clubRows = useMemo(() => {
+    const rows = clubStats ?? [];
+    const metric = (row: LeagueClubStatRow): number | string => {
+      switch (clubSort) {
+        case "club":
+          return row.clubName;
+        case "played":
+          return row.played;
+        case "possession":
+          return row.averagePossession ?? 0;
+        case "shots":
+          return row.shotsPerGame ?? 0;
+        case "goalsFor":
+          return row.goalsFor;
+        case "goalsAgainst":
+          return row.goalsAgainst;
+        case "cleanSheets":
+          return row.cleanSheets;
+        case "attendance":
+          return row.averageAttendance ?? 0;
+        case "fill":
+          return row.capacityFillPercent ?? 0;
+        case "cards":
+          return row.yellowCards + row.redCards * 2;
+        case "identity":
+          return row.identityAlignment ?? 0;
+      }
+    };
+    return [...rows].sort((first, second) => {
+      const a = metric(first);
+      const b = metric(second);
+      let comparison =
+        typeof a === "string" && typeof b === "string"
+          ? a.localeCompare(b)
+          : Number(a) - Number(b);
+      if (comparison === 0) comparison = first.clubName.localeCompare(second.clubName);
+      return clubDirection === "asc" ? comparison : -comparison;
+    });
+  }, [clubStats, clubSort, clubDirection]);
+
+  const sortByPlayerMetric = (key: PlayerSortKey) => {
+    if (key === playerSort) {
+      setPlayerDirection((value) => (value === "asc" ? "desc" : "asc"));
+    } else {
+      setPlayerSort(key);
+      setPlayerDirection(key === "name" || key === "club" || key === "position" ? "asc" : "desc");
+    }
+  };
+
+  const sortByClubMetric = (key: ClubSortKey) => {
+    if (key === clubSort) {
+      setClubDirection((value) => (value === "asc" ? "desc" : "asc"));
+    } else {
+      setClubSort(key);
+      setClubDirection(key === "club" || key === "goalsAgainst" ? "asc" : "desc");
+    }
+  };
+
+  const viewAllPlayers = (key: "goals" | "assists" | "rating") => {
+    setPositionFilter("ALL");
+    setClubFilter("ALL");
+    setPlayerSort(key);
+    setPlayerDirection("desc");
+    setView("player_stats");
+  };
   const promotionSpots = league?.promotionSpots ?? 0;
   const relegationSpots = league?.relegationSpots ?? 0;
 
@@ -315,30 +507,86 @@ export function LeagueScreen({
         </Panel>
       ) : null}
 
-      <div className="grid min-h-0 flex-1 gap-3 xl:grid-cols-[minmax(0,1.45fr)_minmax(300px,0.55fr)]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Segmented
+          options={[
+            { value: "standings", label: "Standings" },
+            { value: "player_stats", label: "Player Stats" },
+            { value: "club_stats", label: "Club Stats" },
+          ]}
+          value={view}
+          onChange={setView}
+        />
+        {view !== "standings" && statsLoading ? (
+          <span className="text-[12px] text-faint">Loading stats…</span>
+        ) : null}
+      </div>
+
+      <div className="grid min-h-0 flex-1 gap-3 overflow-hidden xl:grid-cols-[minmax(0,1.45fr)_minmax(300px,0.55fr)] xl:grid-rows-[minmax(0,1fr)]">
         <Panel
-          title="Standings"
+          title={
+            view === "standings"
+              ? "Standings"
+              : view === "player_stats"
+                ? "Player Stats"
+                : "Club Stats"
+          }
           right={
-            <div className="flex items-center gap-3 text-[12px] text-faint">
-              <span className="flex items-center gap-1">
-                <span className="h-2.5 w-0.5 rounded bg-amber-400" /> Title
+            view === "standings" ? (
+              <div className="flex items-center gap-3 text-[12px] text-faint">
+                <span className="flex items-center gap-1">
+                  <span className="h-2.5 w-0.5 rounded bg-amber-400" /> Title
+                </span>
+                {promotionSpots > 0 ? (
+                  <span className="flex items-center gap-1">
+                    <span className="h-2.5 w-0.5 rounded bg-emerald-400" /> Promotion
+                  </span>
+                ) : null}
+                {relegationSpots > 0 ? (
+                  <span className="flex items-center gap-1">
+                    <span className="h-2.5 w-0.5 rounded bg-red-400" /> Relegation
+                  </span>
+                ) : null}
+              </div>
+            ) : view === "player_stats" ? (
+              <div className="flex flex-wrap items-center gap-2 text-[12px] text-faint">
+                <select
+                  value={positionFilter}
+                  onChange={(event) => setPositionFilter(event.target.value)}
+                  aria-label="Filter player stats by position group"
+                  className="h-7 rounded-md border border-line bg-ink-900 px-1.5 text-[12px] text-paper outline-none focus:border-emerald-400/40"
+                >
+                  <option value="ALL">All positions</option>
+                  <option value="GK">Goalkeepers</option>
+                  <option value="DEF">Defence</option>
+                  <option value="MID">Midfield</option>
+                  <option value="ATT">Attack</option>
+                </select>
+                <select
+                  value={clubFilter}
+                  onChange={(event) => setClubFilter(event.target.value)}
+                  aria-label="Filter player stats by club"
+                  className="h-7 max-w-[180px] rounded-md border border-line bg-ink-900 px-1.5 text-[12px] text-paper outline-none focus:border-emerald-400/40"
+                >
+                  <option value="ALL">All clubs</option>
+                  {(table?.rows ?? []).map((row) => (
+                    <option key={row.clubId} value={row.clubId}>
+                      {row.clubName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <span className="text-[12px] text-faint">
+                {clubRows.length} clubs · {league ? `${table?.seasonLabel ?? ""}` : ""}
               </span>
-              {promotionSpots > 0 ? (
-                <span className="flex items-center gap-1">
-                  <span className="h-2.5 w-0.5 rounded bg-emerald-400" /> Promotion
-                </span>
-              ) : null}
-              {relegationSpots > 0 ? (
-                <span className="flex items-center gap-1">
-                  <span className="h-2.5 w-0.5 rounded bg-red-400" /> Relegation
-                </span>
-              ) : null}
-            </div>
+            )
           }
           className="min-h-0"
           bodyClassName="min-h-0 overflow-auto"
         >
-          {loading ? (
+          {view === "standings" ? (
+          loading ? (
             <LoadingBlock label="Loading table" />
           ) : !table ? (
             <EmptyState title="No table" body="Select a division to load its standings." />
@@ -468,11 +716,32 @@ export function LeagueScreen({
                 })}
               </tbody>
             </table>
+          )
+          ) : view === "player_stats" ? (
+            <PlayerStatsTable
+              rows={playerRows}
+              loading={statsLoading}
+              error={statsError}
+              sortKey={playerSort}
+              direction={playerDirection}
+              onSort={sortByPlayerMetric}
+              onNavigate={onNavigate}
+            />
+          ) : (
+            <ClubStatsTable
+              rows={clubRows}
+              loading={statsLoading}
+              error={statsError}
+              sortKey={clubSort}
+              direction={clubDirection}
+              onSort={sortByClubMetric}
+              onNavigate={onNavigate}
+            />
           )}
         </Panel>
 
         <div className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-0.5">
-          <Panel title="Division summary" bodyClassName="p-3">
+          <Panel title="Division summary" bodyClassName="p-3" className="shrink-0">
             <div className="grid grid-cols-2 gap-3 text-[13px]">
               <div>
                 <p className="text-[12px] uppercase tracking-[0.14em] text-faint">Clubs</p>
@@ -514,6 +783,7 @@ export function LeagueScreen({
             loading={leaders === null}
             error={leadersError}
             onNavigate={onNavigate}
+            onViewAll={() => viewAllPlayers("goals")}
           />
           <LeaderPanel
             title="Top assists"
@@ -522,6 +792,7 @@ export function LeagueScreen({
             loading={leaders === null}
             error={leadersError}
             onNavigate={onNavigate}
+            onViewAll={() => viewAllPlayers("assists")}
           />
           <LeaderPanel
             title="Highest rated"
@@ -530,6 +801,7 @@ export function LeagueScreen({
             loading={leaders === null}
             error={leadersError}
             onNavigate={onNavigate}
+            onViewAll={() => viewAllPlayers("rating")}
           />
         </div>
       </div>
@@ -544,6 +816,7 @@ function LeaderPanel({
   loading,
   error,
   onNavigate,
+  onViewAll,
 }: {
   title: string;
   metric: string;
@@ -551,13 +824,25 @@ function LeaderPanel({
   loading: boolean;
   error: string | null;
   onNavigate: Navigate;
+  onViewAll: () => void;
 }) {
   return (
     <Panel
       title={title}
-      right={<span className="text-[12px] uppercase tracking-[0.12em] text-faint">{metric}</span>}
+      right={
+        <div className="flex items-center gap-2">
+          <span className="text-[12px] uppercase tracking-[0.12em] text-faint">{metric}</span>
+          <button
+            type="button"
+            onClick={onViewAll}
+            className="h-6 rounded border border-line bg-ink-850 px-1.5 text-[11px] font-semibold text-emerald-300 hover:border-emerald-400/40 hover:bg-emerald-400/10"
+          >
+            View all
+          </button>
+        </div>
+      }
       bodyClassName="p-1.5"
-      className="min-h-0"
+      className="shrink-0"
     >
       {error ? (
         <p className="px-2 py-2 text-[13px] text-red-300">{error}</p>
@@ -599,5 +884,222 @@ function LeaderPanel({
         </ul>
       )}
     </Panel>
+  );
+}
+
+function SortHeader<K extends string>({
+  label,
+  sortKey,
+  activeKey,
+  direction,
+  onSort,
+  align = "right",
+  className,
+}: {
+  label: string;
+  sortKey: K;
+  activeKey: K;
+  direction: SortDirection;
+  onSort: (key: K) => void;
+  align?: "left" | "right" | "center";
+  className?: string;
+}) {
+  const active = sortKey === activeKey;
+  return (
+    <th
+      className={cn(
+        "h-8 px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint",
+        align === "right" ? "text-right" : align === "center" ? "text-center" : "text-left",
+        className,
+      )}
+    >
+      <button
+        type="button"
+        onClick={() => onSort(sortKey)}
+        className={cn(
+          "inline-flex items-center gap-1 uppercase tracking-[0.12em] hover:text-paper",
+          active && "text-paper",
+        )}
+      >
+        {label}
+        <span className={cn("text-[10px]", active ? "text-emerald-300" : "text-faint/60")}>
+          {active ? (direction === "asc" ? "▲" : "▼") : "↕"}
+        </span>
+      </button>
+    </th>
+  );
+}
+
+function PlayerStatsTable({
+  rows,
+  loading,
+  error,
+  sortKey,
+  direction,
+  onSort,
+  onNavigate,
+}: {
+  rows: LeaguePlayerStatRow[];
+  loading: boolean;
+  error: string | null;
+  sortKey: PlayerSortKey;
+  direction: SortDirection;
+  onSort: (key: PlayerSortKey) => void;
+  onNavigate: Navigate;
+}) {
+  if (error) return <div className="p-3"><ErrorBlock message={error} /></div>;
+  if (loading) return <LoadingBlock label="Loading player stats" />;
+  if (rows.length === 0) {
+    return (
+      <EmptyState
+        title="No player stats match"
+        body="Play a league match or widen the position and club filters."
+      />
+    );
+  }
+  return (
+    <table className="w-full min-w-[1020px] border-collapse text-left text-[13px]">
+      <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
+        <tr>
+          <SortHeader label="Player" sortKey="name" activeKey={sortKey} direction={direction} onSort={onSort} align="left" className="px-2.5" />
+          <SortHeader label="Club" sortKey="club" activeKey={sortKey} direction={direction} onSort={onSort} align="left" />
+          <SortHeader label="Pos" sortKey="position" activeKey={sortKey} direction={direction} onSort={onSort} align="center" className="w-14" />
+          <SortHeader label="Apps" sortKey="apps" activeKey={sortKey} direction={direction} onSort={onSort} className="w-12" />
+          <SortHeader label="Starts" sortKey="starts" activeKey={sortKey} direction={direction} onSort={onSort} className="w-14" />
+          <SortHeader label="Mins" sortKey="minutes" activeKey={sortKey} direction={direction} onSort={onSort} className="w-14" />
+          <SortHeader label="Gls" sortKey="goals" activeKey={sortKey} direction={direction} onSort={onSort} className="w-11" />
+          <SortHeader label="Ast" sortKey="assists" activeKey={sortKey} direction={direction} onSort={onSort} className="w-11" />
+          <SortHeader label="G+A" sortKey="goalContributions" activeKey={sortKey} direction={direction} onSort={onSort} className="w-11" />
+          <SortHeader label="Avg" sortKey="rating" activeKey={sortKey} direction={direction} onSort={onSort} className="w-14" />
+          <SortHeader label="CS" sortKey="cleanSheets" activeKey={sortKey} direction={direction} onSort={onSort} className="w-10" />
+          <SortHeader label="YC" sortKey="yellow" activeKey={sortKey} direction={direction} onSort={onSort} className="w-10" />
+          <SortHeader label="RC" sortKey="red" activeKey={sortKey} direction={direction} onSort={onSort} className="w-10" />
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => (
+          <tr key={row.playerId} className="h-[31px] border-b border-line-soft/60 hover:bg-ink-800/50">
+            <td className="max-w-[190px] px-2.5">
+              <EntityLink
+                kind="player"
+                id={row.playerId}
+                label={row.playerName}
+                onNavigate={onNavigate}
+                className="block truncate text-paper"
+              />
+            </td>
+            <td className="max-w-[160px] px-2">
+              <EntityLink
+                kind="club"
+                id={row.clubId}
+                label={row.clubName}
+                onNavigate={onNavigate}
+                className="block truncate text-muted"
+              />
+            </td>
+            <td className="px-2 text-center">
+              <PositionBadge code={row.position} group={row.positionGroup} />
+            </td>
+            <td className="px-2 text-right tabnum text-muted">{row.apps}</td>
+            <td className="px-2 text-right tabnum text-muted">{row.starts}</td>
+            <td className="px-2 text-right tabnum text-muted">{row.minutes}</td>
+            <td className="px-2 text-right tabnum font-semibold text-paper">{row.goals}</td>
+            <td className="px-2 text-right tabnum text-paper">{row.assists}</td>
+            <td className="px-2 text-right tabnum text-emerald-300">{row.goalContributions}</td>
+            <td className={cn("px-2 text-right tabnum font-semibold", ratingClass(row.averageRating ?? 0))}>
+              {(row.averageRating ?? 0) > 0 ? (row.averageRating ?? 0).toFixed(2) : "—"}
+            </td>
+            <td className="px-2 text-right tabnum text-muted">
+              {row.positionGroup === "GK" ? row.cleanSheets : "—"}
+            </td>
+            <td className={cn("px-2 text-right tabnum", row.yellowCards > 0 ? "text-amber-300" : "text-faint")}>
+              {row.yellowCards}
+            </td>
+            <td className={cn("px-2 text-right tabnum", row.redCards > 0 ? "text-red-300" : "text-faint")}>
+              {row.redCards}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function ClubStatsTable({
+  rows,
+  loading,
+  error,
+  sortKey,
+  direction,
+  onSort,
+  onNavigate,
+}: {
+  rows: LeagueClubStatRow[];
+  loading: boolean;
+  error: string | null;
+  sortKey: ClubSortKey;
+  direction: SortDirection;
+  onSort: (key: ClubSortKey) => void;
+  onNavigate: Navigate;
+}) {
+  if (error) return <div className="p-3"><ErrorBlock message={error} /></div>;
+  if (loading) return <LoadingBlock label="Loading club stats" />;
+  if (rows.length === 0) {
+    return <EmptyState title="No club stats yet" body="Club match totals appear after the first matchday." />;
+  }
+  return (
+    <table className="w-full min-w-[1040px] border-collapse text-left text-[13px]">
+      <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
+        <tr>
+          <SortHeader label="Club" sortKey="club" activeKey={sortKey} direction={direction} onSort={onSort} align="left" className="px-2.5" />
+          <SortHeader label="P" sortKey="played" activeKey={sortKey} direction={direction} onSort={onSort} className="w-10" />
+          <SortHeader label="Poss %" sortKey="possession" activeKey={sortKey} direction={direction} onSort={onSort} className="w-16" />
+          <SortHeader label="Shots/G" sortKey="shots" activeKey={sortKey} direction={direction} onSort={onSort} className="w-16" />
+          <SortHeader label="GF" sortKey="goalsFor" activeKey={sortKey} direction={direction} onSort={onSort} className="w-10" />
+          <SortHeader label="GA" sortKey="goalsAgainst" activeKey={sortKey} direction={direction} onSort={onSort} className="w-10" />
+          <SortHeader label="CS" sortKey="cleanSheets" activeKey={sortKey} direction={direction} onSort={onSort} className="w-10" />
+          <SortHeader label="Avg Att" sortKey="attendance" activeKey={sortKey} direction={direction} onSort={onSort} className="w-20" />
+          <SortHeader label="Fill %" sortKey="fill" activeKey={sortKey} direction={direction} onSort={onSort} className="w-16" />
+          <SortHeader label="Cards" sortKey="cards" activeKey={sortKey} direction={direction} onSort={onSort} className="w-20" />
+          <SortHeader label="Identity %" sortKey="identity" activeKey={sortKey} direction={direction} onSort={onSort} className="w-20" />
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => (
+          <tr key={row.clubId} className="h-[31px] border-b border-line-soft/60 hover:bg-ink-800/50">
+            <td className="max-w-[190px] px-2.5">
+              <span className="mr-2 w-8 text-[12px] tabnum text-faint">{row.shortName}</span>
+              <EntityLink
+                kind="club"
+                id={row.clubId}
+                label={row.clubName}
+                onNavigate={onNavigate}
+                className="text-paper"
+              />
+            </td>
+            <td className="px-2 text-right tabnum text-muted">{row.played}</td>
+            <td className="px-2 text-right tabnum text-paper">{(row.averagePossession ?? 0).toFixed(1)}%</td>
+            <td className="px-2 text-right tabnum text-muted">{(row.shotsPerGame ?? 0).toFixed(1)}</td>
+            <td className="px-2 text-right tabnum text-emerald-300">{row.goalsFor}</td>
+            <td className="px-2 text-right tabnum text-red-300">{row.goalsAgainst}</td>
+            <td className="px-2 text-right tabnum text-muted">{row.cleanSheets}</td>
+            <td className="px-2 text-right tabnum text-muted">
+              {Math.round(row.averageAttendance ?? 0).toLocaleString("en-GB")}
+            </td>
+            <td className="px-2 text-right tabnum text-muted">
+              {(row.capacityFillPercent ?? 0).toFixed(1)}%
+            </td>
+            <td className="px-2 text-right tabnum text-[12px]">
+              <span className="text-amber-300">{row.yellowCards}</span>
+              <span className="text-faint"> / </span>
+              <span className="text-red-300">{row.redCards}</span>
+            </td>
+            <td className={cn("px-2 text-right tabnum font-semibold", alignmentTone(row.identityAlignment ?? 0))}>
+              {(row.identityAlignment ?? 0).toFixed(1)}%
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }

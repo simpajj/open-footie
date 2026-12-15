@@ -549,6 +549,9 @@ impl Game {
                 was_listed,
             });
         }
+        if let Some((to_club_id, _, _)) = &to_club {
+            self.record_player_transfer_stint(request.player_id, *to_club_id, request.fee);
+        }
         Ok(())
     }
 

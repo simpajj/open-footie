@@ -143,6 +143,36 @@ pub struct PlayerSummaryView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct PlayerCareerSeasonView {
+    pub season: String,
+    pub season_start_year: u16,
+    pub club_id: Option<u32>,
+    pub club_name: String,
+    pub league_id: Option<u32>,
+    pub league_name: String,
+    pub apps: u16,
+    pub starts: u16,
+    pub minutes: u16,
+    pub goals: u16,
+    pub assists: u16,
+    pub clean_sheets: u16,
+    pub avg_rating: f64,
+    pub transfer_fee: Option<i64>,
+    pub is_current: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerCareerHonorView {
+    pub season: String,
+    pub season_start_year: u16,
+    pub kind: String,
+    pub label: String,
+    pub club_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct PlayerProfileView {
     pub player: PlayerSummaryView,
     pub archetype: String,
@@ -153,6 +183,8 @@ pub struct PlayerProfileView {
     pub contract: ContractView,
     /// Same transparent fit as the player summary, lifted for profile badges.
     pub identity_fit: IdentityFitView,
+    pub history: Vec<PlayerCareerSeasonView>,
+    pub honors: Vec<PlayerCareerHonorView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -650,6 +682,39 @@ pub fn player_profile(game: &Game, player_id: u32) -> Result<PlayerProfileView, 
             badge_text: visual.badge_text,
         })
     });
+    let mut history: Vec<PlayerCareerSeasonView> = game
+        .player_career_history_for(player_id)
+        .into_iter()
+        .map(|row| PlayerCareerSeasonView {
+            is_current: row.season_start_year == game.season_start_year,
+            season: row.season,
+            season_start_year: row.season_start_year,
+            club_id: row.club_id,
+            club_name: row.club_name,
+            league_id: row.league_id,
+            league_name: row.league_name,
+            apps: row.apps,
+            starts: row.starts,
+            minutes: row.minutes,
+            goals: row.goals,
+            assists: row.assists,
+            clean_sheets: row.clean_sheets,
+            avg_rating: row.avg_rating,
+            transfer_fee: row.transfer_fee,
+        })
+        .collect();
+    history.sort_by(|first, second| second.season_start_year.cmp(&first.season_start_year));
+    let honors: Vec<PlayerCareerHonorView> = game
+        .player_honors_for(player_id)
+        .iter()
+        .map(|honor| PlayerCareerHonorView {
+            season: honor.season.clone(),
+            season_start_year: honor.season_start_year,
+            kind: honor.kind.clone(),
+            label: honor.label.clone(),
+            club_name: honor.club_name.clone(),
+        })
+        .collect();
     Ok(PlayerProfileView {
         player: summary(game, player, &starters, &fit_baseline),
         archetype: player.archetype.code().to_string(),
@@ -673,6 +738,8 @@ pub fn player_profile(game: &Game, player_id: u32) -> Result<PlayerProfileView, 
             squad_number: player.squad_number,
         },
         identity_fit: identity_dto::identity_fit_view_with_baseline(game, player, &fit_baseline),
+        history,
+        honors,
     })
 }
 

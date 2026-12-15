@@ -19,6 +19,7 @@ import {
   AttributeValue,
   Badge,
   EditorActions,
+  EmptyState,
   EntityLink,
   ErrorBlock,
   LoadingBlock,
@@ -29,6 +30,7 @@ import {
   PositionBadge,
   SavedPill,
   SectionLabel,
+  Segmented,
   dirtyFieldClass,
   type Navigate,
 } from "../components/ui";
@@ -258,6 +260,7 @@ export function PlayerScreen({
   onMarketChanged: (market: TransferMarket) => void;
 }) {
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
+  const [profileTab, setProfileTab] = useState<"overview" | "history">("overview");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
@@ -294,6 +297,7 @@ export function PlayerScreen({
     setEditorOpen(false);
     setEditorSaved(false);
     setForceOpen(false);
+    setProfileTab("overview");
     setMessage(null);
     void commands
       .getPlayer(playerId)
@@ -732,6 +736,24 @@ export function PlayerScreen({
         </div>
       ) : null}
 
+      <div className="flex items-center justify-between gap-2">
+        <Segmented
+          options={[
+            { value: "overview", label: "Overview" },
+            { value: "history", label: "History" },
+          ]}
+          value={profileTab}
+          onChange={setProfileTab}
+        />
+        {profileTab === "history" && profile.history.length > 0 ? (
+          <span className="text-[12px] text-faint">
+            {profile.history.length} season{profile.history.length === 1 ? "" : "s"} recorded
+          </span>
+        ) : null}
+      </div>
+
+      {profileTab === "overview" ? (
+        <>
       <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-line bg-ink-850 sm:grid-cols-3 xl:grid-cols-6">
         <Metric label="Value" value={formatMoney(player.value)} tone="text-amber-300" className="border-b border-r border-line" />
         <Metric label="Wage" value={`${formatMoney(player.wage)}/w`} className="border-b border-r border-line" />
@@ -883,6 +905,10 @@ export function PlayerScreen({
           </Panel>
         </div>
       </div>
+        </>
+      ) : (
+        <PlayerHistoryPanel profile={profile} onNavigate={onNavigate} />
+      )}
 
       {editorEnabled && editor && editorOpen ? (
         <Panel
@@ -1191,6 +1217,169 @@ export function PlayerScreen({
           }}
         />
       ) : null}
+    </div>
+  );
+}
+
+function PlayerHistoryPanel({
+  profile,
+  onNavigate,
+}: {
+  profile: PlayerProfile;
+  onNavigate: Navigate;
+}) {
+  const history = profile.history;
+  const ratingApps = history.reduce((total, row) => total + row.apps, 0);
+  const weightedRating = history.reduce(
+    (total, row) => total + (row.avgRating ?? 0) * row.apps,
+    0,
+  );
+  const totals = history.reduce(
+    (acc, row) => ({
+      apps: acc.apps + row.apps,
+      starts: acc.starts + row.starts,
+      minutes: acc.minutes + row.minutes,
+      goals: acc.goals + row.goals,
+      assists: acc.assists + row.assists,
+      cleanSheets: acc.cleanSheets + row.cleanSheets,
+      fees: acc.fees + (row.transferFee ?? 0),
+      hasFee: acc.hasFee || row.transferFee !== null,
+    }),
+    { apps: 0, starts: 0, minutes: 0, goals: 0, assists: 0, cleanSheets: 0, fees: 0, hasFee: false },
+  );
+  const totalAverage = ratingApps > 0 ? weightedRating / ratingApps : 0;
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="rounded-lg border border-line bg-ink-850 px-3 py-2.5">
+        <SectionLabel
+          right={
+            <span className="text-[11px] text-faint">
+              {profile.honors.length} recorded
+            </span>
+          }
+        >
+          Honors &amp; Milestones
+        </SectionLabel>
+        {profile.honors.length === 0 ? (
+          <p className="mt-1.5 text-[13px] text-faint">
+            No honours or appearance milestones yet. Titles, awards, and 50/100/200-app
+            milestones appear here at season rollover.
+          </p>
+        ) : (
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {profile.honors.map((honor, index) => (
+              <Badge
+                key={`${honor.seasonStartYear}-${honor.kind}-${honor.label}-${index}`}
+                tone={
+                  honor.kind === "league_title" || honor.kind === "golden_boot"
+                    ? "amber"
+                    : honor.kind === "player_of_season"
+                      ? "emerald"
+                      : "sky"
+                }
+                title={`${honor.season} · ${honor.clubName}`}
+              >
+                <span className="tabnum text-[11px] opacity-75">{honor.season}</span>
+                {honor.label}
+              </Badge>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <Panel title="Career history" bodyClassName="overflow-auto" className="min-h-0">
+        {history.length === 0 ? (
+          <EmptyState title="No career history" body="Season records appear after the first season rolls over." />
+        ) : (
+          <table className="w-full min-w-[820px] border-collapse text-left text-[13px]">
+            <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
+              <tr>
+                <th className="h-8 px-2.5 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Season</th>
+                <th className="h-8 px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Club</th>
+                <th className="h-8 px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">League</th>
+                <th className="h-8 w-12 px-2 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Apps</th>
+                <th className="h-8 w-12 px-2 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Starts</th>
+                <th className="h-8 w-16 px-2 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Mins</th>
+                <th className="h-8 w-11 px-2 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Gls</th>
+                <th className="h-8 w-11 px-2 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Ast</th>
+                <th className="h-8 w-11 px-2 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">CS</th>
+                <th className="h-8 w-16 px-2 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Avg</th>
+                <th className="h-8 w-20 px-2 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Fee</th>
+              </tr>
+            </thead>
+            <tbody>
+              {history.map((row, index) => (
+                <tr
+                  key={`${row.seasonStartYear}-${row.clubId ?? "fa"}-${index}`}
+                  className={cn(
+                    "h-[31px] border-b border-line-soft/60",
+                    row.isCurrent && "bg-emerald-400/[0.04]",
+                  )}
+                >
+                  <td className="whitespace-nowrap px-2.5 tabnum text-muted">
+                    {row.season}
+                    {row.isCurrent ? (
+                      <span className="ml-1.5 rounded border border-emerald-400/25 bg-emerald-400/10 px-1 text-[11px] text-emerald-300">
+                        Active
+                      </span>
+                    ) : null}
+                  </td>
+                  <td className="max-w-40 truncate px-2">
+                    {row.clubId !== null ? (
+                      <EntityLink
+                        kind="club"
+                        id={row.clubId}
+                        label={row.clubName}
+                        onNavigate={onNavigate}
+                        className="text-paper"
+                      />
+                    ) : (
+                      <span className="text-muted">{row.clubName}</span>
+                    )}
+                  </td>
+                  <td className="max-w-40 truncate px-2 text-muted">{row.leagueName}</td>
+                  <td className="px-2 text-right tabnum text-muted">{row.apps}</td>
+                  <td className="px-2 text-right tabnum text-muted">{row.starts}</td>
+                  <td className="px-2 text-right tabnum text-muted">{row.minutes}</td>
+                  <td className="px-2 text-right tabnum text-paper">{row.goals}</td>
+                  <td className="px-2 text-right tabnum text-paper">{row.assists}</td>
+                  <td className="px-2 text-right tabnum text-muted">{row.cleanSheets}</td>
+                  <td className={cn("px-2 text-right tabnum", ratingClass(row.avgRating ?? 0))}>
+                    {(row.avgRating ?? 0) > 0 ? (row.avgRating ?? 0).toFixed(2) : "—"}
+                  </td>
+                  <td className="px-2 text-right tabnum text-amber-300">
+                    {row.transferFee === null
+                      ? "—"
+                      : row.transferFee === 0
+                        ? "Free"
+                        : formatMoney(row.transferFee)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="border-t border-line bg-ink-900/80 font-semibold text-paper">
+                <td className="px-2.5 py-2" colSpan={3}>
+                  Career Totals
+                </td>
+                <td className="px-2 text-right tabnum">{totals.apps}</td>
+                <td className="px-2 text-right tabnum">{totals.starts}</td>
+                <td className="px-2 text-right tabnum">{totals.minutes}</td>
+                <td className="px-2 text-right tabnum">{totals.goals}</td>
+                <td className="px-2 text-right tabnum">{totals.assists}</td>
+                <td className="px-2 text-right tabnum">{totals.cleanSheets}</td>
+                <td className={cn("px-2 text-right tabnum", ratingClass(totalAverage))}>
+                  {totalAverage > 0 ? totalAverage.toFixed(2) : "—"}
+                </td>
+                <td className="px-2 text-right tabnum text-amber-300">
+                  {totals.hasFee ? formatMoney(totals.fees) : "—"}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        )}
+      </Panel>
     </div>
   );
 }
