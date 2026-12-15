@@ -28,6 +28,7 @@ pub enum InboxKind {
     FacilityUpdate,
     AcademyUpdate,
     StaffNews,
+    IdentityReview,
 }
 
 /// Which screen an entity id belongs to.

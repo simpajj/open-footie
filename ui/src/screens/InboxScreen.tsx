@@ -40,6 +40,7 @@ const KIND_LABEL: Record<InboxItem["kind"], string> = {
   facility_update: "Facility",
   academy_update: "Academy",
   staff_news: "Staff",
+  identity_review: "Identity",
 };
 
 const KIND_TONE: Record<InboxItem["kind"], "neutral" | "emerald" | "amber" | "red" | "sky" | "orange"> = {
@@ -56,6 +57,7 @@ const KIND_TONE: Record<InboxItem["kind"], "neutral" | "emerald" | "amber" | "re
   facility_update: "sky",
   academy_update: "emerald",
   staff_news: "neutral",
+  identity_review: "emerald",
 };
 
 function categoryOf(kind: InboxItem["kind"]): Category {
@@ -79,6 +81,8 @@ function categoryOf(kind: InboxItem["kind"]): Category {
     case "facility_update":
     case "academy_update":
     case "staff_news":
+      return "board";
+    case "identity_review":
       return "board";
   }
 }
@@ -106,6 +110,13 @@ function actionFor(item: InboxItem, onNavigate: Navigate) {
           icon: CalendarIcon,
           run: () => onNavigate({ kind: "fixtures" }),
         };
+  }
+  if (item.kind === "identity_review") {
+    return {
+      label: "Open club identity",
+      icon: WalletIcon,
+      run: () => onNavigate({ kind: "club_ops", tab: "identity" }),
+    };
   }
   if (category === "board") {
     return {

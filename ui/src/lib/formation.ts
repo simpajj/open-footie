@@ -130,6 +130,96 @@ export function positionedFormation(formation: string): PositionedFormationSlot[
   }));
 }
 
+function formationGroup(code: string): "GK" | "DEF" | "MID" | "ATT" {
+  if (code === "GK") return "GK";
+  if (["DC", "DL", "DR"].includes(code)) return "DEF";
+  if (["DM", "MC", "AM"].includes(code)) return "MID";
+  return "ATT";
+}
+
+/** Mirrors the match engine's positional fit table for formation slots. */
+export function positionalFit(slotPosition: string, playerPosition: string): number {
+  if (slotPosition === playerPosition) return 1;
+  const expected = formationGroup(slotPosition);
+  const actual = formationGroup(playerPosition);
+  const base = (() => {
+    if (expected === "GK" || actual === "GK") return 0;
+    if (expected === "DEF" && actual === "DEF") return 0.72;
+    if (expected === "DEF" && actual === "MID") return 0.52;
+    if (expected === "DEF" && actual === "ATT") return 0.12;
+    if (expected === "MID" && actual === "DEF") return 0.58;
+    if (expected === "MID" && actual === "MID") return 0.78;
+    if (expected === "MID" && actual === "ATT") return 0.6;
+    if (expected === "ATT" && actual === "DEF") return 0.08;
+    if (expected === "ATT" && actual === "MID") return 0.56;
+    if (expected === "ATT" && actual === "ATT") return 0.8;
+    return 0;
+  })();
+  const bump = (() => {
+    const pair = `${slotPosition}:${playerPosition}`;
+    if (pair === "DL:DR" || pair === "DR:DL") return 0.14;
+    if (pair === "DL:AML" || pair === "DR:AMR") return 0.1;
+    if (pair === "DM:DC" || pair === "DC:DM") return 0.16;
+    if (pair === "MC:AM" || pair === "AM:MC") return 0.12;
+    if (pair === "AML:AM" || pair === "AMR:AM") return 0.08;
+    if (pair === "ST:AM") return 0.1;
+    return 0;
+  })();
+  return Math.min(1, base + bump);
+}
+
+export type AutoPickPlayer = {
+  id: number;
+  position: string;
+  injured?: boolean;
+  currentAbility?: number;
+  form?: number;
+  morale?: number;
+  condition?: number;
+};
+
+/**
+ * Greedy best-fit XI for a formation, matching the engine's selection shape:
+ * positional fit first, then ability, form, morale, and condition.
+ */
+export function autoPickLineup(players: AutoPickPlayer[], formation: string): number[] {
+  const slots = formationSlots(formation);
+  const used = new Set<number>();
+  const lineup: number[] = [];
+  for (const slot of slots) {
+    let best: AutoPickPlayer | null = null;
+    let bestScore = -1;
+    for (const player of players) {
+      if (used.has(player.id)) continue;
+      const fit = positionalFit(slot.position, player.position);
+      if (fit <= 0) continue;
+      const ability = Math.max(1, Math.min(200, player.currentAbility ?? 100)) / 200;
+      const form = player.form ?? 10;
+      const morale = player.morale ?? 10;
+      const condition = Math.max(0, Math.min(100, player.condition ?? 100));
+      const formFactor = 0.9 + form / 100 + (morale - 10) / 200;
+      const fitnessFactor = 0.85 + (condition / 100) * 0.15;
+      const injuryFactor = player.injured ? 0.001 : 1;
+      const score = (0.4 + 0.6 * ability) * fit * formFactor * fitnessFactor * injuryFactor;
+      if (score > bestScore) {
+        bestScore = score;
+        best = player;
+      }
+    }
+    if (!best) {
+      best =
+        players.find((player) => !used.has(player.id) && !player.injured) ??
+        players.find((player) => !used.has(player.id)) ??
+        null;
+    }
+    if (best) {
+      used.add(best.id);
+      lineup.push(best.id);
+    }
+  }
+  return lineup;
+}
+
 export type AssignedFormationSlot<T> = {
   slot: PositionedFormationSlot;
   player: T | null;

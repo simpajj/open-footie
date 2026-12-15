@@ -23,6 +23,9 @@ use crate::game_dto::{
     LeagueTableView, NewGameRequest, PendingFixtureView, SaveSummaryView, WorldOptionsView,
     WorldSearchResultView,
 };
+use crate::identity_dto::{
+    self, ClubIdentityHistoryView, ClubIdentityView, UpdateClubIdentityRequest,
+};
 use crate::live_dto::{
     self, LiveMatchView, LiveSubstitutionRequest, LiveTacticsRequest, StartLiveMatchRequest,
 };
@@ -988,6 +991,43 @@ pub fn get_club(state: State<'_, Mutex<AppState>>, club_id: u32) -> Result<ClubV
         .lock()
         .map_err(|_| "application state is unavailable".to_string())?;
     career_dto::club_view(&state.game, club_id)
+}
+
+/// Target identity, rolling actual style, perk state, options, and history.
+#[tauri::command]
+pub fn get_club_identity(
+    state: State<'_, Mutex<AppState>>,
+    club_id: u32,
+) -> Result<ClubIdentityView, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    identity_dto::club_identity_view(&state.game, club_id)
+}
+
+/// Change the managed club's preset, custom axes, or squad ethos.
+#[tauri::command]
+pub fn update_club_identity(
+    state: State<'_, Mutex<AppState>>,
+    request: UpdateClubIdentityRequest,
+) -> Result<ClubIdentityView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    let view = identity_dto::update_club_identity(&mut state.game, request)?;
+    persist_current_game(&mut state)?;
+    Ok(view)
+}
+
+/// Archived season-by-season identity snapshots for the managed club.
+#[tauri::command]
+pub fn get_club_identity_history(
+    state: State<'_, Mutex<AppState>>,
+) -> Result<Vec<ClubIdentityHistoryView>, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    Ok(identity_dto::identity_history_view(&state.game))
 }
 
 /// Mark one inbox story as read.

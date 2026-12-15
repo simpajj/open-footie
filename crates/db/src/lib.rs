@@ -22,9 +22,9 @@ pub use live_store::LiveMatchRecord;
 pub use world_pack::{
     default_hidden_attributes, export_world_pack, export_world_pack_from_world, import_world_pack,
     is_valid_slug, read_world_pack, slugify, validate_world_pack, ExportReport, ImportOptions,
-    ImportReport, PackAttributes, PackClub, PackClubColors, PackFile, PackHiddenAttributes,
-    PackLeague, PackManifest, PackNation, PackPlayer, PackStadium, PackValidationError,
-    PackValidationIssue, WorldPackError, WorldPackFiles, PACK_SCHEMA_VERSION,
+    ImportReport, PackAttributes, PackClub, PackClubColors, PackClubIdentity, PackFile,
+    PackHiddenAttributes, PackLeague, PackManifest, PackNation, PackPlayer, PackStadium,
+    PackValidationError, PackValidationIssue, WorldPackError, WorldPackFiles, PACK_SCHEMA_VERSION,
 };
 pub use world_store::write_world_file;
 
@@ -77,6 +77,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 8,
         name: "club_operations",
         sql: include_str!("../migrations/0008_club_operations.sql"),
+    },
+    Migration {
+        version: 9,
+        name: "club_identity",
+        sql: include_str!("../migrations/0009_club_identity.sql"),
     },
 ];
 
@@ -325,6 +330,9 @@ mod tests {
         assert!(table_exists(&database, "staff"));
         assert!(table_exists(&database, "club_facilities"));
         assert!(table_exists(&database, "facility_projects"));
+        assert!(table_exists(&database, "club_identities"));
+        assert!(table_exists(&database, "match_identity_pulses"));
+        assert!(table_exists(&database, "club_identity_history"));
 
         let history: i64 = database
             .connection()

@@ -21,6 +21,7 @@ pub mod attributes;
 pub mod career;
 pub mod editor;
 pub mod generator;
+pub mod identity;
 pub mod inbox;
 pub mod market;
 pub mod match_engine;
@@ -33,9 +34,10 @@ pub mod world;
 pub use attributes::{Attributes, HiddenAttributes, PlayerArchetype, Position, PositionGroup};
 pub use career::{
     AdvanceReport, CareerError, DayReport, Game, InjuryStatus, LiveMatchSetup, MatchDetail,
-    MatchKeyEventRecord, MatchSummary, MatchTeamDetail, NewGameConfig, PlayerKnowledge,
-    ScoutAssignment, SeasonSummary, StopReason, TransferNegotiation, TransferNegotiationStatus,
-    TransferOffer, TransferTerms, CAREER_FORMAT_VERSION, MAX_DAYS_PER_CONTINUE,
+    MatchIdentityPulsePair, MatchKeyEventRecord, MatchSummary, MatchTeamDetail, NewGameConfig,
+    PlayerKnowledge, ScoutAssignment, SeasonSummary, StopReason, TransferNegotiation,
+    TransferNegotiationStatus, TransferOffer, TransferTerms, CAREER_FORMAT_VERSION,
+    MAX_DAYS_PER_CONTINUE,
 };
 pub use editor::{
     available_squad_numbers, BulkSquadAction, BulkSquadScope, ClubEdit, FacilityEdit,
@@ -44,6 +46,14 @@ pub use editor::{
 pub use generator::{
     generate_world, generate_world_with_free_agents, WorldGenConfig, CLUBS_PER_DIVISION,
     DIVISIONS_PER_NATION, FREE_AGENTS, NATIONS, PLAYERS_PER_CLUB,
+};
+pub use identity::{
+    build_match_identity_pulse, combine_alignment, default_formation_for_club,
+    ensure_world_identities, ethos_alignment, evaluate_identity_fit, identity_fit_tier,
+    measure_match_axes, player_axis_affinity, season_style_profile, seed_ai_identity,
+    ActualStyleProfile, ClubIdentity, ClubIdentityHistoryEntry, IdentityAxis, IdentityFit,
+    IdentityFitTier, IdentityPreset, IdentityTag, MatchIdentityPulse, SeasonStyleAccumulator,
+    SquadEthos, TacticalAxes,
 };
 pub use inbox::{EntityKind, InboxEntity, InboxItem, InboxKind, MAX_INBOX_ITEMS};
 pub use market::{

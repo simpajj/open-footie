@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
-use sim_core::{Attributes, GameDate, Position};
+use sim_core::{Attributes, GameDate, IdentityPreset, Position, SquadEthos};
 
 use super::derive::default_hidden_attributes;
 use super::model::{
@@ -581,6 +581,33 @@ fn validate_clubs(
                     Some(field),
                     format!("'{value}' is not a valid #RRGGBB color"),
                 );
+            }
+        }
+
+        if let Some(identity) = &club.identity {
+            if IdentityPreset::from_code(&identity.preset).is_none() {
+                issues.entity_issue(
+                    PackFile::Clubs,
+                    &club.id,
+                    Some("identity.preset"),
+                    format!("unknown identity preset '{}'", identity.preset),
+                );
+            }
+            if SquadEthos::from_code(&identity.squad_ethos).is_none() {
+                issues.entity_issue(
+                    PackFile::Clubs,
+                    &club.id,
+                    Some("identity.squad_ethos"),
+                    format!("unknown squad ethos '{}'", identity.squad_ethos),
+                );
+            }
+            for (field, value) in [
+                ("identity.possession", identity.possession),
+                ("identity.pressing", identity.pressing),
+                ("identity.tempo", identity.tempo),
+                ("identity.attacking_risk", identity.attacking_risk),
+            ] {
+                check_range(PackFile::Clubs, &club.id, field, value, 0, 100, issues);
             }
         }
 
