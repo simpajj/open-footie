@@ -494,23 +494,62 @@ function IdentityPulseStrip({
         pulse ? (
           <div
             key={short}
-            className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-line bg-ink-950 px-2.5 py-1.5"
+            className="flex min-w-0 flex-col gap-1 rounded-md border border-line bg-ink-950 px-2.5 py-1.5"
           >
-            <span className="text-[12px] font-semibold tracking-[0.08em] text-faint">{short}</span>
-            <span
-              className={cn(
-                "text-[14px] font-semibold tabnum",
-                pulse.alignmentScore >= 75
-                  ? "text-emerald-300"
-                  : pulse.alignmentScore >= 65
-                    ? "text-sky-300"
-                    : "text-amber-300",
-              )}
-            >
-              {pulse.alignmentScore}%
-            </span>
-            <span className="min-w-0 truncate text-[12px] text-muted">{pulse.presetLabel}</span>
-            <span className="ml-auto flex flex-wrap items-center gap-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="text-[12px] font-semibold tracking-[0.08em] text-faint">{short}</span>
+              <span className="min-w-0 truncate text-[12px] text-muted">{pulse.presetLabel}</span>
+              <span
+                title={pulse.verdictDetail}
+                className={cn(
+                  "ml-auto inline-flex h-[20px] shrink-0 items-center rounded border px-1.5 text-[11px] font-semibold",
+                  pulse.verdict === "legacy"
+                    ? "border-line bg-ink-800 text-muted"
+                    : pulse.verdict === "executed_to_plan"
+                      ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-300"
+                      : pulse.verdict === "tactical_mismatch"
+                        ? "border-red-400/30 bg-red-400/10 text-red-300"
+                        : pulse.verdict === "outperformed_intent"
+                          ? "border-sky-400/30 bg-sky-400/10 text-sky-300"
+                          : "border-amber-400/30 bg-amber-400/10 text-amber-300",
+                )}
+              >
+                {pulse.verdictLabel}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <span
+                className={cn(
+                  "text-[18px] font-semibold tabnum",
+                  pulse.verdict === "legacy"
+                    ? "text-faint"
+                    : pulse.alignmentScore >= 75
+                      ? "text-emerald-300"
+                      : pulse.alignmentScore >= 65
+                        ? "text-sky-300"
+                        : "text-amber-300",
+                )}
+              >
+                {pulse.verdict === "legacy" ? "—" : `${pulse.alignmentScore}%`}
+                <span className="ml-1 text-[11px] font-medium uppercase tracking-[0.08em] text-faint">
+                  overall
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-[12px]">
+                <span className="text-faint">Intent</span>
+                <span className="font-semibold tabnum text-sky-300">
+                  {pulse.verdict === "legacy" ? "N/A" : `${pulse.intentScore}%`}
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-[12px]">
+                <span className="text-faint">Outcome</span>
+                <span className="font-semibold tabnum text-amber-300">
+                  {pulse.verdict === "legacy" ? "N/A" : `${pulse.outcomeScore}%`}
+                </span>
+              </span>
+            </div>
+            <p className="text-[12px] leading-snug text-muted">{pulse.verdictDetail}</p>
+            <span className="flex flex-wrap items-center gap-1">
               {pulse.tags.map((tag) => (
                 <span
                   key={tag.code}
@@ -573,6 +612,37 @@ function MatchTeamLink({
   );
 }
 
+type GroupedGoal = {
+  key: string;
+  playerId: number | null;
+  playerName: string;
+  minutes: number[];
+};
+
+function groupGoals(goals: ReportEvent[]): GroupedGoal[] {
+  const groups = new Map<string, GroupedGoal>();
+  for (const goal of goals) {
+    const key = goal.playerId !== null ? `id:${goal.playerId}` : `name:${goal.playerName}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.minutes.push(goal.minute);
+      existing.minutes.sort((first, second) => first - second);
+    } else {
+      groups.set(key, {
+        key,
+        playerId: goal.playerId,
+        playerName: goal.playerName,
+        minutes: [goal.minute],
+      });
+    }
+  }
+  return [...groups.values()].sort(
+    (first, second) =>
+      (first.minutes[0] ?? 0) - (second.minutes[0] ?? 0) ||
+      first.playerName.localeCompare(second.playerName),
+  );
+}
+
 function SideSummary({
   side,
   goals,
@@ -585,17 +655,18 @@ function SideSummary({
   onNavigate: Navigate;
 }) {
   const align = side === "home" ? "items-start text-left" : "items-end text-right";
+  const groupedGoals = groupGoals(goals);
   return (
     <div className={cn("flex min-w-0 flex-col gap-1", align)}>
       <span className="text-[12px] uppercase tracking-[0.14em] text-faint">
         {side === "home" ? "Home scorers" : "Away scorers"}
       </span>
-      {goals.length === 0 && redCards.length === 0 ? (
+      {groupedGoals.length === 0 && redCards.length === 0 ? (
         <span className="text-[13px] text-faint">No goals or red cards</span>
       ) : null}
-      {goals.map((goal, index) => (
+      {groupedGoals.map((goal) => (
         <div
-          key={`goal-${goal.minute}-${goal.playerId ?? index}-${index}`}
+          key={goal.key}
           className={cn(
             "flex flex-wrap items-baseline gap-x-1.5 text-[13px]",
             side === "away" && "justify-end",
@@ -614,15 +685,9 @@ function SideSummary({
               goal.playerName
             )}
           </span>
-          <span className="tabnum text-faint">{goal.minute}'</span>
-          {goal.partnerName ? (
-            <span className="text-[12px] text-muted">assist: {goal.partnerName}</span>
-          ) : null}
-          {goal.scoreHome !== null && goal.scoreAway !== null ? (
-            <span className="rounded border border-line bg-ink-950 px-1 text-[12px] tabnum text-faint">
-              {goal.scoreHome}–{goal.scoreAway}
-            </span>
-          ) : null}
+          <span className="tabnum text-faint">
+            {goal.minutes.map((minute) => `${minute}'`).join(", ")}
+          </span>
         </div>
       ))}
       {redCards.map((card, index) => (

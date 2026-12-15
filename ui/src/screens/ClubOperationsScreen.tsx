@@ -23,15 +23,17 @@ import {
 } from "../components/ui";
 import { cn, formatDate, formatMoney, ordinal, ratingClass } from "../lib/format";
 import type { Club, ClubOperations, FacilityCard, StaffMember } from "../lib/models";
+import { AnalyticsTab } from "./AnalyticsTab";
 import { FinancesScreen } from "./FinancesScreen";
 import { IdentityTab } from "./IdentityTab";
 
-type Tab = "profile" | "identity" | "facilities" | "staff" | "finances";
+type Tab = "profile" | "identity" | "analytics" | "facilities" | "staff" | "finances";
 type StaffRole = StaffMember["role"];
 
 const TABS: Array<{ value: Tab; label: string }> = [
   { value: "profile", label: "Profile" },
   { value: "identity", label: "Identity" },
+  { value: "analytics", label: "Analytics" },
   { value: "facilities", label: "Facilities" },
   { value: "staff", label: "Staff" },
   { value: "finances", label: "Finances" },
@@ -247,6 +249,8 @@ export function ClubOperationsScreen({
           onNavigate={onNavigate}
           onClubUpdated={onClubUpdated}
         />
+      ) : tab === "analytics" ? (
+        <AnalyticsTab clubId={displayClub.id} onNavigate={onNavigate} />
       ) : tab === "finances" ? (
         <FinancesScreen club={displayClub} loading={loading} onNavigate={onNavigate} embedded />
       ) : tab === "staff" ? (

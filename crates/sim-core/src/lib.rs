@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+pub mod analytics;
 pub mod attributes;
 pub mod career;
 pub mod editor;
@@ -31,6 +32,11 @@ pub mod schedule;
 pub mod stats;
 pub mod world;
 
+pub use analytics::{
+    build_club_analytics, tactic_label, tactic_short_label, ClubAnalytics, IdentityGapSummary,
+    IdentityMatchLogEntry, PlayerIdentityAudit, RecruitmentPriority, UnitAttributeExpectation,
+    UnitReadiness,
+};
 pub use attributes::{Attributes, HiddenAttributes, PlayerArchetype, Position, PositionGroup};
 pub use career::{
     AdvanceReport, CareerError, DayReport, Game, InjuryStatus, LiveMatchSetup, MatchDetail,
@@ -48,12 +54,15 @@ pub use generator::{
     DIVISIONS_PER_NATION, FREE_AGENTS, NATIONS, PLAYERS_PER_CLUB,
 };
 pub use identity::{
-    build_match_identity_pulse, combine_alignment, default_formation_for_club,
-    ensure_world_identities, ethos_alignment, evaluate_identity_fit, identity_fit_tier,
-    measure_match_axes, player_axis_affinity, season_style_profile, seed_ai_identity,
-    ActualStyleProfile, ClubIdentity, ClubIdentityHistoryEntry, IdentityAxis, IdentityFit,
-    IdentityFitTier, IdentityPreset, IdentityTag, MatchIdentityPulse, SeasonStyleAccumulator,
-    SquadEthos, TacticalAxes,
+    build_identity_verdict, build_match_identity_pulse, combine_alignment,
+    default_formation_for_club, ensure_world_identities, ethos_alignment, evaluate_identity_fit,
+    evaluate_identity_fit_with_baseline, identity_fit_profile, identity_fit_score,
+    identity_fit_score_with_baseline, identity_fit_tactical_score, identity_fit_tier,
+    identity_fit_tier_with_baseline, measure_intent_axes, measure_match_axes, measure_outcome_axes,
+    player_axis_affinity, season_style_profile, seed_ai_identity, ActualStyleProfile, ClubIdentity,
+    ClubIdentityHistoryEntry, IdentityAxis, IdentityFit, IdentityFitAttribute, IdentityFitBaseline,
+    IdentityFitTier, IdentityPreset, IdentityTag, IdentityVerdict, MatchIdentityPulse,
+    SeasonStyleAccumulator, SquadEthos, TacticalAxes,
 };
 pub use inbox::{EntityKind, InboxEntity, InboxItem, InboxKind, MAX_INBOX_ITEMS};
 pub use market::{

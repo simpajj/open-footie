@@ -4,6 +4,7 @@
 //! typed IPC boundary. Simulation lives in `sim-core`; persistence lives in `db`.
 
 pub mod advance;
+pub mod analytics_dto;
 pub mod career_dto;
 pub mod commands;
 pub mod editor;
@@ -81,6 +82,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_club_identity,
             commands::update_club_identity,
             commands::get_club_identity_history,
+            commands::get_club_analytics,
             commands::mark_inbox_read,
             commands::mark_all_inbox_read,
             commands::get_world_options,
@@ -234,6 +236,7 @@ mod tests {
             "getClubIdentity",
             "updateClubIdentity",
             "getClubIdentityHistory",
+            "getClubAnalytics",
             "markInboxRead",
             "markAllInboxRead",
             "getWorldOptions",

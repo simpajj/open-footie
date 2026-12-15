@@ -12,8 +12,9 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use sim_core::{
-    generate_world, season_soak, Game, NewGameConfig, SeasonEconomyReport, SeasonSummary,
-    WorldGenConfig,
+    generate_world, measure_intent_axes, measure_outcome_axes, season_soak, simulate_match, Game,
+    MatchConfig, MatchTeam, Mentality, NewGameConfig, PassingStyle, Player, Pressing,
+    SeasonEconomyReport, SeasonSummary, Tactics, World, WorldGenConfig,
 };
 
 fn main() -> ExitCode {
@@ -31,6 +32,7 @@ fn run() -> Result<(), String> {
     let mut seed = 42u64;
     let mut league_id = 1u32;
     let mut seasons: Option<u8> = None;
+    let mut calibrate_identity = false;
     let mut args = std::env::args().skip(1);
 
     while let Some(arg) = args.next() {
@@ -57,12 +59,19 @@ fn run() -> Result<(), String> {
                 }
                 seasons = Some(parsed);
             }
+            "--calibrate-identity" => {
+                calibrate_identity = true;
+            }
             "--help" | "-h" => {
                 print_help();
                 return Ok(());
             }
             other => return Err(format!("unknown argument: {other}")),
         }
+    }
+
+    if calibrate_identity {
+        return run_identity_calibration(seed);
     }
 
     if let Some(seasons) = seasons {
@@ -914,11 +923,192 @@ fn print_economy_summary(reports: &[SeasonEconomyReport]) {
     }
 }
 
+fn league_average_clubs(world: &World) -> (u32, u32) {
+    let mut ranked: Vec<(u32, f64)> = world
+        .clubs_in_league(1)
+        .map(|club| {
+            let players: Vec<&Player> = world.senior_players_of_club(club.id).collect();
+            let average = players
+                .iter()
+                .map(|player| f64::from(player.hidden.current_ability))
+                .sum::<f64>()
+                / players.len().max(1) as f64;
+            (club.id, average)
+        })
+        .collect();
+    ranked.sort_by(|first, second| {
+        first
+            .1
+            .partial_cmp(&second.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| first.0.cmp(&second.0))
+    });
+    let league_average =
+        ranked.iter().map(|(_, ability)| ability).sum::<f64>() / ranked.len() as f64;
+    ranked.sort_by(|first, second| {
+        (first.1 - league_average)
+            .abs()
+            .partial_cmp(&(second.1 - league_average).abs())
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| first.0.cmp(&second.0))
+    });
+    let first = ranked[0].0;
+    let second = ranked
+        .iter()
+        .find(|(club_id, _)| *club_id != first)
+        .map_or(first, |(club_id, _)| *club_id);
+    (first, second)
+}
+
+fn percentile(values: &mut [f64], fraction: f64) -> f64 {
+    if values.is_empty() {
+        return 0.0;
+    }
+    values.sort_by(|first, second| {
+        first
+            .partial_cmp(second)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let index = ((values.len() - 1) as f64 * fraction).round() as usize;
+    values[index]
+}
+
+fn run_identity_calibration(seed: u64) -> Result<(), String> {
+    let world = generate_world(&WorldGenConfig {
+        seed,
+        ..WorldGenConfig::default()
+    });
+    let (club_id, opponent_id) = league_average_clubs(&world);
+    let formation = sim_core::Formation::FourThreeThree;
+    let opponent_tactics = Tactics::with_formation(sim_core::Formation::FourFourTwo);
+    let opponent = MatchTeam::from_world(&world, opponent_id, opponent_tactics)
+        .map_err(|error| error.to_string())?;
+    let samples = 24usize;
+    println!("OpenFootie identity axis calibration diagnostic");
+    println!("  seed              {seed}");
+    println!(
+        "  average club      {club_id} vs opponent {opponent_id} ({samples} matches per tactic)"
+    );
+    println!();
+    println!("  Mentality Passing  Press   | Poss%  Shots  Drib   xG    Fouls  Recov |  Poss  Press  Tempo  Risk");
+    let mut all_possession = Vec::new();
+    let mut all_shots = Vec::new();
+    let mut all_dribbles = Vec::new();
+    let mut all_fouls = Vec::new();
+    let mut all_recoveries = Vec::new();
+    let mut all_xg = Vec::new();
+    for mentality in Mentality::ALL {
+        for passing in PassingStyle::ALL {
+            for pressing in Pressing::ALL {
+                let tactics = Tactics::new(formation, mentality, passing, pressing);
+                let team = MatchTeam::from_world(&world, club_id, tactics)
+                    .map_err(|error| error.to_string())?;
+                let (
+                    mut possession,
+                    mut shots,
+                    mut dribbles,
+                    mut fouls,
+                    mut recoveries,
+                    mut xg,
+                    mut axes,
+                ) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, [0.0f64; 4]);
+                for index in 0..samples {
+                    let match_seed = seed
+                        .wrapping_add(0x9E37_79B9)
+                        .wrapping_add(index as u64 * 97)
+                        .wrapping_add(mentality as u64 * 1000)
+                        .wrapping_add(passing as u64 * 100)
+                        .wrapping_add(pressing as u64);
+                    let report = simulate_match(MatchConfig::new(
+                        match_seed,
+                        team.clone(),
+                        opponent.clone(),
+                    ))
+                    .map_err(|error| error.to_string())?;
+                    let stats = &report.stats.home;
+                    let team_possession = report.stats.home_possession_percent();
+                    let raw_recoveries =
+                        f64::from(stats.tackles_won) + f64::from(stats.interceptions);
+                    all_possession.push(f64::from(team_possession));
+                    all_shots.push(f64::from(stats.shots));
+                    all_dribbles.push(f64::from(stats.dribbles));
+                    all_fouls.push(f64::from(stats.fouls));
+                    all_recoveries.push(raw_recoveries);
+                    all_xg.push(f64::from(stats.xg));
+                    possession += f64::from(team_possession);
+                    shots += f64::from(stats.shots);
+                    dribbles += f64::from(stats.dribbles);
+                    fouls += f64::from(stats.fouls);
+                    recoveries += raw_recoveries;
+                    xg += f64::from(stats.xg);
+                    let mapped = measure_outcome_axes(stats, team_possession);
+                    for (slot, value) in axes.iter_mut().zip(mapped.values()) {
+                        *slot += f64::from(value);
+                    }
+                }
+                let divisor = samples as f64;
+                println!(
+                    "  {:<9} {:<7} {:<7} | {:5.1} {:6.1} {:5.1} {:5.2} {:6.1} {:6.1} | {:5.1} {:6.1} {:6.1} {:5.1}",
+                    mentality.label(),
+                    passing.label(),
+                    pressing.label(),
+                    possession / divisor,
+                    shots / divisor,
+                    dribbles / divisor,
+                    xg / divisor,
+                    fouls / divisor,
+                    recoveries / divisor,
+                    axes[0] / divisor,
+                    axes[1] / divisor,
+                    axes[2] / divisor,
+                    axes[3] / divisor,
+                );
+            }
+        }
+    }
+    println!();
+    println!("  Observed per-match distributions (all 36 tactical combinations)");
+    let mut labels = [
+        ("possession %", &mut all_possession),
+        ("shots", &mut all_shots),
+        ("dribbles", &mut all_dribbles),
+        ("fouls", &mut all_fouls),
+        ("recoveries", &mut all_recoveries),
+        ("xG", &mut all_xg),
+    ];
+    for (label, values) in &mut labels {
+        let p05 = percentile(values, 0.05);
+        let median = percentile(values, 0.50);
+        let p95 = percentile(values, 0.95);
+        println!(
+            "    {:<13} p05 {:6.2} · median {:6.2} · p95 {:6.2}",
+            label, p05, median, p95
+        );
+    }
+    println!();
+    println!("  Preset intent vs calibrated targets");
+    for preset in sim_core::IdentityPreset::ALL {
+        let tactics = preset.representative_tactics(formation);
+        let intent = measure_intent_axes(tactics);
+        let target = preset.axes();
+        println!(
+            "    {:<22} intent {:>3?}  target {:>3?}",
+            preset.label(),
+            intent.values(),
+            target.values()
+        );
+    }
+    println!();
+    println!("calibration: OK");
+    Ok(())
+}
+
 fn print_help() {
-    println!("Usage: cli-soak [--seed N] [--league ID] [--seasons N]");
+    println!("Usage: cli-soak [--seed N] [--league ID] [--seasons N] [--calibrate-identity]");
     println!();
     println!("  --seed N      Deterministic season seed (default: 42)");
     println!("  --league ID   League to soak in single-season mode (default: 1)");
     println!("  --seasons N   Run an N-season headless career soak instead");
+    println!("  --calibrate-identity  Print the tactical axis calibration diagnostic");
     println!("  -h, --help    Print this help");
 }
