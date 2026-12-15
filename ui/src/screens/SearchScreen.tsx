@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 
 import { commands } from "../bindings";
+import { IdentityFitBadge } from "../components/identity";
 import {
   AlertIcon,
   CheckIcon,
@@ -53,7 +54,7 @@ const POSITION_OPTIONS = [
 ] as const;
 
 const GRID_TEMPLATE =
-  "minmax(150px, 1.55fr) 42px 34px minmax(120px, 1.15fr) 50px 40px 40px 40px 40px 66px 44px 62px";
+  "minmax(150px, 1.3fr) 42px 34px minmax(110px, 0.9fr) 58px 72px 66px 66px 66px 66px 72px 48px 66px";
 
 export function SearchScreen({
   players,
@@ -97,6 +98,7 @@ export function SearchScreen({
   const [freeAgentsOnly, setFreeAgentsOnly] = useState(false);
   const [shortlistOnly, setShortlistOnly] = useState(false);
   const [transferListedOnly, setTransferListedOnly] = useState(false);
+  const [fitsIdentityOnly, setFitsIdentityOnly] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>("ability");
   const [direction, setDirection] = useState<SortDirection>("desc");
   const [actionBusy, setActionBusy] = useState<string | null>(null);
@@ -169,6 +171,7 @@ export function SearchScreen({
       if (freeAgentsOnly && player.clubId !== null) return false;
       if (shortlistOnly && !shortlist.has(player.id)) return false;
       if (transferListedOnly && !player.transferListed) return false;
+      if (fitsIdentityOnly && player.identityFit.tier === "neutral") return false;
       if (tab === "shortlist" && !shortlist.has(player.id)) return false;
       if (position) {
         if (["GK", "DEF", "MID", "ATT"].includes(position)) {
@@ -187,6 +190,12 @@ export function SearchScreen({
     });
 
     return filtered.toSorted((first, second) => {
+      if (fitsIdentityOnly) {
+        const fitRank = (tier: PlayerSummary["identityFit"]["tier"]) =>
+          tier === "strong_fit" ? 0 : tier === "good_fit" ? 1 : 2;
+        const fitComparison = fitRank(first.identityFit.tier) - fitRank(second.identityFit.tier);
+        if (fitComparison !== 0) return fitComparison;
+      }
       let comparison = 0;
       switch (sortKey) {
         case "name":
@@ -227,6 +236,7 @@ export function SearchScreen({
     freeAgentsOnly,
     shortlistOnly,
     transferListedOnly,
+    fitsIdentityOnly,
     shortlist,
     tab,
     sortKey,
@@ -257,6 +267,7 @@ export function SearchScreen({
     setFreeAgentsOnly(false);
     setShortlistOnly(false);
     setTransferListedOnly(false);
+    setFitsIdentityOnly(false);
   };
 
   const activeFilters = [
@@ -273,6 +284,7 @@ export function SearchScreen({
     freeAgentsOnly,
     shortlistOnly,
     transferListedOnly,
+    fitsIdentityOnly,
   ].filter(Boolean).length;
 
   const userListedPlayers = useMemo(
@@ -449,6 +461,11 @@ export function SearchScreen({
                   checked={shortlistOnly}
                   onChange={() => setShortlistOnly((value) => !value)}
                 />
+                <Toggle
+                  label="Fits Club Identity"
+                  checked={fitsIdentityOnly}
+                  onChange={() => setFitsIdentityOnly((value) => !value)}
+                />
               </div>
             </div>
             <div className="mt-2 grid grid-cols-3 gap-2 border-t border-line pt-2 sm:grid-cols-5">
@@ -545,18 +562,19 @@ function PlayerTable({
     >
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
         <div
-          className="sticky top-0 z-10 grid min-w-[740px] border-b border-line bg-ink-850 text-[12px] font-medium uppercase tracking-[0.1em] text-faint"
+          className="sticky top-0 z-10 grid min-w-[960px] border-b border-line bg-ink-850 text-[12px] font-medium uppercase tracking-[0.1em] text-faint"
           style={{ gridTemplateColumns: GRID_TEMPLATE }}
         >
           <SortCell label="Player" active={sortKey === "name"} direction={direction} onClick={() => onSort("name")} />
           <span className="px-1 py-2 text-center">Pos</span>
           <SortCell label="Age" active={sortKey === "age"} direction={direction} onClick={() => onSort("age")} align="right" />
           <span className="px-2 py-2">Club</span>
+          <span className="px-1 py-2 text-center">Fit</span>
           <SortCell label="CA" active={sortKey === "ability"} direction={direction} onClick={() => onSort("ability")} align="right" />
-          <span className="px-1 py-2 text-right">Fin</span>
-          <span className="px-1 py-2 text-right">Pas</span>
-          <span className="px-1 py-2 text-right">Tac</span>
-          <span className="px-1 py-2 text-right">Pac</span>
+          <span className="px-1.5 py-2 text-right">Fin</span>
+          <span className="px-1.5 py-2 text-right">Pas</span>
+          <span className="px-1.5 py-2 text-right">Tac</span>
+          <span className="px-1.5 py-2 text-right">Pac</span>
           <SortCell label="Value" active={sortKey === "value"} direction={direction} onClick={() => onSort("value")} align="right" />
           <SortCell label="Rat" active={sortKey === "rating"} direction={direction} onClick={() => onSort("rating")} align="right" />
           <span className="px-1 py-2 text-center">Actions</span>
@@ -575,7 +593,7 @@ function PlayerTable({
             }
           />
         ) : (
-          <div className="relative min-w-[740px]" style={{ height: `${virtualizer.getTotalSize()}px` }}>
+          <div className="relative min-w-[960px]" style={{ height: `${virtualizer.getTotalSize()}px` }}>
             {virtualizer.getVirtualItems().map((virtualRow) => {
               const player = rows[virtualRow.index];
               if (!player) return null;
@@ -626,7 +644,14 @@ function PlayerTable({
                       <span className="text-faint">Free agent</span>
                     )}
                   </span>
-                  <span className="whitespace-nowrap px-1 text-right tabnum text-paper">
+                  <span className="flex justify-center">
+                    {player.identityFit.tier === "neutral" ? (
+                      <span className="text-[12px] text-faint">—</span>
+                    ) : (
+                      <IdentityFitBadge fit={player.identityFit} />
+                    )}
+                  </span>
+                  <span className="whitespace-nowrap px-2 text-right tabnum text-paper">
                     {player.scouted ? player.currentAbility : `${player.abilityLow}–${player.abilityHigh}`}
                   </span>
                   <AttributeCell player={player} keyName="finishing" />
@@ -710,13 +735,13 @@ function AttributeCell({
 }) {
   if (!player.scouted) {
     return (
-      <span className="whitespace-nowrap px-1 text-right tabnum text-faint">
+      <span className="whitespace-nowrap px-1.5 text-right tabnum text-faint">
         {player.attributesLow[keyName]}–{player.attributesHigh[keyName]}
       </span>
     );
   }
   return (
-    <span className={cn("whitespace-nowrap px-1 text-right tabnum", attributeClass(player.attributes[keyName]))}>
+    <span className={cn("whitespace-nowrap px-1.5 text-right tabnum", attributeClass(player.attributes[keyName]))}>
       {player.attributes[keyName]}
     </span>
   );

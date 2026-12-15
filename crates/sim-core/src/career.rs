@@ -16,6 +16,12 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::attributes::{PlayerArchetype, PositionGroup};
+use crate::identity::{
+    build_match_identity_pulse, default_formation_for_club, evaluate_identity_fit,
+    identity_fit_tier, season_style_profile, ActualStyleProfile, ClubIdentity,
+    ClubIdentityHistoryEntry, IdentityFit, IdentityFitTier, IdentityPreset, MatchIdentityPulse,
+    SeasonStyleAccumulator, SquadEthos, TacticalAxes,
+};
 use crate::inbox::{InboxEntity, InboxItem, InboxKind, MAX_INBOX_ITEMS};
 use crate::market::{
     contract_demand, in_transfer_window, percentile_f64, percentile_i64, player_value, wage_bills,
@@ -23,8 +29,8 @@ use crate::market::{
     TransferKind, TransferRecord,
 };
 use crate::match_engine::{
-    simulate_match, Formation, InjurySeverity, MatchConfig, MatchError, MatchEvent, MatchReport,
-    MatchTeam, Tactics, TeamSide,
+    simulate_match, InjurySeverity, MatchConfig, MatchError, MatchEvent, MatchReport, MatchTeam,
+    Tactics, TeamSide,
 };
 use crate::operations::{
     assistant_morale_bonus, assistant_recovery_bonus, facility_upgrade_preview,
@@ -210,6 +216,13 @@ pub struct MatchDetail {
     pub home: MatchTeamDetail,
     pub away: MatchTeamDetail,
     pub events: Vec<MatchKeyEventRecord>,
+}
+
+/// Both clubs' identity pulses for one completed fixture.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatchIdentityPulsePair {
+    pub home: MatchIdentityPulse,
+    pub away: MatchIdentityPulse,
 }
 
 /// Metadata and team sheets for the user's next interactively played match.
@@ -486,6 +499,18 @@ pub struct Game {
     /// interactive and background matches. Missing on saves predating the field.
     #[serde(default)]
     pub match_details: BTreeMap<FixtureId, MatchDetail>,
+    /// Single-match identity pulses for the current season, keyed by fixture.
+    #[serde(default)]
+    pub match_identity_pulses: BTreeMap<FixtureId, MatchIdentityPulsePair>,
+    /// Rolling per-club style totals for the current season.
+    #[serde(default)]
+    pub season_style: BTreeMap<ClubId, SeasonStyleAccumulator>,
+    /// Archived season-by-season identity snapshots for the managed club.
+    #[serde(default)]
+    pub identity_history: Vec<ClubIdentityHistoryEntry>,
+    /// Whether the Matchday-19 assistant identity check has run this season.
+    #[serde(default)]
+    pub identity_midseason_checked: bool,
     /// Youth-team appearances and ratings for the academy tab.
     #[serde(default)]
     pub academy_stats: BTreeMap<PlayerId, PlayerSeasonStats>,
@@ -622,6 +647,10 @@ impl Game {
             economy_reports: Vec::new(),
             season_summaries: Vec::new(),
             match_details: BTreeMap::new(),
+            match_identity_pulses: BTreeMap::new(),
+            season_style: BTreeMap::new(),
+            identity_history: Vec::new(),
+            identity_midseason_checked: false,
             academy_stats: BTreeMap::new(),
             academy_matches_by_club: BTreeMap::new(),
             academy_goals_by_club: BTreeMap::new(),
@@ -689,6 +718,297 @@ impl Game {
     /// Backfill support data for a save or world created before Phase 9.
     pub fn ensure_support_data(&mut self) {
         crate::generator::seed_world_support(&mut self.world);
+    }
+
+    // ----- Club identity and style map -------------------------------------
+
+    /// The club's identity, falling back to its deterministic seeded default
+    /// for worlds loaded before identity data existed.
+    pub fn club_identity(&self, club_id: ClubId) -> ClubIdentity {
+        if let Some(club) = self.world.club(club_id) {
+            if let Some(identity) = &club.identity {
+                return identity.clone();
+            }
+            let nation_code = self
+                .world
+                .nation(club.nation_id)
+                .map_or("", |nation| nation.code.as_str());
+            return crate::identity::seed_ai_identity(
+                club.id,
+                club.reputation,
+                nation_code,
+                default_formation_for_club(club.id),
+            );
+        }
+        ClubIdentity::from_preset(IdentityPreset::PragmaticGrind, SquadEthos::BalancedCore)
+    }
+
+    /// Rolling season actual style versus target for any club.
+    pub fn club_style_profile(&self, club_id: ClubId) -> ActualStyleProfile {
+        let identity = self.club_identity(club_id);
+        season_style_profile(&identity, self.season_style.get(&club_id))
+    }
+
+    /// Archived identity snapshots for the managed club, oldest first.
+    pub fn club_identity_history(&self) -> &[ClubIdentityHistoryEntry] {
+        &self.identity_history
+    }
+
+    /// One club's identity pulse from a completed fixture, if it was measured.
+    pub fn match_identity_pulse(
+        &self,
+        fixture_id: FixtureId,
+        club_id: ClubId,
+    ) -> Option<&MatchIdentityPulse> {
+        let pair = self.match_identity_pulses.get(&fixture_id)?;
+        if pair.home.club_id == club_id {
+            Some(&pair.home)
+        } else if pair.away.club_id == club_id {
+            Some(&pair.away)
+        } else {
+            None
+        }
+    }
+
+    /// Replace a club's identity after validating its axes.
+    pub fn set_club_identity(
+        &mut self,
+        club_id: ClubId,
+        identity: ClubIdentity,
+    ) -> Result<ClubIdentity, CareerError> {
+        identity.validate().map_err(CareerError::InvalidState)?;
+        let club = self
+            .world
+            .clubs
+            .iter_mut()
+            .find(|club| club.id == club_id)
+            .ok_or(CareerError::UnknownClub { club_id })?;
+        club.identity = Some(identity.clone());
+        Ok(identity)
+    }
+
+    /// Update the managed club's identity. A modelled preset refreshes the
+    /// target axes; Custom keeps the supplied (clamped) axes.
+    pub fn set_user_identity(
+        &mut self,
+        preset: IdentityPreset,
+        custom_axes: Option<TacticalAxes>,
+        squad_ethos: SquadEthos,
+    ) -> Result<ClubIdentity, CareerError> {
+        let current = self.club_identity(self.user_club_id);
+        let axes = match (preset, custom_axes) {
+            (IdentityPreset::Custom, Some(axes)) => axes.clamped(),
+            (IdentityPreset::Custom, None) => current.axes,
+            _ => preset.axes(),
+        };
+        let identity = ClubIdentity::new(preset, axes, squad_ethos);
+        self.set_club_identity(self.user_club_id, identity)
+    }
+
+    /// Transparent fit of a player against the managed club's identity.
+    pub fn identity_fit_for_player(&self, player: &Player) -> IdentityFit {
+        let identity = self.club_identity(self.user_club_id);
+        evaluate_identity_fit(player, &identity)
+    }
+
+    /// Transparent fit of a player id against the managed club's identity.
+    pub fn identity_fit(&self, player_id: PlayerId) -> Option<IdentityFit> {
+        let player = self.world.player(player_id)?;
+        Some(self.identity_fit_for_player(player))
+    }
+
+    /// True once a club has at least five league matches and >=75% alignment.
+    pub fn identity_perk_active(&self, club_id: ClubId) -> bool {
+        self.club_style_profile(club_id).perk_active
+    }
+
+    fn team_identity_metrics(
+        &self,
+        team: &MatchTeam,
+        ratings: &[PlayerMatchRating],
+    ) -> (f32, u16, u16) {
+        let mut age_sum = 0.0f32;
+        let mut age_count = 0u32;
+        for player_id in &team.starters {
+            if let Some(player) = self.world.player(*player_id) {
+                age_sum += f32::from(player.age);
+                age_count += 1;
+            }
+        }
+        let average_age = if age_count == 0 {
+            0.0
+        } else {
+            age_sum / age_count as f32
+        };
+        let mut u23_minutes = 0u32;
+        let mut total_minutes = 0u32;
+        for rating in ratings
+            .iter()
+            .filter(|rating| rating.club_id == team.club_id)
+        {
+            total_minutes = total_minutes.saturating_add(u32::from(rating.minutes));
+            if let Some(player) = self.world.player(rating.player_id) {
+                if player.age <= 23 || player.squad_tier == SquadTier::Academy {
+                    u23_minutes = u23_minutes.saturating_add(u32::from(rating.minutes));
+                }
+            }
+        }
+        (
+            average_age,
+            u23_minutes.min(u32::from(u16::MAX)) as u16,
+            total_minutes.min(u32::from(u16::MAX)) as u16,
+        )
+    }
+
+    fn record_match_identity(&mut self, played: &PlayedFixture, ratings: &[PlayerMatchRating]) {
+        let home_possession = played.report.stats.home_possession_percent();
+        let away_possession = 100.0 - home_possession;
+        let home_metrics = self.team_identity_metrics(&played.home_team, ratings);
+        let away_metrics = self.team_identity_metrics(&played.away_team, ratings);
+        let home_identity = self.club_identity(played.home_club_id);
+        let away_identity = self.club_identity(played.away_club_id);
+        let home_pulse = build_match_identity_pulse(
+            played.home_club_id,
+            &home_identity,
+            played.home_team.tactics,
+            &played.report.stats.home,
+            home_possession,
+            home_metrics.0,
+            home_metrics.1,
+            home_metrics.2,
+        );
+        let away_pulse = build_match_identity_pulse(
+            played.away_club_id,
+            &away_identity,
+            played.away_team.tactics,
+            &played.report.stats.away,
+            away_possession,
+            away_metrics.0,
+            away_metrics.1,
+            away_metrics.2,
+        );
+        for (club_id, pulse, metrics) in [
+            (played.home_club_id, home_pulse.clone(), home_metrics),
+            (played.away_club_id, away_pulse.clone(), away_metrics),
+        ] {
+            self.season_style
+                .entry(club_id)
+                .or_default()
+                .record(pulse.axes, metrics.0, metrics.1, metrics.2);
+        }
+        self.match_identity_pulses.insert(
+            played.fixture_id,
+            MatchIdentityPulsePair {
+                home: home_pulse,
+                away: away_pulse,
+            },
+        );
+    }
+
+    fn maybe_identity_midseason_note(&mut self, report: &mut DayReport) {
+        if self.identity_midseason_checked {
+            return;
+        }
+        let Some(row) = self.user_table().row(self.user_club_id) else {
+            return;
+        };
+        let played = row.played;
+        if played < 19 {
+            return;
+        }
+        self.identity_midseason_checked = true;
+        let profile = self.club_style_profile(self.user_club_id);
+        if profile.matches < 5 || profile.alignment_score >= 65 {
+            return;
+        }
+        let identity = self.club_identity(self.user_club_id);
+        let Some((axis, actual, target)) = identity.adjacent_axis(&profile) else {
+            return;
+        };
+        let assistant = self
+            .world
+            .staff_of_club(self.user_club_id)
+            .find(|member| member.role == StaffRole::AssistantManager)
+            .map_or_else(
+                || "Assistant Manager".to_string(),
+                |member| member.name.clone(),
+            );
+        let club_name = self.user_club().name.clone();
+        let wanted = if actual < target {
+            axis.right_label()
+        } else {
+            axis.left_label()
+        };
+        let first = format!(
+            "{assistant}: our identity alignment is {}% — {} is {} against a target of {}.",
+            profile.alignment_score,
+            axis.label().to_lowercase(),
+            actual,
+            target
+        );
+        let second = format!(
+            "{} asks for {}; adjust the tactics or the style map to close the gap.",
+            identity.preset.label(),
+            wanted.to_lowercase()
+        );
+        self.push_inbox(
+            report,
+            InboxKind::IdentityReview,
+            format!("Assistant's identity note — Matchday {played}"),
+            vec![first, second],
+            vec![InboxEntity::club(self.user_club_id, club_name)],
+        );
+    }
+
+    fn archive_season_identity(&mut self, summary: &SeasonSummary, report: &mut DayReport) {
+        let identity = self.club_identity(self.user_club_id);
+        let profile = self.club_style_profile(self.user_club_id);
+        if profile.matches == 0 {
+            return;
+        }
+        let entry = ClubIdentityHistoryEntry {
+            season_start_year: self.season_start_year,
+            season_label: summary.season_label.clone(),
+            preset: identity.preset,
+            target_axes: identity.axes,
+            actual_axes: profile.axes,
+            squad_ethos: identity.squad_ethos,
+            alignment_score: profile.alignment_score,
+            league_position: (summary.user_position > 0).then_some(summary.user_position),
+        };
+        if let Some(existing) = self
+            .identity_history
+            .iter_mut()
+            .find(|entry| entry.season_start_year == self.season_start_year)
+        {
+            *existing = entry;
+        } else {
+            self.identity_history.push(entry);
+        }
+        let club_name = self.user_club().name.clone();
+        let first = format!(
+            "{club_name} finished {} with {}% alignment to {} · {}.",
+            ordinal(summary.user_position),
+            profile.alignment_score,
+            identity.preset.label(),
+            identity.squad_ethos.label()
+        );
+        let second = match identity.adjacent_axis(&profile) {
+            Some((axis, actual, target)) if actual != target => format!(
+                "Biggest gap: {} at {} against a target of {}.",
+                axis.label().to_lowercase(),
+                actual,
+                target
+            ),
+            _ => "The style map is on target across all four axes.".to_string(),
+        };
+        self.push_inbox(
+            report,
+            InboxKind::IdentityReview,
+            format!("Identity review — {}", summary.season_label),
+            vec![first, second],
+            vec![InboxEntity::club(self.user_club_id, club_name)],
+        );
     }
 
     /// Youth matches played by one club's academy this season.
@@ -1968,6 +2288,8 @@ impl Game {
             self.maybe_training_injury(&mut report);
         }
 
+        self.maybe_identity_midseason_note(&mut report);
+
         if self.maybe_transfer_offer(&mut report) {
             report.transfer_offer_received = true;
         }
@@ -2176,6 +2498,7 @@ impl Game {
             CareerError::InvalidState(format!("fixture {fixture_id} did not commit a result"))
         })?;
         day.user_match = Some(summary.clone());
+        self.maybe_identity_midseason_note(&mut day);
         self.add_user_match_report(fixture_id, &match_news.1, &ratings, &summary, &mut day);
         self.add_league_roundup(&summary, &mut day);
         day.stop = Some(StopReason::UserMatch);
@@ -2369,7 +2692,7 @@ impl Game {
         if club_id == self.user_club_id {
             return self.user_tactics;
         }
-        let formation = Formation::ALL[(club_id as usize) % Formation::ALL.len()];
+        let formation = default_formation_for_club(club_id);
         Tactics::with_formation(formation)
     }
 
@@ -2546,6 +2869,7 @@ impl Game {
             .saturating_add(played.report.total_goals().into());
 
         let ratings = rate_match(&played.report, &played.home_team, &played.away_team);
+        self.record_match_identity(&played, &ratings);
         let debuts = self.detect_debuts(&played, &ratings);
         record_match_stats(&mut self.player_stats, &ratings);
         self.apply_match_fitness(&ratings, player_index);
@@ -3109,7 +3433,15 @@ impl Game {
             }
         }
 
-        let demand = contract_demand(player, self.user_club(), terms.role);
+        let base_demand = contract_demand(player, self.user_club(), terms.role);
+        let identity = self.club_identity(self.user_club_id);
+        let strong_fit =
+            evaluate_identity_fit(player, &identity).tier == IdentityFitTier::StrongFit;
+        let demand = if strong_fit && self.identity_perk_active(self.user_club_id) {
+            base_demand.saturating_mul(94) / 100
+        } else {
+            base_demand
+        };
         if terms.role == SquadRole::Prospect
             && player.age > 22
             && player.hidden.current_ability > 110
@@ -3479,8 +3811,10 @@ impl Game {
             .collect();
         let ceiling = crate::market::ability_ceiling(&club);
         let floor = crate::market::ability_floor(&club);
+        let identity = club.identity.clone();
         let mut best: Option<AiTarget> = None;
         let mut best_score = i32::MIN;
+        let mut best_fit_rank = 0u8;
         for player in &self.world.players {
             if player.club_id == Some(club_id) || recently_moved.contains(&player.id) {
                 continue;
@@ -3602,17 +3936,34 @@ impl Game {
                 score += 12;
             }
             score -= (demand / 5_000) as i32;
-            if score > best_score {
-                best_score = score;
-                best = Some(AiTarget {
-                    player_id: player.id,
-                    seller_id: target_club_id,
-                    fee,
-                    wage: demand.min(wage_room),
-                    years: 3,
-                    role,
-                });
+            if score < best_score {
+                continue;
             }
+            let mut fit_rank = 0u8;
+            if score == best_score {
+                // Tie-break only: identity is a subtle preference when every
+                // other squad-building factor is already level.
+                if let Some(identity) = &identity {
+                    fit_rank = match identity_fit_tier(player, identity) {
+                        IdentityFitTier::StrongFit => 2,
+                        IdentityFitTier::GoodFit => 1,
+                        IdentityFitTier::Neutral => 0,
+                    };
+                }
+                if fit_rank <= best_fit_rank {
+                    continue;
+                }
+            }
+            best_score = score;
+            best_fit_rank = fit_rank;
+            best = Some(AiTarget {
+                player_id: player.id,
+                seller_id: target_club_id,
+                fee,
+                wage: demand.min(wage_room),
+                years: 3,
+                role,
+            });
         }
         let Some(target) = best else {
             return None;
@@ -3848,19 +4199,30 @@ impl Game {
                 )
             })
             .collect();
+        let identity_perks: HashMap<ClubId, bool> = self
+            .world
+            .clubs
+            .iter()
+            .map(|club| (club.id, self.identity_perk_active(club.id)))
+            .collect();
         for player in &mut self.world.players {
             let Some(club_id) = player.club_id else {
                 continue;
             };
             let (assistant, training) = support.get(&club_id).copied().unwrap_or((0, 0));
+            let perk = identity_perks.get(&club_id).copied().unwrap_or(false);
             let form_chance = 12 + u32::from(assistant) * 3 + u32::from(training) / 2;
             if player.form < 12 && self.rng.chance(form_chance) {
                 player.form = player.form.saturating_add(1).min(20);
             }
-            let morale_chance =
-                10 + u32::from(assistant) * 3 + u32::from(assistant_morale_bonus(assistant));
-            if player.morale < 14 && self.rng.chance(morale_chance) {
-                player.morale = player.morale.saturating_add(1).min(20);
+            let morale_cap = if perk { 15 } else { 14 };
+            let morale_chance = 10
+                + u32::from(assistant) * 3
+                + u32::from(assistant_morale_bonus(assistant))
+                + if perk { 10 } else { 0 };
+            if player.morale < morale_cap && self.rng.chance(morale_chance) {
+                let step = if perk { 2 } else { 1 };
+                player.morale = player.morale.saturating_add(step).min(20);
             }
         }
     }
@@ -4276,6 +4638,7 @@ impl Game {
         if summary.matches > 0 {
             self.add_season_review(&summary, report);
             self.add_season_awards(&summary.awards, report);
+            self.archive_season_identity(&summary, report);
         }
 
         // End-of-season revenue is paid against the table that just finished,
@@ -4340,6 +4703,9 @@ impl Game {
         self.tables = build_tables(&self.world, &season_label);
         self.player_stats.clear();
         self.match_details.clear();
+        self.match_identity_pulses.clear();
+        self.season_style.clear();
+        self.identity_midseason_checked = false;
         self.academy_stats.clear();
         self.academy_matches_by_club.clear();
         self.academy_goals_by_club.clear();
@@ -5652,6 +6018,11 @@ impl Game {
         self.world
             .validate()
             .map_err(|error| CareerError::InvalidState(error.to_string()))?;
+        for club in &self.world.clubs {
+            if let Some(identity) = &club.identity {
+                identity.validate().map_err(CareerError::InvalidState)?;
+            }
+        }
         if self.world.club(self.user_club_id).is_none() {
             return Err(CareerError::UnknownClub {
                 club_id: self.user_club_id,
@@ -5830,6 +6201,20 @@ impl Game {
             if pair[0].season_start_year >= pair[1].season_start_year {
                 return Err(CareerError::InvalidState(
                     "economy reports are not in season order".to_string(),
+                ));
+            }
+        }
+        for pair in self.identity_history.windows(2) {
+            if pair[0].season_start_year >= pair[1].season_start_year {
+                return Err(CareerError::InvalidState(
+                    "identity history is not in season order".to_string(),
+                ));
+            }
+        }
+        if let Some(last) = self.identity_history.last() {
+            if last.season_start_year >= self.season_start_year {
+                return Err(CareerError::InvalidState(
+                    "an archived identity season is not in the past".to_string(),
                 ));
             }
         }
@@ -6162,6 +6547,7 @@ fn ordinal(value: u16) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Formation;
 
     fn game() -> Game {
         Game::new(NewGameConfig::default()).expect("new game")
@@ -6983,6 +7369,125 @@ mod tests {
             .inbox
             .iter()
             .any(|item| item.kind == InboxKind::FacilityUpdate));
+    }
+
+    #[test]
+    fn completed_matches_record_identity_pulses_and_rolling_style() {
+        let mut game = game();
+        let report = advance_until_user_match(&mut game);
+        let user_match = report.user_match.expect("user match summary");
+        assert!(game
+            .match_identity_pulses
+            .contains_key(&user_match.fixture_id));
+        let pulse = game
+            .match_identity_pulse(user_match.fixture_id, game.user_club_id)
+            .expect("user match pulse");
+        assert!(pulse.alignment_score <= 100);
+        assert!(!pulse.axes.values().is_empty());
+        assert!((2..=3).contains(&pulse.tags.len()));
+        let profile = game.club_style_profile(game.user_club_id);
+        assert!(profile.matches >= 1);
+        assert!(profile.average_xi_age > 16.0);
+        assert!(profile.u23_minutes_percent >= 0.0);
+    }
+
+    #[test]
+    fn season_rollover_archives_identity_history_and_review() {
+        let mut game = game();
+        advance_until_user_match(&mut game);
+        let mut report = DayReport::new(game.date, game.date);
+        game.rollover_season(&mut report).expect("rollover");
+        assert_eq!(game.identity_history.len(), 1);
+        let entry = &game.identity_history[0];
+        assert_eq!(entry.season_start_year, 2025);
+        assert_eq!(entry.season_label, "2025/26");
+        assert!(entry.alignment_score <= 100);
+        assert!(entry.league_position.is_some());
+        assert!(report
+            .new_inbox
+            .iter()
+            .any(|item| item.kind == InboxKind::IdentityReview));
+        assert!(game.match_identity_pulses.is_empty());
+        assert!(game.season_style.is_empty());
+        game.validate().expect("rolled game remains valid");
+    }
+
+    #[test]
+    fn identity_perk_activates_after_five_matches_and_midseason_drift_sends_a_note() {
+        let mut game = game();
+        let user_club_id = game.user_club_id;
+        let identity = game.club_identity(user_club_id);
+        let mut accumulator = SeasonStyleAccumulator::default();
+        for _ in 0..4 {
+            accumulator.record(identity.axes, 25.5, 200, 990);
+        }
+        game.season_style.insert(user_club_id, accumulator);
+        assert!(!game.identity_perk_active(user_club_id));
+        let entry = game.season_style.get_mut(&user_club_id).expect("style");
+        entry.record(identity.axes, 25.5, 200, 990);
+        assert_eq!(game.club_style_profile(user_club_id).matches, 5);
+        assert!(game.identity_perk_active(user_club_id));
+
+        // Now drift completely away from the target and reach Matchday 19.
+        let clashing = TacticalAxes::new(
+            100 - identity.axes.possession,
+            100 - identity.axes.pressing,
+            100 - identity.axes.tempo,
+            100 - identity.axes.attacking_risk,
+        );
+        let mut accumulator = SeasonStyleAccumulator::default();
+        for _ in 0..19 {
+            accumulator.record(clashing, 33.0, 0, 990);
+        }
+        game.season_style.insert(user_club_id, accumulator);
+        let league_id = game.user_league_id();
+        if let Some(row) = game.tables.get_mut(&league_id).and_then(|table| {
+            table
+                .rows
+                .iter_mut()
+                .find(|row| row.club_id == user_club_id)
+        }) {
+            row.played = 19;
+        }
+        let mut report = DayReport::new(game.date, game.date);
+        game.maybe_identity_midseason_note(&mut report);
+        let note = report
+            .new_inbox
+            .iter()
+            .find(|item| item.kind == InboxKind::IdentityReview)
+            .expect("mid-season identity note");
+        assert_eq!(note.body.len(), 2);
+        assert!(note.headline.contains("Matchday 19"));
+    }
+
+    #[test]
+    fn identity_presets_and_custom_axes_are_editable_and_validated() {
+        let mut game = game();
+        let before = game.club_identity(game.user_club_id);
+        let updated = game
+            .set_user_identity(
+                IdentityPreset::ControlledPossession,
+                None,
+                SquadEthos::YouthFirst,
+            )
+            .expect("preset update");
+        assert_eq!(updated.preset, IdentityPreset::ControlledPossession);
+        assert_eq!(updated.axes, IdentityPreset::ControlledPossession.axes());
+        assert_ne!(updated.axes, before.axes);
+        let custom = game
+            .set_user_identity(
+                IdentityPreset::Custom,
+                Some(TacticalAxes::new(11, 22, 33, 44)),
+                SquadEthos::WinNow,
+            )
+            .expect("custom update");
+        assert_eq!(custom.preset, IdentityPreset::Custom);
+        assert_eq!(custom.axes, TacticalAxes::new(11, 22, 33, 44));
+        assert_eq!(custom.squad_ethos, SquadEthos::WinNow);
+        let fit = game.identity_fit_for_player(&game.world.players[0]);
+        assert!(!fit.reasons.is_empty());
+        assert!(fit.reasons.len() <= 2);
+        game.validate().expect("identity edits stay valid");
     }
 
     #[test]

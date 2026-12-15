@@ -5,11 +5,14 @@ use std::fs;
 use std::path::Path;
 
 use rusqlite::OptionalExtension;
-use sim_core::{GameDate, League, Nation, Player, World};
+use sim_core::{
+    default_formation_for_club, seed_ai_identity, GameDate, League, Nation, Player, World,
+};
 
 use super::model::{
-    position_slug, PackAttributes, PackClub, PackClubColors, PackFile, PackHiddenAttributes,
-    PackLeague, PackManifest, PackNation, PackPlayer, PackStadium, WorldPackFiles,
+    position_slug, PackAttributes, PackClub, PackClubColors, PackClubIdentity, PackFile,
+    PackHiddenAttributes, PackLeague, PackManifest, PackNation, PackPlayer, PackStadium,
+    WorldPackFiles,
 };
 use super::slug::{slugify, SlugFactory, MAX_SLUG_LENGTH};
 use super::{ExportReport, WorldPackError, PACK_SCHEMA_VERSION};
@@ -201,6 +204,27 @@ fn world_to_pack(
                 primary: club.colors.primary.to_hex(),
                 secondary: club.colors.secondary.to_hex(),
             },
+            identity: Some({
+                let identity = club.identity.clone().unwrap_or_else(|| {
+                    let code = world
+                        .nation(club.nation_id)
+                        .map_or("", |nation| nation.code.as_str());
+                    seed_ai_identity(
+                        club.id,
+                        club.reputation,
+                        code,
+                        default_formation_for_club(club.id),
+                    )
+                });
+                PackClubIdentity {
+                    preset: identity.preset.code().to_string(),
+                    possession: i64::from(identity.axes.possession),
+                    pressing: i64::from(identity.axes.pressing),
+                    tempo: i64::from(identity.axes.tempo),
+                    attacking_risk: i64::from(identity.axes.attacking_risk),
+                    squad_ethos: identity.squad_ethos.code().to_string(),
+                }
+            }),
         })
         .collect();
 

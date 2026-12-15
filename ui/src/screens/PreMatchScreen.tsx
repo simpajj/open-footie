@@ -12,7 +12,8 @@ import {
   type Navigate,
 } from "../components/ui";
 import { cn, formatDate, ordinal } from "../lib/format";
-import { sortPlayersByPosition } from "../lib/formation";
+import { autoPickLineup, formationSlots, sortPlayersByPosition } from "../lib/formation";
+import { familiarity } from "../lib/player";
 import type {
   LiveMatch,
   MatchPreview,
@@ -217,6 +218,14 @@ export function PreMatchScreen({
 
   const updateTactics = (patch: Partial<JitTactics>) => {
     if (busy) return;
+    if (patch.formation && patch.formation !== effectiveTactics.formation) {
+      const squad = [...previewSide.xi, ...previewSide.bench];
+      const nextLineup = autoPickLineup(squad, patch.formation);
+      if (nextLineup.length === 11) {
+        setLineup(nextLineup);
+        setSelectedSwap(null);
+      }
+    }
     setTactics((current) => ({ ...(current ?? defaultTactics), ...patch }));
   };
 
@@ -475,14 +484,24 @@ function XiPanel({
         <span className="min-w-0 flex-1">PLAYER</span>
         <span className="w-[92px] shrink-0 text-center">COND</span>
       </div>
-      {side.xi.map((player) => (
-        <XiPlayerRow key={player.id} player={player} />
+      {side.xi.map((player, index) => (
+        <XiPlayerRow
+          key={player.id}
+          player={player}
+          assignedPosition={formationSlots(side.formation)[index]?.position}
+        />
       ))}
     </Panel>
   );
 }
 
-function XiPlayerRow({ player }: { player: MatchPreviewPlayer }) {
+function XiPlayerRow({
+  player,
+  assignedPosition,
+}: {
+  player: MatchPreviewPlayer;
+  assignedPosition?: string;
+}) {
   return (
     <div className="flex h-[34px] items-center gap-1.5 border-b border-line-soft px-2.5 text-[13px] last:border-b-0">
       <PositionBadge
@@ -490,9 +509,28 @@ function XiPlayerRow({ player }: { player: MatchPreviewPlayer }) {
         group={player.positionGroup}
         className="min-w-[30px] shrink-0 px-0.5"
       />
+      <AssignedSlotChip assigned={assignedPosition} natural={player.position} />
       <span className="min-w-0 flex-1 truncate font-medium text-paper">{player.name}</span>
       <ConditionBar value={Math.round(player.condition)} className="w-[92px] shrink-0" />
     </div>
+  );
+}
+
+function AssignedSlotChip({ assigned, natural }: { assigned?: string; natural: string }) {
+  if (!assigned || assigned === natural) return null;
+  const fit = familiarity(assigned, natural);
+  return (
+    <span
+      title={`Assigned slot: ${assigned} · natural position: ${natural}`}
+      className={cn(
+        "inline-flex h-[19px] min-w-[34px] shrink-0 items-center justify-center rounded border px-1 text-[11px] font-semibold tabnum",
+        fit === "accomplished"
+          ? "border-amber-400/35 bg-amber-400/10 text-amber-300"
+          : "border-red-400/35 bg-red-400/10 text-red-300",
+      )}
+    >
+      → {assigned}
+    </span>
   );
 }
 
@@ -605,10 +643,11 @@ function UserXiPanel({
             <span>Starting XI</span>
             <span className="tabnum text-faint">{starters.length}</span>
           </div>
-          {starters.map((player) => (
+          {starters.map((player, index) => (
             <SwapPlayerRow
               key={player.id}
               player={player}
+              assignedPosition={formationSlots(tactics.formation)[index]?.position}
               selected={selectedSwap?.starter === true && selectedSwap.id === player.id}
               eligible={selectedSwap?.starter === false}
               onClick={() => onSelect(player.id, true)}
@@ -671,11 +710,13 @@ function JitSelect({
 
 function SwapPlayerRow({
   player,
+  assignedPosition,
   selected,
   eligible,
   onClick,
 }: {
   player: MatchPreviewPlayer;
+  assignedPosition?: string;
   selected: boolean;
   eligible: boolean;
   onClick: () => void;
@@ -700,6 +741,7 @@ function SwapPlayerRow({
         group={player.positionGroup}
         className="min-w-[30px] shrink-0 px-0.5"
       />
+      <AssignedSlotChip assigned={assignedPosition} natural={player.position} />
       <span className={cn("min-w-0 flex-1 truncate font-medium", selected ? "text-amber-100" : "text-paper")}>
         {player.name}
         {player.injured ? <span className="ml-1.5 text-[12px] font-semibold text-red-300">INJ</span> : null}

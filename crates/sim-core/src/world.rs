@@ -10,6 +10,7 @@ use std::fmt;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::attributes::{Attributes, HiddenAttributes, PlayerArchetype, Position};
+use crate::identity::ClubIdentity;
 use crate::operations::{ClubFacilities, FacilityTrack, SquadTier, Staff, StaffRole};
 use crate::schedule::{verify_league_schedule, ScheduleError};
 use crate::GameDate;
@@ -134,6 +135,10 @@ pub struct Club {
     pub wage_budget: u32,
     pub stadium: Stadium,
     pub colors: ClubColors,
+    /// Intended style and squad-building identity. Optional only so pre-Phase-10
+    /// world packs and legacy saves can be upgraded deterministically on load.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<ClubIdentity>,
 }
 
 /// A player contract and everything a manager needs to judge him at a glance.
@@ -471,6 +476,11 @@ impl World {
                     "club {} has an invalid stadium",
                     club.id
                 )));
+            }
+            if let Some(identity) = &club.identity {
+                identity.validate().map_err(|message| {
+                    WorldError::Invalid(format!("club {} identity: {message}", club.id))
+                })?;
             }
 
             let league = leagues.get(&club.league_id).ok_or_else(|| {

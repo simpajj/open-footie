@@ -113,7 +113,117 @@ impl Database {
             ],
         )?;
 
-        self.save_summary_by_name(name)
+        let summary = self.save_summary_by_name(name)?;
+        self.sync_game_identity_rows(summary.id, game)?;
+        Ok(summary)
+    }
+
+    /// Keep the queryable identity tables in step with the JSON career payload.
+    fn sync_game_identity_rows(&self, save_id: i64, game: &Game) -> Result<(), DbError> {
+        let connection = self.connection();
+        for table in [
+            "club_identities",
+            "match_identity_pulses",
+            "club_identity_history",
+        ] {
+            connection.execute(
+                &format!("DELETE FROM {table} WHERE owner_kind = 'save' AND owner_id = ?1"),
+                [save_id],
+            )?;
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO club_identities (
+                     owner_kind, owner_id, club_id, preset, possession, pressing,
+                     tempo, attacking_risk, squad_ethos
+                 ) VALUES ('save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?;
+            for club in &game.world.clubs {
+                let identity = game.club_identity(club.id);
+                insert.execute(params![
+                    save_id,
+                    i64::from(club.id),
+                    identity.preset.code(),
+                    i64::from(identity.axes.possession),
+                    i64::from(identity.axes.pressing),
+                    i64::from(identity.axes.tempo),
+                    i64::from(identity.axes.attacking_risk),
+                    identity.squad_ethos.code()
+                ])?;
+            }
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO match_identity_pulses (
+                     owner_kind, owner_id, fixture_id, club_id, season_start_year,
+                     matchday, alignment_score, possession, pressing, tempo,
+                     attacking_risk, tags_json
+                 ) VALUES ('save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            )?;
+            for (fixture_id, pair) in &game.match_identity_pulses {
+                let fixture = game
+                    .world
+                    .fixtures
+                    .iter()
+                    .find(|fixture| fixture.id == *fixture_id);
+                let season_start_year =
+                    fixture.map_or(game.season_start_year, |fixture| fixture.season_start_year);
+                let matchday = fixture.map_or(0, |fixture| fixture.matchday);
+                for pulse in [&pair.home, &pair.away] {
+                    let tags = pulse.tags.iter().map(|tag| tag.code()).collect::<Vec<_>>();
+                    let tags_json =
+                        serde_json::to_string(&tags).unwrap_or_else(|_| "[]".to_string());
+                    insert.execute(params![
+                        save_id,
+                        i64::from(*fixture_id),
+                        i64::from(pulse.club_id),
+                        i64::from(season_start_year),
+                        i64::from(matchday),
+                        i64::from(pulse.alignment_score),
+                        i64::from(pulse.axes.possession),
+                        i64::from(pulse.axes.pressing),
+                        i64::from(pulse.axes.tempo),
+                        i64::from(pulse.axes.attacking_risk),
+                        tags_json
+                    ])?;
+                }
+            }
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO club_identity_history (
+                     owner_kind, owner_id, club_id, season_start_year, season_label,
+                     preset, target_possession, target_pressing, target_tempo,
+                     target_attacking_risk, actual_possession, actual_pressing,
+                     actual_tempo, actual_attacking_risk, squad_ethos,
+                     alignment_score, league_position
+                 ) VALUES (
+                     'save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
+                     ?14, ?15, ?16
+                 )",
+            )?;
+            for entry in &game.identity_history {
+                insert.execute(params![
+                    save_id,
+                    i64::from(game.user_club_id),
+                    i64::from(entry.season_start_year),
+                    &entry.season_label,
+                    entry.preset.code(),
+                    i64::from(entry.target_axes.possession),
+                    i64::from(entry.target_axes.pressing),
+                    i64::from(entry.target_axes.tempo),
+                    i64::from(entry.target_axes.attacking_risk),
+                    i64::from(entry.actual_axes.possession),
+                    i64::from(entry.actual_axes.pressing),
+                    i64::from(entry.actual_axes.tempo),
+                    i64::from(entry.actual_axes.attacking_risk),
+                    entry.squad_ethos.code(),
+                    i64::from(entry.alignment_score),
+                    entry.league_position.map(i64::from)
+                ])?;
+            }
+        }
+        Ok(())
     }
 
     /// Load a save by id. The world and game invariants are revalidated before
@@ -146,6 +256,9 @@ impl Database {
         game.ensure_support_data();
         game.validate()
             .map_err(|error| DbError::CorruptSave(error.to_string()))?;
+        // Keep the queryable identity tables in sync after upgrading a legacy
+        // payload with deterministically seeded club identities.
+        self.sync_game_identity_rows(save_id, &game)?;
         let mut summary = self.save_summary(save_id)?;
         if !summary.editor_enabled {
             game.editor_enabled = false;
@@ -301,7 +414,7 @@ mod tests {
             }
         }
         let legacy_json = serde_json::to_string(&value).expect("legacy json");
-        let mut database = Database::open_in_memory().expect("database");
+        let database = Database::open_in_memory().expect("database");
         database
             .connection()
             .execute(
@@ -427,6 +540,127 @@ mod tests {
                 .expect("summary")
                 .editor_enabled
         );
+    }
+
+    #[test]
+    fn a_pre_phase_ten_save_loads_with_seeded_club_identities() {
+        let game = fresh_game();
+        let expected_id = game.club_identity(game.user_club_id);
+        let mut value = serde_json::to_value(&game).expect("serialize game");
+        let object = value.as_object_mut().expect("game object");
+        for key in [
+            "match_identity_pulses",
+            "season_style",
+            "identity_history",
+            "identity_midseason_checked",
+        ] {
+            object.remove(key);
+        }
+        if let Some(world) = value
+            .get_mut("world")
+            .and_then(|world| world.as_object_mut())
+        {
+            if let Some(clubs) = world
+                .get_mut("clubs")
+                .and_then(|clubs| clubs.as_array_mut())
+            {
+                for club in clubs {
+                    if let Some(club) = club.as_object_mut() {
+                        club.remove("identity");
+                    }
+                }
+            }
+        }
+        let legacy_json = serde_json::to_string(&value).expect("legacy json");
+        let database = Database::open_in_memory().expect("database");
+        database
+            .connection()
+            .execute(
+                "INSERT INTO game_saves (
+                     name, manager_name, club_id, club_name, season_label, game_date,
+                     format_version, is_auto, editor_enabled, state_json
+                 ) VALUES ('Legacy 9', 'Old Manager', 1, 'Old Club', '2025/26',
+                           '2025-07-01', 1, 0, 1, ?1)",
+                [&legacy_json],
+            )
+            .expect("insert legacy save");
+        let loaded = database.load_game(1).expect("legacy save loads");
+        assert!(loaded
+            .game
+            .world
+            .clubs
+            .iter()
+            .all(|club| club.identity.is_some()));
+        assert_eq!(loaded.game.club_identity(game.user_club_id), expected_id);
+        loaded.game.validate().expect("seeded legacy game is valid");
+        let identities: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM club_identities
+                 WHERE owner_kind = 'save' AND owner_id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .expect("seeded identity count");
+        assert_eq!(identities, loaded.game.world.clubs.len() as i64);
+    }
+
+    #[test]
+    fn identity_rows_are_synced_with_the_save_payload() {
+        let mut game = fresh_game();
+        let _ = game.advance_day().expect("continue");
+        let mut played = false;
+        for _ in 0..20 {
+            let report = game.advance_day().expect("continue");
+            if report.matches_played > 0 || report.user_match.is_some() {
+                played = true;
+                break;
+            }
+        }
+        assert!(played, "a matchday should be reached");
+        game.identity_history
+            .push(sim_core::ClubIdentityHistoryEntry {
+                season_start_year: 2024,
+                season_label: "2024/25".to_string(),
+                preset: sim_core::IdentityPreset::PragmaticGrind,
+                target_axes: sim_core::TacticalAxes::new(48, 48, 45, 42),
+                actual_axes: sim_core::TacticalAxes::new(50, 47, 44, 43),
+                squad_ethos: sim_core::SquadEthos::BalancedCore,
+                alignment_score: 92,
+                league_position: Some(6),
+            });
+        let mut database = Database::open_in_memory().expect("database");
+        let saved = database.save_game("Identity", &game).expect("save");
+        let identities: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM club_identities
+                 WHERE owner_kind = 'save' AND owner_id = ?1",
+                [saved.id],
+                |row| row.get(0),
+            )
+            .expect("club identity count");
+        assert_eq!(identities, game.world.clubs.len() as i64);
+        let pulses: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM match_identity_pulses
+                 WHERE owner_kind = 'save' AND owner_id = ?1",
+                [saved.id],
+                |row| row.get(0),
+            )
+            .expect("pulse count");
+        assert!(pulses >= 2, "completed match should store both pulses");
+        let history: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM club_identity_history
+                 WHERE owner_kind = 'save' AND owner_id = ?1",
+                [saved.id],
+                |row| row.get(0),
+            )
+            .expect("history count");
+        assert_eq!(history, 1);
     }
 
     #[test]

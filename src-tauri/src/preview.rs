@@ -25,6 +25,10 @@ pub struct MatchPreviewPlayerView {
     pub condition: u8,
     /// 1-20, with 10 neutral.
     pub form: u8,
+    /// 1-20, with 10 neutral.
+    pub morale: u8,
+    /// Position-weighted ability on the 1-200 editor scale.
+    pub current_ability: u8,
     pub injured: bool,
 }
 
@@ -69,6 +73,8 @@ fn preview_player(game: &Game, player: &MatchPlayer) -> MatchPreviewPlayerView {
         position_group: position_group_code(player.position).to_string(),
         condition: player.fitness,
         form: player.form,
+        morale: player.morale,
+        current_ability: player.attributes.position_ability(player.position),
         injured: game.is_injured(player.id),
     }
 }
@@ -917,11 +923,12 @@ mod tests {
         let user_side_matches = (preview.user_side == "home" && preview.home.club_id == user_club)
             || (preview.user_side == "away" && preview.away.club_id == user_club);
         assert!(user_side_matches, "user side must match the user club");
-        assert!(preview
-            .home
-            .xi
-            .iter()
-            .all(|player| !player.name.is_empty() && (1..=100).contains(&player.condition)));
+        assert!(preview.home.xi.iter().all(|player| {
+            !player.name.is_empty()
+                && (1..=100).contains(&player.condition)
+                && (1..=200).contains(&player.current_ability)
+                && (1..=20).contains(&player.morale)
+        }));
     }
 
     #[test]
