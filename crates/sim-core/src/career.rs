@@ -36,13 +36,18 @@ use crate::match_engine::{
     Tactics, TeamSide,
 };
 use crate::operations::{
-    assistant_morale_bonus, assistant_recovery_bonus, facility_upgrade_preview,
-    goalkeeper_development_factor, outfield_development_factor, weekly_facility_upkeep,
+    assistant_morale_bonus, assistant_recovery_bonus, best_scout_for_club,
+    facility_upgrade_preview, goalkeeper_development_factor, max_scouts_for_level,
+    outfield_development_factor, scout_count_for_club, weekly_facility_upkeep,
     youth_development_factor, ClubFacilities, FacilityProject, FacilityTrack, SquadTier, Staff,
     StaffId, StaffRole,
 };
 use crate::rng::SplitMix64;
 use crate::schedule::{berger_schedule_seeded, schedule_seed};
+use crate::scouting::{
+    assignment_first_delay_days, assignment_interval_days, build_scouting_report,
+    scouting_pick_index, ReportInput, ScoutGrade, ScoutingAssignment, ScoutingReport,
+};
 use crate::stats::{
     match_attendance, rate_match, record_match_stats, top_scorers, ClubSeasonStats, LeagueTable,
     PlayerCareerHonor, PlayerCareerSeason, PlayerMatchRating, PlayerSeasonStats, TopScorer,
@@ -96,6 +101,10 @@ impl Default for NewGameConfig {
 
 fn default_editor_enabled() -> bool {
     true
+}
+
+fn default_next_scouting_report_id() -> u64 {
+    1
 }
 
 /// Errors raised by the career loop.
@@ -494,6 +503,17 @@ pub struct Game {
     pub scout_assignments: BTreeMap<PlayerId, ScoutAssignment>,
     #[serde(default)]
     pub scouted_players: BTreeSet<PlayerId>,
+    /// One focus per hired scout for the structured scouting network.
+    #[serde(default)]
+    pub scouting_assignments: BTreeMap<StaffId, ScoutingAssignment>,
+    /// Structured reports filed by scouts, newest last.
+    #[serde(default)]
+    pub scouting_reports: Vec<ScoutingReport>,
+    #[serde(default = "default_next_scouting_report_id")]
+    pub next_scouting_report_id: u64,
+    /// Date of the last weekly scouting digest inbox item.
+    #[serde(default)]
+    pub last_scouting_digest_on: Option<GameDate>,
     #[serde(default)]
     pub season_transfer_listed: BTreeSet<PlayerId>,
     #[serde(default)]
@@ -664,6 +684,10 @@ impl Game {
             transfer_history: Vec::new(),
             scout_assignments: BTreeMap::new(),
             scouted_players: BTreeSet::new(),
+            scouting_assignments: BTreeMap::new(),
+            scouting_reports: Vec::new(),
+            next_scouting_report_id: 1,
+            last_scouting_digest_on: None,
             season_transfer_listed: BTreeSet::new(),
             season_listed_moved: BTreeSet::new(),
             economy_reports: Vec::new(),
@@ -746,6 +770,31 @@ impl Game {
     /// upgrade identity data when loading saves written before calibration.
     pub fn ensure_support_data(&mut self) {
         crate::generator::seed_world_support(&mut self.world);
+        let max_report_id = self
+            .scouting_reports
+            .iter()
+            .map(|report| report.id)
+            .max()
+            .unwrap_or(0);
+        if self.next_scouting_report_id <= max_report_id {
+            self.next_scouting_report_id = max_report_id.saturating_add(1);
+        }
+        if self.next_scouting_report_id == 0 {
+            self.next_scouting_report_id = 1;
+        }
+        let user_club_id = self.user_club_id;
+        let valid_scouts: HashSet<StaffId> = self
+            .world
+            .staff
+            .iter()
+            .filter(|member| {
+                member.role == StaffRole::Scout && member.club_id == Some(user_club_id)
+            })
+            .map(|member| member.id)
+            .collect();
+        self.scouting_assignments.retain(|scout_id, assignment| {
+            assignment.scout_id == *scout_id && valid_scouts.contains(scout_id)
+        });
         for club in &mut self.world.clubs {
             if let Some(identity) = &mut club.identity {
                 if identity.preset != IdentityPreset::Custom {
@@ -1169,6 +1218,20 @@ impl Game {
         weekly_facility_upkeep(&facilities, capacity)
     }
 
+    /// Maximum scouts the club's Scouting Network facility can support.
+    pub fn scout_cap(&self, club_id: ClubId) -> usize {
+        max_scouts_for_level(self.club_facilities(club_id).scouting_level)
+    }
+
+    pub fn scout_count(&self, club_id: ClubId) -> usize {
+        scout_count_for_club(&self.world.staff, club_id)
+    }
+
+    /// The best employed scout, used to scale manual scouting briefs.
+    pub fn best_scout(&self, club_id: ClubId) -> Option<&Staff> {
+        best_scout_for_club(&self.world.staff, club_id)
+    }
+
     /// Hire a staff member, replacing the current holder of that role.
     ///
     /// Poaching from another club costs a small compensation fee; the old club
@@ -1192,6 +1255,17 @@ impl Game {
                 "that staff member already works for this club".to_string(),
             ));
         }
+        if incoming.role == StaffRole::Scout {
+            let facilities = self.club_facilities(club_id);
+            let cap = max_scouts_for_level(facilities.scouting_level);
+            let employed = scout_count_for_club(&self.world.staff, club_id);
+            if employed >= cap {
+                return Err(CareerError::InvalidState(format!(
+                    "the scouting network supports at most {cap} scouts at level {}; upgrade the Scouting Network to hire more",
+                    facilities.scouting_level
+                )));
+            }
+        }
         let compensation = incoming.compensation();
         if club.balance < compensation {
             return Err(CareerError::InvalidState(format!(
@@ -1200,11 +1274,15 @@ impl Game {
             )));
         }
 
-        let previous = self
-            .world
-            .staff
-            .iter()
-            .position(|member| member.club_id == Some(club_id) && member.role == incoming.role);
+        // Backroom roles are single-holder; scouts form a capped pool instead.
+        let previous = if incoming.role == StaffRole::Scout {
+            None
+        } else {
+            self.world
+                .staff
+                .iter()
+                .position(|member| member.club_id == Some(club_id) && member.role == incoming.role)
+        };
         if let Some(previous_index) = previous {
             self.world.staff[previous_index].club_id = None;
         }
@@ -1250,7 +1328,11 @@ impl Game {
         member.club_id = None;
         member.contract_expiry = GameDate::new(self.season_start_year.saturating_add(1), 6, 30)
             .map_err(|error| CareerError::InvalidState(error.to_string()))?;
-        Ok(member.clone())
+        let released = member.clone();
+        if released.role == StaffRole::Scout {
+            self.scouting_assignments.remove(&staff_id);
+        }
+        Ok(released)
     }
 
     /// Start a facility project for the user's club, or any club when used by
@@ -1379,6 +1461,9 @@ impl Game {
                 FacilityTrack::YouthAcademy => {
                     facilities.youth_level = project.target_level;
                 }
+                FacilityTrack::ScoutingNetwork => {
+                    facilities.scouting_level = project.target_level;
+                }
                 FacilityTrack::Stadium => {
                     if let Some(club) = self.world.clubs.iter_mut().find(|club| club.id == club_id)
                     {
@@ -1403,6 +1488,11 @@ impl Game {
                     FacilityTrack::YouthAcademy => {
                         format!("Youth Academy is now level {}.", project.target_level)
                     }
+                    FacilityTrack::ScoutingNetwork => format!(
+                        "Scouting Network is now level {} — {} scout slots available.",
+                        project.target_level,
+                        max_scouts_for_level(project.target_level)
+                    ),
                     FacilityTrack::Stadium => format!(
                         "Capacity increased by {} seats and the club's reputation grew.",
                         project.added_seats
@@ -1543,126 +1633,160 @@ impl Game {
     }
 
     /// The visible knowledge band for a player. Exact for local players and
-    /// completed scouts; a deterministic range otherwise.
+    /// completed scouts; assignment reports narrow the range based on the
+    /// scout's judging ability.
     pub fn player_knowledge(&self, player_id: PlayerId) -> Option<PlayerKnowledge> {
         let player = self.world.player(player_id)?;
         let fully_scouted = self.is_player_fully_scouted(player_id);
         let assignment = self.scout_assignments.get(&player_id);
-        {
-            let spread = if fully_scouted {
-                0
+        let best_report = self.best_scouting_report_for_player(player_id);
+        let (spread, attribute_spread) = if fully_scouted {
+            (0, 0)
+        } else if let Some(report) = best_report {
+            (report.ability_spread, report.attribute_spread)
+        } else {
+            (15 + (player_id % 5) as u8, 5 + (player_id % 2) as u8)
+        };
+        let (attributes_low, attributes_high) = if fully_scouted {
+            (player.attributes, player.attributes)
+        } else {
+            player.attributes.narrowed(attribute_spread)
+        };
+        let ability = player.hidden.current_ability;
+        Some(PlayerKnowledge {
+            fully_scouted,
+            days_remaining: assignment.map(|assignment| assignment.days_remaining),
+            ability_low: if fully_scouted {
+                ability
             } else {
-                8 + (player_id % 5) as u8
-            };
-            let attribute_spread = if fully_scouted {
-                0
+                ability.saturating_sub(spread).max(1)
+            },
+            ability_high: if fully_scouted {
+                ability
             } else {
-                2 + (player_id % 2) as u8
-            };
-            let map = |value: u8| -> u8 { value };
-            let low_attributes = crate::Attributes {
-                finishing: map(player
-                    .attributes
-                    .finishing
-                    .saturating_sub(attribute_spread)
-                    .max(1)),
-                passing: map(player
-                    .attributes
-                    .passing
-                    .saturating_sub(attribute_spread)
-                    .max(1)),
-                dribbling: map(player
-                    .attributes
-                    .dribbling
-                    .saturating_sub(attribute_spread)
-                    .max(1)),
-                tackling: map(player
-                    .attributes
-                    .tackling
-                    .saturating_sub(attribute_spread)
-                    .max(1)),
-                marking: map(player
-                    .attributes
-                    .marking
-                    .saturating_sub(attribute_spread)
-                    .max(1)),
-                crossing: map(player
-                    .attributes
-                    .crossing
-                    .saturating_sub(attribute_spread)
-                    .max(1)),
-                goalkeeping: map(player
-                    .attributes
-                    .goalkeeping
-                    .saturating_sub(attribute_spread)
-                    .max(1)),
-                decisions: map(player
-                    .attributes
-                    .decisions
-                    .saturating_sub(attribute_spread)
-                    .max(1)),
-                vision: map(player
-                    .attributes
-                    .vision
-                    .saturating_sub(attribute_spread)
-                    .max(1)),
-                composure: map(player
-                    .attributes
-                    .composure
-                    .saturating_sub(attribute_spread)
-                    .max(1)),
-                work_rate: map(player
-                    .attributes
-                    .work_rate
-                    .saturating_sub(attribute_spread)
-                    .max(1)),
-                leadership: map(player
-                    .attributes
-                    .leadership
-                    .saturating_sub(attribute_spread)
-                    .max(1)),
-                pace: map(player
-                    .attributes
-                    .pace
-                    .saturating_sub(attribute_spread)
-                    .max(1)),
-                stamina: map(player
-                    .attributes
-                    .stamina
-                    .saturating_sub(attribute_spread)
-                    .max(1)),
-                strength: map(player
-                    .attributes
-                    .strength
-                    .saturating_sub(attribute_spread)
-                    .max(1)),
-            };
-            let high_attributes = crate::Attributes {
-                finishing: (player.attributes.finishing + attribute_spread).min(20),
-                passing: (player.attributes.passing + attribute_spread).min(20),
-                dribbling: (player.attributes.dribbling + attribute_spread).min(20),
-                tackling: (player.attributes.tackling + attribute_spread).min(20),
-                marking: (player.attributes.marking + attribute_spread).min(20),
-                crossing: (player.attributes.crossing + attribute_spread).min(20),
-                goalkeeping: (player.attributes.goalkeeping + attribute_spread).min(20),
-                decisions: (player.attributes.decisions + attribute_spread).min(20),
-                vision: (player.attributes.vision + attribute_spread).min(20),
-                composure: (player.attributes.composure + attribute_spread).min(20),
-                work_rate: (player.attributes.work_rate + attribute_spread).min(20),
-                leadership: (player.attributes.leadership + attribute_spread).min(20),
-                pace: (player.attributes.pace + attribute_spread).min(20),
-                stamina: (player.attributes.stamina + attribute_spread).min(20),
-                strength: (player.attributes.strength + attribute_spread).min(20),
-            };
-            Some(PlayerKnowledge {
-                fully_scouted,
-                days_remaining: assignment.map(|assignment| assignment.days_remaining),
-                ability_low: player.hidden.current_ability.saturating_sub(spread).max(1),
-                ability_high: (player.hidden.current_ability + spread).min(200),
-                attributes_low: low_attributes,
-                attributes_high: high_attributes,
+                ability.saturating_add(spread).min(200)
+            },
+            attributes_low,
+            attributes_high,
+        })
+    }
+
+    /// The narrowest scouting report filed for a player (latest on ties).
+    pub fn best_scouting_report_for_player(&self, player_id: PlayerId) -> Option<&ScoutingReport> {
+        self.scouting_reports
+            .iter()
+            .filter(|report| report.player_id == player_id)
+            .min_by(|first, second| {
+                first
+                    .ability_spread
+                    .cmp(&second.ability_spread)
+                    .then_with(|| first.attribute_spread.cmp(&second.attribute_spread))
+                    .then_with(|| second.id.cmp(&first.id))
             })
+    }
+
+    /// Attach, edit, or pause one hired scout's focus. Re-focusing resets the
+    /// countdown so a new target starts producing reports quickly.
+    pub fn set_scouting_assignment(
+        &mut self,
+        scout_id: StaffId,
+        mut focus: ScoutingAssignment,
+    ) -> Result<ScoutingAssignment, CareerError> {
+        let scout = self
+            .world
+            .staff
+            .iter()
+            .find(|member| member.id == scout_id)
+            .cloned()
+            .ok_or_else(|| {
+                CareerError::InvalidState(format!("staff member {scout_id} does not exist"))
+            })?;
+        if scout.role != StaffRole::Scout {
+            return Err(CareerError::InvalidState(
+                "only scouts can take scouting assignments".to_string(),
+            ));
         }
+        if scout.club_id != Some(self.user_club_id) {
+            return Err(CareerError::InvalidState(
+                "that scout does not work for your club".to_string(),
+            ));
+        }
+        if let Some(nation_id) = focus.target_nation {
+            if self.world.nation(nation_id).is_none() {
+                return Err(CareerError::InvalidState(format!(
+                    "nation {nation_id} does not exist"
+                )));
+            }
+        }
+        if let Some(league_id) = focus.target_league {
+            let league = self.world.league(league_id).ok_or_else(|| {
+                CareerError::InvalidState(format!("league {league_id} does not exist"))
+            })?;
+            if let Some(nation_id) = focus.target_nation {
+                if league.nation_id != nation_id {
+                    return Err(CareerError::InvalidState(
+                        "the target league is not in the target nation".to_string(),
+                    ));
+                }
+            }
+        }
+        focus.scout_id = scout_id;
+        if let Some(existing) = self.scouting_assignments.get(&scout_id).cloned() {
+            if existing.same_focus(&focus) {
+                let mut updated = existing;
+                updated.paused = focus.paused;
+                self.scouting_assignments.insert(scout_id, updated.clone());
+                return Ok(updated);
+            }
+        }
+        focus.days_until_evaluation = assignment_first_delay_days(&scout, &focus, &self.world);
+        focus.last_evaluated_on = None;
+        focus.reports_filed = 0;
+        self.scouting_assignments.insert(scout_id, focus.clone());
+        Ok(focus)
+    }
+
+    /// Pause or resume an existing assignment without losing its filters.
+    pub fn pause_scouting_assignment(
+        &mut self,
+        scout_id: StaffId,
+        paused: bool,
+    ) -> Result<ScoutingAssignment, CareerError> {
+        let assignment = self
+            .scouting_assignments
+            .get_mut(&scout_id)
+            .ok_or_else(|| {
+                CareerError::InvalidState(format!("scout {scout_id} has no active assignment"))
+            })?;
+        assignment.paused = paused;
+        Ok(assignment.clone())
+    }
+
+    pub fn clear_scouting_assignment(&mut self, scout_id: StaffId) -> Result<(), CareerError> {
+        if self.scouting_assignments.remove(&scout_id).is_none() {
+            return Err(CareerError::InvalidState(format!(
+                "scout {scout_id} has no active assignment"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Mark one structured report read/dismissed. Dismissed reports stay in the
+    /// save so player knowledge is never forgotten.
+    pub fn set_scouting_report_dismissed(
+        &mut self,
+        report_id: u64,
+        dismissed: bool,
+    ) -> Result<(), CareerError> {
+        let report = self
+            .scouting_reports
+            .iter_mut()
+            .find(|report| report.id == report_id)
+            .ok_or_else(|| {
+                CareerError::InvalidState(format!("scouting report {report_id} does not exist"))
+            })?;
+        report.dismissed = dismissed;
+        Ok(())
     }
 
     /// Send a scout to watch a player outside the user's division.
@@ -1694,7 +1818,16 @@ impl Game {
                 money(cost)
             )));
         }
-        let duration = self.rng.range_u16(3, 7);
+        let best_scout_ability = self
+            .best_scout(self.user_club_id)
+            .map(|scout| scout.judging_ability)
+            .unwrap_or(0);
+        let speed_bonus = match best_scout_ability {
+            16..=20 => 2,
+            10..=15 => 1,
+            _ => 0,
+        };
+        let duration = self.rng.range_u16(5, 7).saturating_sub(speed_bonus).max(3);
         let name = player.name.clone();
         if let Some(club) = self
             .world
@@ -3298,7 +3431,7 @@ impl Game {
         for player_id in completed {
             self.scout_assignments.remove(&player_id);
             self.scouted_players.insert(player_id);
-            let Some(player) = self.world.player(player_id) else {
+            let Some(player) = self.world.player(player_id).cloned() else {
                 continue;
             };
             let name = player.name.clone();
@@ -3308,17 +3441,222 @@ impl Game {
                 .club_id
                 .and_then(|club_id| self.world.club(club_id))
                 .map_or_else(|| "Free agent".to_string(), |club| club.name.clone());
+            let best_scout = self.best_scout(self.user_club_id).cloned();
+            let region_bonus = best_scout
+                .as_ref()
+                .and_then(|scout| scout.region_specialty)
+                .is_some_and(|region| region == player.nation_id);
+            let report_data =
+                self.file_structured_report(&player, best_scout.as_ref(), region_bonus);
+            let band = report_data.potential_band.label();
             self.push_inbox(
                 report,
                 InboxKind::ScoutingReport,
                 format!("Scout report: {name}"),
                 vec![
-                    format!("{club_name} · CA {ability} · potential {potential}."),
+                    format!("{club_name} · CA {ability} · potential {potential} · {band}."),
                     "Exact attributes are now available on the player screen.".to_string(),
                 ],
                 vec![InboxEntity::player(player_id, name)],
             );
         }
+
+        self.advance_scout_assignments();
+        self.maybe_push_scouting_digest(report);
+    }
+
+    fn advance_scout_assignments(&mut self) {
+        let today = self.date;
+        let scout_ids: Vec<StaffId> = self.scouting_assignments.keys().copied().collect();
+        let mut due: Vec<(StaffId, Staff, ScoutingAssignment)> = Vec::new();
+        for scout_id in scout_ids {
+            let Some(scout) = self
+                .world
+                .staff
+                .iter()
+                .find(|member| member.id == scout_id)
+                .cloned()
+            else {
+                self.scouting_assignments.remove(&scout_id);
+                continue;
+            };
+            if scout.role != StaffRole::Scout || scout.club_id != Some(self.user_club_id) {
+                continue;
+            }
+            let Some(assignment) = self.scouting_assignments.get_mut(&scout_id) else {
+                continue;
+            };
+            if assignment.paused {
+                continue;
+            }
+            assignment.days_until_evaluation = assignment.days_until_evaluation.max(1) - 1;
+            if assignment.days_until_evaluation == 0 {
+                due.push((scout_id, scout, assignment.clone()));
+            }
+        }
+        for (scout_id, scout, assignment) in due {
+            let produced = self
+                .evaluate_scout_assignment(&scout, &assignment)
+                .is_some();
+            let interval = assignment_interval_days(&scout, &assignment, &self.world);
+            if let Some(stored) = self.scouting_assignments.get_mut(&scout_id) {
+                if stored.same_focus(&assignment) {
+                    stored.days_until_evaluation = interval;
+                    stored.last_evaluated_on = Some(today);
+                    if produced {
+                        stored.reports_filed = stored.reports_filed.saturating_add(1);
+                    }
+                }
+            }
+        }
+    }
+
+    fn evaluate_scout_assignment(
+        &mut self,
+        scout: &Staff,
+        assignment: &ScoutingAssignment,
+    ) -> Option<ScoutingReport> {
+        let identity = self.club_identity(self.user_club_id);
+        let date = self.date;
+        let mut fresh: Vec<PlayerId> = Vec::new();
+        let mut seen: Vec<PlayerId> = Vec::new();
+        for player in &self.world.players {
+            if player.club_id == Some(self.user_club_id)
+                || self.is_player_fully_scouted(player.id)
+                || !assignment.matches_player(player, &self.world, date, &identity)
+            {
+                continue;
+            }
+            if self
+                .scouting_reports
+                .iter()
+                .any(|report| report.player_id == player.id)
+            {
+                seen.push(player.id);
+            } else {
+                fresh.push(player.id);
+            }
+        }
+        let mut pool = if fresh.is_empty() { seen } else { fresh };
+        pool.sort_unstable();
+        if pool.is_empty() {
+            return None;
+        }
+        let pick = scouting_pick_index(self.seed, scout.id, date, pool.len());
+        let player_id = pool[pick];
+        let player = self.world.player(player_id)?.clone();
+        let region_bonus = scout.region_specialty == Some(player.nation_id)
+            || assignment.targets_scout_region(scout, &self.world);
+        Some(self.file_structured_report(&player, Some(scout), region_bonus))
+    }
+
+    fn file_structured_report(
+        &mut self,
+        player: &Player,
+        scout: Option<&Staff>,
+        region_bonus: bool,
+    ) -> ScoutingReport {
+        let club = self.user_club().clone();
+        let identity = self.club_identity(self.user_club_id);
+        let fallback = Staff {
+            id: 0,
+            name: "Club Scout".to_string(),
+            nationality_id: player.nation_id,
+            age: 45,
+            role: StaffRole::Scout,
+            rating: 8,
+            wage_weekly: 1,
+            contract_expiry: self.date,
+            club_id: Some(self.user_club_id),
+            judging_ability: 8,
+            judging_potential: 8,
+            region_specialty: None,
+        };
+        let scout = scout.unwrap_or(&fallback);
+        let id = self.next_scouting_report_id.max(1);
+        self.next_scouting_report_id = id.saturating_add(1);
+        let report = build_scouting_report(ReportInput {
+            id,
+            player,
+            scout,
+            club: &club,
+            identity: &identity,
+            date: self.date,
+            season_start_year: self.season_start_year,
+            region_bonus,
+            seed_salt: self.seed,
+        });
+        self.scouting_reports.push(report.clone());
+        if self.scouting_reports.len() > 400 {
+            let overflow = self.scouting_reports.len() - 400;
+            self.scouting_reports.drain(0..overflow);
+        }
+        report
+    }
+
+    fn maybe_push_scouting_digest(&mut self, day_report: &mut DayReport) {
+        if !self.days_simulated.is_multiple_of(7) {
+            return;
+        }
+        let since = self.last_scouting_digest_on;
+        let mut new_reports: Vec<ScoutingReport> = self
+            .scouting_reports
+            .iter()
+            .filter(|report| {
+                !report.dismissed
+                    && matches!(report.grade, ScoutGrade::A | ScoutGrade::B)
+                    && since.is_none_or(|date| report.created_on > date)
+            })
+            .cloned()
+            .collect();
+        if new_reports.is_empty() {
+            return;
+        }
+        new_reports.sort_by(|first, second| {
+            first
+                .grade
+                .cmp(&second.grade)
+                .then_with(|| second.ability_high.cmp(&first.ability_high))
+                .then_with(|| first.id.cmp(&second.id))
+        });
+        let a_count = new_reports
+            .iter()
+            .filter(|report| report.grade == ScoutGrade::A)
+            .count();
+        let b_count = new_reports.len().saturating_sub(a_count);
+        let top: Vec<ScoutingReport> = new_reports.iter().take(3).cloned().collect();
+        let summaries: Vec<String> = top
+            .iter()
+            .map(|report| {
+                format!(
+                    "{} ({}, {})",
+                    self.player_name(report.player_id),
+                    report.grade.label(),
+                    report.potential_band.label()
+                )
+            })
+            .collect();
+        let entities: Vec<InboxEntity> = top
+            .iter()
+            .map(|report| InboxEntity::player(report.player_id, self.player_name(report.player_id)))
+            .collect();
+        let headline = format!(
+            "Scouting digest: {} new A/B target{}",
+            new_reports.len(),
+            if new_reports.len() == 1 { "" } else { "s" }
+        );
+        let body = vec![
+            format!("{a_count} A-grade and {b_count} B-grade reports since the last update."),
+            format!("Top targets: {}.", summaries.join(" · ")),
+        ];
+        self.last_scouting_digest_on = Some(self.date);
+        self.push_inbox(
+            day_report,
+            InboxKind::ScoutingReport,
+            headline,
+            body,
+            entities,
+        );
     }
 
     fn process_pending_transfer_negotiations(&mut self, report: &mut DayReport) -> bool {
@@ -5753,6 +6091,8 @@ impl Game {
             .retain(|player_id, _| !retired_set.contains(player_id));
         self.scouted_players
             .retain(|player_id| !retired_set.contains(player_id));
+        self.scouting_reports
+            .retain(|report| !retired_set.contains(&report.player_id));
         self.transfer_list
             .retain(|player_id| !retired_set.contains(player_id));
         if self
@@ -6049,7 +6389,10 @@ impl Game {
             }
             let mut options: Vec<(u8, i64, FacilityTrack)> = Vec::new();
             for track in FacilityTrack::ALL {
-                if facilities.has_project(track) {
+                // Scouting Network upgrades are a manager decision; the AI keeps
+                // its existing training/youth/stadium investment pattern so the
+                // long-term economy stays calibrated.
+                if track == FacilityTrack::ScoutingNetwork || facilities.has_project(track) {
                     continue;
                 }
                 let (target, seats, cost, _) = facility_upgrade_preview(
@@ -6064,6 +6407,7 @@ impl Game {
                 let level = match track {
                     FacilityTrack::TrainingGround => facilities.training_level,
                     FacilityTrack::YouthAcademy => facilities.youth_level,
+                    FacilityTrack::ScoutingNetwork => facilities.scouting_level,
                     FacilityTrack::Stadium => {
                         let _ = (target, seats);
                         crate::operations::stadium_level(club.stadium.capacity)
@@ -6673,6 +7017,86 @@ impl Game {
             if self.world.player(*player_id).is_none() {
                 return Err(CareerError::InvalidState(format!(
                     "scouting brief references missing player {player_id}"
+                )));
+            }
+        }
+        if self.next_scouting_report_id == 0 {
+            return Err(CareerError::InvalidState(
+                "next scouting report id must be at least 1".to_string(),
+            ));
+        }
+        for (scout_id, assignment) in &self.scouting_assignments {
+            if assignment.scout_id != *scout_id {
+                return Err(CareerError::InvalidState(format!(
+                    "scouting assignment keyed by {scout_id} carries scout {}",
+                    assignment.scout_id
+                )));
+            }
+            let scout = self
+                .world
+                .staff
+                .iter()
+                .find(|member| member.id == *scout_id);
+            if !scout.is_some_and(|member| member.role == StaffRole::Scout) {
+                return Err(CareerError::InvalidState(format!(
+                    "scouting assignment references non-scout staff {scout_id}"
+                )));
+            }
+            if let Some(nation_id) = assignment.target_nation {
+                if self.world.nation(nation_id).is_none() {
+                    return Err(CareerError::InvalidState(format!(
+                        "scouting assignment targets missing nation {nation_id}"
+                    )));
+                }
+            }
+            if let Some(league_id) = assignment.target_league {
+                let league = self.world.league(league_id).ok_or_else(|| {
+                    CareerError::InvalidState(format!(
+                        "scouting assignment targets missing league {league_id}"
+                    ))
+                })?;
+                if assignment
+                    .target_nation
+                    .is_some_and(|nation_id| nation_id != league.nation_id)
+                {
+                    return Err(CareerError::InvalidState(format!(
+                        "scouting assignment targets league {league_id} outside its nation"
+                    )));
+                }
+            }
+            if assignment.days_until_evaluation > 60 {
+                return Err(CareerError::InvalidState(format!(
+                    "scouting assignment for scout {scout_id} has an implausible countdown"
+                )));
+            }
+        }
+        for report in &self.scouting_reports {
+            if report.id == 0 || report.id >= self.next_scouting_report_id {
+                return Err(CareerError::InvalidState(format!(
+                    "scouting report {} is newer than the next id",
+                    report.id
+                )));
+            }
+            if self.world.player(report.player_id).is_none() {
+                return Err(CareerError::InvalidState(format!(
+                    "scouting report {} references missing player {}",
+                    report.id, report.player_id
+                )));
+            }
+            if report.ability_low == 0
+                || report.ability_high > 200
+                || report.ability_low > report.ability_high
+            {
+                return Err(CareerError::InvalidState(format!(
+                    "scouting report {} has an invalid ability band",
+                    report.id
+                )));
+            }
+            if !(2..=3).contains(&report.bullets()) {
+                return Err(CareerError::InvalidState(format!(
+                    "scouting report {} has {} pros/cons bullets",
+                    report.id,
+                    report.bullets()
                 )));
             }
         }
@@ -7392,6 +7816,222 @@ mod tests {
         assert!(after.fully_scouted);
         assert_eq!(after.ability_low, after.ability_high);
         game.validate().expect("scouting state is valid");
+    }
+
+    #[test]
+    fn scout_cap_is_enforced_and_tied_to_scouting_level() {
+        let mut game = game();
+        let club_id = game.user_club_id;
+        let facilities_index = game
+            .world
+            .facilities
+            .iter()
+            .position(|facilities| facilities.club_id == club_id)
+            .expect("user facilities exist");
+        // Keep at most the level-1 cap of two scouts before testing.
+        let mut seen = 0usize;
+        for member in &mut game.world.staff {
+            if member.club_id == Some(club_id) && member.role == StaffRole::Scout {
+                seen += 1;
+                if seen > 2 {
+                    member.club_id = None;
+                }
+            }
+        }
+        game.world.facilities[facilities_index].scouting_level = 1;
+        assert_eq!(game.scout_cap(club_id), 2);
+        assert_eq!(game.scout_count(club_id), 2);
+        let free_scout = game
+            .world
+            .staff
+            .iter()
+            .find(|member| member.role == StaffRole::Scout && member.club_id.is_none())
+            .map(|member| member.id)
+            .expect("a free-agent scout exists");
+        let error = game
+            .hire_staff(free_scout, club_id)
+            .expect_err("cap must reject another scout");
+        assert!(error.to_string().contains("scouting network"), "{error}");
+        assert_eq!(game.scout_count(club_id), 2);
+
+        let project = game
+            .start_facility_upgrade(club_id, FacilityTrack::ScoutingNetwork)
+            .expect("scouting network upgrade starts");
+        let days = game.date.days_until(project.completion_date);
+        game.advance_days(days).expect("upgrade completes");
+        assert_eq!(game.club_facilities(club_id).scouting_level, 2);
+        assert_eq!(game.scout_cap(club_id), 3);
+        game.hire_staff(free_scout, club_id)
+            .expect("level 2 unlocks a third scout");
+        assert_eq!(game.scout_count(club_id), 3);
+        game.validate().expect("scout cap state is valid");
+    }
+
+    #[test]
+    fn scouting_assignment_produces_narrowed_graded_reports() {
+        let mut game = game();
+        let club_id = game.user_club_id;
+        let scout = game
+            .best_scout(club_id)
+            .cloned()
+            .expect("user club has a scout");
+        let target_nation = game
+            .world
+            .nations
+            .iter()
+            .map(|nation| nation.id)
+            .find(|nation_id| {
+                game.world
+                    .nation(*nation_id)
+                    .is_some_and(|nation| nation.id != game.user_club().nation_id)
+            })
+            .expect("a foreign nation exists");
+        let mut focus = ScoutingAssignment::new(scout.id);
+        focus.target_nation = Some(target_nation);
+        focus.position_group = crate::ScoutingPositionGroup::Any;
+        focus.age_bracket = crate::ScoutingAgeBracket::Any;
+        let assigned = game
+            .set_scouting_assignment(scout.id, focus)
+            .expect("assignment accepted");
+        assert!(!assigned.paused);
+        assert!(assigned.days_until_evaluation <= 3);
+
+        game.advance_days(7).expect("a week of scouting runs");
+        assert!(
+            !game.scouting_reports.is_empty(),
+            "assignment should file reports"
+        );
+        let report = game.scouting_reports.last().expect("report").clone();
+        let player = game
+            .world
+            .player(report.player_id)
+            .expect("report references a live player");
+        assert_eq!(player.nation_id, target_nation);
+        assert!((2..=3).contains(&report.bullets()), "{:?}", report);
+        assert!(!report.pros.is_empty() && !report.cons.is_empty());
+        assert!(!report.potential_band.label().is_empty());
+        assert!(report.estimated_fee >= 0 && report.estimated_wage > 0);
+        let baseline_spread = 15 + (report.player_id % 5) as u8;
+        assert!(
+            report.ability_spread < baseline_spread,
+            "report must narrow the CA band"
+        );
+        assert!(report.ability_high - report.ability_low < baseline_spread * 2);
+        assert!(report.attribute_spread < 5 + (report.player_id % 2) as u8);
+        let knowledge = game
+            .player_knowledge(report.player_id)
+            .expect("player knowledge");
+        assert!(!knowledge.fully_scouted);
+        assert_eq!(knowledge.ability_low, report.ability_low);
+        assert_eq!(knowledge.ability_high, report.ability_high);
+        assert_eq!(knowledge.attributes_low, report.attributes_low);
+
+        let assignment = game
+            .scouting_assignments
+            .get(&scout.id)
+            .expect("assignment persists");
+        assert!(assignment.reports_filed >= 1);
+        // Weekly digests summarize A/B discoveries; assignments never spam
+        // individual player emails.
+        for _ in 0..6 {
+            if game
+                .inbox
+                .iter()
+                .any(|item| item.headline.starts_with("Scouting digest:"))
+            {
+                break;
+            }
+            game.advance_days(7).expect("another scouting week");
+        }
+        let found_digest = game
+            .inbox
+            .iter()
+            .any(|item| item.headline.starts_with("Scouting digest:"));
+        let has_grade_ab = game
+            .scouting_reports
+            .iter()
+            .any(|entry| matches!(entry.grade, ScoutGrade::A | ScoutGrade::B));
+        assert!(found_digest || !has_grade_ab);
+        assert!(!game
+            .inbox
+            .iter()
+            .any(|item| item.headline.starts_with("Scout report:")));
+        game.validate().expect("scouting report state is valid");
+        let json = serde_json::to_string(&game).expect("serialize");
+        let restored: Game = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(restored.scouting_reports, game.scouting_reports);
+        assert_eq!(restored.scouting_assignments, game.scouting_assignments);
+    }
+
+    #[test]
+    fn legacy_save_receives_deterministic_scouting_defaults() {
+        let game = game();
+        let mut value = serde_json::to_value(&game).expect("serialize game");
+        let object = value.as_object_mut().expect("game object");
+        for key in [
+            "scouting_assignments",
+            "scouting_reports",
+            "next_scouting_report_id",
+            "last_scouting_digest_on",
+        ] {
+            object.remove(key);
+        }
+        if let Some(world) = value
+            .get_mut("world")
+            .and_then(|world| world.as_object_mut())
+        {
+            world.remove("staff");
+            if let Some(facilities) = world.get_mut("facilities").and_then(|v| v.as_array_mut()) {
+                for facility in facilities {
+                    if let Some(facility) = facility.as_object_mut() {
+                        facility.remove("scouting_level");
+                    }
+                }
+            }
+        }
+        let legacy_json = serde_json::to_string(&value).expect("legacy json");
+        let mut legacy: Game = serde_json::from_str(&legacy_json).expect("legacy parses");
+        legacy.ensure_support_data();
+        legacy
+            .validate()
+            .expect("legacy save is valid after seeding");
+        for club in &legacy.world.clubs {
+            let facilities = legacy.club_facilities(club.id);
+            assert_eq!(
+                facilities.scouting_level,
+                crate::default_scouting_level(club.reputation)
+            );
+            let scouts: Vec<_> = legacy
+                .world
+                .staff_of_club(club.id)
+                .filter(|member| member.role == StaffRole::Scout)
+                .collect();
+            assert!(
+                (1..=2).contains(&scouts.len()),
+                "{} has {} scouts",
+                club.name,
+                scouts.len()
+            );
+            assert!(scouts.len() <= legacy.scout_cap(club.id));
+            assert!(scouts.iter().all(|scout| scout.region_specialty.is_some()));
+        }
+        assert!(legacy.next_scouting_report_id >= 1);
+        let staff_snapshot: Vec<(u32, String, Option<u32>)> = legacy
+            .world
+            .staff
+            .iter()
+            .filter(|member| member.role == StaffRole::Scout)
+            .map(|member| (member.id, member.name.clone(), member.region_specialty))
+            .collect();
+        legacy.ensure_support_data();
+        let again: Vec<(u32, String, Option<u32>)> = legacy
+            .world
+            .staff
+            .iter()
+            .filter(|member| member.role == StaffRole::Scout)
+            .map(|member| (member.id, member.name.clone(), member.region_specialty))
+            .collect();
+        assert_eq!(staff_snapshot, again, "seeding must be idempotent");
     }
 
     #[test]

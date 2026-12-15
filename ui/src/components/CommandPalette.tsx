@@ -30,7 +30,7 @@ const ACTIONS: ActionItem[] = [
   { key: "squad", label: "Squad & Tactics", detail: "Lineup, formation, and instructions", route: { kind: "squad" }, icon: SquadIcon },
   { key: "league", label: "League Table", detail: "Standings, form, and division leaders", route: { kind: "league" }, icon: TableIcon },
   { key: "fixtures", label: "Fixtures", detail: "My club schedule and league matchdays", route: { kind: "fixtures" }, icon: CalendarIcon },
-  { key: "transfers", label: "Transfers", detail: "Player search, shortlist, and transfer centre", route: { kind: "search" }, icon: TransferIcon },
+  { key: "transfers", label: "Transfers", detail: "Player search, shortlist, transfer centre, and scouting", route: { kind: "search" }, icon: TransferIcon },
   { key: "club_identity", label: "Club Identity", detail: "Style map, alignment, perks, and history", route: { kind: "club_ops", tab: "identity" }, icon: WalletIcon },
   { key: "club_ops", label: "Club", detail: "Facilities, staff, and finances", route: { kind: "club_ops", tab: "facilities" }, icon: WalletIcon },
   { key: "menu", label: "Game Menu", detail: "Save, load, and export", route: { kind: "menu" }, icon: MenuIcon },
