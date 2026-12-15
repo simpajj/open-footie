@@ -204,7 +204,7 @@ export function InboxScreen({
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-paper">Inbox</h1>
-          <p className="mt-1 text-[11px] tabnum text-muted">
+          <p className="mt-1 text-[13px] tabnum text-muted">
             {unread} unread · {inbox.length} total
           </p>
         </div>
@@ -213,7 +213,7 @@ export function InboxScreen({
             type="button"
             onClick={() => setUnreadOnly((value) => !value)}
             className={cn(
-              "h-8 rounded-md border px-2.5 text-[11px]",
+              "h-8 rounded-md border px-2.5 text-[13px]",
               unreadOnly
                 ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-300"
                 : "border-line bg-ink-850 text-muted hover:bg-ink-800 hover:text-paper",
@@ -225,7 +225,7 @@ export function InboxScreen({
             type="button"
             onClick={onMarkAllRead}
             disabled={unread === 0}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-ink-850 px-2.5 text-[11px] text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-40"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-ink-850 px-2.5 text-[13px] text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-40"
           >
             <CheckIcon size={13} />
             Mark all read
@@ -243,14 +243,14 @@ export function InboxScreen({
                 type="button"
                 onClick={() => setCategory(entry)}
                 className={cn(
-                  "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[10px] font-medium",
+                  "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[13px] font-medium",
                   category === entry
                     ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-300"
                     : "border-line bg-ink-900 text-muted hover:bg-ink-800 hover:text-paper",
                 )}
               >
                 {CATEGORY_LABEL[entry]}
-                <span className={cn("text-[9px] tabnum", category === entry ? "text-emerald-300/70" : "text-faint")}>
+                <span className={cn("text-[12px] tabnum", category === entry ? "text-emerald-300/70" : "text-faint")}>
                   {counts[entry]}
                 </span>
               </button>
@@ -285,21 +285,21 @@ export function InboxScreen({
                     >
                       <div className="flex items-center gap-2">
                         <Badge tone={KIND_TONE[item.kind]}>{KIND_LABEL[item.kind]}</Badge>
-                        <span className="text-[10px] tabnum text-faint">{formatDate(item.date)}</span>
+                        <span className="text-[13px] tabnum text-faint">{formatDate(item.date)}</span>
                         {!item.read ? (
                           <span className="ml-auto h-1.5 w-1.5 rounded-full bg-emerald-400" title="Unread" />
                         ) : null}
                       </div>
                       <p
                         className={cn(
-                          "mt-1.5 line-clamp-2 text-[12px] leading-snug",
-                          item.read ? "text-muted" : "font-medium text-paper",
+                          "mt-1.5 line-clamp-2 text-[14px] font-medium leading-snug",
+                          item.read ? "text-muted" : "text-paper",
                         )}
                       >
                         {item.headline}
                       </p>
                       {item.body[0] ? (
-                        <p className="mt-1 line-clamp-1 text-[10px] leading-relaxed text-faint">
+                        <p className="mt-1 line-clamp-1 text-[13px] leading-relaxed text-muted">
                           {item.body[0]}
                         </p>
                       ) : null}
@@ -318,7 +318,7 @@ export function InboxScreen({
           title={selected ? KIND_LABEL[selected.kind] : "Story"}
           right={
             selected ? (
-              <span className="text-[10px] tabnum text-faint">{formatDate(selected.date)}</span>
+              <span className="text-[13px] tabnum text-faint">{formatDate(selected.date)}</span>
             ) : null
           }
         >
@@ -327,12 +327,12 @@ export function InboxScreen({
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone={KIND_TONE[selected.kind]}>{KIND_LABEL[selected.kind]}</Badge>
                 {!selected.read ? <Badge tone="emerald">Unread</Badge> : null}
-                <span className="text-[10px] tabnum text-faint">{formatDate(selected.date)}</span>
+                <span className="text-[13px] tabnum text-faint">{formatDate(selected.date)}</span>
               </div>
               <h2 className="mt-3 text-[20px] font-semibold leading-snug tracking-[-0.01em] text-paper">
                 {selected.headline}
               </h2>
-              <div className="mt-3 space-y-2 text-[12px] leading-relaxed text-slate-300">
+              <div className="mt-3 space-y-2 text-[14px] leading-relaxed text-muted">
                 {selected.body.map((line, index) => (
                   <p key={index}>{line}</p>
                 ))}
@@ -340,16 +340,16 @@ export function InboxScreen({
 
               {selected.entities.length > 0 ? (
                 <div className="mt-4 rounded-lg border border-line bg-ink-950/60 p-3">
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-faint">
+                  <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-faint">
                     Linked
                   </p>
                   <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1.5">
                     {selected.entities.map((entity) => (
                       <span
                         key={`${entity.kind}-${entity.id}-${entity.label}`}
-                        className="inline-flex items-center gap-1.5 text-[11px] text-muted"
+                        className="inline-flex items-center gap-1.5 text-[13px] text-muted"
                       >
-                        <span className="rounded border border-line bg-ink-800 px-1 py-0.5 text-[10px] uppercase tracking-[0.06em] text-faint">
+                        <span className="rounded border border-line bg-ink-800 px-1 py-0.5 text-[12px] uppercase tracking-[0.06em] text-faint">
                           {entity.kind}
                         </span>
                         <EntityLink
@@ -357,7 +357,7 @@ export function InboxScreen({
                           id={entity.id}
                           label={entity.label}
                           onNavigate={onNavigate}
-                          className="text-[11px] text-paper"
+                          className="text-[13px] text-paper"
                         />
                       </span>
                     ))}
@@ -370,14 +370,14 @@ export function InboxScreen({
                   <button
                     type="button"
                     onClick={action.run}
-                    className="inline-flex h-8 items-center gap-2 rounded-md border border-emerald-400/35 bg-emerald-400/10 px-3 text-[11px] font-medium text-emerald-300 hover:bg-emerald-400/18"
+                    className="inline-flex h-8 items-center gap-2 rounded-md border border-emerald-400/35 bg-emerald-400/10 px-3 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/18"
                   >
                     <ActionIcon size={13} />
                     {action.label}
                   </button>
                 ) : null}
                 {selected.kind === "transfer_bid" ? (
-                  <span className="inline-flex items-center gap-1.5 text-[10px] text-amber-300/90">
+                  <span className="inline-flex items-center gap-1.5 text-[13px] text-amber-300/90">
                     <AlertIcon size={12} />
                     A decision may be waiting in the Transfer Centre.
                   </span>

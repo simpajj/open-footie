@@ -184,7 +184,7 @@ export function LeagueScreen({
           <h1 className="mt-0.5 text-[22px] font-semibold tracking-[-0.02em] text-paper">
             {table?.leagueName ?? league?.name ?? "Standings"}
           </h1>
-          <p className="mt-1 text-[11px] text-muted">
+          <p className="mt-1 text-[13px] text-muted">
             {table ? `${table.seasonLabel} · ${table.rows.length} clubs` : "Loading standings"}
             {league ? ` · Reputation ${league.reputation}/20` : ""}
           </p>
@@ -197,7 +197,7 @@ export function LeagueScreen({
               onClick={() => setEditorOpen((value) => !value)}
             />
           ) : null}
-          <label className="flex items-center gap-2 text-[10px] text-faint">
+          <label className="flex items-center gap-2 text-[13px] text-faint">
             Division
             <select
               value={leagueId}
@@ -205,7 +205,7 @@ export function LeagueScreen({
                 setLeagueId(Number(event.target.value));
                 setEditorOpen(false);
               }}
-              className="h-8 rounded-md border border-line bg-ink-900 px-2 text-[11px] text-paper outline-none focus:border-emerald-400/40"
+              className="h-8 rounded-md border border-line bg-ink-900 px-2 text-[13px] text-paper outline-none focus:border-emerald-400/40"
             >
               {leagues.map((entry) => (
                 <option key={entry.id} value={entry.id}>
@@ -226,15 +226,15 @@ export function LeagueScreen({
         >
           {saveError ? <ErrorBlock message={saveError} /> : null}
           <div className="grid gap-2 sm:grid-cols-3">
-            <label className="flex flex-col gap-1 text-[10px] text-faint sm:col-span-2">
+            <label className="flex flex-col gap-1 text-[13px] text-faint sm:col-span-2">
               League name
               <input
                 value={editorName}
                 onChange={(event) => setEditorName(event.target.value)}
-                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-[11px] text-paper outline-none focus:border-amber-400/40"
+                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-amber-400/40"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Reputation (1–20)
               <input
                 type="number"
@@ -242,17 +242,17 @@ export function LeagueScreen({
                 max={20}
                 value={editorReputation}
                 onChange={(event) => setEditorReputation(Number(event.target.value))}
-                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[11px] text-paper outline-none focus:border-amber-400/40"
+                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-amber-400/40"
               />
             </label>
           </div>
           <div className="flex items-center justify-between gap-2 border-t border-line pt-2">
-            <p className="text-[10px] text-faint">Name and reputation are saved with the career.</p>
+            <p className="text-[13px] text-faint">Name and reputation are saved with the career.</p>
             <button
               type="button"
               onClick={() => void saveLeague()}
               disabled={saving}
-              className="h-8 rounded-md border border-amber-400/45 bg-amber-400/12 px-3 text-[11px] font-semibold text-amber-300 hover:bg-amber-400/20 disabled:opacity-45"
+              className="h-8 rounded-md border border-amber-400/45 bg-amber-400/12 px-3 text-[13px] font-semibold text-amber-300 hover:bg-amber-400/20 disabled:opacity-45"
             >
               {saving ? "Saving…" : "Apply changes"}
             </button>
@@ -264,7 +264,7 @@ export function LeagueScreen({
         <Panel
           title="Standings"
           right={
-            <div className="flex items-center gap-3 text-[9px] text-faint">
+            <div className="flex items-center gap-3 text-[12px] text-faint">
               <span className="flex items-center gap-1">
                 <span className="h-2.5 w-0.5 rounded bg-amber-400" /> Title
               </span>
@@ -288,40 +288,40 @@ export function LeagueScreen({
           ) : !table ? (
             <EmptyState title="No table" body="Select a division to load its standings." />
           ) : (
-            <table className="w-full min-w-[640px] border-collapse text-left text-[11px]">
+            <table className="w-full min-w-[640px] border-collapse text-left text-[13px]">
               <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
                 <tr>
-                  <th className="h-8 w-9 px-2 text-center text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                  <th className="h-8 w-9 px-2 text-center text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                     Pos
                   </th>
-                  <th className="h-8 px-2 text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                  <th className="h-8 px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                     Club
                   </th>
-                  <th className="h-8 w-9 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                  <th className="h-8 w-9 px-1 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                     P
                   </th>
-                  <th className="h-8 w-9 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                  <th className="h-8 w-9 px-1 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                     W
                   </th>
-                  <th className="h-8 w-9 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                  <th className="h-8 w-9 px-1 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                     D
                   </th>
-                  <th className="h-8 w-9 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                  <th className="h-8 w-9 px-1 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                     L
                   </th>
-                  <th className="h-8 w-11 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                  <th className="h-8 w-11 px-1 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                     GF
                   </th>
-                  <th className="h-8 w-11 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                  <th className="h-8 w-11 px-1 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                     GA
                   </th>
-                  <th className="h-8 w-11 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                  <th className="h-8 w-11 px-1 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                     GD
                   </th>
-                  <th className="h-8 w-11 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                  <th className="h-8 w-11 px-1 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                     Pts
                   </th>
-                  <th className="h-8 w-[104px] px-2 text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                  <th className="h-8 w-[104px] px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                     Form
                   </th>
                 </tr>
@@ -341,7 +341,7 @@ export function LeagueScreen({
                     >
                       <td
                         className={cn(
-                          "border-l-2 px-2 text-center text-[11px] font-semibold tabnum",
+                          "border-l-2 px-2 text-center text-[13px] font-semibold tabnum",
                           zone === "title"
                             ? "border-l-amber-400 text-amber-300"
                             : zone === "promotion"
@@ -355,7 +355,7 @@ export function LeagueScreen({
                       </td>
                       <td className="px-2">
                         <div className="flex min-w-0 items-center gap-2">
-                          <span className="w-8 shrink-0 text-[9px] tabnum text-faint">
+                          <span className="w-8 shrink-0 text-[12px] tabnum text-faint">
                             {row.shortName}
                           </span>
                           <EntityLink
@@ -366,7 +366,7 @@ export function LeagueScreen({
                             className={cn("truncate", isUser && "font-medium text-emerald-200")}
                           />
                           {isUser ? (
-                            <span className="rounded border border-emerald-400/25 bg-emerald-400/10 px-1 text-[9px] text-emerald-300">
+                            <span className="rounded border border-emerald-400/25 bg-emerald-400/10 px-1 text-[12px] text-emerald-300">
                               You
                             </span>
                           ) : null}
@@ -406,33 +406,33 @@ export function LeagueScreen({
 
         <div className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-0.5">
           <Panel title="Division summary" bodyClassName="p-3">
-            <div className="grid grid-cols-2 gap-3 text-[11px]">
+            <div className="grid grid-cols-2 gap-3 text-[13px]">
               <div>
-                <p className="text-[10px] uppercase tracking-[0.14em] text-faint">Clubs</p>
+                <p className="text-[12px] uppercase tracking-[0.14em] text-faint">Clubs</p>
                 <p className="mt-0.5 text-[15px] font-semibold tabnum text-paper">
                   {table?.rows.length ?? "—"}
                 </p>
               </div>
               <div>
-                <p className="text-[10px] uppercase tracking-[0.14em] text-faint">Tier</p>
+                <p className="text-[12px] uppercase tracking-[0.14em] text-faint">Tier</p>
                 <p className="mt-0.5 text-[15px] font-semibold tabnum text-paper">
                   {league ? `T${league.tier}` : "—"}
                 </p>
               </div>
               <div>
-                <p className="text-[10px] uppercase tracking-[0.14em] text-faint">Reputation</p>
+                <p className="text-[12px] uppercase tracking-[0.14em] text-faint">Reputation</p>
                 <p className="mt-0.5 text-[15px] font-semibold tabnum text-paper">
                   {league ? `${league.reputation}/20` : "—"}
                 </p>
               </div>
               <div>
-                <p className="text-[10px] uppercase tracking-[0.14em] text-faint">Promotion</p>
+                <p className="text-[12px] uppercase tracking-[0.14em] text-faint">Promotion</p>
                 <p className="mt-0.5 text-[13px] text-emerald-300">
                   {promotionSpots > 0 ? `${promotionSpots} spots` : "—"}
                 </p>
               </div>
               <div>
-                <p className="text-[10px] uppercase tracking-[0.14em] text-faint">Relegation</p>
+                <p className="text-[12px] uppercase tracking-[0.14em] text-faint">Relegation</p>
                 <p className="mt-0.5 text-[13px] text-red-300">
                   {relegationSpots > 0 ? `${relegationSpots} spots` : "—"}
                 </p>
@@ -488,26 +488,26 @@ function LeaderPanel({
   return (
     <Panel
       title={title}
-      right={<span className="text-[10px] uppercase tracking-[0.12em] text-faint">{metric}</span>}
+      right={<span className="text-[12px] uppercase tracking-[0.12em] text-faint">{metric}</span>}
       bodyClassName="p-1.5"
       className="min-h-0"
     >
       {error ? (
-        <p className="px-2 py-2 text-[10px] text-red-300">{error}</p>
+        <p className="px-2 py-2 text-[13px] text-red-300">{error}</p>
       ) : loading ? (
-        <p className="px-2 py-2 text-[10px] text-faint">Loading leaders…</p>
+        <p className="px-2 py-2 text-[13px] text-faint">Loading leaders…</p>
       ) : leaders.length === 0 ? (
-        <p className="px-2 py-2 text-[10px] text-faint">No players qualify yet.</p>
+        <p className="px-2 py-2 text-[13px] text-faint">No players qualify yet.</p>
       ) : (
         <ul className="space-y-0.5">
           {leaders.map((leader, index) => (
             <li key={`${title}-${leader.playerId}`}>
               <div className="flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-ink-800/60">
-                <span className="w-4 text-center text-[10px] tabnum text-faint">{index + 1}</span>
+                <span className="w-4 text-center text-[13px] tabnum text-faint">{index + 1}</span>
                 <PositionBadge
                   code={leader.position}
                   group={leader.positionGroup}
-                  className="h-[17px] min-w-[25px] px-1 text-[9px]"
+                  className="h-[21px] min-w-[28px] px-1 text-[12px]"
                 />
                 <div className="min-w-0 flex-1">
                   <EntityLink
@@ -515,9 +515,9 @@ function LeaderPanel({
                     id={leader.playerId}
                     label={leader.playerName}
                     onNavigate={onNavigate}
-                    className="block truncate text-[11px] text-paper"
+                    className="block truncate text-[13px] text-paper"
                   />
-                  <p className="truncate text-[9px] text-faint">
+                  <p className="truncate text-[12px] text-faint">
                     {leader.clubName} · {leader.secondary}
                   </p>
                 </div>

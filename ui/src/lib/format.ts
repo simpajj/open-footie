@@ -84,7 +84,7 @@ export function attributeClass(value: number): string {
   if (value >= 17) return "text-emerald-500 font-semibold";
   if (value >= 14) return "text-amber-500 font-medium";
   if (value >= 10) return "text-slate-200";
-  return "text-slate-500";
+  return "text-faint";
 }
 
 export function attributeBarClass(value: number): string {

@@ -161,7 +161,7 @@ export function ClubOperationsScreen({
             <h1 className="mt-0.5 truncate text-[22px] font-semibold tracking-[-0.02em] text-paper">
               {club.name}
             </h1>
-            <p className="mt-1 text-[11px] text-muted">
+            <p className="mt-1 text-[13px] text-muted">
               {club.leagueName} ·{" "}
               {club.leaguePosition ? `${ordinal(club.leaguePosition)} in the table` : "unplaced"} ·{" "}
               {operations?.stadiumName ?? club.stadiumName} (
@@ -183,7 +183,7 @@ export function ClubOperationsScreen({
               type="button"
               onClick={() => setLevelsEditorOpen((value) => !value)}
               className={cn(
-                "h-7 rounded-md border px-2.5 text-[10px] font-medium",
+                "h-7 rounded-md border px-2.5 text-[13px] font-medium",
                 levelsEditorOpen
                   ? "border-amber-400/50 bg-amber-400/15 text-amber-200"
                   : "border-line bg-ink-850 text-muted hover:border-amber-400/40 hover:text-amber-300",
@@ -195,7 +195,7 @@ export function ClubOperationsScreen({
           <button
             type="button"
             onClick={() => onNavigate({ kind: "club", clubId: club.id })}
-            className="h-7 rounded-md border border-line bg-ink-850 px-2.5 text-[10px] text-muted hover:bg-ink-800 hover:text-paper"
+            className="h-7 rounded-md border border-line bg-ink-850 px-2.5 text-[13px] text-muted hover:bg-ink-800 hover:text-paper"
           >
             Club profile
           </button>
@@ -305,7 +305,7 @@ function FacilitiesTab({
         <Panel title="Facility editor" bodyClassName="p-3.5">
           {saveError ? <ErrorBlock message={saveError} /> : null}
           <div className="flex flex-wrap items-end gap-3">
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Training level (1–{operations.maxFacilityLevel})
               <input
                 type="number"
@@ -313,10 +313,10 @@ function FacilitiesTab({
                 max={operations.maxFacilityLevel}
                 value={trainingLevel}
                 onChange={(event) => setTrainingLevel(Number(event.target.value))}
-                className="h-7 w-24 rounded border border-line bg-ink-950 px-2 text-[11px] text-paper outline-none focus:border-amber-400/50"
+                className="h-7 w-24 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-amber-400/50"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Youth level (1–{operations.maxFacilityLevel})
               <input
                 type="number"
@@ -324,14 +324,14 @@ function FacilitiesTab({
                 max={operations.maxFacilityLevel}
                 value={youthLevel}
                 onChange={(event) => setYouthLevel(Number(event.target.value))}
-                className="h-7 w-24 rounded border border-line bg-ink-950 px-2 text-[11px] text-paper outline-none focus:border-amber-400/50"
+                className="h-7 w-24 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-amber-400/50"
               />
             </label>
             <button
               type="button"
               disabled={saving}
               onClick={() => void saveLevels()}
-              className="h-7 rounded border border-amber-400/40 bg-amber-400/10 px-3 text-[10px] font-medium text-amber-300 hover:bg-amber-400/20 disabled:opacity-50"
+              className="h-7 rounded border border-amber-400/40 bg-amber-400/10 px-3 text-[13px] font-medium text-amber-300 hover:bg-amber-400/20 disabled:opacity-50"
             >
               {saving ? "Saving…" : "Save levels"}
             </button>
@@ -360,7 +360,7 @@ function FacilityPanel({
     <Panel
       title={card.label}
       right={
-        <span className="text-[10px] tabnum text-muted">
+        <span className="text-[13px] tabnum text-muted">
           {card.level}/{card.maxLevel}
         </span>
       }
@@ -377,8 +377,8 @@ function FacilityPanel({
           />
         ))}
       </div>
-      <p className="text-[10px] leading-relaxed text-muted">{card.effect}</p>
-      <div className="flex items-center justify-between text-[10px] text-faint">
+      <p className="text-[13px] leading-relaxed text-muted">{card.effect}</p>
+      <div className="flex items-center justify-between text-[13px] text-faint">
         <span>Upkeep {formatMoney(card.upkeepWeekly)}/wk</span>
         <Badge tone={card.level >= 8 ? "emerald" : card.level >= 5 ? "sky" : "neutral"}>
           {card.level >= 8 ? "Elite" : card.level >= 5 ? "Strong" : "Developing"}
@@ -387,14 +387,14 @@ function FacilityPanel({
 
       {card.project ? (
         <div className="mt-1 rounded-md border border-line bg-ink-950 p-2.5">
-          <div className="flex items-center justify-between gap-2 text-[10px]">
+          <div className="flex items-center justify-between gap-2 text-[13px]">
             <span className="font-medium text-amber-300">Under construction</span>
             <span className="tabnum text-faint">{card.project.daysRemaining} days left</span>
           </div>
           <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-ink-800">
             <div className="h-full rounded-full bg-amber-400/80" style={{ width: `${barPercent}%` }} />
           </div>
-          <p className="mt-1.5 text-[10px] text-faint">
+          <p className="mt-1.5 text-[13px] text-faint">
             {card.track === "stadium"
               ? `+${card.project.addedSeats.toLocaleString("en-GB")} seats`
               : `Level ${card.level} → ${card.project.targetLevel}`}{" "}
@@ -402,12 +402,12 @@ function FacilityPanel({
           </p>
         </div>
       ) : card.atMax ? (
-        <p className="mt-1 rounded-md border border-line bg-ink-950 px-2.5 py-2 text-[10px] text-emerald-300">
+        <p className="mt-1 rounded-md border border-line bg-ink-950 px-2.5 py-2 text-[13px] text-emerald-300">
           Maximum level reached.
         </p>
       ) : (
         <div className="mt-1">
-          <div className="flex items-center justify-between gap-2 text-[10px]">
+          <div className="flex items-center justify-between gap-2 text-[13px]">
             <span className="text-muted">
               {card.track === "stadium"
                 ? `+${card.addedSeats.toLocaleString("en-GB")} seats`
@@ -415,13 +415,13 @@ function FacilityPanel({
             </span>
             <span className="tabnum text-paper">{formatMoney(card.cost)}</span>
           </div>
-          <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-faint">
+          <div className="mt-1 flex items-center justify-between gap-2 text-[13px] text-faint">
             <span>{card.durationDays} days</span>
             <button
               type="button"
               disabled={busy || !card.canAfford}
               onClick={onUpgrade}
-              className="h-7 rounded-md border border-emerald-400/40 bg-emerald-400/10 px-2.5 text-[10px] font-medium text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-40"
+              className="h-7 rounded-md border border-emerald-400/40 bg-emerald-400/10 px-2.5 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-40"
             >
               {busy ? "Starting…" : card.canAfford ? "Start upgrade" : "Not enough cash"}
             </button>
@@ -488,7 +488,7 @@ function StaffTab({
                 title={ROLE_LABELS[role]}
                 right={
                   member ? (
-                    <span className={cn("text-[11px] font-semibold tabnum", ratingClass(member.rating))}>
+                    <span className={cn("text-[13px] font-semibold tabnum", ratingClass(member.rating))}>
                       {member.rating}/20
                     </span>
                   ) : (
@@ -502,7 +502,7 @@ function StaffTab({
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         <p className="truncate text-[12px] font-medium text-paper">{member.name}</p>
-                        <p className="text-[10px] text-faint">
+                        <p className="text-[13px] text-faint">
                           {member.nationality} · age {member.age} · {formatMoney(member.wageWeekly)}/wk · to{" "}
                           {formatDate(member.contractExpiryIso)}
                         </p>
@@ -512,7 +512,7 @@ function StaffTab({
                           <button
                             type="button"
                             onClick={() => setEditing((value) => (value === member.id ? null : member.id))}
-                            className="h-6 rounded border border-line px-2 text-[10px] text-muted hover:border-amber-400/40 hover:text-amber-300"
+                            className="h-6 rounded border border-line px-2 text-[13px] text-muted hover:border-amber-400/40 hover:text-amber-300"
                           >
                             Edit
                           </button>
@@ -521,13 +521,13 @@ function StaffTab({
                           type="button"
                           disabled={busy === `release-${member.id}`}
                           onClick={() => onRelease(member.id)}
-                          className="h-6 rounded border border-red-400/30 px-2 text-[10px] text-red-300 hover:bg-red-400/10 disabled:opacity-40"
+                          className="h-6 rounded border border-red-400/30 px-2 text-[13px] text-red-300 hover:bg-red-400/10 disabled:opacity-40"
                         >
                           Release
                         </button>
                       </div>
                     </div>
-                    <p className="text-[10px] leading-relaxed text-muted">{member.effectHint}</p>
+                    <p className="text-[13px] leading-relaxed text-muted">{member.effectHint}</p>
                     {editorEnabled && editing === member.id ? (
                       <StaffEditor
                         member={member}
@@ -537,7 +537,7 @@ function StaffTab({
                     ) : null}
                   </div>
                 ) : (
-                  <p className="text-[11px] text-muted">
+                  <p className="text-[13px] text-muted">
                     No {ROLE_LABELS[role].toLowerCase()} employed. Hire one from the market on the right.
                   </p>
                 )}
@@ -549,7 +549,7 @@ function StaffTab({
 
       <Panel
         title="Hire staff"
-        right={<span className="text-[10px] tabnum text-faint">{available.length} available</span>}
+        right={<span className="text-[13px] tabnum text-faint">{available.length} available</span>}
         bodyClassName="flex min-h-0 flex-col"
       >
         <div className="flex flex-wrap items-center gap-2 border-b border-line p-2.5">
@@ -557,12 +557,12 @@ function StaffTab({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search name, club, nationality…"
-            className="h-7 min-w-[180px] flex-1 rounded border border-line bg-ink-950 px-2 text-[11px] text-paper outline-none placeholder:text-faint focus:border-emerald-400/40"
+            className="h-7 min-w-[180px] flex-1 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none placeholder:text-faint focus:border-emerald-400/40"
           />
           <select
             value={roleFilter}
             onChange={(event) => setRoleFilter(event.target.value as "all" | StaffRole)}
-            className="h-7 rounded border border-line bg-ink-950 px-2 text-[10px] text-paper outline-none focus:border-emerald-400/40"
+            className="h-7 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-emerald-400/40"
           >
             {ROLE_FILTERS.map((option) => (
               <option key={option.value} value={option.value}>
@@ -580,23 +580,23 @@ function StaffTab({
                 key={member.id}
                 className="flex items-center gap-2 border-b border-line/60 px-2.5 py-2 last:border-b-0 hover:bg-ink-800/40"
               >
-                <div className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded border text-[11px] font-semibold tabnum", ratingClass(member.rating))}>
+                <div className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded border text-[13px] font-semibold tabnum", ratingClass(member.rating))}>
                   {member.rating}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-[11px] font-medium text-paper">{member.name}</p>
-                  <p className="truncate text-[10px] text-faint">
+                  <p className="truncate text-[13px] font-medium text-paper">{member.name}</p>
+                  <p className="truncate text-[13px] text-faint">
                     {member.roleLabel} · {member.clubName}
                     {member.clubId ? ` · compensation ${formatMoney(member.compensation)}` : ""}
                   </p>
                 </div>
                 <div className="shrink-0 text-right">
-                  <p className="text-[10px] tabnum text-muted">{formatMoney(member.wageWeekly)}/wk</p>
+                  <p className="text-[13px] tabnum text-muted">{formatMoney(member.wageWeekly)}/wk</p>
                   <button
                     type="button"
                     disabled={busy === `hire-${member.id}`}
                     onClick={() => onHire(member.id)}
-                    className="mt-1 h-6 rounded border border-emerald-400/40 bg-emerald-400/10 px-2 text-[10px] font-medium text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-40"
+                    className="mt-1 h-6 rounded border border-emerald-400/40 bg-emerald-400/10 px-2 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-40"
                   >
                     {busy === `hire-${member.id}` ? "Signing…" : "Hire"}
                   </button>
@@ -654,15 +654,15 @@ function StaffEditor({
     <div className="rounded-md border border-amber-400/25 bg-amber-400/[0.04] p-2">
       {error ? <ErrorBlock message={error} /> : null}
       <div className="grid gap-2 sm:grid-cols-2">
-        <label className="flex flex-col gap-1 text-[9px] text-faint">
+        <label className="flex flex-col gap-1 text-[12px] text-faint">
           Name
           <input
             value={name}
             onChange={(event) => setName(event.target.value)}
-            className="h-7 rounded border border-line bg-ink-950 px-2 text-[11px] text-paper outline-none focus:border-amber-400/50"
+            className="h-7 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-amber-400/50"
           />
         </label>
-        <label className="flex flex-col gap-1 text-[9px] text-faint">
+        <label className="flex flex-col gap-1 text-[12px] text-faint">
           Rating (1–20)
           <input
             type="number"
@@ -670,26 +670,26 @@ function StaffEditor({
             max={20}
             value={rating}
             onChange={(event) => setRating(Number(event.target.value))}
-            className="h-7 rounded border border-line bg-ink-950 px-2 text-[11px] text-paper outline-none focus:border-amber-400/50"
+            className="h-7 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-amber-400/50"
           />
         </label>
-        <label className="flex flex-col gap-1 text-[9px] text-faint">
+        <label className="flex flex-col gap-1 text-[12px] text-faint">
           Weekly wage
           <input
             type="number"
             min={1}
             value={wage}
             onChange={(event) => setWage(Number(event.target.value))}
-            className="h-7 rounded border border-line bg-ink-950 px-2 text-[11px] text-paper outline-none focus:border-amber-400/50"
+            className="h-7 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-amber-400/50"
           />
         </label>
-        <label className="flex flex-col gap-1 text-[9px] text-faint">
+        <label className="flex flex-col gap-1 text-[12px] text-faint">
           Contract expiry
           <input
             type="date"
             value={expires}
             onChange={(event) => setExpires(event.target.value)}
-            className="h-7 rounded border border-line bg-ink-950 px-2 text-[11px] text-paper outline-none focus:border-amber-400/50"
+            className="h-7 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-amber-400/50"
           />
         </label>
       </div>
@@ -698,14 +698,14 @@ function StaffEditor({
           type="button"
           disabled={saving}
           onClick={() => void save()}
-          className="h-7 rounded border border-amber-400/40 bg-amber-400/10 px-2.5 text-[10px] font-medium text-amber-300 hover:bg-amber-400/20 disabled:opacity-50"
+          className="h-7 rounded border border-amber-400/40 bg-amber-400/10 px-2.5 text-[13px] font-medium text-amber-300 hover:bg-amber-400/20 disabled:opacity-50"
         >
           {saving ? "Saving…" : "Save"}
         </button>
         <button
           type="button"
           onClick={onClose}
-          className="h-7 rounded border border-line px-2.5 text-[10px] text-muted hover:bg-ink-800"
+          className="h-7 rounded border border-line px-2.5 text-[13px] text-muted hover:bg-ink-800"
         >
           Cancel
         </button>

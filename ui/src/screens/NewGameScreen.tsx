@@ -343,7 +343,7 @@ export function NewGameScreen({
         <button
           type="button"
           onClick={onCancel}
-          className="h-8 rounded-md border border-line bg-ink-850 px-3 text-[11px] text-muted hover:bg-ink-800 hover:text-paper"
+          className="h-8 rounded-md border border-line bg-ink-850 px-3 text-[13px] text-muted hover:bg-ink-800 hover:text-paper"
         >
           Cancel
         </button>
@@ -365,7 +365,7 @@ export function NewGameScreen({
             >
               <span
                 className={cn(
-                  "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold tabnum",
+                  "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[13px] font-semibold tabnum",
                   active
                     ? "border-emerald-400/50 bg-emerald-400/15 text-emerald-300"
                     : complete
@@ -379,7 +379,7 @@ export function NewGameScreen({
                 <span className={cn("block text-[12px] font-medium", active ? "text-paper" : "text-muted")}>
                   {entry.label}
                 </span>
-                <span className="block text-[10px] uppercase tracking-[0.12em] text-faint">
+                <span className="block text-[12px] uppercase tracking-[0.12em] text-faint">
                   {entry.detail}
                 </span>
               </span>
@@ -412,7 +412,7 @@ export function NewGameScreen({
                   <SparkIcon size={14} className={mode === "procedural" ? "text-emerald-300" : "text-faint"} />
                   Procedural world
                 </span>
-                <span className="mt-1 block text-[10px] leading-relaxed text-muted">
+                <span className="mt-1 block text-[13px] leading-relaxed text-muted">
                   A fresh football universe. Leave the seed blank for the standard world.
                 </span>
               </button>
@@ -430,7 +430,7 @@ export function NewGameScreen({
                   <FolderIcon size={14} className={mode === "pack" ? "text-emerald-300" : "text-faint"} />
                   Import world pack
                 </span>
-                <span className="mt-1 block text-[10px] leading-relaxed text-muted">
+                <span className="mt-1 block text-[13px] leading-relaxed text-muted">
                   Load a world pack folder with its nations, leagues, clubs, and players.
                 </span>
               </button>
@@ -440,7 +440,7 @@ export function NewGameScreen({
               <>
                 <div className="mt-4 grid gap-3 sm:grid-cols-2">
                 <label className="flex flex-col gap-1.5">
-                  <span className="text-[10px] text-faint">
+                  <span className="text-[13px] text-faint">
                     Seed (optional)
                   </span>
                   <input
@@ -452,7 +452,7 @@ export function NewGameScreen({
                   />
                 </label>
                 <label className="flex flex-col gap-1.5">
-                  <span className="text-[10px] text-faint">
+                  <span className="text-[13px] text-faint">
                     Season start
                   </span>
                   <input
@@ -466,7 +466,7 @@ export function NewGameScreen({
                 </label>
                 </div>
                 {loadingOptions ? (
-                  <p className="mt-2 flex items-center gap-2 text-[10px] text-faint">
+                  <p className="mt-2 flex items-center gap-2 text-[13px] text-faint">
                     <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
                     Generating the club preview…
                   </p>
@@ -487,7 +487,7 @@ export function NewGameScreen({
                   <button
                     type="button"
                     onClick={() => void browsePack()}
-                    className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-line bg-ink-850 px-3 text-[11px] text-muted hover:bg-ink-800 hover:text-paper"
+                    className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-line bg-ink-850 px-3 text-[13px] text-muted hover:bg-ink-800 hover:text-paper"
                   >
                     <FolderIcon size={13} />
                     Browse
@@ -496,12 +496,12 @@ export function NewGameScreen({
                     type="button"
                     onClick={() => void validatePack()}
                     disabled={validating}
-                    className="inline-flex h-9 items-center justify-center rounded-md border border-emerald-400/40 bg-emerald-400/12 px-3 text-[11px] font-medium text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-45"
+                    className="inline-flex h-9 items-center justify-center rounded-md border border-emerald-400/40 bg-emerald-400/12 px-3 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-45"
                   >
                     {validating ? "Checking…" : "Validate"}
                   </button>
                 </div>
-                <label className="flex items-center gap-2 text-[11px] text-muted">
+                <label className="flex items-center gap-2 text-[13px] text-muted">
                   <input
                     type="checkbox"
                     checked={allowAutofill}
@@ -519,12 +519,12 @@ export function NewGameScreen({
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                       <span className="text-[12px] font-semibold text-paper">{preview.worldName}</span>
                       <Badge tone="emerald">Pack ready</Badge>
-                      <span className="text-[10px] text-muted">
+                      <span className="text-[13px] text-muted">
                         {preview.nations} nations · {preview.leagues} leagues · {preview.clubs} clubs ·{" "}
                         {preview.players} players
                       </span>
                     </div>
-                    <p className="mt-1 text-[10px] text-faint">
+                    <p className="mt-1 text-[13px] text-faint">
                       The pack loads into an isolated world. Existing careers stay untouched.
                     </p>
                   </div>
@@ -532,22 +532,22 @@ export function NewGameScreen({
 
                 {issues ? (
                   <div className="rounded-lg border border-red-400/25 bg-red-400/[0.04]">
-                    <div className="flex items-center gap-2 border-b border-red-400/20 px-3 py-2 text-[11px] font-medium text-red-300">
+                    <div className="flex items-center gap-2 border-b border-red-400/20 px-3 py-2 text-[13px] font-medium text-red-300">
                       <AlertIcon size={13} />
                       {preview?.issues.length ?? 0} issue{(preview?.issues.length ?? 0) === 1 ? "" : "s"} to fix
                     </div>
                     <div className="max-h-56 overflow-y-auto">
                       {[...issues.entries()].map(([file, entities]) => (
                         <div key={file} className="border-b border-line last:border-b-0">
-                          <p className="bg-ink-950/60 px-3 py-1 text-[10px] font-medium text-amber-300">
+                          <p className="bg-ink-950/60 px-3 py-1 text-[13px] font-medium text-amber-300">
                             {file}
                           </p>
                           {[...entities.entries()].map(([entity, entries]) => (
                             <div key={entity} className="px-3 py-1.5">
-                              <p className="text-[10px] text-faint">{entity}</p>
+                              <p className="text-[13px] text-faint">{entity}</p>
                               <ul className="mt-0.5 space-y-0.5">
                                 {entries.map((issue, index) => (
-                                  <li key={index} className="text-[10px] leading-relaxed text-red-300/90">
+                                  <li key={index} className="text-[13px] leading-relaxed text-red-300/90">
                                     {issue.field ? `${issue.field}: ` : ""}
                                     {issue.message}
                                   </li>
@@ -582,7 +582,7 @@ export function NewGameScreen({
                   <span className="block text-[12px] font-medium text-paper">
                     Allow in-game editor
                   </span>
-                  <span className="mt-0.5 block text-[10px] leading-relaxed text-muted">
+                  <span className="mt-0.5 block text-[13px] leading-relaxed text-muted">
                     Turn this off for Ironman. The editor stays locked for the life of the save.
                     {!editorEnabled ? " This career is Ironman." : ""}
                   </span>
@@ -592,7 +592,7 @@ export function NewGameScreen({
 
             <div className="panel flex-1 p-3.5">
               <SectionLabel>What happens next</SectionLabel>
-              <ol className="mt-2 space-y-2 text-[11px] leading-relaxed text-muted">
+              <ol className="mt-2 space-y-2 text-[13px] leading-relaxed text-muted">
                 <li className="flex gap-2">
                   <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400/70" />
                   Pick a nation, division, and club with a full preview.
@@ -614,14 +614,14 @@ export function NewGameScreen({
       {step === 2 ? (
         <div className="flex min-h-0 flex-1 flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-[11px] text-muted">
+            <p className="text-[13px] text-muted">
               {mode === "pack" ? preview?.worldName : "Procedural world"} · choose where to start
             </p>
             <button
               type="button"
               onClick={randomClub}
               disabled={clubOptions.length === 0}
-              className="inline-flex h-8 items-center gap-2 rounded-md border border-line bg-ink-850 px-3 text-[11px] text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-40"
+              className="inline-flex h-8 items-center gap-2 rounded-md border border-line bg-ink-850 px-3 text-[13px] text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-40"
             >
               <ShieldIcon size={13} />
               Random club
@@ -639,7 +639,7 @@ export function NewGameScreen({
           ) : (
             <div className="grid min-h-[420px] flex-1 gap-2 lg:grid-cols-[150px_190px_minmax(0,1fr)]">
               <div className="panel flex min-h-0 flex-col overflow-hidden">
-                <p className="border-b border-line px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-faint">
+                <p className="border-b border-line px-3 py-2 text-[12px] font-semibold uppercase tracking-[0.14em] text-faint">
                   Nation
                 </p>
                 <ul className="min-h-0 flex-1 overflow-y-auto p-1">
@@ -659,7 +659,7 @@ export function NewGameScreen({
                         )}
                       >
                         <span className="truncate">{entry}</span>
-                        <span className="text-[10px] tabnum text-faint">
+                        <span className="text-[13px] tabnum text-faint">
                           {clubOptions.filter((club) => club.nation === entry).length}
                         </span>
                       </button>
@@ -669,7 +669,7 @@ export function NewGameScreen({
               </div>
 
               <div className="panel flex min-h-0 flex-col overflow-hidden">
-                <p className="border-b border-line px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-faint">
+                <p className="border-b border-line px-3 py-2 text-[12px] font-semibold uppercase tracking-[0.14em] text-faint">
                   Division
                 </p>
                 <ul className="min-h-0 flex-1 overflow-y-auto p-1">
@@ -690,7 +690,7 @@ export function NewGameScreen({
                           )}
                         >
                           <span className="truncate text-[12px]">{entry}</span>
-                          <span className="text-[10px] text-faint">
+                          <span className="text-[13px] text-faint">
                             {count} {count === 1 ? "club" : "clubs"}
                           </span>
                         </button>
@@ -703,10 +703,10 @@ export function NewGameScreen({
               <div className="flex min-h-0 flex-col gap-2">
                 <div className="panel flex min-h-[170px] flex-1 flex-col overflow-hidden">
                   <div className="flex items-center justify-between border-b border-line px-3 py-2">
-                    <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-faint">
+                    <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-faint">
                       Club · {filteredClubs.length}
                     </p>
-                    <span className="text-[10px] text-faint">{league ?? "All divisions"}</span>
+                    <span className="text-[13px] text-faint">{league ?? "All divisions"}</span>
                   </div>
                   <ul className="min-h-0 flex-1 overflow-y-auto p-1">
                     {filteredClubs.map((club) => (
@@ -731,11 +731,11 @@ export function NewGameScreen({
                             >
                               {club.name}
                             </span>
-                            <span className="block truncate text-[10px] text-faint">
+                            <span className="block truncate text-[13px] text-faint">
                               {club.boardExpectation} · {formatMoney(club.balance)}
                             </span>
                           </span>
-                          <span className="text-[10px] tabnum text-faint">{club.shortName}</span>
+                          <span className="text-[13px] tabnum text-faint">{club.shortName}</span>
                         </button>
                       </li>
                     ))}
@@ -756,10 +756,10 @@ export function NewGameScreen({
                           <p className="truncate text-[15px] font-semibold text-paper">
                             {selectedClub.name}
                           </p>
-                          <p className="truncate text-[10px] text-muted">
+                          <p className="truncate text-[13px] text-muted">
                             {selectedClub.leagueName} · {selectedClub.nation}
                           </p>
-                          <p className="mt-0.5 text-[10px] text-faint">
+                          <p className="mt-0.5 text-[13px] text-faint">
                             {selectedClub.boardExpectation}
                           </p>
                         </div>
@@ -769,7 +769,7 @@ export function NewGameScreen({
                         Rep {selectedClub.reputation}/20
                       </Badge>
                     </div>
-                    <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 border-t border-line pt-2 text-[10px] sm:grid-cols-4">
+                    <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 border-t border-line pt-2 text-[13px] sm:grid-cols-4">
                       <div>
                         <p className="text-faint">Stadium</p>
                         <p className="truncate text-paper">{selectedClub.stadiumName}</p>
@@ -791,7 +791,7 @@ export function NewGameScreen({
                     </div>
                     {selectedClub.topPlayers.length > 0 ? (
                       <div className="mt-2 border-t border-line pt-2">
-                        <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-faint">
+                        <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-faint">
                           Top players
                         </p>
                         <div className="mt-1 grid gap-1 sm:grid-cols-3">
@@ -803,12 +803,12 @@ export function NewGameScreen({
                               <PositionBadge
                                 code={player.position}
                                 group={player.positionGroup}
-                                className="h-[17px] min-w-[26px] text-[9px]"
+                                className="h-[21px] min-w-[30px] text-[12px]"
                               />
-                              <span className="min-w-0 flex-1 truncate text-[11px] text-paper">
+                              <span className="min-w-0 flex-1 truncate text-[13px] text-paper">
                                 {player.name}
                               </span>
-                              <span className="text-[10px] tabnum text-faint">
+                              <span className="text-[13px] tabnum text-faint">
                                 {player.currentAbility}
                               </span>
                             </div>
@@ -830,7 +830,7 @@ export function NewGameScreen({
             <SectionLabel>Manager profile</SectionLabel>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <label className="flex flex-col gap-1.5">
-                <span className="text-[10px] text-faint">
+                <span className="text-[13px] text-faint">
                   Manager name
                 </span>
                 <input
@@ -841,7 +841,7 @@ export function NewGameScreen({
                 />
               </label>
               <label className="flex flex-col gap-1.5">
-                <span className="text-[10px] text-faint">
+                <span className="text-[13px] text-faint">
                   Nationality
                 </span>
                 <span className="relative">
@@ -863,7 +863,7 @@ export function NewGameScreen({
                 </span>
               </label>
             </div>
-            <p className="mt-3 text-[10px] leading-relaxed text-faint">
+            <p className="mt-3 text-[13px] leading-relaxed text-faint">
               Your name and nationality are stored with this career and shown in the header.
             </p>
           </div>
@@ -880,13 +880,13 @@ export function NewGameScreen({
                 />
                 <div className="min-w-0">
                   <p className="truncate text-[14px] font-semibold text-paper">{selectedClub.name}</p>
-                  <p className="truncate text-[10px] text-muted">
+                  <p className="truncate text-[13px] text-muted">
                     {selectedClub.leagueName} · {selectedClub.boardExpectation}
                   </p>
                 </div>
               </div>
             ) : null}
-            <dl className="mt-3 space-y-1 border-t border-line pt-2 text-[11px]">
+            <dl className="mt-3 space-y-1 border-t border-line pt-2 text-[13px]">
               <div className="flex justify-between gap-3">
                 <dt className="text-faint">World</dt>
                 <dd className="truncate text-right text-muted">
@@ -917,7 +917,7 @@ export function NewGameScreen({
           type="button"
           onClick={back}
           disabled={step === 1 || starting}
-          className="h-9 rounded-md border border-line bg-ink-850 px-3 text-[11px] text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-35"
+          className="h-9 rounded-md border border-line bg-ink-850 px-3 text-[13px] text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-35"
         >
           Back
         </button>
@@ -927,7 +927,7 @@ export function NewGameScreen({
               type="button"
               onClick={next}
               disabled={!canAdvance}
-              className="h-9 min-w-[130px] rounded-md border border-emerald-400/45 bg-emerald-400/12 px-4 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-35"
+              className="h-9 min-w-[130px] rounded-md border border-emerald-400/45 bg-emerald-400/12 px-4 text-[13px] font-semibold text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-35"
             >
               Continue
             </button>
@@ -936,7 +936,7 @@ export function NewGameScreen({
               type="button"
               onClick={() => void start()}
               disabled={starting || !canAdvance}
-              className="h-9 min-w-[150px] rounded-md border border-emerald-400/50 bg-emerald-400/15 px-4 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-400/25 disabled:opacity-40"
+              className="h-9 min-w-[150px] rounded-md border border-emerald-400/50 bg-emerald-400/15 px-4 text-[13px] font-semibold text-emerald-300 hover:bg-emerald-400/25 disabled:opacity-40"
             >
               {starting ? "Starting…" : "Start career"}
             </button>

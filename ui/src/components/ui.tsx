@@ -33,7 +33,7 @@ export function Panel({
     <section className={cn("panel flex min-w-0 flex-col", className)}>
       {title ? (
         <header className="flex h-[38px] shrink-0 items-center justify-between gap-3 border-b border-line px-3.5">
-          <div className="min-w-0 truncate text-[11px] font-semibold tracking-[0.01em] text-paper">
+          <div className="min-w-0 truncate text-[13px] font-semibold tracking-[0.01em] text-paper">
             {title}
           </div>
           {right ? <div className="flex shrink-0 items-center gap-2">{right}</div> : null}
@@ -59,7 +59,7 @@ export function PageHeader({
     <div className="flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
         {eyebrow ? (
-          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-faint">
+          <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-faint">
             {eyebrow}
           </p>
         ) : null}
@@ -67,7 +67,7 @@ export function PageHeader({
           {title}
         </h1>
         {subtitle ? (
-          <div className="mt-1 text-[11px] leading-relaxed text-muted">{subtitle}</div>
+          <div className="mt-1 text-[13px] leading-relaxed text-muted">{subtitle}</div>
         ) : null}
       </div>
       {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}
@@ -86,7 +86,7 @@ export function SectionLabel({
 }) {
   return (
     <div className={cn("flex items-center justify-between gap-2", className)}>
-      <span className="text-[10px] font-semibold uppercase tracking-[0.15em] text-faint">
+      <span className="text-[12px] font-semibold uppercase tracking-[0.15em] text-faint">
         {children}
       </span>
       {right}
@@ -109,13 +109,13 @@ export function Metric({
 }) {
   return (
     <div className={cn("min-w-0 px-3.5 py-2.5", className)}>
-      <p className="truncate text-[10px] font-medium uppercase tracking-[0.14em] text-faint">
+      <p className="truncate text-[12px] font-medium uppercase tracking-[0.14em] text-faint">
         {label}
       </p>
       <p className={cn("mt-1 truncate text-[16px] font-semibold tabnum leading-none", tone)}>
         {value}
       </p>
-      {hint ? <p className="mt-1 truncate text-[10px] text-faint">{hint}</p> : null}
+      {hint ? <p className="mt-1 truncate text-[13px] text-faint">{hint}</p> : null}
     </div>
   );
 }
@@ -140,7 +140,7 @@ export function Badge({
   return (
     <span
       className={cn(
-        "inline-flex h-[19px] items-center gap-1 whitespace-nowrap rounded border px-1.5 text-[10px] font-medium",
+        "inline-flex h-[22px] items-center gap-1 whitespace-nowrap rounded border px-2 text-[12px] font-semibold",
         tones[tone],
         className,
       )}
@@ -163,7 +163,7 @@ export function PositionBadge({
   return (
     <span
       className={cn(
-        "inline-flex h-[19px] min-w-[30px] items-center justify-center rounded border px-1 text-[10px] font-semibold tabnum",
+        "inline-flex h-[21px] min-w-[32px] items-center justify-center rounded border px-1 text-[12px] font-semibold tabnum",
         tone,
         className,
       )}
@@ -198,7 +198,7 @@ export function ConditionBar({
         />
       </div>
       {showValue ? (
-        <span className={cn("w-7 text-right text-[11px] tabnum", conditionTextClass(value))}>
+        <span className={cn("w-7 text-right text-[13px] tabnum", conditionTextClass(value))}>
           {value}
         </span>
       ) : null}
@@ -215,12 +215,12 @@ export function MoraleMeter({
 }) {
   return (
     <span
-      className={cn("inline-flex items-center gap-1 text-[11px]", moraleClass(value))}
+      className={cn("inline-flex items-center gap-1 text-[13px]", moraleClass(value))}
       title={`Morale ${value}/20 — ${moraleLabel(value)}`}
     >
-      <span className="text-[9px]">{moraleSymbol(value)}</span>
+      <span className="text-[12px]">{moraleSymbol(value)}</span>
       <span className="tabnum">{value}</span>
-      {showLabel ? <span className="text-[10px] text-muted">{moraleLabel(value)}</span> : null}
+      {showLabel ? <span className="text-[13px] text-muted">{moraleLabel(value)}</span> : null}
     </span>
   );
 }
@@ -235,7 +235,7 @@ export function FormPills({
   empty?: string;
 }) {
   if (results.length === 0) {
-    return <span className={cn("text-[10px] text-faint", className)}>{empty}</span>;
+    return <span className={cn("text-[13px] text-faint", className)}>{empty}</span>;
   }
   return (
     <span className={cn("inline-flex items-center gap-1", className)}>
@@ -243,7 +243,7 @@ export function FormPills({
         <span
           key={`${result}-${index}`}
           className={cn(
-            "inline-flex h-[17px] w-[17px] items-center justify-center rounded border text-[10px] font-semibold",
+            "inline-flex h-[20px] w-[20px] items-center justify-center rounded border text-[12px] font-semibold",
             formResultClass(result),
           )}
         >
@@ -299,7 +299,7 @@ export function EntityLink({
   return (
     <button
       type="button"
-      className={cn("entity-link focus-ring max-w-full truncate", className)}
+      className={cn("entity-link focus-ring max-w-full truncate font-medium", className)}
       title={title ?? label}
       onClick={(event) => {
         event.stopPropagation();
@@ -346,7 +346,7 @@ export function Crest({
 
 export function Kbd({ children }: { children: ReactNode }) {
   return (
-    <kbd className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-line bg-ink-800 px-1 text-[9px] font-medium text-muted">
+    <kbd className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-line bg-ink-800 px-1 text-[12px] font-medium text-muted">
       {children}
     </kbd>
   );
@@ -355,7 +355,7 @@ export function Kbd({ children }: { children: ReactNode }) {
 export function LoadingBlock({ label = "Loading" }: { label?: string }) {
   return (
     <div className="flex h-full min-h-40 items-center justify-center">
-      <div className="flex items-center gap-2.5 text-[11px] text-muted">
+      <div className="flex items-center gap-2.5 text-[13px] text-muted">
         <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
         {label}…
       </div>
@@ -367,14 +367,14 @@ export function EmptyState({ title, body }: { title: string; body?: string }) {
   return (
     <div className="flex h-full min-h-44 flex-col items-center justify-center gap-2 px-4 text-center">
       <p className="text-[13px] font-semibold text-paper">{title}</p>
-      {body ? <p className="max-w-md text-[11px] leading-relaxed text-muted">{body}</p> : null}
+      {body ? <p className="max-w-md text-[13px] leading-relaxed text-muted">{body}</p> : null}
     </div>
   );
 }
 
 export function ErrorBlock({ message }: { message: string }) {
   return (
-    <div className="rounded-md border border-red-400/30 bg-red-400/[0.06] px-3 py-2 text-[11px] leading-relaxed text-red-300">
+    <div className="rounded-md border border-red-400/30 bg-red-400/[0.06] px-3 py-2 text-[13px] leading-relaxed text-red-300">
       {message}
     </div>
   );
@@ -402,7 +402,7 @@ export function Segmented<T extends string>({
           disabled={disabled}
           onClick={() => onChange(option.value)}
           className={cn(
-            "-ml-px h-7 border px-2.5 text-[10px] font-medium first:ml-0 first:rounded-l-md last:rounded-r-md",
+            "-ml-px h-7 border px-2.5 text-[13px] font-medium first:ml-0 first:rounded-l-md last:rounded-r-md",
             value === option.value ? "segmented-active relative z-10" : "segmented",
             disabled && "opacity-45",
           )}
@@ -460,7 +460,7 @@ export function PencilButton({
       aria-label={label}
       title={label}
       className={cn(
-        "inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[10px] font-medium",
+        "inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[13px] font-medium",
         active
           ? "border-amber-400/45 bg-amber-400/10 text-amber-300 hover:bg-amber-400/15"
           : "border-line bg-ink-850 text-muted hover:bg-ink-800 hover:text-amber-300",
@@ -491,7 +491,7 @@ export function TableEmptyRow({
 }) {
   return (
     <tr>
-      <td colSpan={colSpan} className="px-3 py-8 text-center text-[11px] text-muted">
+      <td colSpan={colSpan} className="px-3 py-8 text-center text-[13px] text-muted">
         {message}
       </td>
     </tr>

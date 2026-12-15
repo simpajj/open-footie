@@ -309,7 +309,7 @@ export function SearchScreen({
                 ? "Shortlist"
                 : "Transfer centre"}
           </h1>
-          <p className="mt-1 text-[11px] text-muted">
+          <p className="mt-1 text-[13px] text-muted">
             {market ? (
               <>
                 {market.windowOpen ? (
@@ -351,7 +351,7 @@ export function SearchScreen({
               <button
                 type="button"
                 onClick={onRetry}
-                className="h-8 rounded-md border border-emerald-400/35 bg-emerald-400/10 px-3 text-[11px] text-emerald-300 hover:bg-emerald-400/18"
+                className="h-8 rounded-md border border-emerald-400/35 bg-emerald-400/10 px-3 text-[13px] text-emerald-300 hover:bg-emerald-400/18"
               >
                 Retry index
               </button>
@@ -362,7 +362,7 @@ export function SearchScreen({
           <Panel
             title="Filters"
             right={
-              <span className="text-[10px] text-faint">
+              <span className="text-[13px] text-faint">
                 {activeFilters > 0 ? `${activeFilters} active` : "No active filters"}
               </span>
             }
@@ -374,14 +374,14 @@ export function SearchScreen({
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder="e.g. Clarke"
-                  className="w-full bg-transparent text-[11px] text-paper outline-none placeholder:text-faint"
+                  className="w-full bg-transparent text-[13px] text-paper outline-none placeholder:text-faint"
                 />
               </SearchField>
               <SearchField label="Position">
                 <select
                   value={position}
                   onChange={(event) => setPosition(event.target.value)}
-                  className="w-full bg-transparent text-[11px] text-paper outline-none"
+                  className="w-full bg-transparent text-[13px] text-paper outline-none"
                 >
                   {POSITION_OPTIONS.map(([value, label]) => (
                     <option key={value} value={value} className="bg-ink-900">
@@ -398,7 +398,7 @@ export function SearchScreen({
                     type="number"
                     min={14}
                     max={50}
-                    className="w-9 bg-transparent tabnum text-[11px] text-paper outline-none"
+                    className="w-9 bg-transparent tabnum text-[13px] text-paper outline-none"
                     aria-label="Minimum age"
                   />
                   <span className="text-faint">–</span>
@@ -408,7 +408,7 @@ export function SearchScreen({
                     type="number"
                     min={14}
                     max={50}
-                    className="w-9 bg-transparent tabnum text-[11px] text-paper outline-none"
+                    className="w-9 bg-transparent tabnum text-[13px] text-paper outline-none"
                     aria-label="Maximum age"
                   />
                 </div>
@@ -420,7 +420,7 @@ export function SearchScreen({
                   type="number"
                   min={0}
                   placeholder="No limit"
-                  className="w-full bg-transparent tabnum text-[11px] text-paper outline-none placeholder:text-faint"
+                  className="w-full bg-transparent tabnum text-[13px] text-paper outline-none placeholder:text-faint"
                 />
               </SearchField>
               <SearchField label="Min current ability">
@@ -430,7 +430,7 @@ export function SearchScreen({
                   type="number"
                   min={0}
                   max={200}
-                  className="w-full bg-transparent tabnum text-[11px] text-paper outline-none"
+                  className="w-full bg-transparent tabnum text-[13px] text-paper outline-none"
                 />
               </SearchField>
               <div className="flex flex-wrap items-end gap-2 pb-0.5">
@@ -462,7 +462,7 @@ export function SearchScreen({
               <button
                 type="button"
                 onClick={reset}
-                className="h-7 rounded-md border border-line bg-ink-850 px-2.5 text-[10px] text-muted hover:bg-ink-800 hover:text-paper"
+                className="h-7 rounded-md border border-line bg-ink-850 px-2.5 text-[13px] text-muted hover:bg-ink-800 hover:text-paper"
               >
                 Reset filters
               </button>
@@ -535,7 +535,7 @@ function PlayerTable({
       className="min-h-0 flex-1"
       title={tab === "shortlist" ? "Shortlisted players" : "Results"}
       right={
-        <span className="text-[10px] tabnum text-faint">
+        <span className="text-[13px] tabnum text-faint">
           {loading
             ? "Loading…"
             : `${rows.length.toLocaleString("en-GB")} of ${(players?.length ?? 0).toLocaleString("en-GB")}`}
@@ -545,7 +545,7 @@ function PlayerTable({
     >
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
         <div
-          className="sticky top-0 z-10 grid min-w-[740px] border-b border-line bg-ink-850 text-[10px] font-medium uppercase tracking-[0.1em] text-faint"
+          className="sticky top-0 z-10 grid min-w-[740px] border-b border-line bg-ink-850 text-[12px] font-medium uppercase tracking-[0.1em] text-faint"
           style={{ gridTemplateColumns: GRID_TEMPLATE }}
         >
           <SortCell label="Player" active={sortKey === "name"} direction={direction} onClick={() => onSort("name")} />
@@ -586,7 +586,7 @@ function PlayerTable({
                 <div
                   key={player.id}
                   className={cn(
-                    "group absolute left-0 top-0 grid w-full cursor-pointer items-center border-b border-line/60 text-[11px] transition-colors hover:bg-ink-800/60",
+                    "group absolute left-0 top-0 grid w-full cursor-pointer items-center border-b border-line/60 text-[13px] transition-colors hover:bg-ink-800/60",
                     virtualRow.index % 2 === 1 && "bg-ink-925/30",
                   )}
                   style={{
@@ -609,7 +609,7 @@ function PlayerTable({
                     <PositionBadge
                       code={player.position}
                       group={player.positionGroup}
-                      className="h-[17px] min-w-[26px] px-1 text-[10px]"
+                      className="h-[21px] min-w-[28px] px-1 text-[12px]"
                     />
                   </span>
                   <span className="px-1 text-right tabnum text-muted">{player.age}</span>
@@ -666,7 +666,7 @@ function PlayerTable({
                         onScout(player);
                       }}
                       className={cn(
-                        "inline-flex h-[20px] w-[24px] items-center justify-center rounded border text-[10px]",
+                        "inline-flex h-[24px] w-[28px] items-center justify-center rounded border text-[13px]",
                         canScout
                           ? "border-sky-400/30 bg-sky-400/10 text-sky-300 opacity-0 group-hover:opacity-100 focus:opacity-100"
                           : "border-line bg-ink-850 text-faint/50",
@@ -689,7 +689,7 @@ function PlayerTable({
         )}
       </div>
 
-      <div className="flex shrink-0 items-center justify-between border-t border-line px-2.5 py-1.5 text-[10px] text-faint">
+      <div className="flex shrink-0 items-center justify-between border-t border-line px-2.5 py-1.5 text-[13px] text-faint">
         <span>
           {players
             ? `${players.filter((player) => player.clubId === null).length.toLocaleString("en-GB")} free agents in the pool`
@@ -759,14 +759,14 @@ function TransferCentre({
         <Panel
           title="Incoming offers"
           right={
-            <span className="text-[10px] text-faint">
+            <span className="text-[13px] text-faint">
               {market.offers.length} active
             </span>
           }
           bodyClassName="p-2.5"
         >
           {market.offers.length === 0 ? (
-            <p className="px-1 py-2 text-[11px] text-faint">No clubs have bid for your players.</p>
+            <p className="px-1 py-2 text-[13px] text-faint">No clubs have bid for your players.</p>
           ) : (
             <div className="space-y-2">
               {market.offers.map((offer) => (
@@ -785,11 +785,11 @@ function TransferCentre({
                     onNavigate={onNavigate}
                     className="text-[12px] text-paper"
                   />
-                  <span className="text-[10px] text-muted">from {offer.fromClubName}</span>
+                  <span className="text-[13px] text-muted">from {offer.fromClubName}</span>
                   <span className="text-[12px] font-semibold tabnum text-amber-300">
                     {formatMoney(offer.fee)}
                   </span>
-                  <span className="text-[10px] text-faint">expires {offer.expiresOn}</span>
+                  <span className="text-[13px] text-faint">expires {offer.expiresOn}</span>
                   <div className="ml-auto flex items-center gap-1.5">
                     <button
                       type="button"
@@ -799,7 +799,7 @@ function TransferCentre({
                           commands.respondTransferOffer({ offerId: offer.id, accept: true }),
                         )
                       }
-                      className="h-7 rounded border border-emerald-400/35 bg-emerald-400/10 px-2 text-[10px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-45"
+                      className="h-7 rounded border border-emerald-400/35 bg-emerald-400/10 px-2 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-45"
                     >
                       Accept
                     </button>
@@ -811,7 +811,7 @@ function TransferCentre({
                           commands.respondTransferOffer({ offerId: offer.id, accept: false }),
                         )
                       }
-                      className="h-7 rounded border border-line px-2 text-[10px] text-muted hover:bg-ink-800 hover:text-red-300 disabled:opacity-45"
+                      className="h-7 rounded border border-line px-2 text-[13px] text-muted hover:bg-ink-800 hover:text-red-300 disabled:opacity-45"
                     >
                       Reject
                     </button>
@@ -828,7 +828,7 @@ function TransferCentre({
             <button
               type="button"
               onClick={onRefresh}
-              className="text-[10px] text-faint hover:text-paper"
+              className="text-[13px] text-faint hover:text-paper"
             >
               Refresh
             </button>
@@ -837,7 +837,7 @@ function TransferCentre({
           className="min-h-0"
         >
           {activeNegotiations.length === 0 ? (
-            <p className="px-1 py-2 text-[11px] text-faint">
+            <p className="px-1 py-2 text-[13px] text-faint">
               No live negotiations. Make a bid from a player profile.
             </p>
           ) : (
@@ -858,19 +858,19 @@ function TransferCentre({
                       onNavigate={onNavigate}
                       className="text-[12px] text-paper"
                     />
-                    <span className="text-[10px] text-muted">{negotiation.fromClubName}</span>
+                    <span className="text-[13px] text-muted">{negotiation.fromClubName}</span>
                     <span className="text-[12px] tabnum text-amber-300">
                       {formatMoney(negotiation.fee)}
                     </span>
-                    <span className="text-[10px] text-faint">
+                    <span className="text-[13px] text-faint">
                       {formatMoney(negotiation.wage)}/w · {negotiation.contractYears}y ·{" "}
                       {negotiation.roleLabel}
                     </span>
                   </div>
-                  <p className="mt-1 text-[10px] leading-relaxed text-muted">{negotiation.message}</p>
+                  <p className="mt-1 text-[13px] leading-relaxed text-muted">{negotiation.message}</p>
                   {negotiation.status === "countered" ? (
                     <div className="mt-1.5 flex flex-wrap items-center gap-2 border-t border-line pt-1.5">
-                      <span className="text-[10px] text-amber-300">
+                      <span className="text-[13px] text-amber-300">
                         Counter: fee {formatMoney(negotiation.counterFee ?? 0)} · wage{" "}
                         {formatMoney(negotiation.counterWage ?? 0)}/w
                       </span>
@@ -882,7 +882,7 @@ function TransferCentre({
                             commands.acceptTransferCounter(negotiation.id),
                           )
                         }
-                        className="ml-auto h-7 rounded border border-amber-400/40 bg-amber-400/10 px-2 text-[10px] font-medium text-amber-300 hover:bg-amber-400/18 disabled:opacity-45"
+                        className="ml-auto h-7 rounded border border-amber-400/40 bg-amber-400/10 px-2 text-[13px] font-medium text-amber-300 hover:bg-amber-400/18 disabled:opacity-45"
                       >
                         Accept counter
                       </button>
@@ -896,7 +896,7 @@ function TransferCentre({
 
         <Panel title="Your transfer list" bodyClassName="p-2.5">
           {userListedPlayers.length === 0 ? (
-            <p className="px-1 py-2 text-[11px] text-faint">No listed players.</p>
+            <p className="px-1 py-2 text-[13px] text-faint">No listed players.</p>
           ) : (
             <div className="space-y-1">
               {userListedPlayers.map((player) => (
@@ -910,9 +910,9 @@ function TransferCentre({
                     id={player.id}
                     label={player.name}
                     onNavigate={onNavigate}
-                    className="min-w-0 flex-1 truncate text-[11px] text-paper"
+                    className="min-w-0 flex-1 truncate text-[13px] text-paper"
                   />
-                  <span className="text-[10px] tabnum text-amber-300">{formatMoney(player.value)}</span>
+                  <span className="text-[13px] tabnum text-amber-300">{formatMoney(player.value)}</span>
                   <button
                     type="button"
                     disabled={busy}
@@ -921,7 +921,7 @@ function TransferCentre({
                         commands.setTransferListed({ playerId: player.id, listed: false }),
                       )
                     }
-                    className="h-6 rounded border border-line px-1.5 text-[9px] text-muted hover:text-paper disabled:opacity-45"
+                    className="h-6 rounded border border-line px-1.5 text-[12px] text-muted hover:text-paper disabled:opacity-45"
                   >
                     Unlist
                   </button>
@@ -946,7 +946,7 @@ function TransferCentre({
 
         <Panel title="Scouting briefs" bodyClassName="p-2.5">
           {market.scouting.length === 0 ? (
-            <p className="px-1 py-2 text-[11px] text-faint">No active scouting briefs.</p>
+            <p className="px-1 py-2 text-[13px] text-faint">No active scouting briefs.</p>
           ) : (
             <div className="space-y-1">
               {market.scouting.map((brief) => (
@@ -959,9 +959,9 @@ function TransferCentre({
                     id={brief.playerId}
                     label={brief.playerName}
                     onNavigate={onNavigate}
-                    className="min-w-0 flex-1 truncate text-[11px] text-paper"
+                    className="min-w-0 flex-1 truncate text-[13px] text-paper"
                   />
-                  <span className="text-[10px] tabnum text-faint">{formatMoney(brief.cost)}</span>
+                  <span className="text-[13px] tabnum text-faint">{formatMoney(brief.cost)}</span>
                 </div>
               ))}
             </div>
@@ -972,16 +972,16 @@ function TransferCentre({
           <button
             type="button"
             onClick={() => onNavigate({ kind: "squad" })}
-            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11px] text-muted hover:bg-ink-800 hover:text-paper"
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] text-muted hover:bg-ink-800 hover:text-paper"
           >
             <TransferIcon size={13} />
             Your squad and contracts
-            <span className="ml-auto text-[10px] text-faint">Open</span>
+            <span className="ml-auto text-[13px] text-faint">Open</span>
           </button>
           <button
             type="button"
             onClick={() => onNavigate({ kind: "club_ops", tab: "finances" })}
-            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11px] text-muted hover:bg-ink-800 hover:text-paper"
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] text-muted hover:bg-ink-800 hover:text-paper"
           >
             <CheckIcon size={13} />
             Club finances
@@ -1005,9 +1005,9 @@ function StatusStat({
 }) {
   return (
     <div>
-      <p className="text-[10px] text-faint">{label}</p>
+      <p className="text-[13px] text-faint">{label}</p>
       <p className={cn("mt-0.5 text-[13px] font-semibold tabnum", tone)}>{value}</p>
-      {hint ? <p className="text-[9px] text-faint">{hint}</p> : null}
+      {hint ? <p className="text-[12px] text-faint">{hint}</p> : null}
     </div>
   );
 }
@@ -1015,7 +1015,7 @@ function StatusStat({
 function SearchField({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="flex min-w-0 flex-col gap-0.5 rounded-md border border-line bg-ink-950 px-2 py-1.5 focus-within:border-emerald-400/35">
-      <span className="text-[10px] font-medium text-faint">{label}</span>
+      <span className="text-[13px] font-medium text-faint">{label}</span>
       {children}
     </label>
   );
@@ -1031,7 +1031,7 @@ function AttributeFilter({
   onChange: (value: string) => void;
 }) {
   return (
-    <label className="flex items-center justify-between gap-2 rounded-md border border-line bg-ink-950 px-2 py-1 text-[10px] text-faint focus-within:border-emerald-400/35">
+    <label className="flex items-center justify-between gap-2 rounded-md border border-line bg-ink-950 px-2 py-1 text-[13px] text-faint focus-within:border-emerald-400/35">
       <span className="truncate">Min {label}</span>
       <input
         value={value}
@@ -1039,7 +1039,7 @@ function AttributeFilter({
         type="number"
         min={0}
         max={20}
-        className="w-9 bg-transparent text-right tabnum text-[10px] text-paper outline-none"
+        className="w-9 bg-transparent text-right tabnum text-[13px] text-paper outline-none"
       />
     </label>
   );
@@ -1059,7 +1059,7 @@ function Toggle({
       type="button"
       onClick={onChange}
       className={cn(
-        "inline-flex h-[23px] items-center gap-1 rounded border px-1.5 text-[10px]",
+        "inline-flex h-[23px] items-center gap-1 rounded border px-1.5 text-[13px]",
         checked
           ? "border-emerald-400/35 bg-emerald-400/10 text-emerald-300"
           : "border-line bg-ink-950 text-faint hover:text-muted",
@@ -1089,7 +1089,7 @@ function SortCell({
       type="button"
       onClick={onClick}
       className={cn(
-        "px-1 py-2 text-[10px] font-medium uppercase tracking-[0.1em] hover:text-paper",
+        "px-1 py-2 text-[12px] font-medium uppercase tracking-[0.1em] hover:text-paper",
         align === "right" ? "text-right" : "text-left",
         active ? "text-emerald-300" : "text-faint",
       )}
