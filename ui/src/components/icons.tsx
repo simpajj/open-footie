@@ -201,3 +201,18 @@ export function DotIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function BallIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="12" cy="12" r="8.5" fill="currentColor" stroke="none" />
+      <path
+        d="m12 7.4 3.2 2.3-1.2 3.7h-4l-1.2-3.7L12 7.4ZM4.4 11l2.6 2 1.3 3.8M19.6 11l-2.6 2-1.3 3.8M12 15.5v4.1"
+        fill="none"
+        stroke="rgba(11,15,20,0.55)"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}

@@ -87,7 +87,7 @@ export function FinancesScreen({
             <h1 className="mt-0.5 truncate text-[22px] font-semibold tracking-[-0.02em] text-paper">
               {club.name}
             </h1>
-            <p className="mt-1 text-[11px] text-muted">
+            <p className="mt-1 text-[13px] text-muted">
               {club.leagueName} · {club.leaguePosition ? `${club.leaguePosition} in the table` : "unplaced"} ·{" "}
               {club.stadiumName} ({club.stadiumCapacity.toLocaleString("en-GB")})
             </p>
@@ -96,7 +96,7 @@ export function FinancesScreen({
         <button
           type="button"
           onClick={() => onNavigate({ kind: "club", clubId: club.id })}
-          className="h-8 rounded-md border border-line bg-ink-850 px-2.5 text-[11px] text-muted hover:bg-ink-800 hover:text-paper"
+          className="h-8 rounded-md border border-line bg-ink-850 px-2.5 text-[13px] text-muted hover:bg-ink-800 hover:text-paper"
         >
           Club profile
         </button>
@@ -117,12 +117,12 @@ export function FinancesScreen({
           <Panel title="Wage budget" bodyClassName="p-3.5">
             <div className="flex items-end justify-between gap-2">
               <div>
-                <p className="text-[10px] uppercase tracking-[0.14em] text-faint">Used</p>
+                <p className="text-[12px] uppercase tracking-[0.14em] text-faint">Used</p>
                 <p className="mt-0.5 text-[24px] font-semibold tabnum text-paper">
                   {wagePercent.toFixed(0)}%
                 </p>
               </div>
-              <div className="text-right text-[10px] text-faint">
+              <div className="text-right text-[13px] text-faint">
                 <p className="tabnum text-muted">{formatMoney(wageSpend)} p/w</p>
                 <p className="tabnum">of {formatMoney(wageBudget)} p/w</p>
               </div>
@@ -136,7 +136,7 @@ export function FinancesScreen({
                 style={{ width: `${Math.max(2, wagePercent)}%` }}
               />
             </div>
-            <p className="mt-2 text-[10px] leading-relaxed text-muted">
+            <p className="mt-2 text-[13px] leading-relaxed text-muted">
               {wagePercent > 95
                 ? "The wage bill is at the ceiling. New signings would strain the board."
                 : wagePercent > 80
@@ -156,7 +156,7 @@ export function FinancesScreen({
 
           <Panel title="Expiring contracts" bodyClassName="divide-y divide-line">
             {expiring.length === 0 ? (
-              <p className="px-3 py-3 text-[11px] text-faint">No contracts on file.</p>
+              <p className="px-3 py-3 text-[13px] text-faint">No contracts on file.</p>
             ) : (
               expiring.map((player) => (
                 <div key={player.id} className="flex h-[30px] items-center gap-2 px-2.5 hover:bg-ink-800/60">
@@ -166,9 +166,9 @@ export function FinancesScreen({
                     id={player.id}
                     label={player.name}
                     onNavigate={onNavigate}
-                    className="min-w-0 flex-1 truncate text-[11px] text-paper"
+                    className="min-w-0 flex-1 truncate text-[13px] text-paper"
                   />
-                  <span className="text-[10px] tabnum text-faint">{formatDate(player.contractExpires)}</span>
+                  <span className="text-[13px] tabnum text-faint">{formatDate(player.contractExpires)}</span>
                 </div>
               ))
             )}
@@ -180,7 +180,7 @@ export function FinancesScreen({
             title="Season cash flow"
             right={
               summary ? (
-                <span className="text-[10px] text-faint">
+                <span className="text-[13px] text-faint">
                   {summary.seasonLabel} · {summary.weeksElapsed} weeks · {summary.homeMatchesPlayed} home games
                 </span>
               ) : null
@@ -201,7 +201,7 @@ export function FinancesScreen({
                         <FinanceRow key={line.label} line={line} max={maxLine} tone="emerald" />
                       ))}
                     </div>
-                    <div className="mt-2 flex items-center justify-between border-t border-line pt-1.5 text-[11px]">
+                    <div className="mt-2 flex items-center justify-between border-t border-line pt-1.5 text-[13px]">
                       <span className="text-faint">Total income</span>
                       <span className="font-semibold tabnum text-emerald-300">
                         {formatMoney(summary.totalIncome)}
@@ -215,7 +215,7 @@ export function FinancesScreen({
                         <FinanceRow key={line.label} line={line} max={maxLine} tone="red" />
                       ))}
                     </div>
-                    <div className="mt-2 flex items-center justify-between border-t border-line pt-1.5 text-[11px]">
+                    <div className="mt-2 flex items-center justify-between border-t border-line pt-1.5 text-[13px]">
                       <span className="text-faint">Total expenditure</span>
                       <span className="font-semibold tabnum text-red-300">
                         {formatMoney(summary.totalExpenditure)}
@@ -224,7 +224,7 @@ export function FinancesScreen({
                   </div>
                 </div>
                 <div className="mt-3 flex items-center justify-between rounded-md border border-line bg-ink-950 px-3 py-2">
-                  <span className="text-[11px] text-muted">Net season position</span>
+                  <span className="text-[13px] text-muted">Net season position</span>
                   <span
                     className={cn(
                       "text-[14px] font-semibold tabnum",
@@ -235,7 +235,7 @@ export function FinancesScreen({
                     {formatMoney(summary.net)}
                   </span>
                 </div>
-                <p className="mt-2 text-[10px] leading-relaxed text-faint">
+                <p className="mt-2 text-[13px] leading-relaxed text-faint">
                   Estimated from gate receipts, current wages, and recorded transfer fees.
                 </p>
               </>
@@ -244,22 +244,22 @@ export function FinancesScreen({
 
           <Panel
             title="Highest earners"
-            right={<span className="text-[10px] text-faint">{formatMoney(annualWageBill)} annual</span>}
+            right={<span className="text-[13px] text-faint">{formatMoney(annualWageBill)} annual</span>}
             bodyClassName="min-h-0 overflow-auto"
           >
             {earners.length === 0 ? (
               <EmptyState title="No contracts" />
             ) : (
-              <table className="w-full min-w-[600px] border-collapse text-left text-[11px]">
+              <table className="w-full min-w-[600px] border-collapse text-left text-[13px]">
                 <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
                   <tr>
-                    <th className="h-8 px-2.5 text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Player</th>
-                    <th className="h-8 px-2 text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Pos</th>
-                    <th className="h-8 px-2 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Age</th>
-                    <th className="h-8 px-2 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Wage</th>
-                    <th className="h-8 px-2 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Value</th>
-                    <th className="h-8 px-2 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Expires</th>
-                    <th className="h-8 px-2.5 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Share</th>
+                    <th className="h-8 px-2.5 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Player</th>
+                    <th className="h-8 px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Pos</th>
+                    <th className="h-8 px-2 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Age</th>
+                    <th className="h-8 px-2 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Wage</th>
+                    <th className="h-8 px-2 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Value</th>
+                    <th className="h-8 px-2 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Expires</th>
+                    <th className="h-8 px-2.5 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Share</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -284,7 +284,7 @@ export function FinancesScreen({
                       <td className="px-2 text-right tabnum text-muted">{player.age}</td>
                       <td className="px-2 text-right tabnum text-paper">{formatMoney(player.wage)}</td>
                       <td className="px-2 text-right tabnum text-amber-300">{formatMoney(player.value)}</td>
-                      <td className="px-2 text-right text-[10px] tabnum text-faint">
+                      <td className="px-2 text-right text-[13px] tabnum text-faint">
                         {formatDate(player.contractExpires)}
                       </td>
                       <td className="px-2.5 text-right tabnum text-muted">
@@ -306,7 +306,7 @@ function FinanceRow({ line, max, tone }: { line: FinanceLine; max: number; tone:
   const width = Math.max(2, Math.min(100, (line.amount / max) * 100));
   return (
     <div>
-      <div className="flex items-center justify-between gap-2 text-[11px]">
+      <div className="flex items-center justify-between gap-2 text-[13px]">
         <span className="truncate text-muted">{line.label}</span>
         <span className="tabnum text-paper">{formatMoney(line.amount)}</span>
       </div>
@@ -316,7 +316,7 @@ function FinanceRow({ line, max, tone }: { line: FinanceLine; max: number; tone:
           style={{ width: `${width}%` }}
         />
       </div>
-      <p className="mt-0.5 text-[9px] text-faint">{line.hint}</p>
+      <p className="mt-0.5 text-[12px] text-faint">{line.hint}</p>
     </div>
   );
 }
@@ -329,8 +329,8 @@ function Row({ label, value, last = false }: { label: string; value: string; las
         last && "border-b-0",
       )}
     >
-      <span className="text-[11px] text-faint">{label}</span>
-      <span className="truncate tabnum text-[11px] text-muted">{value}</span>
+      <span className="text-[13px] text-faint">{label}</span>
+      <span className="truncate tabnum text-[13px] text-muted">{value}</span>
     </div>
   );
 }

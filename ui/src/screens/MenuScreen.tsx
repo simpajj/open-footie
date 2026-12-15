@@ -119,14 +119,14 @@ export function MenuScreen({
           <h1 className="mt-0.5 text-[22px] font-semibold tracking-[-0.02em] text-paper">
             {status.engine.clubName}
           </h1>
-          <p className="mt-1 text-[11px] tabnum text-muted">
+          <p className="mt-1 text-[13px] tabnum text-muted">
             {status.engine.managerName} · {status.engine.season} · {formatDate(status.engine.dateIso)}
           </p>
         </div>
         <button
           type="button"
           onClick={() => onNavigate({ kind: "new_game" })}
-          className="h-8 rounded-md border border-emerald-400/40 bg-emerald-400/12 px-3 text-[11px] font-medium text-emerald-300 hover:bg-emerald-400/20"
+          className="h-8 rounded-md border border-emerald-400/40 bg-emerald-400/12 px-3 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/20"
         >
           New career
         </button>
@@ -134,7 +134,7 @@ export function MenuScreen({
 
       {error ? <ErrorBlock message={error} /> : null}
       {message ? (
-        <div className="rounded-md border border-emerald-400/25 bg-emerald-400/[0.06] px-3 py-2 text-[11px] text-emerald-200">
+        <div className="rounded-md border border-emerald-400/25 bg-emerald-400/[0.06] px-3 py-2 text-[13px] text-emerald-200">
           {message}
         </div>
       ) : null}
@@ -146,7 +146,7 @@ export function MenuScreen({
               <p className="text-[12px] font-medium text-paper">
                 {editorEnabled ? "In-game editor available" : "Ironman career"}
               </p>
-              <p className="mt-1 text-[10px] leading-relaxed text-muted">
+              <p className="mt-1 text-[13px] leading-relaxed text-muted">
                 {editorEnabled
                   ? "This career allows editor changes. The setting is fixed for the life of the save."
                   : "The editor was disabled when this career began. It cannot be re-enabled."}
@@ -170,12 +170,12 @@ export function MenuScreen({
               type="button"
               onClick={() => void save()}
               disabled={busy === "save"}
-              className="h-9 rounded-md border border-emerald-400/40 bg-emerald-400/12 px-3 text-[11px] font-medium text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-45"
+              className="h-9 rounded-md border border-emerald-400/40 bg-emerald-400/12 px-3 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-45"
             >
               {busy === "save" ? "Saving…" : "Save"}
             </button>
           </div>
-          <p className="text-[10px] tabnum text-faint">
+          <p className="text-[13px] tabnum text-faint">
             {status.engine.clubName} · {formatDate(status.engine.dateIso)} ·{" "}
             {editorEnabled ? "Editor on" : "Ironman"}
           </p>
@@ -188,7 +188,7 @@ export function MenuScreen({
           <button
             type="button"
             onClick={() => void loadSaves()}
-            className="text-[10px] text-faint hover:text-paper"
+            className="text-[13px] text-faint hover:text-paper"
           >
             Refresh
           </button>
@@ -200,13 +200,13 @@ export function MenuScreen({
         ) : saves.length === 0 ? (
           <EmptyState title="No saved careers" body="Save this career to keep a permanent slot." />
         ) : (
-          <table className="w-full min-w-[640px] border-collapse text-left text-[11px]">
+          <table className="w-full min-w-[640px] border-collapse text-left text-[13px]">
             <thead className="sticky top-0 z-10 bg-ink-850">
               <tr>
                 {["Save", "Club", "Season", "Date", "Rules", ""].map((label) => (
                   <th
                     key={label}
-                    className="h-8 px-2 text-[10px] font-medium uppercase tracking-[0.12em] text-faint"
+                    className="h-8 px-2 text-[12px] font-medium uppercase tracking-[0.12em] text-faint"
                   >
                     {label}
                   </th>
@@ -219,7 +219,7 @@ export function MenuScreen({
                   <td className="px-2 text-paper">
                     {save.name}
                     {save.autoSave ? (
-                      <span className="ml-2 rounded border border-line px-1 py-0.5 text-[9px] text-faint">
+                      <span className="ml-2 rounded border border-line px-1 py-0.5 text-[12px] text-faint">
                         Auto
                       </span>
                     ) : null}
@@ -227,7 +227,7 @@ export function MenuScreen({
                   <td className="px-2 text-muted">{save.clubName}</td>
                   <td className="px-2 tabnum text-muted">{save.seasonLabel}</td>
                   <td className="px-2 tabnum text-muted">{formatDate(save.gameDate)}</td>
-                  <td className="px-2 text-[10px]">
+                  <td className="px-2 text-[13px]">
                     <span className={save.editorEnabled ? "text-amber-300" : "text-red-300"}>
                       {save.editorEnabled ? "Editor" : "Ironman"}
                     </span>
@@ -237,7 +237,7 @@ export function MenuScreen({
                       type="button"
                       onClick={() => void load(save.id)}
                       disabled={busy === `load-${save.id}`}
-                      className="h-7 rounded border border-line bg-ink-900 px-2 text-[10px] text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-45"
+                      className="h-7 rounded border border-line bg-ink-900 px-2 text-[13px] text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-45"
                     >
                       {busy === `load-${save.id}` ? "Loading…" : "Load"}
                     </button>
@@ -250,7 +250,7 @@ export function MenuScreen({
       </Panel>
 
       <Panel title="Export world pack" bodyClassName="flex flex-col gap-2 p-3">
-        <p className="text-[11px] leading-relaxed text-muted">
+        <p className="text-[13px] leading-relaxed text-muted">
           Save this world as a portable folder with nations, leagues, clubs, and players.
           Use it to start a new career from the same universe.
         </p>
@@ -264,7 +264,7 @@ export function MenuScreen({
           <button
             type="button"
             onClick={() => void browseExportDir()}
-            className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-line bg-ink-850 px-3 text-[11px] text-muted hover:bg-ink-800 hover:text-paper"
+            className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-line bg-ink-850 px-3 text-[13px] text-muted hover:bg-ink-800 hover:text-paper"
           >
             <FolderIcon size={13} />
             Browse
@@ -273,7 +273,7 @@ export function MenuScreen({
             type="button"
             onClick={() => void exportPack()}
             disabled={busy === "export"}
-            className="h-9 rounded-md border border-amber-400/40 bg-amber-400/10 px-3 text-[11px] font-medium text-amber-300 hover:bg-amber-400/18 disabled:opacity-45"
+            className="h-9 rounded-md border border-amber-400/40 bg-amber-400/10 px-3 text-[13px] font-medium text-amber-300 hover:bg-amber-400/18 disabled:opacity-45"
           >
             {busy === "export" ? "Exporting…" : "Export"}
           </button>

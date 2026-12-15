@@ -28,26 +28,26 @@ export function SimProgressOverlay({
       >
         <div className="flex items-center gap-2">
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-mint" />
-          <p className="text-[11px] font-semibold tracking-[0.14em] text-paper">PROCESSING…</p>
-          <span className="ml-auto text-[9px] tracking-[0.1em] text-faint">CONTINUE</span>
+          <p className="text-[13px] font-semibold tracking-[0.14em] text-paper">PROCESSING…</p>
+          <span className="ml-auto text-[12px] tracking-[0.1em] text-faint">CONTINUE</span>
         </div>
 
         <p className="mt-2 text-[22px] font-semibold tabnum leading-none text-paper">
           {date ? formatDate(date) : "—"}
         </p>
-        <p className="mt-1 text-[10px] text-muted">
+        <p className="mt-1 text-[13px] text-muted">
           {stopping ? "Stopping after the current day…" : (progress?.stage ?? "Preparing the calendar…")}
         </p>
 
         <div className="mt-3 grid grid-cols-2 gap-2 border-y border-line-soft py-2">
           <div>
-            <p className="text-[9px] uppercase tracking-[0.12em] text-faint">Days</p>
+            <p className="text-[12px] uppercase tracking-[0.12em] text-faint">Days</p>
             <p className="mt-0.5 text-[14px] font-semibold tabnum text-paper">
               {progress?.daysElapsed ?? 0}
             </p>
           </div>
           <div className="text-right">
-            <p className="text-[9px] uppercase tracking-[0.12em] text-faint">Matches</p>
+            <p className="text-[12px] uppercase tracking-[0.12em] text-faint">Matches</p>
             <p className="mt-0.5 text-[14px] font-semibold tabnum text-paper">
               {progress?.matchesSimulated ?? 0}
             </p>
@@ -55,14 +55,14 @@ export function SimProgressOverlay({
         </div>
 
         <div className="mt-3 flex items-center justify-between gap-3">
-          <p className="text-[9px] leading-relaxed text-faint">
+          <p className="text-[12px] leading-relaxed text-faint">
             Stop finishes the current day, then pauses on a clean boundary.
           </p>
           <button
             type="button"
             onClick={onStop}
             disabled={stopping}
-            className="h-7 shrink-0 border border-warn/45 bg-warn/10 px-3 text-[10px] font-semibold tracking-[0.08em] text-warn hover:bg-warn/20 disabled:opacity-45"
+            className="h-7 shrink-0 border border-warn/45 bg-warn/10 px-3 text-[12px] font-semibold tracking-[0.08em] text-warn hover:bg-warn/20 disabled:opacity-45"
           >
             {stopping ? "Stopping…" : "Stop"}
           </button>

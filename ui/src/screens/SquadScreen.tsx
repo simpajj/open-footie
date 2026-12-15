@@ -385,7 +385,7 @@ export function SquadScreen({
           value={view}
           onChange={setView}
         />
-        <span className="text-[10px] text-faint">
+        <span className="text-[13px] text-faint">
           {view === "first"
             ? `${squad.players.length} senior players`
             : `${academy?.players.length ?? 0} prospects · ${academy?.matches ?? 0} youth matches`}
@@ -453,14 +453,14 @@ export function SquadScreen({
               />
             </div>
             <div className="mt-2 flex items-center justify-between gap-2 border-t border-line pt-2">
-              <span className="text-[10px] text-faint">
+              <span className="text-[13px] text-faint">
                 {saving ? "Saving changes…" : `${tactics.formation} · ${tactics.mentality}`}
               </span>
               <button
                 type="button"
                 onClick={onAutoPick}
                 disabled={saving}
-                className="h-7 rounded-md border border-emerald-400/35 bg-emerald-400/10 px-2.5 text-[10px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-45"
+                className="h-7 rounded-md border border-emerald-400/35 bg-emerald-400/10 px-2.5 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-45"
               >
                 Auto-pick XI
               </button>
@@ -470,10 +470,10 @@ export function SquadScreen({
           <div className="panel flex min-h-0 flex-1 flex-col overflow-hidden">
             <div className="flex min-h-[180px] flex-1 flex-col gap-2 p-2.5">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-faint">
+                <span className="text-[12px] font-semibold uppercase tracking-[0.14em] text-faint">
                   Starting XI
                 </span>
-                <span className="max-w-[60%] truncate text-[10px] text-faint">
+                <span className="max-w-[60%] truncate text-[13px] text-faint">
                   {conditionLabel ?? `${squad.formation} shape`}
                 </span>
               </div>
@@ -538,7 +538,7 @@ export function SquadScreen({
                           slotPosition={slot.position}
                         />
                         {!player ? (
-                          <span className="absolute inset-0 flex items-center justify-center rounded-full text-[10px] text-faint">
+                          <span className="absolute inset-0 flex items-center justify-center rounded-full text-[13px] text-faint">
                             +
                           </span>
                         ) : null}
@@ -546,9 +546,9 @@ export function SquadScreen({
                       <span className="flex w-full items-center justify-center gap-1">
                         <PositionBadge
                           code={slot.position}
-                          className="h-[14px] min-w-[22px] rounded-sm px-1 text-[8px]"
+                          className="h-[18px] min-w-[26px] rounded-sm px-1 text-[12px]"
                         />
-                        <span className="max-w-[54px] truncate text-[10px] font-medium text-paper">
+                        <span className="max-w-[54px] truncate text-[13px] font-medium text-paper">
                           {player ? player.name.split(" ").slice(-1)[0] : "Empty"}
                         </span>
                       </span>
@@ -570,12 +570,12 @@ export function SquadScreen({
                                 style={{ width: `${Math.max(3, player.fitness)}%` }}
                               />
                             </span>
-                            <span className="text-[8px] tabnum text-faint">{player.fitness}</span>
+                            <span className="text-[12px] tabnum text-faint">{player.fitness}</span>
                           </span>
                           <span className="flex items-center gap-1">
                             <span
                               className={cn(
-                                "inline-flex h-[13px] min-w-[15px] items-center justify-center rounded-sm border px-1 text-[8px] font-semibold tabnum",
+                                "inline-flex h-[18px] min-w-[20px] items-center justify-center rounded-sm border px-1 text-[12px] font-semibold tabnum",
                                 player.form >= 15
                                   ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-300"
                                   : player.form >= 10
@@ -595,10 +595,10 @@ export function SquadScreen({
               {selectedSlotDefinition ? (
                 <div className="shrink-0 rounded-md border border-emerald-400/20 bg-emerald-400/[0.05] px-2.5 py-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] text-emerald-200/90">
+                    <span className="text-[13px] text-emerald-200/90">
                       Best available for {selectedSlotDefinition.positionLabel}
                     </span>
-                    <span className="text-[9px] text-faint">Click to assign</span>
+                    <span className="text-[12px] text-faint">Click to assign</span>
                   </div>
                   <div className="mt-1 flex flex-wrap gap-1">
                     {orderedForSlot.map((player) => (
@@ -606,7 +606,7 @@ export function SquadScreen({
                         key={player.id}
                         type="button"
                         onClick={() => assignPlayer(player.id, selectedSlotDefinition.index)}
-                        className="inline-flex items-center gap-1.5 rounded border border-line bg-ink-900 px-1.5 py-0.5 text-[10px] text-muted hover:border-emerald-400/30 hover:text-paper"
+                        className="inline-flex items-center gap-1.5 rounded border border-line bg-ink-900 px-1.5 py-0.5 text-[13px] text-muted hover:border-emerald-400/30 hover:text-paper"
                       >
                         <span className="font-medium text-paper">
                           {player.name.split(" ").slice(-1)[0]}
@@ -632,7 +632,7 @@ export function SquadScreen({
                     setSelectedSlot(null);
                     setSelectedPlayerId(null);
                   }}
-                  className="h-7 rounded-md border border-line px-2 text-[10px] text-muted hover:bg-ink-800 hover:text-paper"
+                  className="h-7 rounded-md border border-line px-2 text-[13px] text-muted hover:bg-ink-800 hover:text-paper"
                 >
                   Clear
                 </button>
@@ -648,48 +648,48 @@ export function SquadScreen({
             </div>
           </div>
           <div className="min-h-0 flex-1 overflow-auto">
-            <table className="w-full min-w-[500px] border-collapse text-left text-[11px]">
+            <table className="w-full min-w-[500px] border-collapse text-left text-[13px]">
               <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
                 <tr>
-                  <th className="h-8 w-9 px-2 text-center text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                  <th className="h-8 w-9 px-2 text-center text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                     #
                   </th>
-                  <th className="h-8 min-w-[130px] px-2 text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                  <th className="h-8 min-w-[130px] px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                     Player
                   </th>
-                  <th className="h-8 w-10 px-1 text-center text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                  <th className="h-8 w-10 px-1 text-center text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                     Pos
                   </th>
                   {columnView === "readiness" ? (
                     <>
-                      <th className="h-8 w-9 px-1 text-center text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                      <th className="h-8 w-9 px-1 text-center text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                         Age
                       </th>
-                      <th className="h-8 w-[78px] px-1 text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                      <th className="h-8 w-[78px] px-1 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                         Cond
                       </th>
-                      <th className="h-8 w-9 px-1 text-center text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                      <th className="h-8 w-9 px-1 text-center text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                         Mor
                       </th>
-                      <th className="h-8 w-10 px-1 text-center text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                      <th className="h-8 w-10 px-1 text-center text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                         Form
                       </th>
-                      <th className="h-8 w-11 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                      <th className="h-8 w-11 px-1 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                         Avg
                       </th>
                     </>
                   ) : (
                     <>
-                      <th className="h-8 w-[72px] px-1 text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                      <th className="h-8 w-[72px] px-1 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                         Role
                       </th>
-                      <th className="h-8 w-[66px] px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                      <th className="h-8 w-[66px] px-1 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                         Wage
                       </th>
-                      <th className="h-8 w-[72px] px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                      <th className="h-8 w-[72px] px-1 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                         Expires
                       </th>
-                      <th className="h-8 w-[64px] px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                      <th className="h-8 w-[64px] px-1 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                         Value
                       </th>
                     </>
@@ -732,7 +732,7 @@ export function SquadScreen({
               </tbody>
             </table>
           </div>
-          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line px-3 py-1.5 text-[10px] text-faint">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line px-3 py-1.5 text-[13px] text-faint">
             <span>
               {squad.players.length} players · {formatCompactMoney(squad.weeklyWageSpend)} p/w
             </span>
@@ -782,11 +782,11 @@ function AcademyView({
     return (
       <Panel title="Academy" className="min-h-[280px]">
         <div className="p-3">
-          <p className="mb-2 text-[11px] text-red-300">{error}</p>
+          <p className="mb-2 text-[13px] text-red-300">{error}</p>
           <button
             type="button"
             onClick={onReload}
-            className="h-7 rounded border border-line px-2.5 text-[10px] text-muted hover:bg-ink-800"
+            className="h-7 rounded border border-line px-2.5 text-[13px] text-muted hover:bg-ink-800"
           >
             Retry
           </button>
@@ -816,23 +816,23 @@ function AcademyView({
         {academy.players.length === 0 ? (
           <EmptyState title="No academy prospects" body="The annual intake arrives each summer. Release or promote players to make room." />
         ) : (
-          <table className="w-full min-w-[720px] border-collapse text-left text-[11px]">
+          <table className="w-full min-w-[720px] border-collapse text-left text-[13px]">
             <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
               <tr>
-                <th className="h-8 min-w-[150px] px-2.5 text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Player</th>
-                <th className="h-8 w-12 px-1 text-center text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Pos</th>
-                <th className="h-8 w-10 px-1 text-center text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Age</th>
+                <th className="h-8 min-w-[150px] px-2.5 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Player</th>
+                <th className="h-8 w-12 px-1 text-center text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Pos</th>
+                <th className="h-8 w-10 px-1 text-center text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Age</th>
                 {editorEnabled ? (
                   <>
-                    <th className="h-8 w-12 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">CA</th>
-                    <th className="h-8 w-12 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">PA</th>
+                    <th className="h-8 w-12 px-1 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">CA</th>
+                    <th className="h-8 w-12 px-1 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">PA</th>
                   </>
                 ) : null}
-                <th className="h-8 min-w-[120px] px-2 text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Scout assessment</th>
-                <th className="h-8 w-11 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Apps</th>
-                <th className="h-8 w-11 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Gls</th>
-                <th className="h-8 w-12 px-1 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Avg</th>
-                <th className="h-8 w-[128px] px-2 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">Actions</th>
+                <th className="h-8 min-w-[120px] px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Scout assessment</th>
+                <th className="h-8 w-11 px-1 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Apps</th>
+                <th className="h-8 w-11 px-1 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Gls</th>
+                <th className="h-8 w-12 px-1 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Avg</th>
+                <th className="h-8 w-[128px] px-2 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -874,7 +874,7 @@ function AcademyView({
                           disabled={busy !== null || seniorCount >= 28}
                           onClick={() => onPromote(player.id)}
                           title={seniorCount >= 28 ? "Senior squad is at the 28-player soft cap" : "Promote to first team"}
-                          className="h-6 rounded border border-emerald-400/40 bg-emerald-400/10 px-2 text-[10px] font-medium text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-35"
+                          className="h-6 rounded border border-emerald-400/40 bg-emerald-400/10 px-2 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-35"
                         >
                           {busy === `promote-${player.id}` ? "…" : "Promote"}
                         </button>
@@ -882,7 +882,7 @@ function AcademyView({
                           type="button"
                           disabled={busy !== null}
                           onClick={() => onRelease(player.id)}
-                          className="h-6 rounded border border-red-400/30 px-2 text-[10px] text-red-300 hover:bg-red-400/10 disabled:opacity-35"
+                          className="h-6 rounded border border-red-400/30 px-2 text-[13px] text-red-300 hover:bg-red-400/10 disabled:opacity-35"
                         >
                           {busy === `release-${player.id}` ? "…" : "Release"}
                         </button>
@@ -895,7 +895,7 @@ function AcademyView({
           </table>
         )}
       </div>
-      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line px-3 py-1.5 text-[10px] text-faint">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line px-3 py-1.5 text-[13px] text-faint">
         <span>Players turn 20 at the season rollover.</span>
         <span>{academy.clubName}</span>
       </div>
@@ -942,7 +942,7 @@ function GroupRows({
       <tr>
         <td
           colSpan={columns}
-          className="h-7 border-y border-line bg-ink-950/45 px-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-faint"
+          className="h-7 border-y border-line bg-ink-950/45 px-2 text-[12px] font-semibold uppercase tracking-[0.16em] text-faint"
         >
           <span className="flex items-center gap-2">
             <span
@@ -964,7 +964,7 @@ function GroupRows({
       </tr>
       {players.length === 0 ? (
         <tr>
-          <td colSpan={columns} className="px-3 py-4 text-center text-[10px] text-faint">
+          <td colSpan={columns} className="px-3 py-4 text-center text-[13px] text-faint">
             {emptyMessage}
           </td>
         </tr>
@@ -995,7 +995,7 @@ function GroupRows({
             >
               <td
                 className={cn(
-                  "px-2 text-center text-[10px] tabnum",
+                  "px-2 text-center text-[13px] tabnum",
                   player.starter ? "border-l-2 border-l-emerald-400 text-emerald-300" : "text-faint",
                 )}
               >
@@ -1011,7 +1011,7 @@ function GroupRows({
                     className="truncate text-paper"
                   />
                   {player.injured ? (
-                    <span className="inline-flex h-[15px] items-center rounded-sm border border-red-400/30 bg-red-400/10 px-1 text-[8px] font-semibold text-red-300">
+                    <span className="inline-flex h-[20px] items-center rounded-sm border border-red-400/30 bg-red-400/10 px-1.5 text-[12px] font-semibold text-red-300">
                       INJ
                     </span>
                   ) : null}
@@ -1024,7 +1024,7 @@ function GroupRows({
                 <PositionBadge
                   code={player.position}
                   group={player.positionGroup}
-                  className="h-[17px] min-w-[26px] px-1 text-[9px]"
+                  className="h-[21px] min-w-[28px] px-1 text-[12px]"
                 />
               </td>
               {columnView === "readiness" ? (
@@ -1050,11 +1050,11 @@ function GroupRows({
                 </>
               ) : (
                 <>
-                  <td className="px-1 text-[10px] text-muted">
+                  <td className="px-1 text-[13px] text-muted">
                     {roleById.get(player.id) ?? "Squad player"}
                   </td>
                   <td className="px-1 text-right tabnum text-paper">{formatMoney(player.wage)}</td>
-                  <td className="px-1 text-right text-[10px] tabnum text-faint">
+                  <td className="px-1 text-right text-[13px] tabnum text-faint">
                     {formatDate(player.contractExpires)}
                   </td>
                   <td className="px-1 text-right tabnum text-amber-300">
@@ -1085,12 +1085,12 @@ function TacticsSelect({
 }) {
   return (
     <label className="flex min-w-0 flex-col gap-1">
-      <span className="text-[10px] text-faint">{label}</span>
+      <span className="text-[13px] text-faint">{label}</span>
       <select
         value={value}
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
-        className="h-8 w-full rounded-md border border-line bg-ink-950 px-1.5 text-[11px] text-paper outline-none focus:border-emerald-400/40 disabled:opacity-45"
+        className="h-8 w-full rounded-md border border-line bg-ink-950 px-1.5 text-[13px] text-paper outline-none focus:border-emerald-400/40 disabled:opacity-45"
       >
         {options.map((option) => (
           <option key={option.value} value={option.value} className="bg-ink-900">
