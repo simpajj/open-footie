@@ -35,7 +35,7 @@ pub use career::{
     AdvanceReport, CareerError, DayReport, Game, InjuryStatus, LiveMatchSetup, MatchSummary,
     NewGameConfig, PlayerKnowledge, ScoutAssignment, SeasonSummary, StopReason,
     TransferNegotiation, TransferNegotiationStatus, TransferOffer, TransferTerms,
-    CAREER_FORMAT_VERSION,
+    CAREER_FORMAT_VERSION, MAX_DAYS_PER_CONTINUE,
 };
 pub use editor::{
     available_squad_numbers, ClubEdit, FacilityEdit, ForceTransfer, LeagueEdit, PlayerEdit,
@@ -67,7 +67,8 @@ pub use operations::{
     StaffRole, MAX_FACILITY_LEVEL, MAX_STADIUM_CAPACITY,
 };
 pub use schedule::{
-    berger_schedule, verify_league_schedule, ScheduleError, ScheduledMatch, ScheduledRound,
+    berger_schedule, berger_schedule_seeded, schedule_seed, verify_league_schedule, ScheduleError,
+    ScheduledMatch, ScheduledRound,
 };
 pub use stats::{LeagueTable, LeagueTableRow, PlayerMatchRating, PlayerSeasonStats, TopScorer};
 pub use world::{

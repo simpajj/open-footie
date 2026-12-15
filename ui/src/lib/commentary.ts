@@ -1,6 +1,6 @@
 import type { LiveEvent, LiveTeam } from "./models";
 
-export type CommentaryMode = "full" | "highlights" | "instant";
+export type CommentaryMode = "full" | "highlights";
 
 export type CommentaryTone =
   | "goal"
@@ -17,11 +17,9 @@ export type CommentaryLine = {
   label?: string;
 };
 
-const KEY_KINDS = new Set([
+const TIMELINE_KINDS = new Set([
   "kick_off",
   "goal",
-  "save",
-  "shot_off_target",
   "woodwork",
   "yellow_card",
   "red_card",
@@ -30,39 +28,46 @@ const KEY_KINDS = new Set([
   "full_time",
 ]);
 
+const FULL_KINDS = new Set(["save", "shot_on_target", "shot_off_target"]);
+
 /**
- * Keep the most recent events first. Key highlights collapse each chance into
- * one line: the shot is dropped when the next event is its save or goal.
+ * Build the Match Events timeline, newest first.
+ *
+ * Routine build-up never enters the feed; it belongs in the live banner. The
+ * `full` mode adds ordinary shots and saves, while `highlights` keeps only
+ * goals, cards, substitutions, injuries, woodwork, and big saves. A shot that
+ * is immediately settled by the same minute's save or goal is dropped so one
+ * chance does not become two rows.
  */
 export function visibleEvents(events: LiveEvent[], mode: CommentaryMode): LiveEvent[] {
-  if (mode === "instant") {
-    return events
-      .filter((event) => event.kind === "goal" || event.kind === "full_time")
-      .slice()
-      .reverse();
-  }
-
   const selected: LiveEvent[] = [];
   for (let index = 0; index < events.length; index += 1) {
     const event = events[index];
-    if (mode === "highlights") {
-      const next = events[index + 1];
-      if (
-        event.kind === "shot_on_target" &&
-        next &&
-        next.minute === event.minute &&
-        next.actorId === event.actorId &&
-        (next.kind === "goal" || next.kind === "save")
-      ) {
-        continue;
-      }
-      const isKeyPass =
-        event.kind === "pass" &&
-        event.completed === true &&
-        (event.tags.includes("key_pass") || event.tags.includes("through_ball"));
-      if (!KEY_KINDS.has(event.kind) && !isKeyPass) continue;
-      if (event.kind === "highlight_start") continue;
+    if (
+      event.kind === "highlight_start" ||
+      event.kind === "pass" ||
+      event.kind === "dribble"
+    ) {
+      continue;
     }
+
+    const next = events[index + 1];
+    if (
+      event.kind === "shot_on_target" &&
+      next &&
+      next.minute === event.minute &&
+      (next.kind === "goal" || next.kind === "save")
+    ) {
+      continue;
+    }
+
+    if (mode === "highlights") {
+      const bigSave = event.kind === "save" && (event.xg ?? 0) >= 0.4;
+      if (!TIMELINE_KINDS.has(event.kind) && !bigSave) continue;
+    } else if (!TIMELINE_KINDS.has(event.kind) && !FULL_KINDS.has(event.kind)) {
+      continue;
+    }
+
     selected.push(event);
   }
   return selected.reverse();

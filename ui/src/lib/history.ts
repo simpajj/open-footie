@@ -13,6 +13,7 @@ export type Route =
   | { kind: "player"; playerId: number }
   | { kind: "club"; clubId: number }
   | { kind: "match"; fixtureId: number }
+  | { kind: "pre_match"; fixtureId: number }
   | { kind: "live"; fixtureId: number }
   | { kind: "menu" }
   | { kind: "new_game"; mode?: "procedural" | "pack" };
@@ -30,6 +31,8 @@ export function routeKey(route: Route): string {
       return `club:${route.clubId}`;
     case "match":
       return `match:${route.fixtureId}`;
+    case "pre_match":
+      return `pre_match:${route.fixtureId}`;
     case "live":
       return `live:${route.fixtureId}`;
     case "league":

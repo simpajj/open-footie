@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use sim_core::stats::rate_match;
 use sim_core::{
-    LiveMatchSetup, MatchEvent, MatchPlayerState, MatchReport, MatchSession, MatchTeam, Mentality,
-    PassingStyle, Position, PositionGroup, Pressing, Tactics, TeamSide,
+    Formation, LiveMatchSetup, MatchEvent, MatchPlayerState, MatchReport, MatchSession, MatchTeam,
+    Mentality, PassingStyle, Position, PositionGroup, Pressing, Tactics, TeamSide,
 };
 
 use specta::Type;
@@ -141,6 +141,7 @@ pub struct LiveMatchView {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveTacticsRequest {
+    pub formation: String,
     pub mentality: String,
     pub passing: String,
     pub pressing: String,
@@ -453,10 +454,14 @@ fn tactics_view(tactics: Tactics) -> LiveTacticsView {
     }
 }
 
-pub fn parse_live_tactics(
-    current: Tactics,
-    request: &LiveTacticsRequest,
-) -> Result<Tactics, String> {
+pub fn parse_live_tactics(request: &LiveTacticsRequest) -> Result<Tactics, String> {
+    let formation = match request.formation.as_str() {
+        "4-4-2" => Formation::FourFourTwo,
+        "4-3-3" => Formation::FourThreeThree,
+        "3-5-2" => Formation::ThreeFiveTwo,
+        "4-2-3-1" => Formation::FourTwoThreeOne,
+        other => return Err(format!("unsupported formation {other}")),
+    };
     let mentality = match request.mentality.as_str() {
         "defensive" => Mentality::Defensive,
         "balanced" => Mentality::Balanced,
@@ -476,12 +481,7 @@ pub fn parse_live_tactics(
         "high" => Pressing::High,
         other => return Err(format!("unsupported pressing style {other}")),
     };
-    Ok(Tactics::new(
-        current.formation,
-        mentality,
-        passing,
-        pressing,
-    ))
+    Ok(Tactics::new(formation, mentality, passing, pressing))
 }
 
 fn mentality_code(value: Mentality) -> &'static str {
@@ -517,6 +517,21 @@ fn round_two(value: f32) -> f32 {
 mod tests {
     use super::*;
     use sim_core::{simulate_match, MatchConfig, MatchTeam};
+
+    #[test]
+    fn live_tactics_request_parses_formation_and_instructions() {
+        let tactics = parse_live_tactics(&LiveTacticsRequest {
+            formation: "3-5-2".to_string(),
+            mentality: "attacking".to_string(),
+            passing: "direct".to_string(),
+            pressing: "high".to_string(),
+        })
+        .expect("tactics parse");
+        assert_eq!(tactics.formation.code(), "3-5-2");
+        assert_eq!(tactics.mentality, Mentality::Attacking);
+        assert_eq!(tactics.passing, PassingStyle::Direct);
+        assert_eq!(tactics.pressing, Pressing::High);
+    }
 
     #[test]
     fn live_view_has_names_stats_and_player_ratings() {

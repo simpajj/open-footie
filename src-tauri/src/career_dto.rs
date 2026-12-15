@@ -739,7 +739,12 @@ pub fn fixtures(game: &Game, league_id: u32) -> Result<Vec<FixtureView>, String>
     Ok(fixtures)
 }
 
-fn form_for(game: &Game, club_id: u32, league_id: u32, through: GameDate) -> Vec<String> {
+pub(crate) fn form_for(
+    game: &Game,
+    club_id: u32,
+    league_id: u32,
+    through: GameDate,
+) -> Vec<String> {
     let mut played: Vec<(&GameDate, MatchResult, bool)> = game
         .world
         .fixtures

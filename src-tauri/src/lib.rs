@@ -3,6 +3,7 @@
 //! This crate is deliberately thin: it owns window setup, app data paths, and the
 //! typed IPC boundary. Simulation lives in `sim-core`; persistence lives in `db`.
 
+pub mod advance;
 pub mod career_dto;
 pub mod commands;
 pub mod editor;
@@ -11,6 +12,7 @@ pub mod live_dto;
 pub mod native;
 pub mod operations_dto;
 pub mod preview;
+pub mod progress_dto;
 pub mod startup;
 pub mod state;
 pub mod status;
@@ -19,15 +21,16 @@ pub mod world_pack_commands;
 pub mod world_pack_dto;
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use db::Database;
 use sim_core::{Game, NewGameConfig};
 use specta_typescript::Typescript;
 use tauri::Manager;
-use tauri_specta::{collect_commands, Builder};
+use tauri_specta::{collect_commands, collect_events, Builder};
 
-use crate::state::AppState;
+use crate::progress_dto::SimProgressView;
+use crate::state::{AdvanceControl, AppState};
 
 /// Commands exposed to the frontend and their exported types.
 pub fn specta_builder() -> Builder<tauri::Wry> {
@@ -36,6 +39,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         // them keeps the frontend ergonomic instead of forcing BigInt maths in
         // every table cell.
         .dangerously_cast_bigints_to_number()
+        .events(collect_events![SimProgressView])
         .commands(collect_commands![
             commands::get_app_status,
             commands::new_game,
@@ -43,6 +47,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::save_game,
             commands::advance_day,
             commands::advance_to_matchday,
+            commands::cancel_advance,
+            commands::get_match_preview,
             commands::start_live_match,
             commands::get_live_match_state,
             commands::pause_live_match,
@@ -127,7 +133,9 @@ pub fn run() {
 
     tauri::Builder::default()
         .invoke_handler(builder.invoke_handler())
-        .setup(|app| {
+        .setup(move |app| {
+            builder.mount_events(app)?;
+
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
 
@@ -135,6 +143,7 @@ pub fn run() {
                 Game::new_with_free_agents(NewGameConfig::default(), commands::UI_FREE_AGENTS)?;
             let database = Database::open(data_dir.join("openfootie.sqlite3"))?;
             app.manage(Mutex::new(AppState::new(game, database)));
+            app.manage(Arc::new(AdvanceControl::default()));
 
             Ok(())
         })
@@ -187,6 +196,8 @@ mod tests {
             "saveGame",
             "advanceDay",
             "advanceToMatchday",
+            "cancelAdvance",
+            "getMatchPreview",
             "startLiveMatch",
             "getLiveMatchState",
             "pauseLiveMatch",
@@ -263,6 +274,14 @@ mod tests {
         assert!(
             bindings.contains("InboxItemView"),
             "generated bindings must expose inbox types"
+        );
+        assert!(
+            bindings.contains("simProgress"),
+            "generated bindings must expose the typed progress event"
+        );
+        assert!(
+            bindings.contains("SimProgressView"),
+            "generated bindings must expose the progress payload"
         );
     }
 }

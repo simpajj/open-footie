@@ -158,6 +158,10 @@ input[type="number"]::-webkit-outer-spin-button {
     animation: goal-flash 4.4s ease-out both;
   }
 
+  .goal-celebration {
+    animation: goal-celebration 800ms ease-in-out infinite alternate;
+  }
+
   .palette-in {
     animation: palette-in 120ms ease-out both;
   }
@@ -200,6 +204,19 @@ input[type="number"]::-webkit-outer-spin-button {
   }
   to {
     opacity: 1;
+  }
+}
+
+@keyframes goal-celebration {
+  from {
+    filter: brightness(1) saturate(1);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  }
+  to {
+    filter: brightness(1.22) saturate(1.18);
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.28),
+      0 0 28px -6px currentColor;
   }
 }
 

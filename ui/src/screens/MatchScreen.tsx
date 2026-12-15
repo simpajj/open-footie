@@ -103,7 +103,7 @@ export function MatchScreen({
           {report.liveAvailable ? (
             <button
               type="button"
-              onClick={() => onNavigate({ kind: "live", fixtureId })}
+              onClick={() => onNavigate({ kind: "pre_match", fixtureId })}
               className="h-7 border border-mint/60 bg-mint/15 px-3 text-[10px] font-semibold tracking-[0.12em] text-mint hover:bg-mint/25"
             >
               PLAY MATCH
