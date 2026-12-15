@@ -19,6 +19,7 @@ use tauri::State;
 use crate::career_dto::{self, AttributeView, ClubView, LeagueSummaryView, PlayerProfileView};
 use crate::operations_dto::{self, ClubOperationsView, FacilityEditorRequest, StaffEditorRequest};
 use crate::state::AppState;
+use crate::visual_dto::{BadgeMotifView, BadgePatternView, BadgeShapeView, KitPatternView};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -78,6 +79,15 @@ pub struct ClubEditorRequest {
     pub stadium_capacity: u32,
     pub primary_color: String,
     pub secondary_color: String,
+    pub badge_shape: BadgeShapeView,
+    pub badge_pattern: BadgePatternView,
+    pub badge_motif: BadgeMotifView,
+    pub home_kit_pattern: KitPatternView,
+    pub away_primary_color: String,
+    pub away_secondary_color: String,
+    pub away_kit_pattern: KitPatternView,
+    pub badge_established: Option<u16>,
+    pub badge_text: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -330,6 +340,15 @@ pub fn apply_club_update(
         stadium_capacity: request.stadium_capacity,
         primary_color: parse_color(&request.primary_color)?,
         secondary_color: parse_color(&request.secondary_color)?,
+        badge_shape: request.badge_shape.parse(),
+        badge_pattern: request.badge_pattern.parse(),
+        badge_motif: request.badge_motif.parse(),
+        home_kit_pattern: request.home_kit_pattern.parse(),
+        away_primary_color: parse_color(&request.away_primary_color)?,
+        away_secondary_color: parse_color(&request.away_secondary_color)?,
+        away_kit_pattern: request.away_kit_pattern.parse(),
+        badge_established: request.badge_established,
+        badge_text: request.badge_text,
     };
     apply_editor_change(state, |game| game.edit_club(edit))?;
     career_dto::club_view(&state.game, request.club_id)

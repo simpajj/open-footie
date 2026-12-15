@@ -8,6 +8,9 @@ use openfootie_lib::editor::{
     ForceTransferRequest, PlayerEditorRequest,
 };
 use openfootie_lib::state::AppState;
+use openfootie_lib::visual_dto::{
+    BadgeMotifView, BadgePatternView, BadgeShapeView, KitPatternView,
+};
 use sim_core::{Game, InjurySeverity, InjuryStatus, NewGameConfig, Player, StopReason};
 
 fn fresh_state(editor_enabled: bool) -> AppState {
@@ -283,6 +286,15 @@ fn player_edit_and_heal_persist_and_change_the_next_match_sheet() {
             stadium_capacity: 55_000,
             primary_color: "#112233".to_string(),
             secondary_color: "#FFEEDD".to_string(),
+            badge_shape: BadgeShapeView::Roundel,
+            badge_pattern: BadgePatternView::VerticalStripes,
+            badge_motif: BadgeMotifView::Star,
+            home_kit_pattern: KitPatternView::Stripes,
+            away_primary_color: "#FACC15".to_string(),
+            away_secondary_color: "#111827".to_string(),
+            away_kit_pattern: KitPatternView::ContrastSleeves,
+            badge_established: Some(1898),
+            badge_text: Some("RENAMED FC".to_string()),
         },
     )
     .expect("club edit");
@@ -297,6 +309,10 @@ fn player_edit_and_heal_persist_and_change_the_next_match_sheet() {
     assert_eq!(club.name, "Renamed FC");
     assert_eq!(club.balance, 77_000_000);
     assert_eq!(club.colors.primary.to_hex(), "#112233");
+    assert_eq!(club.badge_shape, sim_core::BadgeShape::Roundel);
+    assert_eq!(club.away_primary_color.to_hex(), "#FACC15");
+    assert_eq!(club.badge_established, Some(1898));
+    assert_eq!(club.badge_text.as_deref(), Some("RENAMED FC"));
 
     let fixture_id = next_user_match(&mut state);
     let setup = state

@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 
 import { commands } from "../bindings";
 import type { ClubEditorRequest } from "../bindings";
+import { ClubBadge } from "../components/ClubBadge";
+import { ClubKit } from "../components/ClubKit";
 import {
   ConditionBar,
-  Crest,
   EditorActions,
   EntityLink,
   ErrorBlock,
@@ -19,7 +20,7 @@ import {
   type Navigate,
 } from "../components/ui";
 import { cn, formatDate, formatMoney, ratingClass } from "../lib/format";
-import type { Club } from "../lib/models";
+import type { BadgeMotif, BadgePattern, BadgeShape, Club, KitPattern } from "../lib/models";
 
 type ClubEditorState = {
   name: string;
@@ -31,7 +32,56 @@ type ClubEditorState = {
   stadiumCapacity: number;
   primaryColor: string;
   secondaryColor: string;
+  badgeShape: BadgeShape;
+  badgePattern: BadgePattern;
+  badgeMotif: BadgeMotif;
+  homeKitPattern: KitPattern;
+  awayPrimaryColor: string;
+  awaySecondaryColor: string;
+  awayKitPattern: KitPattern;
+  badgeEstablished: number | null;
+  badgeText: string | null;
 };
+
+const BADGE_SHAPE_OPTIONS: Array<[BadgeShape, string]> = [
+  ["heater", "Heater"],
+  ["modern_crest", "Modern crest"],
+  ["roundel", "Roundel"],
+  ["pointed", "Pointed"],
+  ["classic_shield", "Classic shield"],
+];
+
+const BADGE_PATTERN_OPTIONS: Array<[BadgePattern, string]> = [
+  ["solid", "Solid"],
+  ["halves", "Halves"],
+  ["vertical_stripes", "Vertical stripes"],
+  ["sash", "Sash"],
+  ["quarters", "Quarters"],
+  ["chevron", "Chevron"],
+];
+
+const BADGE_MOTIF_OPTIONS: Array<[BadgeMotif, string]> = [
+  ["monogram", "Monogram"],
+  ["star", "Star"],
+  ["crown", "Crown"],
+  ["ball", "Ball"],
+  ["laurel", "Laurel"],
+  ["lion", "Lion"],
+  ["eagle", "Eagle"],
+  ["stag", "Stag"],
+  ["anchor", "Anchor"],
+  ["oak", "Oak"],
+  ["none", "None"],
+];
+
+const KIT_PATTERN_OPTIONS: Array<[KitPattern, string]> = [
+  ["solid", "Solid"],
+  ["stripes", "Stripes"],
+  ["hoops", "Hoops"],
+  ["sash", "Sash"],
+  ["halves", "Halves"],
+  ["contrast_sleeves", "Contrast sleeves"],
+];
 
 function clubEditorState(club: Club): ClubEditorState {
   return {
@@ -44,6 +94,15 @@ function clubEditorState(club: Club): ClubEditorState {
     stadiumCapacity: club.stadiumCapacity,
     primaryColor: club.primaryColor,
     secondaryColor: club.secondaryColor,
+    badgeShape: club.badgeShape,
+    badgePattern: club.badgePattern,
+    badgeMotif: club.badgeMotif,
+    homeKitPattern: club.homeKitPattern,
+    awayPrimaryColor: club.awayPrimaryColor,
+    awaySecondaryColor: club.awaySecondaryColor,
+    awayKitPattern: club.awayKitPattern,
+    badgeEstablished: club.badgeEstablished,
+    badgeText: club.badgeText,
   };
 }
 
@@ -165,12 +224,34 @@ export function ClubScreen({
     <div className="flex h-full min-h-0 flex-col gap-2 overflow-y-auto pr-0.5">
       <div className="flex flex-wrap items-center justify-between gap-3 border border-line bg-ink-900 px-3 py-2.5">
         <div className="flex min-w-0 items-center gap-3">
-          <Crest
-            primary={club.primaryColor}
-            secondary={club.secondaryColor}
-            size={48}
-            label={club.name}
+          <ClubBadge
+            shortName={club.shortName}
+            primaryColor={club.primaryColor}
+            secondaryColor={club.secondaryColor}
+            badgeShape={club.badgeShape}
+            badgePattern={club.badgePattern}
+            badgeMotif={club.badgeMotif}
+            badgeEstablished={club.badgeEstablished}
+            badgeText={club.badgeText}
+            size="lg"
+            title={club.name}
           />
+          <div className="hidden items-center gap-1.5 sm:flex">
+            <ClubKit
+              primaryColor={club.primaryColor}
+              secondaryColor={club.secondaryColor}
+              pattern={club.homeKitPattern}
+              size="sm"
+              label={`${club.name} home kit`}
+            />
+            <ClubKit
+              primaryColor={club.awayPrimaryColor}
+              secondaryColor={club.awaySecondaryColor}
+              pattern={club.awayKitPattern}
+              size="sm"
+              label={`${club.name} away kit`}
+            />
+          </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="truncate text-lg font-semibold text-paper">{club.name}</h1>
@@ -243,6 +324,49 @@ export function ClubScreen({
           bodyClassName="flex flex-col gap-2 p-2.5"
         >
           {saveError ? <ErrorBlock message={saveError} /> : null}
+          <div className="flex flex-wrap items-center gap-4 border border-line bg-ink-950/60 p-2.5">
+            <div className="flex items-center gap-4">
+              <div className="flex flex-col items-center gap-1">
+                <ClubBadge
+                  shortName={editor.shortName}
+                  primaryColor={editor.primaryColor}
+                  secondaryColor={editor.secondaryColor}
+                  badgeShape={editor.badgeShape}
+                  badgePattern={editor.badgePattern}
+                  badgeMotif={editor.badgeMotif}
+                  badgeEstablished={editor.badgeEstablished}
+                  badgeText={editor.badgeText}
+                  size="md"
+                  title="Badge preview"
+                />
+                <span className="text-[12px] text-faint">Badge</span>
+              </div>
+              <div className="flex flex-col items-center gap-1">
+                <ClubKit
+                  primaryColor={editor.primaryColor}
+                  secondaryColor={editor.secondaryColor}
+                  pattern={editor.homeKitPattern}
+                  size="md"
+                  label="Home kit preview"
+                />
+                <span className="text-[12px] text-faint">Home</span>
+              </div>
+              <div className="flex flex-col items-center gap-1">
+                <ClubKit
+                  primaryColor={editor.awayPrimaryColor}
+                  secondaryColor={editor.awaySecondaryColor}
+                  pattern={editor.awayKitPattern}
+                  size="md"
+                  label="Away kit preview"
+                />
+                <span className="text-[12px] text-faint">Away</span>
+              </div>
+            </div>
+            <div className="min-w-0">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-faint">Live preview</p>
+              <p className="mt-0.5 text-[13px] text-muted">Badge and kits update instantly.</p>
+            </div>
+          </div>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
             <label className="flex flex-col gap-1 text-[13px] text-faint">
               Club name
@@ -347,7 +471,7 @@ export function ClubScreen({
             </label>
             <div className="grid grid-cols-2 gap-2">
               <label className="flex flex-col gap-1 text-[13px] text-faint">
-                Primary
+                Home primary
                 <span className="flex items-center gap-1">
                   <input
                     type="color"
@@ -373,7 +497,7 @@ export function ClubScreen({
                 </span>
               </label>
               <label className="flex flex-col gap-1 text-[13px] text-faint">
-                Secondary
+                Home secondary
                 <span className="flex items-center gap-1">
                   <input
                     type="color"
@@ -399,6 +523,242 @@ export function ClubScreen({
                 </span>
               </label>
             </div>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
+              Badge shape
+              <select
+                value={editor.badgeShape}
+                onChange={(event) =>
+                  setEditor((current) =>
+                    current ? { ...current, badgeShape: event.target.value as BadgeShape } : current,
+                  )
+                }
+                className={cn(
+                  "h-7 border px-2 text-[13px] tracking-normal text-paper outline-none focus:border-gold/50",
+                  dirtyFieldClass(Boolean(editor && baseline && editor.badgeShape !== baseline.badgeShape)),
+                )}
+              >
+                {BADGE_SHAPE_OPTIONS.map(([value, label]) => (
+                  <option key={value} value={value} className="bg-ink-900">
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
+              Badge pattern
+              <select
+                value={editor.badgePattern}
+                onChange={(event) =>
+                  setEditor((current) =>
+                    current ? { ...current, badgePattern: event.target.value as BadgePattern } : current,
+                  )
+                }
+                className={cn(
+                  "h-7 border px-2 text-[13px] tracking-normal text-paper outline-none focus:border-gold/50",
+                  dirtyFieldClass(Boolean(editor && baseline && editor.badgePattern !== baseline.badgePattern)),
+                )}
+              >
+                {BADGE_PATTERN_OPTIONS.map(([value, label]) => (
+                  <option key={value} value={value} className="bg-ink-900">
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
+              Badge motif
+              <select
+                value={editor.badgeMotif}
+                onChange={(event) =>
+                  setEditor((current) =>
+                    current ? { ...current, badgeMotif: event.target.value as BadgeMotif } : current,
+                  )
+                }
+                className={cn(
+                  "h-7 border px-2 text-[13px] tracking-normal text-paper outline-none focus:border-gold/50",
+                  dirtyFieldClass(Boolean(editor && baseline && editor.badgeMotif !== baseline.badgeMotif)),
+                )}
+              >
+                {BADGE_MOTIF_OPTIONS.map(([value, label]) => (
+                  <option key={value} value={value} className="bg-ink-900">
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
+              Home kit pattern
+              <select
+                value={editor.homeKitPattern}
+                onChange={(event) =>
+                  setEditor((current) =>
+                    current
+                      ? { ...current, homeKitPattern: event.target.value as KitPattern }
+                      : current,
+                  )
+                }
+                className={cn(
+                  "h-7 border px-2 text-[13px] tracking-normal text-paper outline-none focus:border-gold/50",
+                  dirtyFieldClass(
+                    Boolean(editor && baseline && editor.homeKitPattern !== baseline.homeKitPattern),
+                  ),
+                )}
+              >
+                {KIT_PATTERN_OPTIONS.map(([value, label]) => (
+                  <option key={value} value={value} className="bg-ink-900">
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex flex-col gap-1 text-[13px] text-faint">
+                Away primary
+                <span className="flex items-center gap-1">
+                  <input
+                    type="color"
+                    value={editor.awayPrimaryColor}
+                    onChange={(event) =>
+                      setEditor((current) =>
+                        current
+                          ? { ...current, awayPrimaryColor: event.target.value.toUpperCase() }
+                          : current,
+                      )
+                    }
+                    className={cn(
+                      "h-7 w-7 border p-0.5",
+                      dirtyFieldClass(
+                        Boolean(editor && baseline && editor.awayPrimaryColor !== baseline.awayPrimaryColor),
+                      ),
+                    )}
+                  />
+                  <input
+                    value={editor.awayPrimaryColor}
+                    onChange={(event) =>
+                      setEditor((current) =>
+                        current ? { ...current, awayPrimaryColor: event.target.value } : current,
+                      )
+                    }
+                    className={cn(
+                      "h-7 min-w-0 flex-1 border px-1 text-[13px] tabnum text-paper outline-none focus:border-gold/50",
+                      dirtyFieldClass(
+                        Boolean(editor && baseline && editor.awayPrimaryColor !== baseline.awayPrimaryColor),
+                      ),
+                    )}
+                  />
+                </span>
+              </label>
+              <label className="flex flex-col gap-1 text-[13px] text-faint">
+                Away secondary
+                <span className="flex items-center gap-1">
+                  <input
+                    type="color"
+                    value={editor.awaySecondaryColor}
+                    onChange={(event) =>
+                      setEditor((current) =>
+                        current
+                          ? { ...current, awaySecondaryColor: event.target.value.toUpperCase() }
+                          : current,
+                      )
+                    }
+                    className={cn(
+                      "h-7 w-7 border p-0.5",
+                      dirtyFieldClass(
+                        Boolean(editor && baseline && editor.awaySecondaryColor !== baseline.awaySecondaryColor),
+                      ),
+                    )}
+                  />
+                  <input
+                    value={editor.awaySecondaryColor}
+                    onChange={(event) =>
+                      setEditor((current) =>
+                        current ? { ...current, awaySecondaryColor: event.target.value } : current,
+                      )
+                    }
+                    className={cn(
+                      "h-7 min-w-0 flex-1 border px-1 text-[13px] tabnum text-paper outline-none focus:border-gold/50",
+                      dirtyFieldClass(
+                        Boolean(editor && baseline && editor.awaySecondaryColor !== baseline.awaySecondaryColor),
+                      ),
+                    )}
+                  />
+                </span>
+              </label>
+            </div>
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
+              Away kit pattern
+              <select
+                value={editor.awayKitPattern}
+                onChange={(event) =>
+                  setEditor((current) =>
+                    current
+                      ? { ...current, awayKitPattern: event.target.value as KitPattern }
+                      : current,
+                  )
+                }
+                className={cn(
+                  "h-7 border px-2 text-[13px] tracking-normal text-paper outline-none focus:border-gold/50",
+                  dirtyFieldClass(
+                    Boolean(editor && baseline && editor.awayKitPattern !== baseline.awayKitPattern),
+                  ),
+                )}
+              >
+                {KIT_PATTERN_OPTIONS.map(([value, label]) => (
+                  <option key={value} value={value} className="bg-ink-900">
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
+              Established year
+              <input
+                type="number"
+                min={1800}
+                max={2100}
+                value={editor.badgeEstablished ?? ""}
+                placeholder="None"
+                onChange={(event) => {
+                  const raw = event.target.value.trim();
+                  const parsed = raw === "" ? null : Number(raw);
+                  setEditor((current) =>
+                    current
+                      ? {
+                          ...current,
+                          badgeEstablished:
+                            parsed === null || Number.isFinite(parsed) ? parsed : current.badgeEstablished,
+                        }
+                      : current,
+                  );
+                }}
+                className={cn(
+                  "h-7 border px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-gold/50",
+                  dirtyFieldClass(
+                    Boolean(editor && baseline && editor.badgeEstablished !== baseline.badgeEstablished),
+                  ),
+                )}
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
+              Badge text
+              <input
+                value={editor.badgeText ?? ""}
+                maxLength={20}
+                placeholder="Optional inscription"
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setEditor((current) =>
+                    current ? { ...current, badgeText: next.trim() === "" ? null : next } : current,
+                  );
+                }}
+                className={cn(
+                  "h-7 border px-2 text-[13px] tracking-normal text-paper outline-none focus:border-gold/50",
+                  dirtyFieldClass(Boolean(editor && baseline && editor.badgeText !== baseline.badgeText)),
+                )}
+              />
+            </label>
           </div>
           <EditorActions
             dirty={dirty}

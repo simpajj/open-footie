@@ -171,7 +171,16 @@ preserves explicit `null` values from an imported pack.
     "colors": {
       "primary": "#123456",
       "secondary": "#FEDCBA"
-    }
+    },
+    "badge_shape": "heater",
+    "badge_pattern": "vertical_stripes",
+    "badge_motif": "monogram",
+    "home_kit_pattern": "stripes",
+    "away_primary_color": "#FACC15",
+    "away_secondary_color": "#111827",
+    "away_kit_pattern": "contrast_sleeves",
+    "badge_established": 1898,
+    "badge_text": "UNITED"
   }
 ]
 ```
@@ -190,6 +199,20 @@ preserves explicit `null` values from an imported pack.
 | `stadium.capacity` | integer | yes | `> 0`. |
 | `colors.primary` | string | yes | `#RRGGBB`. |
 | `colors.secondary` | string | yes | `#RRGGBB`. |
+| `badge_shape` | string | no | `heater`, `modern_crest`, `roundel`, `pointed`, `classic_shield`. Missing values are seeded deterministically from the club id and colours. |
+| `badge_pattern` | string | no | `solid`, `halves`, `vertical_stripes`, `sash`, `quarters`, `chevron`. |
+| `badge_motif` | string | no | `monogram`, `star`, `crown`, `ball`, `laurel`, `lion`, `eagle`, `stag`, `anchor`, `oak`, `none`. |
+| `home_kit_pattern` | string | no | `solid`, `stripes`, `hoops`, `sash`, `halves`, `contrast_sleeves`. |
+| `away_primary_color` | string | no | `#RRGGBB`. Seeded with strong contrast against the home kit when omitted. |
+| `away_secondary_color` | string | no | `#RRGGBB`. Seeded with strong contrast against the away primary when omitted. |
+| `away_kit_pattern` | string | no | Same values as `home_kit_pattern`. |
+| `badge_established` | integer | no | `1800..=2100`. Established year printed on the badge. Seeded deterministically when omitted. |
+| `badge_text` | string | no | 1–20 characters. Short inscription such as `UNITED` or `F.C.`. Seeded from the club name when omitted. |
+
+All visual identity fields are optional so existing v1 packs keep importing.
+When they are omitted together, the importer derives them deterministically
+from the club's numeric id and home colours, including a high-contrast away
+kit. Exports always write complete visual identity values.
 
 Every club must have at least 16 players in `players.json`, including at least
 one goalkeeper. See [Squad minimum and autofill](#squad-minimum-and-autofill).

@@ -2,6 +2,9 @@ import type {
   AdvanceReportView_Serialize,
   AppStatus_Serialize,
   AttributeView,
+  BadgeMotifView,
+  BadgePatternView,
+  BadgeShapeView,
   ClubAnalyticsView_Serialize,
   ClubFinanceSummaryView,
   ClubIdentityHistoryView_Serialize,
@@ -19,6 +22,7 @@ import type {
   IdentityPresetView,
   IdentityPulseTagView,
   IdentityVerdictView,
+  KitPatternView,
   MatchIdentityPulseView,
   FacilityCardView_Serialize,
   AcademySquadView_Serialize,
@@ -115,6 +119,11 @@ export type FinanceLine = FinanceLineView;
 export type SaveSummary = SaveSummaryView;
 export type WorldPackIssue = WorldPackIssueView_Serialize;
 export type WorldPackPreview = WorldPackPreviewView_Serialize;
+
+export type BadgeShape = BadgeShapeView;
+export type BadgePattern = BadgePatternView;
+export type BadgeMotif = BadgeMotifView;
+export type KitPattern = KitPatternView;
 
 export type PlayerMap = Map<number, PlayerSummary>;
 export type ClubMap = Map<number, Club>;

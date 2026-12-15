@@ -45,6 +45,7 @@ use crate::stats::{
     rate_match, record_match_stats, top_scorers, LeagueTable, PlayerMatchRating, PlayerSeasonStats,
     TopScorer,
 };
+use crate::visual::{derive_club_visual_identity, ClubVisualIdentity};
 use crate::{
     Club, ClubId, Fixture, FixtureId, GameDate, LeagueId, MatchResult, Player, PlayerId, Season,
     SeasonPhase, World, WorldGenConfig,
@@ -249,6 +250,8 @@ pub struct LiveMatchSetup {
     pub home_secondary: String,
     pub away_primary: String,
     pub away_secondary: String,
+    pub home_visual: ClubVisualIdentity,
+    pub away_visual: ClubVisualIdentity,
     pub user_side: TeamSide,
     pub config: MatchConfig,
 }
@@ -2099,6 +2102,16 @@ impl Game {
         };
         let (home_primary, home_secondary) = colours(home_club);
         let (away_primary, away_secondary) = colours(away_club);
+        let fallback_colors = crate::ClubColors {
+            primary: crate::Color::rgb(120, 242, 173),
+            secondary: crate::Color::rgb(12, 18, 14),
+        };
+        let visual = |club: Option<&Club>| match club {
+            Some(club) => club.visual_identity(),
+            None => derive_club_visual_identity(0, fallback_colors),
+        };
+        let home_visual = visual(home_club);
+        let away_visual = visual(away_club);
 
         Ok(LiveMatchSetup {
             fixture_id: fixture.id,
@@ -2121,6 +2134,8 @@ impl Game {
             home_secondary,
             away_primary,
             away_secondary,
+            home_visual,
+            away_visual,
             user_side,
             config: MatchConfig::new(seed, home_team, away_team),
         })
