@@ -16,6 +16,7 @@ use specta::Type;
 
 use crate::game_dto::MatchSummaryView;
 use crate::identity_dto::{self, ClubIdentitySummaryView, IdentityFitView, MatchIdentityPulseView};
+use sim_core::IdentityFitBaseline;
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -408,7 +409,12 @@ fn position_group(position: Position) -> &'static str {
     }
 }
 
-pub(crate) fn summary(game: &Game, player: &Player, starters: &HashSet<u32>) -> PlayerSummaryView {
+pub(crate) fn summary(
+    game: &Game,
+    player: &Player,
+    starters: &HashSet<u32>,
+    fit_baseline: &IdentityFitBaseline,
+) -> PlayerSummaryView {
     let stats = game.player_stats.get(&player.id);
     let youth = game.academy_stats.get(&player.id);
     let injury = game.injuries.get(&player.id);
@@ -504,16 +510,17 @@ pub(crate) fn summary(game: &Game, player: &Player, starters: &HashSet<u32>) -> 
         youth_assists: youth.map_or(0, |line| line.assists),
         youth_average_rating: youth.map_or(0.0, |line| line.average_rating()),
         youth_clean_sheets: youth.map_or(0, |line| line.clean_sheets),
-        identity_fit: identity_dto::identity_fit_view(game, player),
+        identity_fit: identity_dto::identity_fit_view_with_baseline(game, player, fit_baseline),
     }
 }
 
 pub fn squad_view(game: &Game) -> SquadView {
     let starters = starter_set(game);
+    let fit_baseline = game.identity_fit_baseline();
     let mut players: Vec<PlayerSummaryView> = game
         .world
         .senior_players_of_club(game.user_club_id)
-        .map(|player| summary(game, player, &starters))
+        .map(|player| summary(game, player, &starters, &fit_baseline))
         .collect();
     players.sort_by(|first, second| {
         first
@@ -559,6 +566,7 @@ pub fn player_profile(game: &Game, player_id: u32) -> Result<PlayerProfileView, 
         .player(player_id)
         .ok_or_else(|| format!("player {player_id} does not exist"))?;
     let starters = starter_set(game);
+    let fit_baseline = game.identity_fit_baseline();
     let injury = game.injuries.get(&player_id);
     let club = player.club_id.and_then(|club_id| {
         let club = game.world.club(club_id)?;
@@ -575,7 +583,7 @@ pub fn player_profile(game: &Game, player_id: u32) -> Result<PlayerProfileView, 
         })
     });
     Ok(PlayerProfileView {
-        player: summary(game, player, &starters),
+        player: summary(game, player, &starters, &fit_baseline),
         archetype: player.archetype.code().to_string(),
         consistency: player.hidden.consistency,
         injury_proneness: player.hidden.injury_proneness,
@@ -596,17 +604,18 @@ pub fn player_profile(game: &Game, player_id: u32) -> Result<PlayerProfileView, 
             expires_iso: player.contract_expires.to_iso(),
             squad_number: player.squad_number,
         },
-        identity_fit: identity_dto::identity_fit_view(game, player),
+        identity_fit: identity_dto::identity_fit_view_with_baseline(game, player, &fit_baseline),
     })
 }
 
 pub fn all_players(game: &Game) -> Vec<PlayerSummaryView> {
     let starters = starter_set(game);
+    let fit_baseline = game.identity_fit_baseline();
     let mut players: Vec<PlayerSummaryView> = game
         .world
         .players
         .iter()
-        .map(|player| summary(game, player, &starters))
+        .map(|player| summary(game, player, &starters, &fit_baseline))
         .collect();
     players.sort_by(|first, second| {
         second
@@ -999,10 +1008,11 @@ pub fn club_view(game: &Game, club_id: u32) -> Result<ClubView, String> {
         .league(club.league_id)
         .ok_or_else(|| format!("league {} is not loaded", club.league_id))?;
     let starters = starter_set(game);
+    let fit_baseline = game.identity_fit_baseline();
     let mut players: Vec<PlayerSummaryView> = game
         .world
         .senior_players_of_club(club_id)
-        .map(|player| summary(game, player, &starters))
+        .map(|player| summary(game, player, &starters, &fit_baseline))
         .collect();
     players.sort_by(|first, second| {
         first

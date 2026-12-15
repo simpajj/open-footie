@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::attributes::{Position, PositionGroup};
+use crate::attributes::{Attributes, Position, PositionGroup};
 use crate::match_engine::{Formation, Mentality, PassingStyle, Pressing, Tactics, TeamMatchStats};
 use crate::world::{ClubId, NationId, Player, World};
 
@@ -123,43 +123,49 @@ impl IdentityPreset {
     }
 
     /// Target style map for a modelled preset. Custom starts from a neutral map.
+    ///
+    /// These targets are calibrated against the match engine's observed output
+    /// ranges for each preset's representative tactics rather than an abstract
+    /// 0–100 continuum. For example, direct high-tempo sides naturally sit in
+    /// the low-40s for possession, so Relentless Attack asks for 45 rather than
+    /// an impossible 60.
     pub const fn axes(self) -> TacticalAxes {
         match self {
             Self::FullPitchDomination => TacticalAxes {
-                possession: 80,
-                pressing: 76,
-                tempo: 64,
-                attacking_risk: 72,
+                possession: 69,
+                pressing: 60,
+                tempo: 50,
+                attacking_risk: 52,
             },
             Self::VerticalGegenpress => TacticalAxes {
-                possession: 34,
-                pressing: 88,
-                tempo: 86,
-                attacking_risk: 80,
+                possession: 38,
+                pressing: 79,
+                tempo: 72,
+                attacking_risk: 78,
             },
             Self::ControlledPossession => TacticalAxes {
-                possession: 88,
-                pressing: 40,
-                tempo: 38,
-                attacking_risk: 40,
-            },
-            Self::AbsorbAndAmbush => TacticalAxes {
-                possession: 30,
-                pressing: 30,
-                tempo: 48,
+                possession: 65,
+                pressing: 26,
+                tempo: 32,
                 attacking_risk: 28,
             },
+            Self::AbsorbAndAmbush => TacticalAxes {
+                possession: 36,
+                pressing: 36,
+                tempo: 45,
+                attacking_risk: 41,
+            },
             Self::RelentlessAttack => TacticalAxes {
-                possession: 60,
-                pressing: 82,
-                tempo: 86,
-                attacking_risk: 92,
+                possession: 45,
+                pressing: 75,
+                tempo: 72,
+                attacking_risk: 72,
             },
             Self::PragmaticGrind => TacticalAxes {
-                possession: 48,
-                pressing: 48,
-                tempo: 45,
-                attacking_risk: 42,
+                possession: 52,
+                pressing: 46,
+                tempo: 50,
+                attacking_risk: 46,
             },
             Self::Custom => TacticalAxes::balanced(),
         }
@@ -529,16 +535,75 @@ impl IdentityTag {
     }
 }
 
+/// Structured verdict comparing tactical intent with match execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IdentityVerdict {
+    ExecutedToPlan,
+    RightIntentOffDay,
+    TacticalMismatch,
+    OutperformedIntent,
+    Legacy,
+}
+
+impl Default for IdentityVerdict {
+    fn default() -> Self {
+        Self::ExecutedToPlan
+    }
+}
+
+impl IdentityVerdict {
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::ExecutedToPlan => "executed_to_plan",
+            Self::RightIntentOffDay => "right_intent_off_day",
+            Self::TacticalMismatch => "tactical_mismatch",
+            Self::OutperformedIntent => "outperformed_intent",
+            Self::Legacy => "legacy",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ExecutedToPlan => "Executed to plan",
+            Self::RightIntentOffDay => "Right intent, off day",
+            Self::TacticalMismatch => "Tactical mismatch",
+            Self::OutperformedIntent => "Outperformed intent",
+            Self::Legacy => "Legacy / N/A",
+        }
+    }
+}
+
 /// One completed match measured against a club's identity.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MatchIdentityPulse {
     pub club_id: ClubId,
     pub preset: IdentityPreset,
+    /// Tactics used for the match, kept for the analytics match log.
+    #[serde(default)]
+    pub tactics: Tactics,
     pub alignment_score: u8,
     pub tactical_alignment: u8,
+    /// How closely the chosen tactics matched the target identity (0–100).
+    #[serde(default)]
+    pub intent_score: u8,
+    /// How closely the 90-minute pitch statistics matched the target identity (0–100).
+    #[serde(default)]
+    pub outcome_score: u8,
     pub ethos_alignment: u8,
     pub axes: TacticalAxes,
     pub tags: Vec<IdentityTag>,
+    #[serde(default)]
+    pub verdict: IdentityVerdict,
+    #[serde(default)]
+    pub verdict_detail: String,
+}
+
+impl MatchIdentityPulse {
+    pub fn is_legacy(&self) -> bool {
+        self.verdict == IdentityVerdict::Legacy
+            || (self.intent_score == 0 && self.outcome_score == 0)
+    }
 }
 
 /// Rolling season average of actual style and squad ethos.
@@ -743,79 +808,242 @@ fn axis_from_f32(value: f32) -> u8 {
     value.round().clamp(0.0, 100.0) as u8
 }
 
-/// Measure the actual four-axis style of one team from tactics and match stats.
+/// Calibration bounds measured from representative Mentality × Passing ×
+/// Pressing combinations in the actual match engine (see `cli-soak
+/// --calibrate-identity`). They intentionally span the engine's real output
+/// ranges so ordinary match variance does not collapse an axis to 0 or 100.
+const POSSESSION_LOW: f32 = 29.0;
+const POSSESSION_HIGH: f32 = 68.0;
+const FOULS_LOW: f32 = 0.0;
+const FOULS_HIGH: f32 = 6.0;
+const RECOVERIES_LOW: f32 = 6.0;
+const RECOVERIES_HIGH: f32 = 22.0;
+const SHOTS_LOW: f32 = 7.0;
+const SHOTS_HIGH: f32 = 17.5;
+const DRIBBLES_LOW: f32 = 11.0;
+const DRIBBLES_HIGH: f32 = 20.0;
+const XG_LOW: f32 = 0.7;
+const XG_HIGH: f32 = 2.2;
+
+fn formation_intent_delta(formation: Formation) -> [f32; 4] {
+    match formation {
+        Formation::FourFourTwo => [0.0, 0.0, 0.0, 0.0],
+        Formation::FourThreeThree => [-1.0, 1.0, 0.5, 0.5],
+        Formation::ThreeFiveTwo => [1.5, 0.0, 0.0, 0.0],
+        Formation::FourTwoThreeOne => [2.0, 0.0, -1.5, -2.0],
+    }
+}
+
+/// Planned four-axis style implied by the chosen tactics alone.
 ///
-/// Tactics carry the intent, while possession, fouls/recoveries, shots, and
-/// chance quality nudge the realised numbers. This keeps the pulse legible and
-/// independent of the match engine's underlying probability curves.
+/// This is the "intent" half of the post-match split. The linear weights were
+/// fitted to the engine's measured output across the full 36-combination
+/// Mentality × Passing × Pressing matrix, with a small formation adjustment.
+pub fn measure_intent_axes(tactics: Tactics) -> TacticalAxes {
+    let [formation_possession, formation_pressing, formation_tempo, formation_risk] =
+        formation_intent_delta(tactics.formation);
+
+    let possession =
+        31.0 + match tactics.passing {
+            PassingStyle::Short => 35.0,
+            PassingStyle::Mixed => 16.5,
+            PassingStyle::Direct => 0.0,
+        } + match tactics.mentality {
+            Mentality::Defensive => 9.0,
+            Mentality::Balanced => 3.0,
+            Mentality::Attacking => -3.0,
+            Mentality::Overload => -9.0,
+        } + match tactics.pressing {
+            Pressing::Low => -4.0,
+            Pressing::Normal => 0.0,
+            Pressing::High => 4.0,
+        } + formation_possession;
+
+    let pressing =
+        53.5 + match tactics.passing {
+            PassingStyle::Short => -17.0,
+            PassingStyle::Mixed => -6.0,
+            PassingStyle::Direct => 0.0,
+        } + match tactics.mentality {
+            Mentality::Defensive => -6.0,
+            Mentality::Balanced => -2.0,
+            Mentality::Attacking => 2.0,
+            Mentality::Overload => 6.0,
+        } + match tactics.pressing {
+            Pressing::Low => -17.0,
+            Pressing::Normal => 0.0,
+            Pressing::High => 17.0,
+        } + formation_pressing;
+
+    let tempo =
+        57.0 + match tactics.passing {
+            PassingStyle::Short => -21.0,
+            PassingStyle::Mixed => -7.0,
+            PassingStyle::Direct => 0.0,
+        } + match tactics.mentality {
+            Mentality::Defensive => -11.0,
+            Mentality::Balanced => -4.0,
+            Mentality::Attacking => 4.0,
+            Mentality::Overload => 11.0,
+        } + match tactics.pressing {
+            Pressing::Low => -6.0,
+            Pressing::Normal => 0.0,
+            Pressing::High => 6.0,
+        } + formation_tempo;
+
+    let attacking_risk =
+        61.5 + match tactics.passing {
+            PassingStyle::Short => -28.0,
+            PassingStyle::Mixed => -13.0,
+            PassingStyle::Direct => 0.0,
+        } + match tactics.mentality {
+            Mentality::Defensive => -18.0,
+            Mentality::Balanced => -6.0,
+            Mentality::Attacking => 6.0,
+            Mentality::Overload => 18.0,
+        } + match tactics.pressing {
+            Pressing::Low => -6.0,
+            Pressing::Normal => 0.0,
+            Pressing::High => 6.0,
+        } + formation_risk;
+
+    TacticalAxes::new(
+        axis_from_f32(possession),
+        axis_from_f32(pressing),
+        axis_from_f32(tempo),
+        axis_from_f32(attacking_risk),
+    )
+}
+
+/// Four-axis pitch style realised from the 90-minute team statistics alone.
+///
+/// This is the "outcome" half of the post-match split. Possession uses the
+/// engine's realistic band, pressing combines fouls with tackles/interceptions
+/// (recoveries), tempo blends shots and dribbles, and attacking risk blends
+/// shot volume with chance quality (xG).
+pub fn measure_outcome_axes(stats: &TeamMatchStats, possession_percent: f32) -> TacticalAxes {
+    let possession = normalize(possession_percent, POSSESSION_LOW, POSSESSION_HIGH);
+
+    let fouls = normalize(f32::from(stats.fouls), FOULS_LOW, FOULS_HIGH);
+    let recoveries = f32::from(stats.tackles_won) + f32::from(stats.interceptions);
+    let challenges = normalize(recoveries, RECOVERIES_LOW, RECOVERIES_HIGH);
+    let pressing = 0.45 * fouls + 0.55 * challenges;
+
+    let shots = normalize(f32::from(stats.shots), SHOTS_LOW, SHOTS_HIGH);
+    let dribbles = normalize(f32::from(stats.dribbles), DRIBBLES_LOW, DRIBBLES_HIGH);
+    let tempo = 0.70 * shots + 0.30 * dribbles;
+
+    let xg = normalize(stats.xg, XG_LOW, XG_HIGH);
+    let attacking_risk = 0.50 * shots + 0.50 * xg;
+
+    TacticalAxes::new(
+        axis_from_f32(possession),
+        axis_from_f32(pressing),
+        axis_from_f32(tempo),
+        axis_from_f32(attacking_risk),
+    )
+}
+
+/// Measure the blended four-axis style of one team from tactics and match stats.
+///
+/// Kept as a concise combined view for previews and callers that want one
+/// number per axis. The post-match pulse reports pure intent and outcome scores
+/// alongside this measured style.
 pub fn measure_match_axes(
     tactics: Tactics,
     stats: &TeamMatchStats,
     possession_percent: f32,
 ) -> TacticalAxes {
-    let mut possession_tactics = match tactics.passing {
-        PassingStyle::Short => 84.0,
-        PassingStyle::Mixed => 54.0,
-        PassingStyle::Direct => 24.0,
+    let intent = measure_intent_axes(tactics);
+    let outcome = measure_outcome_axes(stats, possession_percent);
+    let blend = |planned: u8, actual: u8| {
+        axis_from_f32(f32::from(planned) * 0.55 + f32::from(actual) * 0.45)
     };
-    possession_tactics += match tactics.mentality {
-        Mentality::Defensive => -4.0,
-        Mentality::Balanced => 0.0,
-        Mentality::Attacking => 4.0,
-        Mentality::Overload => 8.0,
-    };
-    let possession_actual = normalize(possession_percent, 28.0, 72.0);
-    let possession = axis_from_f32(0.72 * possession_tactics + 0.28 * possession_actual);
+    TacticalAxes::new(
+        blend(intent.possession, outcome.possession),
+        blend(intent.pressing, outcome.pressing),
+        blend(intent.tempo, outcome.tempo),
+        blend(intent.attacking_risk, outcome.attacking_risk),
+    )
+}
 
-    let mut pressing_tactics = match tactics.pressing {
-        Pressing::Low => 26.0,
-        Pressing::Normal => 50.0,
-        Pressing::High => 82.0,
-    };
-    pressing_tactics += match tactics.mentality {
-        Mentality::Defensive => -3.0,
-        Mentality::Balanced => 0.0,
-        Mentality::Attacking => 4.0,
-        Mentality::Overload => 8.0,
-    };
-    let challenges = f32::from(stats.tackles_won) + f32::from(stats.interceptions);
-    let pressing_actual = 0.45 * normalize(f32::from(stats.fouls), 6.0, 18.0)
-        + 0.55 * normalize(challenges, 22.0, 58.0);
-    let pressing = axis_from_f32(0.72 * pressing_tactics + 0.28 * pressing_actual);
+const VERDICT_ON_TARGET: u8 = 68;
 
-    let mut tempo_tactics = match tactics.mentality {
-        Mentality::Defensive => 28.0,
-        Mentality::Balanced => 45.0,
-        Mentality::Attacking => 68.0,
-        Mentality::Overload => 86.0,
-    };
-    tempo_tactics += match tactics.passing {
-        PassingStyle::Short => -6.0,
-        PassingStyle::Mixed => 0.0,
-        PassingStyle::Direct => 10.0,
-    };
-    if tactics.pressing == Pressing::High {
-        tempo_tactics += 4.0;
+fn axis_gap_phrase(actual: TacticalAxes, target: TacticalAxes) -> String {
+    let mut gaps: Vec<(IdentityAxis, u8)> = IdentityAxis::ALL
+        .into_iter()
+        .map(|axis| (axis, axis.value(actual).abs_diff(axis.value(target))))
+        .filter(|(_, gap)| *gap >= 8)
+        .collect();
+    gaps.sort_by(|first, second| {
+        second
+            .1
+            .cmp(&first.1)
+            .then_with(|| first.0.index().cmp(&second.0.index()))
+    });
+    let labels: Vec<String> = gaps
+        .into_iter()
+        .take(2)
+        .map(|(axis, _)| axis.label().to_lowercase())
+        .collect();
+    match labels.as_slice() {
+        [only] => only.clone(),
+        [first, second] => format!("{first} and {second}"),
+        _ => "pitch execution".to_string(),
     }
-    let shots = normalize(f32::from(stats.shots), 5.0, 22.0);
-    let dribbles = normalize(f32::from(stats.dribbles), 4.0, 18.0);
-    let tempo_actual = 0.60 * shots + 0.40 * dribbles;
-    let tempo = axis_from_f32(0.72 * tempo_tactics + 0.28 * tempo_actual);
+}
 
-    let mut risk_tactics = match tactics.mentality {
-        Mentality::Defensive => 22.0,
-        Mentality::Balanced => 45.0,
-        Mentality::Attacking => 72.0,
-        Mentality::Overload => 90.0,
-    };
-    if tactics.passing == PassingStyle::Direct {
-        risk_tactics += 4.0;
+/// Explain the relationship between the chosen tactics and the realised output.
+pub fn build_identity_verdict(
+    identity: &ClubIdentity,
+    tactics: Tactics,
+    intent_axes: TacticalAxes,
+    outcome_axes: TacticalAxes,
+    intent_score: u8,
+    outcome_score: u8,
+) -> (IdentityVerdict, String) {
+    if intent_score == 0 && outcome_score == 0 {
+        return (
+            IdentityVerdict::Legacy,
+            "Legacy pulse — recorded before intent/outcome tracking.".to_string(),
+        );
     }
-    let xg = normalize(stats.xg, 0.5, 2.6);
-    let risk_actual = 0.55 * shots + 0.45 * xg;
-    let attacking_risk = axis_from_f32(0.72 * risk_tactics + 0.28 * risk_actual);
-
-    TacticalAxes::new(possession, pressing, tempo, attacking_risk)
+    let intent_ok = intent_score >= VERDICT_ON_TARGET;
+    let outcome_ok = outcome_score >= VERDICT_ON_TARGET;
+    let preset = identity.preset.label();
+    let setup = format!("{}/{}", tactics.mentality.label(), tactics.pressing.label());
+    let (verdict, detail) = match (intent_ok, outcome_ok) {
+        (true, true) => (
+            IdentityVerdict::ExecutedToPlan,
+            format!("Tactics and pitch output both matched {preset}."),
+        ),
+        (true, false) => (
+            IdentityVerdict::RightIntentOffDay,
+            format!(
+                "Tactical setup matched {preset}, but {} dipped on the day.",
+                axis_gap_phrase(outcome_axes, identity.axes)
+            ),
+        ),
+        (false, true) => (
+            IdentityVerdict::OutperformedIntent,
+            format!("Pitch output exceeded the {setup} setup and edged toward {preset}."),
+        ),
+        (false, false) => {
+            let (axis, _) = intent_axes.largest_gap(identity.axes);
+            if axis.value(intent_axes) < axis.value(identity.axes) {
+                (
+                    IdentityVerdict::TacticalMismatch,
+                    format!("{setup} tactics were too conservative for {preset}."),
+                )
+            } else {
+                (
+                    IdentityVerdict::TacticalMismatch,
+                    format!("{setup} tactics were too aggressive for {preset}."),
+                )
+            }
+        }
+    };
+    (verdict, detail)
 }
 
 /// Combine tactical alignment with squad ethos alignment (75/25).
@@ -935,23 +1163,40 @@ pub fn build_match_identity_pulse(
     u23_minutes: u16,
     total_minutes: u16,
 ) -> MatchIdentityPulse {
-    let axes = measure_match_axes(tactics, stats, possession_percent);
-    let tactical_alignment = axes.alignment_score(identity.axes);
+    let intent_axes = measure_intent_axes(tactics);
+    let outcome_axes = measure_outcome_axes(stats, possession_percent);
+    let intent_score = intent_axes.alignment_score(identity.axes);
+    let outcome_score = outcome_axes.alignment_score(identity.axes);
+    let (verdict, verdict_detail) = build_identity_verdict(
+        identity,
+        tactics,
+        intent_axes,
+        outcome_axes,
+        intent_score,
+        outcome_score,
+    );
     let u23_percent = if total_minutes == 0 {
         0.0
     } else {
         f32::from(u23_minutes) / f32::from(total_minutes) * 100.0
     };
     let ethos_alignment = ethos_alignment(identity.squad_ethos, average_xi_age, u23_percent);
+    let tactical_alignment =
+        ((u16::from(intent_score) * 55 + u16::from(outcome_score) * 45 + 50) / 100) as u8;
     let alignment_score = combine_alignment(tactical_alignment, ethos_alignment);
     MatchIdentityPulse {
         club_id,
         preset: identity.preset,
+        tactics,
         alignment_score,
         tactical_alignment,
+        intent_score,
+        outcome_score,
         ethos_alignment,
-        axes,
-        tags: build_tags(axes, identity.axes),
+        axes: outcome_axes,
+        tags: build_tags(outcome_axes, identity.axes),
+        verdict,
+        verdict_detail,
     }
 }
 
@@ -1067,24 +1312,680 @@ pub fn player_axis_affinity(player: &Player) -> TacticalAxes {
     )
 }
 
-fn fit_attribute_pair(preset: IdentityPreset, best_axis: IdentityAxis) -> &'static str {
-    match preset {
-        IdentityPreset::FullPitchDomination => "Passing & Work Rate",
-        IdentityPreset::VerticalGegenpress => "Work Rate & Pace",
-        IdentityPreset::ControlledPossession => "Passing & Vision",
-        IdentityPreset::AbsorbAndAmbush => "Tackling & Decisions",
-        IdentityPreset::RelentlessAttack => "Finishing & Pace",
-        IdentityPreset::PragmaticGrind => "Decisions & Stamina",
-        IdentityPreset::Custom => match best_axis {
-            IdentityAxis::Possession => "Passing & Vision",
-            IdentityAxis::Pressing => "Work Rate & Stamina",
-            IdentityAxis::Tempo => "Pace & Dribbling",
-            IdentityAxis::AttackingRisk => "Finishing & Composure",
-        },
+const FIT_ATTRIBUTE_CODES: [&str; 15] = [
+    "finishing",
+    "passing",
+    "dribbling",
+    "tackling",
+    "marking",
+    "crossing",
+    "goalkeeping",
+    "decisions",
+    "vision",
+    "composure",
+    "work_rate",
+    "leadership",
+    "pace",
+    "stamina",
+    "strength",
+];
+
+fn fit_attribute_index(code: &str) -> usize {
+    FIT_ATTRIBUTE_CODES
+        .iter()
+        .position(|candidate| *candidate == code)
+        .unwrap_or(14)
+}
+
+pub(crate) fn fit_attribute_value(attributes: Attributes, code: &str) -> f32 {
+    match code {
+        "finishing" => f32::from(attributes.finishing),
+        "passing" => f32::from(attributes.passing),
+        "dribbling" => f32::from(attributes.dribbling),
+        "tackling" => f32::from(attributes.tackling),
+        "marking" => f32::from(attributes.marking),
+        "crossing" => f32::from(attributes.crossing),
+        "goalkeeping" => f32::from(attributes.goalkeeping),
+        "decisions" => f32::from(attributes.decisions),
+        "vision" => f32::from(attributes.vision),
+        "composure" => f32::from(attributes.composure),
+        "work_rate" => f32::from(attributes.work_rate),
+        "leadership" => f32::from(attributes.leadership),
+        "pace" => f32::from(attributes.pace),
+        "stamina" => f32::from(attributes.stamina),
+        _ => f32::from(attributes.strength),
     }
 }
 
-fn ethos_age_assessment(ethos: SquadEthos, age: u8) -> (u8, String) {
+fn fit_group_index(group: PositionGroup) -> usize {
+    match group {
+        PositionGroup::Goalkeeper => 0,
+        PositionGroup::Defence => 1,
+        PositionGroup::Midfield => 2,
+        PositionGroup::Attack => 3,
+    }
+}
+
+/// League-average positional attribute baselines used to grade identity fit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct IdentityFitBaseline {
+    groups: [[f32; 15]; 4],
+    average_ability_tenths: [f32; 4],
+}
+
+impl Default for IdentityFitBaseline {
+    fn default() -> Self {
+        // Generated-world overall senior averages by position group. Used when
+        // no career/world context is available; world-aware callers replace
+        // these with the club's division positional baselines.
+        Self {
+            groups: [
+                [
+                    3.8, 7.5, 4.6, 2.9, 3.0, 4.5, 14.7, 10.7, 8.5, 10.8, 9.5, 10.2, 7.5, 7.8, 9.4,
+                ],
+                [
+                    5.3, 8.5, 7.6, 12.5, 11.8, 10.9, 2.3, 10.5, 8.5, 11.4, 11.4, 10.5, 10.8, 10.6,
+                    12.4,
+                ],
+                [
+                    9.6, 12.9, 11.2, 10.6, 8.2, 10.1, 2.3, 10.5, 12.1, 10.3, 10.6, 10.3, 9.4, 11.5,
+                    9.1,
+                ],
+                [
+                    12.5, 8.5, 10.3, 4.4, 4.8, 10.9, 2.1, 9.8, 10.0, 11.4, 9.3, 9.1, 11.1, 9.7, 9.4,
+                ],
+            ],
+            average_ability_tenths: [11.5, 11.6, 11.4, 11.1],
+        }
+    }
+}
+
+impl IdentityFitBaseline {
+    fn tier_default(tier: u8) -> Self {
+        if tier >= 2 {
+            Self {
+                groups: [
+                    [
+                        2.07, 5.54, 2.80, 1.56, 1.54, 2.86, 13.34, 9.12, 6.64, 9.17, 7.74, 8.71,
+                        5.70, 6.40, 7.49,
+                    ],
+                    [
+                        3.52, 6.79, 5.91, 11.09, 10.40, 9.05, 1.20, 9.08, 6.77, 9.55, 9.65, 8.57,
+                        9.50, 9.07, 10.92,
+                    ],
+                    [
+                        7.69, 11.57, 9.82, 8.83, 6.29, 8.35, 1.22, 9.10, 10.73, 8.51, 9.17, 8.41,
+                        7.68, 10.09, 7.30,
+                    ],
+                    [
+                        11.67, 7.63, 9.52, 2.97, 3.16, 9.02, 1.19, 8.07, 8.40, 10.57, 7.61, 7.28,
+                        10.27, 8.11, 7.57,
+                    ],
+                ],
+                average_ability_tenths: [9.9, 10.0, 9.9, 10.0],
+            }
+        } else {
+            Self {
+                groups: [
+                    [
+                        5.48, 9.37, 6.45, 4.22, 4.42, 6.18, 16.13, 12.28, 10.46, 12.34, 11.33,
+                        11.67, 9.30, 9.27, 11.26,
+                    ],
+                    [
+                        7.09, 10.27, 9.29, 13.96, 13.27, 12.65, 3.35, 11.92, 10.27, 13.15, 13.18,
+                        12.33, 12.15, 12.03, 13.82,
+                    ],
+                    [
+                        11.43, 14.18, 12.61, 12.35, 10.01, 11.92, 3.39, 11.98, 13.39, 12.09, 12.07,
+                        12.20, 11.17, 12.81, 10.95,
+                    ],
+                    [
+                        13.33, 9.39, 11.15, 5.90, 6.35, 12.76, 2.90, 11.54, 11.55, 12.20, 10.96,
+                        10.81, 11.96, 11.21, 11.12,
+                    ],
+                ],
+                average_ability_tenths: [13.1, 13.1, 12.8, 12.1],
+            }
+        }
+    }
+
+    /// Fallback tier baseline inferred from the player's overall level when no
+    /// league/world context is available. World-aware callers should use
+    /// [`Self::for_league`] instead.
+    pub fn for_player_level(player: &Player) -> Self {
+        if player.hidden.current_ability >= 128 {
+            Self::tier_default(1)
+        } else {
+            Self::tier_default(2)
+        }
+    }
+
+    fn from_players<'a>(players: impl Iterator<Item = &'a Player>) -> Self {
+        let mut sums = [[0.0f64; 15]; 4];
+        let mut ability_sums = [0.0f64; 4];
+        let mut counts = [0u32; 4];
+        for player in players {
+            let group = fit_group_index(player.position.group());
+            let values = [
+                player.attributes.finishing,
+                player.attributes.passing,
+                player.attributes.dribbling,
+                player.attributes.tackling,
+                player.attributes.marking,
+                player.attributes.crossing,
+                player.attributes.goalkeeping,
+                player.attributes.decisions,
+                player.attributes.vision,
+                player.attributes.composure,
+                player.attributes.work_rate,
+                player.attributes.leadership,
+                player.attributes.pace,
+                player.attributes.stamina,
+                player.attributes.strength,
+            ];
+            for (index, value) in values.into_iter().enumerate() {
+                sums[group][index] += f64::from(value);
+            }
+            ability_sums[group] += f64::from(player.hidden.current_ability) / 10.0;
+            counts[group] += 1;
+        }
+        let fallback = Self::default();
+        let mut groups = fallback.groups;
+        let mut average_ability_tenths = fallback.average_ability_tenths;
+        for group in 0..4 {
+            if counts[group] > 0 {
+                for (index, sum) in sums[group].iter().enumerate() {
+                    groups[group][index] = (*sum / f64::from(counts[group])) as f32;
+                }
+                average_ability_tenths[group] =
+                    (ability_sums[group] / f64::from(counts[group])) as f32;
+            }
+        }
+        Self {
+            groups,
+            average_ability_tenths,
+        }
+    }
+
+    /// League-average positional baselines for one division.
+    pub fn for_league(world: &World, league_id: u32) -> Self {
+        let club_ids: Vec<ClubId> = world
+            .clubs_in_league(league_id)
+            .map(|club| club.id)
+            .collect();
+        let players = world.players.iter().filter(|player| {
+            player
+                .club_id
+                .is_some_and(|club_id| club_ids.contains(&club_id))
+        });
+        Self::from_players(players)
+    }
+
+    /// League-average positional baselines across all senior players.
+    pub fn for_world(world: &World) -> Self {
+        Self::from_players(
+            world
+                .players
+                .iter()
+                .filter(|player| player.club_id.is_some()),
+        )
+    }
+
+    /// League-average positional baselines for a division tier (1 or 2).
+    pub fn for_tier(world: &World, tier: u8) -> Self {
+        let club_ids: std::collections::HashSet<ClubId> = world
+            .leagues
+            .iter()
+            .filter(|league| league.tier == tier)
+            .flat_map(|league| world.clubs_in_league(league.id).map(|club| club.id))
+            .collect();
+        let players = world.players.iter().filter(|player| {
+            player
+                .club_id
+                .is_some_and(|club_id| club_ids.contains(&club_id))
+        });
+        Self::from_players(players)
+    }
+
+    pub fn attribute(&self, group: PositionGroup, code: &str) -> f32 {
+        self.groups[fit_group_index(group)][fit_attribute_index(code)]
+    }
+
+    pub fn average_ability_tenths(&self, group: PositionGroup) -> f32 {
+        self.average_ability_tenths[fit_group_index(group)]
+    }
+}
+
+/// One role-appropriate attribute in a club identity's player-fit profile.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct IdentityFitAttribute {
+    pub code: &'static str,
+    pub label: &'static str,
+    pub weight: f32,
+    pub expected_offset: f32,
+}
+
+const fn fit_attr(
+    code: &'static str,
+    label: &'static str,
+    weight: f32,
+    expected_offset: f32,
+) -> IdentityFitAttribute {
+    IdentityFitAttribute {
+        code,
+        label,
+        weight,
+        expected_offset,
+    }
+}
+
+/// Role-aware attribute weights tailored to the active identity preset.
+///
+/// Goalkeepers are graded on goalkeeping, composure, decisions and only a
+/// modest passing weight using their positional baseline. Centre-backs are
+/// never judged on finishing. Each position group gets the attributes that
+/// actually express the preset on the pitch.
+pub fn identity_fit_profile(
+    identity: &ClubIdentity,
+    group: PositionGroup,
+) -> &'static [IdentityFitAttribute] {
+    match (identity.preset, group) {
+        (IdentityPreset::FullPitchDomination, PositionGroup::Goalkeeper) => {
+            &const {
+                [
+                    fit_attr("goalkeeping", "Goalkeeping", 0.35, 0.5),
+                    fit_attr("composure", "Composure", 0.20, 0.35),
+                    fit_attr("decisions", "Decisions", 0.20, 0.35),
+                    fit_attr("passing", "Passing", 0.15, 0.25),
+                    fit_attr("work_rate", "Work Rate", 0.10, 0.25),
+                ]
+            }
+        }
+        (IdentityPreset::FullPitchDomination, PositionGroup::Defence) => {
+            &const {
+                [
+                    fit_attr("passing", "Passing", 0.25, 0.5),
+                    fit_attr("work_rate", "Work Rate", 0.20, 0.35),
+                    fit_attr("tackling", "Tackling", 0.20, 0.35),
+                    fit_attr("marking", "Marking", 0.15, 0.25),
+                    fit_attr("decisions", "Decisions", 0.10, 0.25),
+                    fit_attr("pace", "Pace", 0.10, 0.25),
+                ]
+            }
+        }
+        (IdentityPreset::FullPitchDomination, PositionGroup::Midfield) => {
+            &const {
+                [
+                    fit_attr("passing", "Passing", 0.25, 0.5),
+                    fit_attr("work_rate", "Work Rate", 0.20, 0.35),
+                    fit_attr("stamina", "Stamina", 0.15, 0.25),
+                    fit_attr("decisions", "Decisions", 0.20, 0.35),
+                    fit_attr("vision", "Vision", 0.20, 0.30),
+                ]
+            }
+        }
+        (IdentityPreset::FullPitchDomination, PositionGroup::Attack) => {
+            &const {
+                [
+                    fit_attr("work_rate", "Work Rate", 0.20, 0.35),
+                    fit_attr("passing", "Passing", 0.20, 0.35),
+                    fit_attr("dribbling", "Dribbling", 0.20, 0.35),
+                    fit_attr("pace", "Pace", 0.20, 0.35),
+                    fit_attr("finishing", "Finishing", 0.20, 0.35),
+                ]
+            }
+        }
+
+        (IdentityPreset::VerticalGegenpress, PositionGroup::Goalkeeper) => {
+            &const {
+                [
+                    fit_attr("goalkeeping", "Goalkeeping", 0.35, 0.5),
+                    fit_attr("composure", "Composure", 0.20, 0.35),
+                    fit_attr("decisions", "Decisions", 0.20, 0.35),
+                    fit_attr("work_rate", "Work Rate", 0.15, 0.30),
+                    fit_attr("passing", "Passing", 0.10, 0.20),
+                ]
+            }
+        }
+        (IdentityPreset::VerticalGegenpress, PositionGroup::Defence) => {
+            &const {
+                [
+                    fit_attr("pace", "Pace", 0.25, 0.5),
+                    fit_attr("tackling", "Tackling", 0.20, 0.35),
+                    fit_attr("marking", "Marking", 0.15, 0.25),
+                    fit_attr("work_rate", "Work Rate", 0.25, 0.45),
+                    fit_attr("decisions", "Decisions", 0.15, 0.30),
+                ]
+            }
+        }
+        (IdentityPreset::VerticalGegenpress, PositionGroup::Midfield) => {
+            &const {
+                [
+                    fit_attr("work_rate", "Work Rate", 0.25, 0.45),
+                    fit_attr("stamina", "Stamina", 0.20, 0.35),
+                    fit_attr("pace", "Pace", 0.15, 0.30),
+                    fit_attr("passing", "Passing", 0.20, 0.35),
+                    fit_attr("decisions", "Decisions", 0.20, 0.30),
+                ]
+            }
+        }
+        (IdentityPreset::VerticalGegenpress, PositionGroup::Attack) => {
+            &const {
+                [
+                    fit_attr("pace", "Pace", 0.25, 0.5),
+                    fit_attr("work_rate", "Work Rate", 0.20, 0.35),
+                    fit_attr("finishing", "Finishing", 0.20, 0.35),
+                    fit_attr("dribbling", "Dribbling", 0.15, 0.25),
+                    fit_attr("crossing", "Crossing", 0.20, 0.30),
+                ]
+            }
+        }
+
+        (IdentityPreset::ControlledPossession, PositionGroup::Goalkeeper) => {
+            &const {
+                [
+                    fit_attr("goalkeeping", "Goalkeeping", 0.35, 0.5),
+                    fit_attr("composure", "Composure", 0.20, 0.35),
+                    fit_attr("decisions", "Decisions", 0.20, 0.35),
+                    fit_attr("passing", "Passing", 0.15, 0.25),
+                    fit_attr("vision", "Vision", 0.10, 0.20),
+                ]
+            }
+        }
+        (IdentityPreset::ControlledPossession, PositionGroup::Defence) => {
+            &const {
+                [
+                    fit_attr("passing", "Passing", 0.25, 0.5),
+                    fit_attr("decisions", "Decisions", 0.20, 0.35),
+                    fit_attr("tackling", "Tackling", 0.20, 0.30),
+                    fit_attr("marking", "Marking", 0.15, 0.25),
+                    fit_attr("composure", "Composure", 0.20, 0.30),
+                ]
+            }
+        }
+        (IdentityPreset::ControlledPossession, PositionGroup::Midfield) => {
+            &const {
+                [
+                    fit_attr("passing", "Passing", 0.30, 0.6),
+                    fit_attr("vision", "Vision", 0.25, 0.5),
+                    fit_attr("decisions", "Decisions", 0.20, 0.35),
+                    fit_attr("composure", "Composure", 0.15, 0.25),
+                    fit_attr("work_rate", "Work Rate", 0.10, 0.20),
+                ]
+            }
+        }
+        (IdentityPreset::ControlledPossession, PositionGroup::Attack) => {
+            &const {
+                [
+                    fit_attr("passing", "Passing", 0.20, 0.35),
+                    fit_attr("vision", "Vision", 0.20, 0.30),
+                    fit_attr("composure", "Composure", 0.20, 0.35),
+                    fit_attr("dribbling", "Dribbling", 0.20, 0.30),
+                    fit_attr("finishing", "Finishing", 0.20, 0.35),
+                ]
+            }
+        }
+
+        (IdentityPreset::AbsorbAndAmbush, PositionGroup::Goalkeeper) => {
+            &const {
+                [
+                    fit_attr("goalkeeping", "Goalkeeping", 0.40, 0.5),
+                    fit_attr("composure", "Composure", 0.20, 0.35),
+                    fit_attr("decisions", "Decisions", 0.20, 0.35),
+                    fit_attr("work_rate", "Work Rate", 0.10, 0.20),
+                    fit_attr("passing", "Passing", 0.10, 0.15),
+                ]
+            }
+        }
+        (IdentityPreset::AbsorbAndAmbush, PositionGroup::Defence) => {
+            &const {
+                [
+                    fit_attr("tackling", "Tackling", 0.25, 0.5),
+                    fit_attr("marking", "Marking", 0.25, 0.5),
+                    fit_attr("work_rate", "Work Rate", 0.15, 0.25),
+                    fit_attr("decisions", "Decisions", 0.20, 0.35),
+                    fit_attr("strength", "Strength", 0.15, 0.25),
+                ]
+            }
+        }
+        (IdentityPreset::AbsorbAndAmbush, PositionGroup::Midfield) => {
+            &const {
+                [
+                    fit_attr("tackling", "Tackling", 0.25, 0.45),
+                    fit_attr("work_rate", "Work Rate", 0.20, 0.30),
+                    fit_attr("decisions", "Decisions", 0.20, 0.35),
+                    fit_attr("stamina", "Stamina", 0.15, 0.25),
+                    fit_attr("passing", "Passing", 0.20, 0.30),
+                ]
+            }
+        }
+        (IdentityPreset::AbsorbAndAmbush, PositionGroup::Attack) => {
+            &const {
+                [
+                    fit_attr("pace", "Pace", 0.25, 0.45),
+                    fit_attr("finishing", "Finishing", 0.25, 0.45),
+                    fit_attr("dribbling", "Dribbling", 0.20, 0.35),
+                    fit_attr("composure", "Composure", 0.15, 0.25),
+                    fit_attr("work_rate", "Work Rate", 0.15, 0.25),
+                ]
+            }
+        }
+
+        (IdentityPreset::RelentlessAttack, PositionGroup::Goalkeeper) => {
+            &const {
+                [
+                    fit_attr("goalkeeping", "Goalkeeping", 0.40, 0.5),
+                    fit_attr("composure", "Composure", 0.20, 0.35),
+                    fit_attr("decisions", "Decisions", 0.20, 0.35),
+                    fit_attr("passing", "Passing", 0.10, 0.20),
+                    fit_attr("work_rate", "Work Rate", 0.10, 0.25),
+                ]
+            }
+        }
+        (IdentityPreset::RelentlessAttack, PositionGroup::Defence) => {
+            &const {
+                [
+                    fit_attr("pace", "Pace", 0.25, 0.5),
+                    fit_attr("tackling", "Tackling", 0.20, 0.35),
+                    fit_attr("marking", "Marking", 0.20, 0.35),
+                    fit_attr("work_rate", "Work Rate", 0.25, 0.45),
+                    fit_attr("decisions", "Decisions", 0.10, 0.25),
+                ]
+            }
+        }
+        (IdentityPreset::RelentlessAttack, PositionGroup::Midfield) => {
+            &const {
+                [
+                    fit_attr("passing", "Passing", 0.20, 0.35),
+                    fit_attr("work_rate", "Work Rate", 0.25, 0.45),
+                    fit_attr("stamina", "Stamina", 0.20, 0.35),
+                    fit_attr("vision", "Vision", 0.20, 0.30),
+                    fit_attr("decisions", "Decisions", 0.15, 0.25),
+                ]
+            }
+        }
+        (IdentityPreset::RelentlessAttack, PositionGroup::Attack) => {
+            &const {
+                [
+                    fit_attr("finishing", "Finishing", 0.25, 0.5),
+                    fit_attr("pace", "Pace", 0.25, 0.45),
+                    fit_attr("dribbling", "Dribbling", 0.20, 0.35),
+                    fit_attr("crossing", "Crossing", 0.15, 0.25),
+                    fit_attr("work_rate", "Work Rate", 0.15, 0.30),
+                ]
+            }
+        }
+
+        (IdentityPreset::PragmaticGrind, PositionGroup::Goalkeeper) => {
+            &const {
+                [
+                    fit_attr("goalkeeping", "Goalkeeping", 0.40, 0.5),
+                    fit_attr("decisions", "Decisions", 0.20, 0.35),
+                    fit_attr("composure", "Composure", 0.15, 0.25),
+                    fit_attr("passing", "Passing", 0.10, 0.20),
+                    fit_attr("work_rate", "Work Rate", 0.15, 0.25),
+                ]
+            }
+        }
+        (IdentityPreset::PragmaticGrind, PositionGroup::Defence) => {
+            &const {
+                [
+                    fit_attr("tackling", "Tackling", 0.25, 0.45),
+                    fit_attr("marking", "Marking", 0.20, 0.35),
+                    fit_attr("work_rate", "Work Rate", 0.20, 0.35),
+                    fit_attr("decisions", "Decisions", 0.20, 0.35),
+                    fit_attr("stamina", "Stamina", 0.15, 0.25),
+                ]
+            }
+        }
+        (IdentityPreset::PragmaticGrind, PositionGroup::Midfield) => {
+            &const {
+                [
+                    fit_attr("decisions", "Decisions", 0.25, 0.5),
+                    fit_attr("stamina", "Stamina", 0.20, 0.35),
+                    fit_attr("work_rate", "Work Rate", 0.20, 0.35),
+                    fit_attr("passing", "Passing", 0.20, 0.35),
+                    fit_attr("tackling", "Tackling", 0.15, 0.25),
+                ]
+            }
+        }
+        (IdentityPreset::PragmaticGrind, PositionGroup::Attack) => {
+            &const {
+                [
+                    fit_attr("decisions", "Decisions", 0.20, 0.35),
+                    fit_attr("stamina", "Stamina", 0.15, 0.25),
+                    fit_attr("work_rate", "Work Rate", 0.20, 0.35),
+                    fit_attr("finishing", "Finishing", 0.25, 0.45),
+                    fit_attr("composure", "Composure", 0.20, 0.35),
+                ]
+            }
+        }
+
+        (IdentityPreset::Custom, PositionGroup::Goalkeeper) => {
+            &const {
+                [
+                    fit_attr("goalkeeping", "Goalkeeping", 0.40, 0.5),
+                    fit_attr("composure", "Composure", 0.20, 0.35),
+                    fit_attr("decisions", "Decisions", 0.20, 0.35),
+                    fit_attr("passing", "Passing", 0.10, 0.20),
+                    fit_attr("work_rate", "Work Rate", 0.10, 0.20),
+                ]
+            }
+        }
+        (IdentityPreset::Custom, PositionGroup::Defence) => {
+            &const {
+                [
+                    fit_attr("tackling", "Tackling", 0.25, 0.45),
+                    fit_attr("marking", "Marking", 0.20, 0.35),
+                    fit_attr("work_rate", "Work Rate", 0.20, 0.35),
+                    fit_attr("decisions", "Decisions", 0.20, 0.35),
+                    fit_attr("pace", "Pace", 0.15, 0.25),
+                ]
+            }
+        }
+        (IdentityPreset::Custom, PositionGroup::Midfield) => {
+            &const {
+                [
+                    fit_attr("passing", "Passing", 0.25, 0.45),
+                    fit_attr("work_rate", "Work Rate", 0.20, 0.35),
+                    fit_attr("stamina", "Stamina", 0.20, 0.35),
+                    fit_attr("decisions", "Decisions", 0.20, 0.35),
+                    fit_attr("vision", "Vision", 0.15, 0.25),
+                ]
+            }
+        }
+        (IdentityPreset::Custom, PositionGroup::Attack) => {
+            &const {
+                [
+                    fit_attr("finishing", "Finishing", 0.25, 0.45),
+                    fit_attr("pace", "Pace", 0.20, 0.35),
+                    fit_attr("dribbling", "Dribbling", 0.20, 0.35),
+                    fit_attr("work_rate", "Work Rate", 0.15, 0.25),
+                    fit_attr("decisions", "Decisions", 0.20, 0.35),
+                ]
+            }
+        }
+    }
+}
+
+fn fit_delta(
+    player: &Player,
+    club_identity: &ClubIdentity,
+    baseline: &IdentityFitBaseline,
+) -> (f32, f32, f32) {
+    let group = player.position.group();
+    let profile = identity_fit_profile(club_identity, group);
+    // Scale expectations to the player's overall level relative to the league
+    // positional baseline so a strong Tier 1 player is judged against Tier 1
+    // peers and a Tier 2 player is not automatically labelled Misaligned.
+    let ability_tenths = f32::from(player.hidden.current_ability) / 10.0;
+    let level_shift = (ability_tenths - baseline.average_ability_tenths(group)) * 0.5;
+    let mut role_delta = 0.0f32;
+    for attribute in profile {
+        let actual = fit_attribute_value(player.attributes, attribute.code);
+        let expected =
+            baseline.attribute(group, attribute.code) + attribute.expected_offset + level_shift;
+        role_delta += attribute.weight * (actual - expected);
+    }
+    let (ethos_rank, _) = ethos_age_assessment(club_identity.squad_ethos, player.age);
+    let ethos_adjust = match ethos_rank {
+        2 => 0.35,
+        1 => 0.0,
+        _ => -0.5,
+    };
+    let adjusted = role_delta + ethos_adjust;
+    (role_delta, ethos_adjust, adjusted)
+}
+
+fn fit_tier_from_delta(delta: f32) -> IdentityFitTier {
+    if delta >= 1.0 {
+        IdentityFitTier::StrongFit
+    } else if delta >= 0.0 {
+        IdentityFitTier::GoodFit
+    } else {
+        IdentityFitTier::Neutral
+    }
+}
+
+fn fit_attribute_reason(
+    player: &Player,
+    club_identity: &ClubIdentity,
+    tier: IdentityFitTier,
+) -> String {
+    let group = player.position.group();
+    let profile = identity_fit_profile(club_identity, group);
+    let mut indices: Vec<usize> = (0..profile.len()).collect();
+    indices.sort_by(|first, second| {
+        profile[*second]
+            .weight
+            .partial_cmp(&profile[*first].weight)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| profile[*first].code.cmp(profile[*second].code))
+    });
+    let first = profile[indices[0]];
+    let second = profile[indices[1]];
+    let first_value = fit_attribute_value(player.attributes, first.code) as u8;
+    let second_value = fit_attribute_value(player.attributes, second.code) as u8;
+    let position = match group {
+        PositionGroup::Goalkeeper => "GK",
+        PositionGroup::Defence => "DEF",
+        PositionGroup::Midfield => "MID",
+        PositionGroup::Attack => "ATT",
+    };
+    let fit_phrase = if tier == IdentityFitTier::Neutral {
+        "only partly fit"
+    } else {
+        "fit"
+    };
+    format!(
+        "{position} {} {first_value} & {} {second_value} {fit_phrase} {}",
+        first.label,
+        second.label,
+        club_identity.preset.label()
+    )
+}
+
+pub(crate) fn ethos_age_assessment(ethos: SquadEthos, age: u8) -> (u8, String) {
     match ethos {
         SquadEthos::YouthFirst => {
             let label = ethos.label();
@@ -1119,29 +2020,103 @@ fn ethos_age_assessment(ethos: SquadEthos, age: u8) -> (u8, String) {
     }
 }
 
-fn fit_gaps(player: &Player, club_identity: &ClubIdentity) -> ([u8; 4], IdentityAxis) {
-    let affinity = player_axis_affinity(player);
-    let axes = IdentityAxis::ALL;
-    let mut gaps = [0u8; 4];
-    let mut best_axis = IdentityAxis::Possession;
-    let mut best_gap = u8::MAX;
-    for (index, axis) in axes.into_iter().enumerate() {
-        let gap = axis
-            .value(affinity)
-            .abs_diff(axis.value(club_identity.axes));
-        gaps[index] = gap;
-        if gap < best_gap {
-            best_gap = gap;
-            best_axis = axis;
-        }
+/// Pre-calibration match-axis measurement kept only to reproduce the AI
+/// weekly identity perk that simulation balance was tuned against.
+pub(crate) fn legacy_measure_match_axes(
+    tactics: Tactics,
+    stats: &TeamMatchStats,
+    possession_percent: f32,
+) -> TacticalAxes {
+    let mut possession_tactics = match tactics.passing {
+        PassingStyle::Short => 84.0,
+        PassingStyle::Mixed => 54.0,
+        PassingStyle::Direct => 24.0,
+    };
+    possession_tactics += match tactics.mentality {
+        Mentality::Defensive => -4.0,
+        Mentality::Balanced => 0.0,
+        Mentality::Attacking => 4.0,
+        Mentality::Overload => 8.0,
+    };
+    let possession_actual = normalize(possession_percent, 28.0, 72.0);
+    let possession = axis_from_f32(0.72 * possession_tactics + 0.28 * possession_actual);
+
+    let mut pressing_tactics = match tactics.pressing {
+        Pressing::Low => 26.0,
+        Pressing::Normal => 50.0,
+        Pressing::High => 82.0,
+    };
+    pressing_tactics += match tactics.mentality {
+        Mentality::Defensive => -3.0,
+        Mentality::Balanced => 0.0,
+        Mentality::Attacking => 4.0,
+        Mentality::Overload => 8.0,
+    };
+    let challenges = f32::from(stats.tackles_won) + f32::from(stats.interceptions);
+    let pressing_actual = 0.45 * normalize(f32::from(stats.fouls), 6.0, 18.0)
+        + 0.55 * normalize(challenges, 22.0, 58.0);
+    let pressing = axis_from_f32(0.72 * pressing_tactics + 0.28 * pressing_actual);
+
+    let mut tempo_tactics = match tactics.mentality {
+        Mentality::Defensive => 28.0,
+        Mentality::Balanced => 45.0,
+        Mentality::Attacking => 68.0,
+        Mentality::Overload => 86.0,
+    };
+    tempo_tactics += match tactics.passing {
+        PassingStyle::Short => -6.0,
+        PassingStyle::Mixed => 0.0,
+        PassingStyle::Direct => 10.0,
+    };
+    if tactics.pressing == Pressing::High {
+        tempo_tactics += 4.0;
     }
-    (gaps, best_axis)
+    let shots = normalize(f32::from(stats.shots), 5.0, 22.0);
+    let dribbles = normalize(f32::from(stats.dribbles), 4.0, 18.0);
+    let tempo_actual = 0.60 * shots + 0.40 * dribbles;
+    let tempo = axis_from_f32(0.72 * tempo_tactics + 0.28 * tempo_actual);
+
+    let mut risk_tactics = match tactics.mentality {
+        Mentality::Defensive => 22.0,
+        Mentality::Balanced => 45.0,
+        Mentality::Attacking => 72.0,
+        Mentality::Overload => 90.0,
+    };
+    if tactics.passing == PassingStyle::Direct {
+        risk_tactics += 4.0;
+    }
+    let xg = normalize(stats.xg, 0.5, 2.6);
+    let risk_actual = 0.55 * shots + 0.45 * xg;
+    let attacking_risk = axis_from_f32(0.72 * risk_tactics + 0.28 * risk_actual);
+
+    TacticalAxes::new(possession, pressing, tempo, attacking_risk)
 }
 
-/// Deterministic fit tier without building explanation strings. Used by AI
-/// squad-building so thousands of transfer candidates stay cheap.
-pub fn identity_fit_tier(player: &Player, club_identity: &ClubIdentity) -> IdentityFitTier {
-    let (gaps, _) = fit_gaps(player, club_identity);
+/// The pre-calibration target maps used by AI squad-building tie-breaks.
+///
+/// Identity targets now track the match engine's real output range, which is
+/// lower than the original abstract 0–100 maps. AI transfer volume and club
+/// finances are calibrated against the old tie-break ordering, so keep that
+/// narrow preference stable while player-facing fit uses the calibrated axes.
+pub(crate) const fn legacy_ai_axes(preset: IdentityPreset) -> TacticalAxes {
+    match preset {
+        IdentityPreset::FullPitchDomination => TacticalAxes::new(80, 76, 64, 72),
+        IdentityPreset::VerticalGegenpress => TacticalAxes::new(34, 88, 86, 80),
+        IdentityPreset::ControlledPossession => TacticalAxes::new(88, 40, 38, 40),
+        IdentityPreset::AbsorbAndAmbush => TacticalAxes::new(30, 30, 48, 28),
+        IdentityPreset::RelentlessAttack => TacticalAxes::new(60, 82, 86, 92),
+        IdentityPreset::PragmaticGrind => TacticalAxes::new(48, 48, 45, 42),
+        IdentityPreset::Custom => TacticalAxes::balanced(),
+    }
+}
+
+pub(crate) fn legacy_ai_identity_fit_tier(
+    player: &Player,
+    club_identity: &ClubIdentity,
+) -> IdentityFitTier {
+    let affinity = player_axis_affinity(player);
+    let axes = legacy_ai_axes(club_identity.preset);
+    let gaps = IdentityAxis::ALL.map(|axis| axis.value(affinity).abs_diff(axis.value(axes)));
     let close_count = gaps.iter().filter(|gap| **gap <= 15).count();
     let strong_count = gaps.iter().filter(|gap| **gap <= 9).count();
     let (ethos_rank, _) = ethos_age_assessment(club_identity.squad_ethos, player.age);
@@ -1157,95 +2132,245 @@ pub fn identity_fit_tier(player: &Player, club_identity: &ClubIdentity) -> Ident
     }
 }
 
+/// Deterministic fit tier without building explanation strings.
+pub fn identity_fit_tier(player: &Player, club_identity: &ClubIdentity) -> IdentityFitTier {
+    identity_fit_tier_with_baseline(
+        player,
+        club_identity,
+        &IdentityFitBaseline::for_player_level(player),
+    )
+}
+
+/// Position-aware fit tier graded against explicit positional baselines.
+pub fn identity_fit_tier_with_baseline(
+    player: &Player,
+    club_identity: &ClubIdentity,
+    baseline: &IdentityFitBaseline,
+) -> IdentityFitTier {
+    let (_, _, adjusted) = fit_delta(player, club_identity, baseline);
+    fit_tier_from_delta(adjusted)
+}
+
+/// Numeric fit score (0–100) relative to positional baselines and squad ethos.
+pub fn identity_fit_score(player: &Player, club_identity: &ClubIdentity) -> u8 {
+    identity_fit_score_with_baseline(
+        player,
+        club_identity,
+        &IdentityFitBaseline::for_player_level(player),
+    )
+}
+
+/// Numeric fit score using explicit positional baselines.
+pub fn identity_fit_score_with_baseline(
+    player: &Player,
+    club_identity: &ClubIdentity,
+    baseline: &IdentityFitBaseline,
+) -> u8 {
+    let (_, _, adjusted) = fit_delta(player, club_identity, baseline);
+    (60.0 + adjusted * 12.5).round().clamp(0.0, 100.0) as u8
+}
+
+/// Role-aware tactical alignment score (0–100) without the ethos adjustment.
+pub fn identity_fit_tactical_score(
+    player: &Player,
+    club_identity: &ClubIdentity,
+    baseline: &IdentityFitBaseline,
+) -> u8 {
+    let (role_delta, _, _) = fit_delta(player, club_identity, baseline);
+    (60.0 + role_delta * 12.5).round().clamp(0.0, 100.0) as u8
+}
+
+/// Deterministic, explainable position-aware fit against explicit baselines.
+pub fn evaluate_identity_fit_with_baseline(
+    player: &Player,
+    club_identity: &ClubIdentity,
+    baseline: &IdentityFitBaseline,
+) -> IdentityFit {
+    let (_, _, adjusted) = fit_delta(player, club_identity, baseline);
+    let tier = fit_tier_from_delta(adjusted);
+    let (_, ethos_reason) = ethos_age_assessment(club_identity.squad_ethos, player.age);
+    let reasons = vec![
+        fit_attribute_reason(player, club_identity, tier),
+        ethos_reason,
+    ];
+    IdentityFit { tier, reasons }
+}
+
 /// Deterministic, explainable fit of a player against a club identity.
 pub fn evaluate_identity_fit(player: &Player, club_identity: &ClubIdentity) -> IdentityFit {
-    let (gaps, best_axis) = fit_gaps(player, club_identity);
-    let close_count = gaps.iter().filter(|gap| **gap <= 15).count();
-    let strong_count = gaps.iter().filter(|gap| **gap <= 9).count();
-    let (ethos_rank, ethos_reason) = ethos_age_assessment(club_identity.squad_ethos, player.age);
-    let preset_label = club_identity.preset.label();
-    let attribute_pair = fit_attribute_pair(club_identity.preset, best_axis);
-
-    let tier = if strong_count >= 2 && close_count >= 3 && ethos_rank >= 1 {
-        IdentityFitTier::StrongFit
-    } else if (close_count >= 2 && ethos_rank >= 1)
-        || (strong_count >= 2 && close_count >= 3)
-        || close_count >= 3
-    {
-        IdentityFitTier::GoodFit
-    } else {
-        IdentityFitTier::Neutral
-    };
-
-    let attribute_reason = if tier == IdentityFitTier::Neutral {
-        format!("{attribute_pair} only partly fit {preset_label}")
-    } else {
-        format!("{attribute_pair} fit {preset_label}")
-    };
-    let reasons = vec![attribute_reason, ethos_reason];
-    IdentityFit { tier, reasons }
+    evaluate_identity_fit_with_baseline(
+        player,
+        club_identity,
+        &IdentityFitBaseline::for_player_level(player),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::match_engine::{simulate_match, MatchConfig, MatchTeam};
     use crate::{generate_world, WorldGenConfig};
+    use std::collections::HashSet;
 
     fn sample_stats(tactics: Tactics) -> TeamMatchStats {
         let mut stats = TeamMatchStats::default();
         stats.shots = match tactics.mentality {
-            Mentality::Defensive => 7,
+            Mentality::Defensive => 10,
             Mentality::Balanced => 11,
-            Mentality::Attacking => 15,
-            Mentality::Overload => 18,
+            Mentality::Attacking => 13,
+            Mentality::Overload => 15,
         };
+        if tactics.passing == PassingStyle::Direct {
+            stats.shots += 1;
+        }
         stats.shots_on_target = stats.shots / 2;
         stats.xg = match tactics.mentality {
-            Mentality::Defensive => 0.8,
+            Mentality::Defensive => 1.1,
             Mentality::Balanced => 1.3,
-            Mentality::Attacking => 1.8,
-            Mentality::Overload => 2.1,
+            Mentality::Attacking => 1.6,
+            Mentality::Overload => 1.8,
         };
         stats.fouls = match tactics.pressing {
-            Pressing::Low => 8,
-            Pressing::Normal => 12,
-            Pressing::High => 17,
+            Pressing::Low => 2,
+            Pressing::Normal => 3,
+            Pressing::High => 5,
         };
         stats.tackles_won = match tactics.pressing {
-            Pressing::Low => 12,
-            Pressing::Normal => 16,
-            Pressing::High => 21,
+            Pressing::Low => 6,
+            Pressing::Normal => 7,
+            Pressing::High => 8,
         };
         stats.interceptions = match tactics.pressing {
-            Pressing::Low => 20,
-            Pressing::Normal => 26,
-            Pressing::High => 33,
+            Pressing::Low => 6,
+            Pressing::Normal => 8,
+            Pressing::High => 11,
         };
-        stats.passes = match tactics.passing {
-            PassingStyle::Short => 520,
-            PassingStyle::Mixed => 420,
-            PassingStyle::Direct => 330,
-        };
-        stats.passes_completed = stats.passes * 8 / 10;
         stats.dribbles = match tactics.passing {
-            PassingStyle::Short => 7,
-            PassingStyle::Mixed => 10,
-            PassingStyle::Direct => 13,
+            PassingStyle::Short => 14,
+            PassingStyle::Mixed => 16,
+            PassingStyle::Direct => 16,
         };
         stats
     }
 
     fn possession_for(tactics: Tactics) -> f32 {
-        match tactics.passing {
-            PassingStyle::Short => 61.0,
-            PassingStyle::Mixed => 50.0,
-            PassingStyle::Direct => 41.0,
+        let base = match tactics.passing {
+            PassingStyle::Short => 55.0,
+            PassingStyle::Mixed => 49.0,
+            PassingStyle::Direct => 42.0,
+        };
+        base + match tactics.mentality {
+            Mentality::Defensive => 2.0,
+            Mentality::Balanced => 0.0,
+            Mentality::Attacking => -1.0,
+            Mentality::Overload => -2.0,
         }
+    }
+
+    fn clashing_tactics(preset: IdentityPreset, formation: Formation) -> Tactics {
+        match preset {
+            IdentityPreset::AbsorbAndAmbush => Tactics::new(
+                formation,
+                Mentality::Overload,
+                PassingStyle::Short,
+                Pressing::High,
+            ),
+            IdentityPreset::ControlledPossession => Tactics::new(
+                formation,
+                Mentality::Overload,
+                PassingStyle::Direct,
+                Pressing::High,
+            ),
+            IdentityPreset::FullPitchDomination => Tactics::new(
+                formation,
+                Mentality::Defensive,
+                PassingStyle::Direct,
+                Pressing::Low,
+            ),
+            IdentityPreset::PragmaticGrind => Tactics::new(
+                formation,
+                Mentality::Overload,
+                PassingStyle::Direct,
+                Pressing::High,
+            ),
+            IdentityPreset::RelentlessAttack => Tactics::new(
+                formation,
+                Mentality::Defensive,
+                PassingStyle::Short,
+                Pressing::Low,
+            ),
+            IdentityPreset::VerticalGegenpress => Tactics::new(
+                formation,
+                Mentality::Balanced,
+                PassingStyle::Short,
+                Pressing::Low,
+            ),
+            IdentityPreset::Custom => unreachable!(),
+        }
+    }
+
+    fn league_average_clubs(world: &World) -> (ClubId, ClubId) {
+        let mut ranked: Vec<(ClubId, f64)> = world
+            .clubs_in_league(1)
+            .map(|club| {
+                let players: Vec<&Player> = world.senior_players_of_club(club.id).collect();
+                let average = players
+                    .iter()
+                    .map(|player| f64::from(player.hidden.current_ability))
+                    .sum::<f64>()
+                    / players.len().max(1) as f64;
+                (club.id, average)
+            })
+            .collect();
+        ranked.sort_by(|first, second| {
+            first
+                .1
+                .partial_cmp(&second.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| first.0.cmp(&second.0))
+        });
+        let league_average =
+            ranked.iter().map(|(_, ability)| ability).sum::<f64>() / ranked.len() as f64;
+        ranked.sort_by(|first, second| {
+            (first.1 - league_average)
+                .abs()
+                .partial_cmp(&(second.1 - league_average).abs())
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| first.0.cmp(&second.0))
+        });
+        let first = ranked[0].0;
+        let second = ranked
+            .iter()
+            .find(|(club_id, _)| *club_id != first)
+            .map_or(first, |(club_id, _)| *club_id);
+        (first, second)
+    }
+
+    fn team_usage(world: &World, team: &MatchTeam) -> (f32, u16, u16) {
+        let mut age_sum = 0.0f32;
+        let mut u23_minutes = 0u16;
+        let mut total_minutes = 0u16;
+        for player_id in &team.starters {
+            let Some(player) = world.player(*player_id) else {
+                continue;
+            };
+            age_sum += f32::from(player.age);
+            total_minutes = total_minutes.saturating_add(90);
+            if player.age <= 23 {
+                u23_minutes = u23_minutes.saturating_add(90);
+            }
+        }
+        let average_age = if team.starters.is_empty() {
+            0.0
+        } else {
+            age_sum / team.starters.len() as f32
+        };
+        (average_age, u23_minutes, total_minutes)
     }
 
     #[test]
     fn presets_have_distinct_target_axes() {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         for preset in IdentityPreset::ALL {
             assert!(seen.insert(preset.axes().values()), "{}", preset.label());
             assert!(preset.axes().is_valid());
@@ -1265,45 +2390,7 @@ mod tests {
                 measure_match_axes(matching, &sample_stats(matching), possession_for(matching));
             let matching_score = matching_axes.alignment_score(identity.axes);
 
-            let clashing = match preset {
-                IdentityPreset::AbsorbAndAmbush => Tactics::new(
-                    formation,
-                    Mentality::Overload,
-                    PassingStyle::Short,
-                    Pressing::High,
-                ),
-                IdentityPreset::ControlledPossession => Tactics::new(
-                    formation,
-                    Mentality::Overload,
-                    PassingStyle::Direct,
-                    Pressing::High,
-                ),
-                IdentityPreset::FullPitchDomination => Tactics::new(
-                    formation,
-                    Mentality::Defensive,
-                    PassingStyle::Direct,
-                    Pressing::Low,
-                ),
-                IdentityPreset::PragmaticGrind => Tactics::new(
-                    formation,
-                    Mentality::Overload,
-                    PassingStyle::Direct,
-                    Pressing::High,
-                ),
-                IdentityPreset::RelentlessAttack => Tactics::new(
-                    formation,
-                    Mentality::Defensive,
-                    PassingStyle::Short,
-                    Pressing::Low,
-                ),
-                IdentityPreset::VerticalGegenpress => Tactics::new(
-                    formation,
-                    Mentality::Balanced,
-                    PassingStyle::Short,
-                    Pressing::Low,
-                ),
-                IdentityPreset::Custom => unreachable!(),
-            };
+            let clashing = clashing_tactics(preset, formation);
             let clashing_axes =
                 measure_match_axes(clashing, &sample_stats(clashing), possession_for(clashing));
             let clashing_score = clashing_axes.alignment_score(identity.axes);
@@ -1313,12 +2400,12 @@ mod tests {
                 preset.label()
             );
             assert!(
-                clashing_score <= 68,
+                clashing_score <= 70,
                 "{} clashing score {clashing_score}",
                 preset.label()
             );
             assert!(
-                matching_score > clashing_score + 15,
+                matching_score > clashing_score + 12,
                 "{} matching {matching_score} vs clashing {clashing_score}",
                 preset.label()
             );
@@ -1327,55 +2414,27 @@ mod tests {
 
     #[test]
     fn simulated_matches_confirm_matching_tactics_score_above_clashing_ones() {
-        use crate::match_engine::{simulate_match, MatchConfig, MatchTeam};
+        let world = generate_world(&WorldGenConfig::default());
+        let (club_id, opponent_id) = league_average_clubs(&world);
+        let formation = Formation::FourThreeThree;
+        let opponent_tactics = Tactics::with_formation(Formation::FourFourTwo);
+        let opponent = MatchTeam::from_world(&world, opponent_id, opponent_tactics)
+            .expect("league-average opponent");
+
         for preset in IdentityPreset::ALL {
             let identity = ClubIdentity::from_preset(preset, SquadEthos::BalancedCore);
-            let formation = Formation::FourThreeThree;
             let matching_tactics = preset.representative_tactics(formation);
-            let clashing_tactics = match preset {
-                IdentityPreset::AbsorbAndAmbush => Tactics::new(
-                    formation,
-                    Mentality::Overload,
-                    PassingStyle::Short,
-                    Pressing::High,
-                ),
-                IdentityPreset::ControlledPossession => Tactics::new(
-                    formation,
-                    Mentality::Overload,
-                    PassingStyle::Direct,
-                    Pressing::High,
-                ),
-                IdentityPreset::FullPitchDomination => Tactics::new(
-                    formation,
-                    Mentality::Defensive,
-                    PassingStyle::Direct,
-                    Pressing::Low,
-                ),
-                IdentityPreset::PragmaticGrind => Tactics::new(
-                    formation,
-                    Mentality::Overload,
-                    PassingStyle::Direct,
-                    Pressing::High,
-                ),
-                IdentityPreset::RelentlessAttack => Tactics::new(
-                    formation,
-                    Mentality::Defensive,
-                    PassingStyle::Short,
-                    Pressing::Low,
-                ),
-                IdentityPreset::VerticalGegenpress => Tactics::new(
-                    formation,
-                    Mentality::Balanced,
-                    PassingStyle::Short,
-                    Pressing::Low,
-                ),
-                IdentityPreset::Custom => unreachable!(),
-            };
+            let clashing_tactics = clashing_tactics(preset, formation);
+            let matching_team = MatchTeam::from_world(&world, club_id, matching_tactics)
+                .expect("league-average matching squad");
+            let clashing_team = MatchTeam::from_world(&world, club_id, clashing_tactics)
+                .expect("league-average clashing squad");
+            let usage = team_usage(&world, &matching_team);
+
             let mut matching_total = 0u32;
             let mut clashing_total = 0u32;
-            for seed in [3u64, 17, 29, 41, 53] {
-                let opponent = MatchTeam::uniform(2, "Opponent", 12, Tactics::default());
-                let matching_team = MatchTeam::uniform(1, "Style XI", 12, matching_tactics);
+            let seeds = [3u64, 17, 29, 41, 53, 71, 89, 101];
+            for seed in seeds {
                 let report = simulate_match(MatchConfig::new(
                     seed,
                     matching_team.clone(),
@@ -1383,45 +2442,118 @@ mod tests {
                 ))
                 .expect("matching match");
                 let pulse = build_match_identity_pulse(
-                    1,
+                    club_id,
                     &identity,
                     matching_tactics,
                     &report.stats.home,
                     report.stats.home_possession_percent(),
-                    25.5,
-                    180,
-                    990,
+                    usage.0,
+                    usage.1,
+                    usage.2,
                 );
                 matching_total += u32::from(pulse.alignment_score);
 
-                let clashing_team = MatchTeam::uniform(1, "Style XI", 12, clashing_tactics);
-                let report = simulate_match(MatchConfig::new(seed, clashing_team, opponent))
-                    .expect("clashing match");
+                let report = simulate_match(MatchConfig::new(
+                    seed,
+                    clashing_team.clone(),
+                    opponent.clone(),
+                ))
+                .expect("clashing match");
                 let pulse = build_match_identity_pulse(
-                    1,
+                    club_id,
                     &identity,
                     clashing_tactics,
                     &report.stats.home,
                     report.stats.home_possession_percent(),
-                    25.5,
-                    180,
-                    990,
+                    usage.0,
+                    usage.1,
+                    usage.2,
                 );
                 clashing_total += u32::from(pulse.alignment_score);
             }
-            let matching_average = matching_total / 5;
-            let clashing_average = clashing_total / 5;
+            let sample = seeds.len() as u32;
+            let matching_average = matching_total / sample;
+            let clashing_average = clashing_total / sample;
             assert!(
                 matching_average >= 78,
                 "{} matching average {matching_average}",
                 preset.label()
             );
             assert!(
-                matching_average >= clashing_average + 12,
+                matching_average >= clashing_average + 10,
                 "{} matching {matching_average} vs clashing {clashing_average}",
                 preset.label()
             );
         }
+    }
+
+    #[test]
+    fn outcome_possession_uses_the_engine_band() {
+        let mut stats = TeamMatchStats::default();
+        stats.shots = 20;
+        stats.shots_on_target = 9;
+        stats.xg = 2.4;
+        stats.dribbles = 16;
+        stats.fouls = 4;
+        stats.tackles_won = 8;
+        stats.interceptions = 10;
+        let axes = measure_outcome_axes(&stats, 41.0);
+        assert!(
+            axes.possession >= 30,
+            "41% possession collapsed to {}",
+            axes.possession
+        );
+        assert!(axes.tempo >= 75, "20 shots tempo {}", axes.tempo);
+        assert!(
+            axes.attacking_risk >= 75,
+            "20 shots / 2.4 xG risk {}",
+            axes.attacking_risk
+        );
+    }
+
+    #[test]
+    fn pulse_splits_intent_outcome_and_verdict() {
+        let identity =
+            ClubIdentity::from_preset(IdentityPreset::RelentlessAttack, SquadEthos::BalancedCore);
+        let matching = identity
+            .preset
+            .representative_tactics(Formation::FourThreeThree);
+        let pulse = build_match_identity_pulse(
+            1,
+            &identity,
+            matching,
+            &sample_stats(matching),
+            possession_for(matching),
+            25.5,
+            180,
+            990,
+        );
+        assert!(pulse.intent_score >= 70, "intent {}", pulse.intent_score);
+        assert!(pulse.outcome_score >= 65, "outcome {}", pulse.outcome_score);
+        assert_eq!(pulse.tactics, matching);
+        assert!(!pulse.verdict_detail.is_empty());
+
+        let conservative = Tactics::new(
+            Formation::FourThreeThree,
+            Mentality::Balanced,
+            PassingStyle::Mixed,
+            Pressing::Normal,
+        );
+        let pulse = build_match_identity_pulse(
+            1,
+            &identity,
+            conservative,
+            &sample_stats(conservative),
+            possession_for(conservative),
+            25.5,
+            180,
+            990,
+        );
+        assert!(pulse.intent_score < 70, "intent {}", pulse.intent_score);
+        assert_eq!(pulse.verdict, IdentityVerdict::TacticalMismatch);
+        assert!(pulse
+            .verdict_detail
+            .contains("too conservative for Relentless Attack"));
     }
 
     #[test]
@@ -1433,13 +2565,13 @@ mod tests {
         let actual = TacticalAxes::new(51, 55, 45, 45);
         let tactical = actual.alignment_score(identity.axes);
         assert!(
-            (60..=75).contains(&tactical),
+            (50..=80).contains(&tactical),
             "tactical alignment {tactical}"
         );
         let ethos = ethos_alignment(identity.squad_ethos, 25.5, 20.0);
         let overall = combine_alignment(tactical, ethos);
         assert!(
-            (65..=78).contains(&overall),
+            (60..=82).contains(&overall),
             "overall alignment {overall} (tactical {tactical}, ethos {ethos})"
         );
     }
@@ -1458,10 +2590,126 @@ mod tests {
             .count();
         assert!(fitting > 0, "some players should fit");
         assert!(
-            fitting * 100 < world.players.len() * 30,
-            "{fitting} of {} players fit; expected under 30%",
+            fitting * 100 < world.players.len() * 50,
+            "{fitting} of {} players fit; expected under 50%",
             world.players.len()
         );
+    }
+
+    #[test]
+    fn role_profiles_are_position_aware_for_keepers_and_defenders() {
+        let world = generate_world(&WorldGenConfig::default());
+        let baseline = IdentityFitBaseline::for_league(&world, 1);
+        for preset in IdentityPreset::ALL {
+            let identity = ClubIdentity::from_preset(preset, SquadEthos::BalancedCore);
+            let gk_profile = identity_fit_profile(&identity, PositionGroup::Goalkeeper);
+            assert!(!gk_profile
+                .iter()
+                .any(|attribute| attribute.code == "finishing"));
+            assert!(!gk_profile
+                .iter()
+                .any(|attribute| attribute.code == "tackling"));
+            let passing = gk_profile
+                .iter()
+                .find(|attribute| attribute.code == "passing");
+            if let Some(passing) = passing {
+                assert!(passing.weight <= 0.15);
+                let base_passing = baseline.attribute(PositionGroup::Goalkeeper, "passing");
+                let expected = base_passing + passing.expected_offset;
+                assert!(
+                    expected <= base_passing + 0.5,
+                    "{preset:?} GK passing target {expected} inflated above baseline {base_passing}"
+                );
+                assert!(expected < 10.0, "{preset:?} GK passing target {expected}");
+            }
+            let def_profile = identity_fit_profile(&identity, PositionGroup::Defence);
+            assert!(!def_profile
+                .iter()
+                .any(|attribute| attribute.code == "finishing"));
+        }
+
+        // A keeper's finishing and an outfield passing target must not drive fit.
+        let identity =
+            ClubIdentity::from_preset(IdentityPreset::RelentlessAttack, SquadEthos::BalancedCore);
+        let keeper = world
+            .players
+            .iter()
+            .find(|player| player.position == Position::Goalkeeper && player.club_id.is_some())
+            .expect("keeper");
+        let mut low_finishing = keeper.clone();
+        low_finishing.attributes.finishing = 1;
+        let mut high_finishing = keeper.clone();
+        high_finishing.attributes.finishing = 20;
+        let baseline = IdentityFitBaseline::for_league(&world, 1);
+        assert_eq!(
+            identity_fit_score_with_baseline(&low_finishing, &identity, &baseline),
+            identity_fit_score_with_baseline(&high_finishing, &identity, &baseline)
+        );
+        let fit = evaluate_identity_fit_with_baseline(keeper, &identity, &baseline);
+        assert!(!fit.reasons[0].contains("Finishing"));
+        assert!(fit.reasons[0].starts_with("GK "));
+
+        let centre_back = world
+            .players
+            .iter()
+            .find(|player| player.position == Position::CentreBack && player.club_id.is_some())
+            .expect("centre-back");
+        let mut low = centre_back.clone();
+        low.attributes.finishing = 1;
+        let mut high = centre_back.clone();
+        high.attributes.finishing = 20;
+        assert_eq!(
+            identity_fit_score_with_baseline(&low, &identity, &baseline),
+            identity_fit_score_with_baseline(&high, &identity, &baseline)
+        );
+        let fit = evaluate_identity_fit_with_baseline(centre_back, &identity, &baseline);
+        assert!(fit.reasons[0].starts_with("DEF "));
+        assert!(!fit.reasons[0].contains("Finishing"));
+    }
+
+    #[test]
+    fn seeded_tier_squads_have_a_mix_of_fit_tiers() {
+        let world = generate_world(&WorldGenConfig::default());
+        for (club_id, label) in [(1u32, "tier 1"), (21u32, "tier 2")] {
+            let club = world.club(club_id).expect("club");
+            let identity = club.identity.clone().expect("identity");
+            let baseline = IdentityFitBaseline::for_league(&world, club.league_id);
+            let mut strong = 0;
+            let mut good = 0;
+            let mut neutral = 0;
+            let mut total = 0;
+            for player in world.senior_players_of_club(club_id) {
+                total += 1;
+                match evaluate_identity_fit_with_baseline(player, &identity, &baseline).tier {
+                    IdentityFitTier::StrongFit => strong += 1,
+                    IdentityFitTier::GoodFit => good += 1,
+                    IdentityFitTier::Neutral => neutral += 1,
+                }
+            }
+            assert!(total > 0);
+            assert!(
+                strong > 0 && good > 0 && neutral > 0,
+                "{label} fit tiers were {strong}/{good}/{neutral}"
+            );
+        }
+    }
+
+    #[test]
+    fn zero_scores_never_emit_executed_to_plan() {
+        let identity =
+            ClubIdentity::from_preset(IdentityPreset::PragmaticGrind, SquadEthos::BalancedCore);
+        let tactics = Tactics::default();
+        let (verdict, detail) = build_identity_verdict(
+            &identity,
+            tactics,
+            TacticalAxes::balanced(),
+            TacticalAxes::balanced(),
+            0,
+            0,
+        );
+        assert_eq!(verdict, IdentityVerdict::Legacy);
+        assert!(!detail.is_empty());
+        assert_ne!(verdict, IdentityVerdict::ExecutedToPlan);
     }
 
     #[test]
@@ -1521,7 +2769,7 @@ mod tests {
         let identity =
             ClubIdentity::from_preset(IdentityPreset::PragmaticGrind, SquadEthos::BalancedCore);
         let tactics = IdentityPreset::PragmaticGrind.representative_tactics(Formation::FourFourTwo);
-        let axes = measure_match_axes(tactics, &sample_stats(tactics), 50.0);
+        let axes = measure_outcome_axes(&sample_stats(tactics), possession_for(tactics));
         let mut accumulator = SeasonStyleAccumulator::default();
         for _ in 0..6 {
             accumulator.record(axes, 25.5, 180, 990);

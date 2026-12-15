@@ -17,10 +17,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::attributes::{PlayerArchetype, PositionGroup};
 use crate::identity::{
-    build_match_identity_pulse, default_formation_for_club, evaluate_identity_fit,
-    identity_fit_tier, season_style_profile, ActualStyleProfile, ClubIdentity,
-    ClubIdentityHistoryEntry, IdentityFit, IdentityFitTier, IdentityPreset, MatchIdentityPulse,
-    SeasonStyleAccumulator, SquadEthos, TacticalAxes,
+    build_match_identity_pulse, default_formation_for_club, evaluate_identity_fit_with_baseline,
+    legacy_ai_axes, legacy_ai_identity_fit_tier, legacy_measure_match_axes, season_style_profile,
+    ActualStyleProfile, ClubIdentity, ClubIdentityHistoryEntry, IdentityFit, IdentityFitBaseline,
+    IdentityFitTier, IdentityPreset, MatchIdentityPulse, SeasonStyleAccumulator, SquadEthos,
+    TacticalAxes,
 };
 use crate::inbox::{InboxEntity, InboxItem, InboxKind, MAX_INBOX_ITEMS};
 use crate::market::{
@@ -505,6 +506,10 @@ pub struct Game {
     /// Rolling per-club style totals for the current season.
     #[serde(default)]
     pub season_style: BTreeMap<ClubId, SeasonStyleAccumulator>,
+    /// Pre-calibration style totals used only by the weekly identity perk so
+    /// simulation balance stays stable across the axis calibration change.
+    #[serde(default)]
+    legacy_season_style: BTreeMap<ClubId, SeasonStyleAccumulator>,
     /// Archived season-by-season identity snapshots for the managed club.
     #[serde(default)]
     pub identity_history: Vec<ClubIdentityHistoryEntry>,
@@ -649,6 +654,7 @@ impl Game {
             match_details: BTreeMap::new(),
             match_identity_pulses: BTreeMap::new(),
             season_style: BTreeMap::new(),
+            legacy_season_style: BTreeMap::new(),
             identity_history: Vec::new(),
             identity_midseason_checked: false,
             academy_stats: BTreeMap::new(),
@@ -715,9 +721,26 @@ impl Game {
     }
 
     /// Newest first, capped at `limit`.
-    /// Backfill support data for a save or world created before Phase 9.
+    /// Backfill support data for a save or world created before Phase 9, and
+    /// upgrade identity data when loading saves written before calibration.
     pub fn ensure_support_data(&mut self) {
         crate::generator::seed_world_support(&mut self.world);
+        for club in &mut self.world.clubs {
+            if let Some(identity) = &mut club.identity {
+                if identity.preset != IdentityPreset::Custom {
+                    identity.axes = identity.preset.axes();
+                }
+            }
+        }
+        for pair in self.match_identity_pulses.values_mut() {
+            for pulse in [&mut pair.home, &mut pair.away] {
+                if pulse.intent_score == 0 && pulse.outcome_score == 0 {
+                    pulse.verdict = crate::identity::IdentityVerdict::Legacy;
+                    pulse.verdict_detail =
+                        "Legacy pulse — recorded before intent/outcome tracking.".to_string();
+                }
+            }
+        }
     }
 
     // ----- Club identity and style map -------------------------------------
@@ -805,10 +828,26 @@ impl Game {
         self.set_club_identity(self.user_club_id, identity)
     }
 
+    /// League-average positional baselines for the managed club's division.
+    pub fn identity_fit_baseline(&self) -> IdentityFitBaseline {
+        IdentityFitBaseline::for_league(&self.world, self.user_league_id())
+    }
+
     /// Transparent fit of a player against the managed club's identity.
     pub fn identity_fit_for_player(&self, player: &Player) -> IdentityFit {
         let identity = self.club_identity(self.user_club_id);
-        evaluate_identity_fit(player, &identity)
+        let baseline = self.identity_fit_baseline();
+        evaluate_identity_fit_with_baseline(player, &identity, &baseline)
+    }
+
+    /// Transparent fit using a precomputed positional baseline.
+    pub fn identity_fit_with_baseline(
+        &self,
+        player: &Player,
+        baseline: &IdentityFitBaseline,
+    ) -> IdentityFit {
+        let identity = self.club_identity(self.user_club_id);
+        evaluate_identity_fit_with_baseline(player, &identity, baseline)
     }
 
     /// Transparent fit of a player id against the managed club's identity.
@@ -887,14 +926,40 @@ impl Game {
             away_metrics.1,
             away_metrics.2,
         );
-        for (club_id, pulse, metrics) in [
-            (played.home_club_id, home_pulse.clone(), home_metrics),
-            (played.away_club_id, away_pulse.clone(), away_metrics),
+        let home_legacy_axes = legacy_measure_match_axes(
+            played.home_team.tactics,
+            &played.report.stats.home,
+            home_possession,
+        );
+        let away_legacy_axes = legacy_measure_match_axes(
+            played.away_team.tactics,
+            &played.report.stats.away,
+            away_possession,
+        );
+        for (club_id, pulse, legacy_axes, metrics) in [
+            (
+                played.home_club_id,
+                home_pulse.clone(),
+                home_legacy_axes,
+                home_metrics,
+            ),
+            (
+                played.away_club_id,
+                away_pulse.clone(),
+                away_legacy_axes,
+                away_metrics,
+            ),
         ] {
             self.season_style
                 .entry(club_id)
                 .or_default()
                 .record(pulse.axes, metrics.0, metrics.1, metrics.2);
+            self.legacy_season_style.entry(club_id).or_default().record(
+                legacy_axes,
+                metrics.0,
+                metrics.1,
+                metrics.2,
+            );
         }
         self.match_identity_pulses.insert(
             played.fixture_id,
@@ -3435,8 +3500,9 @@ impl Game {
 
         let base_demand = contract_demand(player, self.user_club(), terms.role);
         let identity = self.club_identity(self.user_club_id);
-        let strong_fit =
-            evaluate_identity_fit(player, &identity).tier == IdentityFitTier::StrongFit;
+        let baseline = self.identity_fit_baseline();
+        let strong_fit = evaluate_identity_fit_with_baseline(player, &identity, &baseline).tier
+            == IdentityFitTier::StrongFit;
         let demand = if strong_fit && self.identity_perk_active(self.user_club_id) {
             base_demand.saturating_mul(94) / 100
         } else {
@@ -3944,7 +4010,7 @@ impl Game {
                 // Tie-break only: identity is a subtle preference when every
                 // other squad-building factor is already level.
                 if let Some(identity) = &identity {
-                    fit_rank = match identity_fit_tier(player, identity) {
+                    fit_rank = match legacy_ai_identity_fit_tier(player, identity) {
                         IdentityFitTier::StrongFit => 2,
                         IdentityFitTier::GoodFit => 1,
                         IdentityFitTier::Neutral => 0,
@@ -4203,7 +4269,17 @@ impl Game {
             .world
             .clubs
             .iter()
-            .map(|club| (club.id, self.identity_perk_active(club.id)))
+            .map(|club| {
+                let identity = self.club_identity(club.id);
+                let legacy_identity = ClubIdentity {
+                    preset: identity.preset,
+                    axes: legacy_ai_axes(identity.preset),
+                    squad_ethos: identity.squad_ethos,
+                };
+                let profile =
+                    season_style_profile(&legacy_identity, self.legacy_season_style.get(&club.id));
+                (club.id, profile.perk_active)
+            })
             .collect();
         for player in &mut self.world.players {
             let Some(club_id) = player.club_id else {
@@ -4705,6 +4781,7 @@ impl Game {
         self.match_details.clear();
         self.match_identity_pulses.clear();
         self.season_style.clear();
+        self.legacy_season_style.clear();
         self.identity_midseason_checked = false;
         self.academy_stats.clear();
         self.academy_matches_by_club.clear();
@@ -7383,6 +7460,10 @@ mod tests {
             .match_identity_pulse(user_match.fixture_id, game.user_club_id)
             .expect("user match pulse");
         assert!(pulse.alignment_score <= 100);
+        assert!(pulse.intent_score <= 100);
+        assert!(pulse.outcome_score <= 100);
+        assert!(!pulse.verdict_detail.is_empty());
+        assert_eq!(pulse.tactics, game.user_tactics);
         assert!(!pulse.axes.values().is_empty());
         assert!((2..=3).contains(&pulse.tags.len()));
         let profile = game.club_style_profile(game.user_club_id);

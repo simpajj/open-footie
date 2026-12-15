@@ -696,9 +696,42 @@ function TeamHeader({
   );
 }
 
+type GroupedLiveGoal = {
+  key: string;
+  actorName: string;
+  minutes: number[];
+};
+
+function groupedGoalsFor(live: LiveMatch, side: "home" | "away"): GroupedLiveGoal[] {
+  const groups = new Map<string, GroupedLiveGoal>();
+  for (const event of live.events) {
+    if (event.kind !== "goal" || event.side !== side) continue;
+    const key =
+      event.actorId !== null && event.actorId !== undefined
+        ? `id:${event.actorId}`
+        : `name:${event.actorName ?? "Goal"}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.minutes.push(event.minute);
+      existing.minutes.sort((first, second) => first - second);
+    } else {
+      groups.set(key, {
+        key,
+        actorName: event.actorName ?? "Goal",
+        minutes: [event.minute],
+      });
+    }
+  }
+  return [...groups.values()].sort(
+    (first, second) =>
+      (first.minutes[0] ?? 0) - (second.minutes[0] ?? 0) ||
+      first.actorName.localeCompare(second.actorName),
+  );
+}
+
 function GoalScorers({ live }: { live: LiveMatch }) {
-  const homeGoals = goalsFor(live, "home");
-  const awayGoals = goalsFor(live, "away");
+  const homeGoals = groupedGoalsFor(live, "home");
+  const awayGoals = groupedGoalsFor(live, "away");
   return (
     <div className="grid grid-cols-2 gap-3 border-t border-line-soft px-4 py-1.5 text-[12px] leading-relaxed">
       <GoalList goals={homeGoals} align="left" />
@@ -707,17 +740,15 @@ function GoalScorers({ live }: { live: LiveMatch }) {
   );
 }
 
-function goalsFor(live: LiveMatch, side: "home" | "away"): LiveEvent[] {
-  return live.events.filter((event) => event.kind === "goal" && event.side === side);
-}
-
-function GoalList({ goals, align }: { goals: LiveEvent[]; align: "left" | "right" }) {
+function GoalList({ goals, align }: { goals: GroupedLiveGoal[]; align: "left" | "right" }) {
   return (
     <div className={cn("min-w-0", align === "right" ? "text-right" : "text-left")}>
       {goals.map((goal) => (
-        <span key={goal.id} className="mr-2 inline-block whitespace-nowrap text-muted">
-          <span className="font-medium text-paper">{goal.actorName ?? "Goal"}</span>{" "}
-          <span className="tabnum text-faint">{goal.minute}'</span>
+        <span key={goal.key} className="mr-2 inline-block whitespace-nowrap text-muted">
+          <span className="font-medium text-paper">{goal.actorName}</span>{" "}
+          <span className="tabnum text-faint">
+            {goal.minutes.map((minute) => `${minute}'`).join(", ")}
+          </span>
         </span>
       ))}
     </div>

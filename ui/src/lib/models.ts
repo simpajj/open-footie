@@ -2,6 +2,7 @@ import type {
   AdvanceReportView_Serialize,
   AppStatus_Serialize,
   AttributeView,
+  ClubAnalyticsView_Serialize,
   ClubFinanceSummaryView,
   ClubIdentityHistoryView_Serialize,
   ClubIdentitySummaryView,
@@ -13,8 +14,11 @@ import type {
   FinanceLineView,
   FixtureView_Serialize,
   IdentityFitView,
+  IdentityGapSummaryView_Serialize,
+  IdentityMatchLogView,
   IdentityPresetView,
   IdentityPulseTagView,
+  IdentityVerdictView,
   MatchIdentityPulseView,
   FacilityCardView_Serialize,
   AcademySquadView_Serialize,
@@ -33,8 +37,10 @@ import type {
   MatchReportView_Serialize,
   PendingFixtureView,
   SimProgressView,
+  PlayerIdentityAuditView_Serialize,
   PlayerProfileView_Serialize,
   PlayerSummaryView_Serialize,
+  RecruitmentPriorityView,
   SaveSummaryView,
   SquadEthosView,
   SquadView_Serialize,
@@ -45,6 +51,7 @@ import type {
   TransferMarketView_Serialize,
   TransferNegotiationView_Serialize,
   TransferOfferView,
+  UnitReadinessView,
   WorldOptionsView,
   WorldPackIssueView_Serialize,
   WorldSearchResultView,
@@ -62,6 +69,13 @@ export type LeagueTable = LeagueTableView;
 export type Fixture = FixtureView_Serialize;
 export type MatchReport = MatchReportView_Serialize;
 export type Club = ClubView_Serialize;
+export type ClubAnalytics = ClubAnalyticsView_Serialize;
+export type IdentityMatchLogEntry = IdentityMatchLogView;
+export type IdentityGapSummary = IdentityGapSummaryView_Serialize;
+export type UnitReadiness = UnitReadinessView;
+export type RecruitmentPriority = RecruitmentPriorityView;
+export type PlayerIdentityAudit = PlayerIdentityAuditView_Serialize;
+export type IdentityVerdict = IdentityVerdictView;
 export type ClubIdentity = ClubIdentityView_Serialize;
 export type ClubIdentityHistory = ClubIdentityHistoryView_Serialize;
 export type ClubIdentitySummary = ClubIdentitySummaryView;
