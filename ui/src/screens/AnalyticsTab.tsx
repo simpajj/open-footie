@@ -11,16 +11,22 @@ import {
   Panel,
   PositionBadge,
   SectionLabel,
+  Segmented,
   type Navigate,
 } from "../components/ui";
-import { cn } from "../lib/format";
+import { cn, formatMoney } from "../lib/format";
 import type {
   ClubAnalytics,
+  ContractHorizonGroup,
+  DepthChartCandidate,
   IdentityMatchLogEntry,
   IdentityVerdict,
   PlayerIdentityAudit,
   RecruitmentPriority,
+  SquadAgeProfile,
   UnitReadiness,
+  WageEfficiency,
+  WageEfficiencyPlayer,
 } from "../lib/models";
 
 function scoreTone(score: number): string {
@@ -57,6 +63,20 @@ function tierTone(tier: PlayerIdentityAudit["tier"]): "emerald" | "sky" | "neutr
   return "neutral";
 }
 
+type AnalyticsSubView = "depth" | "audit" | "contracts";
+type SquadFilter = "starters" | "full";
+
+const ANALYTICS_TABS: Array<{ value: AnalyticsSubView; label: string }> = [
+  { value: "depth", label: "Squad Depth" },
+  { value: "audit", label: "Identity Audit" },
+  { value: "contracts", label: "Contracts & Wages" },
+];
+
+const SQUAD_FILTER_OPTIONS: Array<{ value: SquadFilter; label: string }> = [
+  { value: "starters", label: "Starters Only" },
+  { value: "full", label: "Full Squad" },
+];
+
 export function AnalyticsTab({
   clubId,
   onNavigate,
@@ -67,12 +87,16 @@ export function AnalyticsTab({
   const [analytics, setAnalytics] = useState<ClubAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [subView, setSubView] = useState<AnalyticsSubView>("depth");
+  const [squadFilter, setSquadFilter] = useState<SquadFilter>("starters");
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
     setAnalytics(null);
+    setSubView("depth");
+    setSquadFilter("starters");
     void commands
       .getClubAnalytics(clubId)
       .then((next) => {
@@ -108,6 +132,10 @@ export function AnalyticsTab({
   }
 
   const gap = analytics.gapSummary;
+  const visiblePlayers =
+    squadFilter === "starters"
+      ? analytics.players.filter((player) => player.starter)
+      : analytics.players;
 
   return (
     <div className="flex flex-col gap-3">
@@ -153,111 +181,233 @@ export function AnalyticsTab({
         />
       </div>
 
-      <Panel
-        title="Identity match log · Intent vs Outcome"
-        right={
-          <span className="text-[12px] tabnum text-faint">
-            {analytics.matchLog.length} league matches
-          </span>
-        }
-        bodyClassName="flex flex-col"
-      >
-        {gap ? (
-          <div className="grid gap-2 border-b border-line bg-ink-950/60 px-3 py-2 md:grid-cols-[minmax(0,1fr)_auto]">
-            <div className="min-w-0">
-              <p className="text-[13px] font-semibold text-paper">{gap.headline}</p>
-              <p className="mt-0.5 text-[12px] leading-relaxed text-muted">{gap.detail}</p>
-            </div>
-            <div className="flex items-center gap-4 text-right">
-              <div>
-                <p className="text-[11px] uppercase tracking-[0.12em] text-faint">Avg intent</p>
-                <p className={cn("text-[16px] font-semibold tabnum", scoreTone(gap.averageIntent))}>
-                  {gap.averageIntent}%
-                </p>
-              </div>
-              <div>
-                <p className="text-[11px] uppercase tracking-[0.12em] text-faint">Avg outcome</p>
-                <p className={cn("text-[16px] font-semibold tabnum", scoreTone(gap.averageOutcome))}>
-                  {gap.averageOutcome}%
-                </p>
-              </div>
-              <div>
-                <p className="text-[11px] uppercase tracking-[0.12em] text-faint">Recurring gap</p>
-                <p className="text-[13px] font-semibold tabnum text-amber-300">
-                  {gap.recurringAxisLabel
-                    ? `${gap.recurringAxisLabel} ${gap.recurringAxisActual} / ${gap.recurringAxisTarget}`
-                    : "—"}
-                </p>
-              </div>
-            </div>
-          </div>
-        ) : null}
-        {analytics.matchLog.length === 0 ? (
-          <EmptyState
-            title="No league matches played yet"
-            body="Play a league match to populate the intent vs outcome log and verdicts."
-          />
-        ) : (
-          <div className="overflow-auto">
-            <table className="w-full min-w-[860px] border-collapse text-left text-[13px]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex items-center gap-1 rounded-full border border-line bg-ink-900 p-1">
+          {ANALYTICS_TABS.map((tab) => (
+            <button
+              key={tab.value}
+              type="button"
+              onClick={() => setSubView(tab.value)}
+              className={cn(
+                "h-7 rounded-full px-3.5 text-[12px] font-semibold transition-colors",
+                subView === tab.value
+                  ? "bg-emerald-400/15 text-emerald-200 shadow-[inset_0_0_0_1px_rgba(16,185,129,0.35)]"
+                  : "text-muted hover:bg-ink-800 hover:text-paper",
+              )}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        <span className="text-[12px] text-faint">
+          {subView === "depth"
+            ? `${analytics.depthFormation} shape · ${analytics.depthChart.length} positions`
+            : subView === "audit"
+              ? `${analytics.matchLog.length} matches · ${analytics.players.length} squad players`
+              : `${analytics.contractHorizon.length} contract years · ${analytics.ageProfile.total} players`}
+        </span>
+      </div>
+
+      {subView === "depth" ? (
+        <>
+          <Panel
+            title={`Positional Depth Chart · ${analytics.depthFormation}`}
+            right={
+              <span className="text-[12px] text-faint">
+                Primary/secondary fit only · thin slots flagged
+              </span>
+            }
+            bodyClassName="overflow-auto"
+          >
+            <table className="w-full min-w-[900px] border-collapse text-left text-[13px]">
               <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
                 <tr>
-                  <th className="h-8 w-12 px-2 text-[12px] font-semibold tracking-[0.12em] text-faint">MD</th>
-                  <th className="h-8 px-2 text-[12px] font-semibold tracking-[0.12em] text-faint">OPPONENT</th>
-                  <th className="h-8 w-16 px-2 text-center text-[12px] font-semibold tracking-[0.12em] text-faint">SCORE</th>
-                  <th className="h-8 px-2 text-[12px] font-semibold tracking-[0.12em] text-faint">TACTIC USED</th>
-                  <th className="h-8 w-16 px-2 text-right text-[12px] font-semibold tracking-[0.12em] text-faint">INTENT</th>
-                  <th className="h-8 w-16 px-2 text-right text-[12px] font-semibold tracking-[0.12em] text-faint">OUTCOME</th>
-                  <th className="h-8 w-16 px-2 text-right text-[12px] font-semibold tracking-[0.12em] text-faint">OVERALL</th>
-                  <th className="h-8 w-36 px-2 text-[12px] font-semibold tracking-[0.12em] text-faint">VERDICT</th>
+                  <th className="h-8 w-36 px-2.5 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Slot</th>
+                  <th className="h-8 px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">1st · Starter</th>
+                  <th className="h-8 px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">2nd · Backup</th>
+                  <th className="h-8 px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">3rd · Reserve / U19</th>
                 </tr>
               </thead>
               <tbody>
-                {analytics.matchLog.map((entry) => (
-                  <MatchLogRow key={entry.fixtureId} entry={entry} onNavigate={onNavigate} />
-                ))}
+                {analytics.depthChart.map((slot) => {
+                  const required = slot.slotCount > 1 ? 3 : 2;
+                  return (
+                    <tr
+                      key={slot.position}
+                      className={cn(
+                        "border-b border-line-soft/60 last:border-b-0",
+                        slot.thin &&
+                          (slot.optionsCount === 0 ? "bg-red-400/[0.05]" : "bg-amber-400/[0.04]"),
+                      )}
+                    >
+                      <td className="px-2.5 py-2 align-top">
+                        <div className="flex items-center gap-1.5">
+                          <PositionBadge code={slot.position} className="min-w-[34px]" />
+                          {slot.slotCount > 1 ? (
+                            <span className="text-[12px] tabnum text-faint">×{slot.slotCount}</span>
+                          ) : null}
+                        </div>
+                        {slot.thin ? (
+                          <div className="mt-1.5 flex flex-col items-start gap-1">
+                            <Badge tone={slot.optionsCount === 0 ? "red" : "amber"}>
+                              {slot.optionsCount === 0
+                                ? "No cover"
+                                : `Thin · ${slot.optionsCount}/${required}`}
+                            </Badge>
+                            <p className="text-[11px] text-faint">
+                              {slot.optionsCount} in-position option{slot.optionsCount === 1 ? "" : "s"}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onNavigate({
+                                  kind: "search",
+                                  tab: "search",
+                                  position: slot.position,
+                                  fitsIdentity: true,
+                                })
+                              }
+                              className="text-[12px] font-semibold text-emerald-300 hover:text-emerald-200"
+                            >
+                              Scout upgrades →
+                            </button>
+                          </div>
+                        ) : (
+                          <p className="mt-1 text-[12px] text-faint">
+                            {slot.optionsCount} in-position options
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-2 py-2 align-top">
+                        <DepthCell candidate={slot.first} onNavigate={onNavigate} />
+                      </td>
+                      <td className="px-2 py-2 align-top">
+                        <DepthCell candidate={slot.second} onNavigate={onNavigate} />
+                      </td>
+                      <td className="px-2 py-2 align-top">
+                        <DepthCell candidate={slot.third} onNavigate={onNavigate} />
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
-          </div>
-        )}
-      </Panel>
+          </Panel>
 
-      <Panel
-        title="Squad identity audit · Where to strengthen"
-        right={
-          <span className="text-[12px] text-faint">
-            {analytics.presetLabel} · {analytics.players.length} first-team players
-          </span>
-        }
-        bodyClassName="flex flex-col gap-3 p-3"
-      >
-        {analytics.priorities.length > 0 ? (
-          <div>
-            <SectionLabel>Recruitment priorities</SectionLabel>
-            <div className="mt-1.5 grid gap-2 lg:grid-cols-3">
-              {analytics.priorities.map((priority) => (
-                <PriorityCard
-                  key={priority.group}
-                  priority={priority}
-                  onScout={() =>
-                    onNavigate({
-                      kind: "search",
-                      tab: "search",
-                      position: priority.group,
-                      fitsIdentity: true,
-                    })
-                  }
-                />
-              ))}
-            </div>
-          </div>
-        ) : null}
+          <Panel
+            title="Recruitment Priorities"
+            right={
+              <span className="text-[12px] text-faint">
+                {analytics.presetLabel} · {analytics.priorities.length} focus areas
+              </span>
+            }
+            bodyClassName="p-3"
+          >
+            {analytics.priorities.length > 0 ? (
+              <div className="grid gap-2.5 lg:grid-cols-3">
+                {analytics.priorities.map((priority) => (
+                  <PriorityCard
+                    key={priority.group}
+                    priority={priority}
+                    onScout={() =>
+                      onNavigate({
+                        kind: "search",
+                        tab: "search",
+                        position: priority.group,
+                        fitsIdentity: true,
+                      })
+                    }
+                  />
+                ))}
+              </div>
+            ) : (
+              <EmptyState
+                title="No urgent priorities"
+                body="The squad covers the active identity's key units well."
+              />
+            )}
+          </Panel>
+        </>
+      ) : subView === "audit" ? (
+        <>
+          <Panel
+            title="Identity Match Log · Intent vs. Outcome"
+            right={
+              <span className="text-[12px] tabnum text-faint">
+                {analytics.matchLog.length} league matches
+              </span>
+            }
+            bodyClassName="flex flex-col"
+          >
+            {gap ? (
+              <div className="grid gap-2 border-b border-line bg-ink-950/60 px-3 py-2 md:grid-cols-[minmax(0,1fr)_auto]">
+                <div className="min-w-0">
+                  <p className="text-[13px] font-semibold text-paper">{gap.headline}</p>
+                  <p className="mt-0.5 text-[12px] leading-relaxed text-muted">{gap.detail}</p>
+                </div>
+                <div className="flex items-center gap-4 text-right">
+                  <div>
+                    <p className="text-[11px] uppercase tracking-[0.12em] text-faint">Avg intent</p>
+                    <p className={cn("text-[16px] font-semibold tabnum", scoreTone(gap.averageIntent))}>
+                      {gap.averageIntent}%
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] uppercase tracking-[0.12em] text-faint">Avg outcome</p>
+                    <p className={cn("text-[16px] font-semibold tabnum", scoreTone(gap.averageOutcome))}>
+                      {gap.averageOutcome}%
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] uppercase tracking-[0.12em] text-faint">Recurring gap</p>
+                    <p className="text-[13px] font-semibold tabnum text-amber-300">
+                      {gap.recurringAxisLabel
+                        ? `${gap.recurringAxisLabel} ${gap.recurringAxisActual} / ${gap.recurringAxisTarget}`
+                        : "—"}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+            {analytics.matchLog.length === 0 ? (
+              <EmptyState
+                title="No league matches played yet"
+                body="Play a league match to populate the intent vs outcome log and verdicts."
+              />
+            ) : (
+              <div className="max-h-[360px] overflow-auto">
+                <table className="w-full min-w-[860px] border-collapse text-left text-[13px]">
+                  <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
+                    <tr>
+                      <th className="h-8 w-12 px-2 text-[12px] font-semibold tracking-[0.12em] text-faint">MD</th>
+                      <th className="h-8 px-2 text-[12px] font-semibold tracking-[0.12em] text-faint">OPPONENT</th>
+                      <th className="h-8 w-16 px-2 text-center text-[12px] font-semibold tracking-[0.12em] text-faint">SCORE</th>
+                      <th className="h-8 px-2 text-[12px] font-semibold tracking-[0.12em] text-faint">TACTIC USED</th>
+                      <th className="h-8 w-16 px-2 text-right text-[12px] font-semibold tracking-[0.12em] text-faint">INTENT</th>
+                      <th className="h-8 w-16 px-2 text-right text-[12px] font-semibold tracking-[0.12em] text-faint">OUTCOME</th>
+                      <th className="h-8 w-16 px-2 text-right text-[12px] font-semibold tracking-[0.12em] text-faint">OVERALL</th>
+                      <th className="h-8 w-36 px-2 text-[12px] font-semibold tracking-[0.12em] text-faint">VERDICT</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {analytics.matchLog.map((entry) => (
+                      <MatchLogRow key={entry.fixtureId} entry={entry} onNavigate={onNavigate} />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Panel>
 
-        <div>
-          <SectionLabel right={<span className="text-[11px] text-faint">Average key attributes vs identity expectations</span>}>
-            Unit readiness
-          </SectionLabel>
-          <div className="mt-1.5 overflow-auto rounded-md border border-line bg-ink-950">
+          <Panel
+            title="Unit Readiness"
+            right={
+              <span className="text-[12px] text-faint">
+                Average key attributes vs identity expectations
+              </span>
+            }
+            bodyClassName="overflow-auto"
+          >
             <table className="w-full min-w-[720px] border-collapse text-left text-[13px]">
               <thead className="bg-ink-850">
                 <tr>
@@ -276,36 +426,89 @@ export function AnalyticsTab({
                 ))}
               </tbody>
             </table>
-          </div>
-        </div>
+          </Panel>
 
-        <div>
-          <SectionLabel right={<span className="text-[11px] text-faint">Sorted by identity fit · starters highlighted</span>}>
-            Squad fit list
-          </SectionLabel>
-          <div className="mt-1.5 max-h-[420px] overflow-auto rounded-md border border-line bg-ink-950">
-            <table className="w-full min-w-[680px] border-collapse text-left text-[13px]">
-              <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
-                <tr>
-                  <th className="h-8 w-10 px-2 text-center text-[12px] font-semibold tracking-[0.12em] text-faint">#</th>
-                  <th className="h-8 px-2 text-[12px] font-semibold tracking-[0.12em] text-faint">PLAYER</th>
-                  <th className="h-8 w-14 px-1 text-center text-[12px] font-semibold tracking-[0.12em] text-faint">POS</th>
-                  <th className="h-8 w-12 px-1 text-right text-[12px] font-semibold tracking-[0.12em] text-faint">AGE</th>
-                  <th className="h-8 w-12 px-1 text-center text-[12px] font-semibold tracking-[0.12em] text-faint">XI</th>
-                  <th className="h-8 w-16 px-2 text-right text-[12px] font-semibold tracking-[0.12em] text-faint">FIT</th>
-                  <th className="h-8 w-28 px-2 text-[12px] font-semibold tracking-[0.12em] text-faint">TIER</th>
-                  <th className="h-8 px-2 text-[12px] font-semibold tracking-[0.12em] text-faint">REASONS</th>
-                </tr>
-              </thead>
-              <tbody>
-                {analytics.players.map((player) => (
-                  <PlayerRow key={player.playerId} player={player} onNavigate={onNavigate} />
+          <Panel
+            title="Squad Fit List"
+            right={
+              <div className="flex items-center gap-2">
+                <span className="text-[12px] text-faint">
+                  {visiblePlayers.length} of {analytics.players.length}
+                </span>
+                <Segmented
+                  options={SQUAD_FILTER_OPTIONS}
+                  value={squadFilter}
+                  onChange={setSquadFilter}
+                />
+              </div>
+            }
+            bodyClassName="overflow-auto"
+          >
+            {visiblePlayers.length === 0 ? (
+              <EmptyState
+                title="No players match this filter"
+                body="Switch to Full Squad to inspect the rest of the senior group."
+              />
+            ) : (
+              <div className="max-h-[420px] overflow-auto rounded-b-lg">
+                <table className="w-full min-w-[680px] border-collapse text-left text-[13px]">
+                  <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
+                    <tr>
+                      <th className="h-8 w-10 px-2 text-center text-[12px] font-semibold tracking-[0.12em] text-faint">#</th>
+                      <th className="h-8 px-2 text-[12px] font-semibold tracking-[0.12em] text-faint">PLAYER</th>
+                      <th className="h-8 w-14 px-1 text-center text-[12px] font-semibold tracking-[0.12em] text-faint">POS</th>
+                      <th className="h-8 w-12 px-1 text-right text-[12px] font-semibold tracking-[0.12em] text-faint">AGE</th>
+                      <th className="h-8 w-12 px-1 text-center text-[12px] font-semibold tracking-[0.12em] text-faint">XI</th>
+                      <th className="h-8 w-16 px-2 text-right text-[12px] font-semibold tracking-[0.12em] text-faint">FIT</th>
+                      <th className="h-8 w-28 px-2 text-[12px] font-semibold tracking-[0.12em] text-faint">TIER</th>
+                      <th className="h-8 px-2 text-[12px] font-semibold tracking-[0.12em] text-faint">REASONS</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visiblePlayers.map((player) => (
+                      <PlayerRow key={player.playerId} player={player} onNavigate={onNavigate} />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Panel>
+        </>
+      ) : (
+        <>
+          <Panel
+            title="Contract & Age Horizon"
+            right={
+              <span className="text-[12px] text-faint">
+                Age buckets and expiring starters by year
+              </span>
+            }
+            bodyClassName="p-4"
+          >
+            <div className="grid gap-5 lg:grid-cols-[minmax(250px,0.75fr)_minmax(0,1.25fr)]">
+              <AgeProfileStrip profile={analytics.ageProfile} />
+              <div className="flex flex-col gap-2.5">
+                {analytics.contractHorizon.map((group) => (
+                  <ContractYearGroup key={group.year} group={group} />
                 ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </Panel>
+              </div>
+            </div>
+          </Panel>
+
+          <Panel
+            title="Wage Efficiency"
+            right={
+              <span className="text-[12px] text-faint">
+                Avg {(analytics.wageEfficiency.squadAverageRating ?? 0).toFixed(2)} · Median{" "}
+                {formatMoney(analytics.wageEfficiency.medianWage)}/w
+              </span>
+            }
+            bodyClassName="p-4"
+          >
+            <WageEfficiencyCards efficiency={analytics.wageEfficiency} onNavigate={onNavigate} />
+          </Panel>
+        </>
+      )}
     </div>
   );
 }
@@ -487,4 +690,256 @@ function PlayerRow({
       </td>
     </tr>
   );
+}
+
+function depthFitTone(tier: DepthChartCandidate["identityTier"]): "emerald" | "sky" | "neutral" {
+  if (tier === "strong_fit") return "emerald";
+  if (tier === "good_fit") return "sky";
+  return "neutral";
+}
+
+function DepthCell({
+  candidate,
+  onNavigate,
+}: {
+  candidate: DepthChartCandidate | null | undefined;
+  onNavigate: Navigate;
+}) {
+  if (!candidate) {
+    return <span className="text-[13px] text-faint">— no option</span>;
+  }
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <EntityLink
+          kind="player"
+          id={candidate.playerId}
+          label={candidate.name}
+          onNavigate={onNavigate}
+          className="truncate text-paper"
+        />
+        {candidate.isAcademy ? (
+          <span className="rounded border border-sky-400/25 bg-sky-400/10 px-1 text-[11px] font-semibold text-sky-300">
+            U19
+          </span>
+        ) : null}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-faint">
+        <span>{candidate.position}</span>
+        <span>{candidate.isNatural ? "Natural" : candidate.isSecondary ? "Secondary" : "Out of pos"}</span>
+        <span>Age {candidate.age}</span>
+        <span>Exp {candidate.contractExpiryYear}</span>
+        <Badge
+          tone={depthFitTone(candidate.identityTier)}
+          className="h-[18px] px-1.5 text-[11px]"
+        >
+          {candidate.identityTier === "neutral" ? "Neutral" : candidate.identityTierLabel}
+        </Badge>
+      </div>
+      {candidate.starterElsewhere || candidate.outOfPosition ? (
+        <div className="flex flex-wrap items-center gap-1">
+          {candidate.starterElsewhere ? (
+            <Badge tone="amber" className="h-[18px] px-1.5 text-[11px]">
+              Starter at {candidate.starterElsewhere}
+            </Badge>
+          ) : null}
+          {candidate.outOfPosition ? (
+            <Badge tone="red" className="h-[18px] px-1.5 text-[11px]">
+              Out of pos
+            </Badge>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function AgeProfileStrip({ profile }: { profile: SquadAgeProfile }) {
+  const total = Math.max(1, profile.total);
+  const buckets = [
+    { label: "<=21", value: profile.le21, tone: "bg-sky-400/70 text-sky-300" },
+    { label: "22-29", value: profile.age2229, tone: "bg-emerald-400/70 text-emerald-300" },
+    { label: "30+", value: profile.age30Plus, tone: "bg-amber-400/70 text-amber-300" },
+  ];
+  return (
+    <div>
+      <SectionLabel
+        right={
+          <span className="text-[11px] text-faint">
+            Avg age {(profile.averageAge ?? 0).toFixed(1)} · {profile.total} players
+          </span>
+        }
+      >
+        Squad age distribution
+      </SectionLabel>
+      <div className="mt-1.5 grid grid-cols-3 gap-2">
+        {buckets.map((bucket) => (
+          <div key={bucket.label} className="rounded-md border border-line bg-ink-950/60 px-2 py-1.5">
+            <div className="flex items-baseline justify-between gap-1">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-faint">
+                {bucket.label}
+              </span>
+              <span className={cn("text-[14px] font-semibold tabnum", bucket.tone.split(" ")[1])}>
+                {bucket.value}
+              </span>
+            </div>
+            <div className="mt-1 h-1 overflow-hidden rounded-full bg-ink-800">
+              <div
+                className={cn("h-full rounded-full", bucket.tone.split(" ")[0])}
+                style={{ width: `${Math.round((bucket.value / total) * 100)}%` }}
+              />
+            </div>
+            <p className="mt-0.5 text-right text-[11px] tabnum text-faint">
+              {Math.round((bucket.value / total) * 100)}%
+            </p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ContractYearGroup({ group }: { group: ContractHorizonGroup }) {
+  const urgent = group.starters > 0;
+  return (
+    <div
+      className={cn(
+        "rounded-md border px-3 py-2.5",
+        urgent ? "border-amber-400/30 bg-amber-400/[0.04]" : "border-line bg-ink-950/60",
+      )}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[13px] font-semibold tabnum text-paper">{group.year}</span>
+        <span className="text-[12px] text-faint">
+          {group.total} players
+          {urgent ? (
+            <span className="ml-1.5 font-semibold text-amber-300">
+              · {group.starters} starter{group.starters === 1 ? "" : "s"}
+            </span>
+          ) : null}
+        </span>
+      </div>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {group.players.map((player) => (
+          <span
+            key={player.playerId}
+            title={`${player.position} · age ${player.age} · ${formatMoney(player.wage)}/w`}
+            className={cn(
+              "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[12px]",
+              player.starter
+                ? "border-amber-400/35 bg-amber-400/10 text-amber-200"
+                : "border-line bg-ink-900 text-muted",
+            )}
+          >
+            {player.starter ? <span className="text-[10px]">XI</span> : null}
+            {player.name}
+            <span className="tabnum text-[11px] text-faint">{player.age}</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function WageEfficiencyCards({
+  efficiency,
+  onNavigate,
+}: {
+  efficiency: WageEfficiency;
+  onNavigate: Navigate;
+}) {
+  return (
+    <div className="grid gap-5 sm:grid-cols-2">
+      <div>
+        <SectionLabel right={<span className="text-[11px] text-faint">High rating vs wage</span>}>
+          Top Value
+        </SectionLabel>
+        <div className="mt-2.5 flex flex-col gap-2.5">
+          {efficiency.topValue.length === 0 ? (
+            <p className="rounded-md border border-line bg-ink-950/60 px-2.5 py-2 text-[12px] text-faint">
+              Needs at least three appearances to rank value for money.
+            </p>
+          ) : (
+            efficiency.topValue.map((player) => (
+              <WagePlayerRow key={player.playerId} player={player} onNavigate={onNavigate} />
+            ))
+          )}
+        </div>
+      </div>
+      <div>
+        <SectionLabel right={<span className="text-[11px] text-faint">Expensive or misaligned</span>}>
+          Watch List
+        </SectionLabel>
+        <div className="mt-2.5 flex flex-col gap-2.5">
+          {efficiency.concerns.length === 0 ? (
+            <p className="rounded-md border border-line bg-ink-950/60 px-2.5 py-2 text-[12px] text-faint">
+              No high earners flagged for performance or identity misalignment.
+            </p>
+          ) : (
+            efficiency.concerns.map((player) => (
+              <WagePlayerRow key={player.playerId} player={player} onNavigate={onNavigate} showFlags />
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function WagePlayerRow({
+  player,
+  onNavigate,
+  showFlags = false,
+}: {
+  player: WageEfficiencyPlayer;
+  onNavigate: Navigate;
+  showFlags?: boolean;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-3 rounded-md border border-line bg-ink-950/60 px-3 py-2.5">
+      <div className="min-w-0">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <EntityLink
+            kind="player"
+            id={player.playerId}
+            label={player.name}
+            onNavigate={onNavigate}
+            className="truncate text-paper"
+          />
+          <span className="shrink-0 text-[11px] tabnum text-faint">{player.position}</span>
+        </div>
+        <p className="mt-1 text-[12px] text-faint">
+          {player.apps} apps ·{" "}
+          <span className={ratingTone(player.averageRating ?? 0)}>
+            {(player.averageRating ?? 0).toFixed(2)}
+          </span>{" "}
+          avg
+        </p>
+        {showFlags && player.flags.length > 0 ? (
+          <div className="mt-1 flex flex-wrap gap-1">
+            {player.flags.map((flag) => (
+              <Badge key={flag} tone="amber" className="h-[18px] px-1.5 text-[11px]">
+                {flag}
+              </Badge>
+            ))}
+          </div>
+        ) : null}
+      </div>
+      <div className="shrink-0 text-right">
+        <p className="text-[13px] font-semibold tabnum text-amber-300">
+          {formatMoney(player.wage)}/w
+        </p>
+        <p className="text-[11px] tabnum text-faint">
+          {showFlags ? `${player.identityFitScore}% fit` : `${(player.valueScore ?? 0).toFixed(1)} value`}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function ratingTone(rating: number): string {
+  if (rating >= 7.2) return "text-emerald-300";
+  if (rating >= 6.5) return "text-sky-300";
+  if (rating > 0) return "text-amber-300";
+  return "text-faint";
 }

@@ -4,8 +4,11 @@
 //! matters, and which player/club/match to open next. Items carry ids rather than
 //! UI state so the same payload can drive a list, a notification, or a test.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
+use crate::match_engine::MatchEvent;
 use crate::{ClubId, FixtureId, GameDate, PlayerId};
 
 /// Inbox growth is capped so a five-season career cannot quietly balloon a save.
@@ -87,6 +90,87 @@ pub struct InboxItem {
     pub read: bool,
 }
 
+/// One player's goals in a match, with every minute in chronological order.
+///
+/// Inbox reports, Live Match, and Match Report all group repeat scorers through
+/// this shape so a brace reads `Callum Bailey 45', 74'` instead of listing the
+/// same name twice (or dropping the third and fourth goals).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupedGoalScorer {
+    pub player_id: PlayerId,
+    pub player_name: String,
+    pub minutes: Vec<u8>,
+}
+
+impl GroupedGoalScorer {
+    pub fn label(&self) -> String {
+        let minutes = self
+            .minutes
+            .iter()
+            .map(|minute| format!("{minute}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("{} {minutes}", self.player_name)
+    }
+}
+
+/// Group goal events by scorer, keeping every minute in chronological order.
+///
+/// Scorers are ordered by first goal minute, then by name, matching the Live
+/// Match and Match Report panels.
+pub fn group_goal_scorers(
+    events: &[MatchEvent],
+    name_for: impl Fn(PlayerId) -> String,
+) -> Vec<GroupedGoalScorer> {
+    let mut grouped: BTreeMap<PlayerId, (String, Vec<u8>)> = BTreeMap::new();
+    for event in events {
+        if let MatchEvent::Goal { ctx, scorer, .. } = event {
+            let entry = grouped
+                .entry(*scorer)
+                .or_insert_with(|| (name_for(*scorer), Vec::new()));
+            entry.1.push(ctx.minute);
+        }
+    }
+    let mut scorers: Vec<GroupedGoalScorer> = grouped
+        .into_iter()
+        .map(|(player_id, (player_name, mut minutes))| {
+            minutes.sort_unstable();
+            GroupedGoalScorer {
+                player_id,
+                player_name,
+                minutes,
+            }
+        })
+        .collect();
+    scorers.sort_by(|first, second| {
+        first
+            .minutes
+            .first()
+            .copied()
+            .unwrap_or(u8::MAX)
+            .cmp(&second.minutes.first().copied().unwrap_or(u8::MAX))
+            .then_with(|| first.player_name.cmp(&second.player_name))
+            .then_with(|| first.player_id.cmp(&second.player_id))
+    });
+    scorers
+}
+
+/// Render the one-line scorer summary used by Inbox match reports.
+pub fn format_scorer_summary(scorers: &[GroupedGoalScorer]) -> String {
+    match scorers.len() {
+        0 => "A goalless afternoon; clear chances were scarce.".to_string(),
+        1 => format!("Scorer: {}.", scorers[0].label()),
+        _ => format!(
+            "Scorers: {}.",
+            scorers
+                .iter()
+                .map(GroupedGoalScorer::label)
+                .collect::<Vec<_>>()
+                .join(" · ")
+        ),
+    }
+}
+
 impl InboxItem {
     pub fn new(
         id: u64,
@@ -164,6 +248,32 @@ mod tests {
         );
         assert_eq!(item.body.len(), 3);
         item.validate().expect("news item is valid");
+    }
+
+    #[test]
+    fn repeat_scorers_are_grouped_with_every_minute() {
+        use crate::match_engine::{EventContext, Zone};
+        use crate::TeamSide;
+
+        let goal = |minute: u8, scorer: PlayerId| MatchEvent::Goal {
+            ctx: EventContext::new(minute, Zone::new(4, 1).expect("zone"), Some(TeamSide::Home)),
+            scorer,
+            assist: None,
+            score: (1, 0),
+            xg: 0.2,
+        };
+        let events = vec![goal(12, 7), goal(45, 10), goal(74, 10), goal(88, 10)];
+        let scorers = group_goal_scorers(&events, |id| match id {
+            10 => "Callum Bailey".to_string(),
+            7 => "Noah Reid".to_string(),
+            other => format!("Player {other}"),
+        });
+        assert_eq!(scorers.len(), 2);
+        assert_eq!(scorers[0].label(), "Noah Reid 12'");
+        assert_eq!(scorers[1].label(), "Callum Bailey 45', 74', 88'");
+        let summary = format_scorer_summary(&scorers);
+        assert!(summary.contains("Noah Reid 12'"));
+        assert!(summary.contains("Callum Bailey 45', 74', 88'"));
     }
 
     #[test]

@@ -37,6 +37,7 @@ use crate::operations_dto::{
 use crate::preview;
 use crate::startup::seed_welcome_inbox;
 use crate::state::{AdvanceControl, AppState, LiveMatchState};
+use crate::stats_dto::{self, LeagueClubStatRowView, LeaguePlayerStatRowView};
 use crate::status::{build_status, AppStatus};
 use crate::transfer_dto::{
     self, ScoutRequest, TransferBidRequest, TransferListRequest, TransferMarketView,
@@ -1128,6 +1129,30 @@ pub fn get_league_leaders(
         .map_err(|_| "application state is unavailable".to_string())?;
     preview::league_leaders(&state.game, league_id, 5)
         .ok_or_else(|| format!("league {league_id} is not loaded"))
+}
+
+/// Complete player stat table for one division.
+#[tauri::command]
+pub fn get_league_player_stats(
+    state: State<'_, Mutex<AppState>>,
+    league_id: u32,
+) -> Result<Vec<LeaguePlayerStatRowView>, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    stats_dto::league_player_stats_view(&state.game, league_id)
+}
+
+/// Accumulated club match stats for one division.
+#[tauri::command]
+pub fn get_league_club_stats(
+    state: State<'_, Mutex<AppState>>,
+    league_id: u32,
+) -> Result<Vec<LeagueClubStatRowView>, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    stats_dto::league_club_stats_view(&state.game, league_id)
 }
 
 /// Season-to-date cash-flow estimate for the club finances screen.
