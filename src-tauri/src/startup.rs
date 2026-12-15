@@ -170,10 +170,11 @@ mod tests {
     #[test]
     fn a_new_career_starts_with_three_readable_stories() {
         let mut game = Game::new(NewGameConfig::default()).expect("new game");
-        assert!(game.inbox.is_empty());
+        assert_eq!(game.inbox.len(), 1);
+        assert_eq!(game.inbox[0].kind, InboxKind::SponsorOffer);
         seed_welcome_inbox(&mut game);
-        assert_eq!(game.inbox.len(), 3);
-        assert_eq!(game.unread_inbox_count(), 3);
+        assert_eq!(game.inbox.len(), 4);
+        assert_eq!(game.unread_inbox_count(), 4);
         assert!(game.inbox.iter().all(|item| item.validate().is_ok()));
         assert!(game
             .inbox
@@ -189,6 +190,6 @@ mod tests {
             .find(|item| item.kind == InboxKind::ScoutingReport)
             .expect("assistant note");
         assert!(!assistant.entities.is_empty());
-        assert_eq!(game.next_inbox_id, 4);
+        assert_eq!(game.next_inbox_id, 5);
     }
 }

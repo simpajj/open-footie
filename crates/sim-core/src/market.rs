@@ -375,6 +375,9 @@ pub struct SeasonEconomyReport {
     pub average_senior_ability: f64,
     #[serde(default)]
     pub max_senior_ability: u8,
+    /// Average full-season income and expenditure per club, grouped by tier.
+    #[serde(default)]
+    pub pnl_breakdown: Vec<crate::finance::TierPnlBreakdown>,
 }
 
 impl SeasonEconomyReport {

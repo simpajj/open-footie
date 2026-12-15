@@ -820,6 +820,9 @@ impl Database {
                     home_club_id: u32_column(row, 5)?,
                     away_club_id: u32_column(row, 6)?,
                     result,
+                    competition: sim_core::FixtureCompetition::League,
+                    cup_id: None,
+                    stage: None,
                 });
             }
         }

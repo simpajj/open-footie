@@ -16,7 +16,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::advance;
 use crate::analytics_dto::{self, ClubAnalyticsView};
 use crate::career_dto::{
-    self, ClubView, FixtureView, LeagueSummaryView, MatchReportView, PlayerProfileView,
+    self, ClubView, CupsView, FixtureView, LeagueSummaryView, MatchReportView, PlayerProfileView,
     PlayerSummaryView, SquadView, TacticsRequest, TacticsView,
 };
 use crate::editor::persist_current_game;
@@ -65,10 +65,13 @@ fn pending_fixture_view(game: &Game) -> Option<PendingFixtureView> {
         away_club_id: fixture.away_club_id,
         away_name: club_name(game, fixture.away_club_id),
         away_short: club_short(game, fixture.away_club_id),
-        league_name: game
-            .world
-            .league(fixture.league_id)
-            .map_or_else(|| "League".to_string(), |league| league.name.clone()),
+        league_name: if fixture.is_cup() {
+            game.cup_descriptor(fixture).0
+        } else {
+            game.world
+                .league(fixture.league_id)
+                .map_or_else(|| "League".to_string(), |league| league.name.clone())
+        },
     })
 }
 
@@ -398,7 +401,10 @@ pub fn advance_live_match(
             return Err("the match is paused; press play to continue".to_string());
         }
         let before = live.session.minute();
-        let requested = before.saturating_add(minutes.clamp(1, 90)).min(90);
+        let max_minute = live.session.max_minute();
+        let requested = before
+            .saturating_add(minutes.clamp(1, max_minute))
+            .min(max_minute);
         let target = if before < 45 && requested > 45 {
             45
         } else {
@@ -490,8 +496,9 @@ pub fn instant_result_live_match(
         }
         live.paused = false;
         live.session.resume();
+        let max_minute = live.session.max_minute();
         live.session
-            .advance_to(90)
+            .advance_to(max_minute)
             .map_err(|error| error.to_string())?;
         live.paused = true;
         live.session.is_finished()
@@ -1069,6 +1076,15 @@ pub fn get_match_report(
     career_dto::match_report(&state.game, fixture_id)
 }
 
+/// Domestic cup brackets, continental groups, and knockout tree.
+#[tauri::command]
+pub fn get_cups(state: State<'_, Mutex<AppState>>) -> Result<CupsView, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    Ok(career_dto::cups_view(&state.game))
+}
+
 /// Club overview, squad, finances, and stadium in one payload.
 #[tauri::command]
 pub fn get_club(state: State<'_, Mutex<AppState>>, club_id: u32) -> Result<ClubView, String> {
@@ -1254,6 +1270,46 @@ pub fn get_club_finance_summary(
     Ok(preview::finance_summary(&state.game, club))
 }
 
+/// Choose one of the pending main sponsor offers.
+#[tauri::command]
+pub fn choose_sponsor_deal(
+    state: State<'_, Mutex<AppState>>,
+    kind: String,
+) -> Result<ClubFinanceSummaryView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    let deal = sim_core::SponsorDealKind::from_code(&kind)
+        .ok_or_else(|| format!("unknown sponsor deal {kind}"))?;
+    state
+        .game
+        .choose_sponsor_deal(deal)
+        .map_err(|error| error.to_string())?;
+    persist_current_game(&mut state)?;
+    let club = state.game.user_club().clone();
+    Ok(preview::finance_summary(&state.game, &club))
+}
+
+/// Change the managed club's ticket pricing policy.
+#[tauri::command]
+pub fn set_ticket_pricing(
+    state: State<'_, Mutex<AppState>>,
+    policy: String,
+) -> Result<ClubFinanceSummaryView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    let next = sim_core::TicketPricingPolicy::from_code(&policy)
+        .ok_or_else(|| format!("unknown ticket policy {policy}"))?;
+    state
+        .game
+        .set_ticket_pricing(next)
+        .map_err(|error| error.to_string())?;
+    persist_current_game(&mut state)?;
+    let club = state.game.user_club().clone();
+    Ok(preview::finance_summary(&state.game, &club))
+}
+
 pub(crate) fn normalize_nationality(value: String) -> String {
     let trimmed = value.trim();
     if trimmed.is_empty() {
@@ -1324,7 +1380,7 @@ mod tests {
         assert_eq!(view.season, "2025/26");
         assert_eq!(view.league_id, game.user_league_id());
         assert_eq!(view.user_position, Some(1));
-        assert_eq!(view.unread_inbox, 0);
+        assert_eq!(view.unread_inbox, 1);
     }
 
     #[test]

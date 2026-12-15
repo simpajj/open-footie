@@ -11,10 +11,17 @@ import {
   Panel,
   PositionBadge,
   SectionLabel,
+  Segmented,
   type Navigate,
 } from "../components/ui";
 import { cn, formatDate, formatMoney } from "../lib/format";
 import type { Club, ClubFinanceSummary, FinanceLine } from "../lib/models";
+
+const TICKET_POLICIES = [
+  { value: "low", label: "Low" },
+  { value: "standard", label: "Standard" },
+  { value: "premium", label: "Premium" },
+];
 
 export function FinancesScreen({
   club,
@@ -29,6 +36,9 @@ export function FinancesScreen({
 }) {
   const [summary, setSummary] = useState<ClubFinanceSummary | null>(null);
   const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
 
   useEffect(() => {
     if (!club) return;
@@ -46,7 +56,37 @@ export function FinancesScreen({
     return () => {
       cancelled = true;
     };
-  }, [club?.id, club?.balance]);
+  }, [club?.id, club?.balance, refreshTick]);
+
+  const chooseDeal = async (kind: string) => {
+    if (busy) return;
+    setBusy(`sponsor-${kind}`);
+    setActionError(null);
+    try {
+      const next = await commands.chooseSponsorDeal(kind);
+      setSummary(next);
+      setRefreshTick((value) => value + 1);
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const setTicketPolicy = async (policy: string) => {
+    if (busy) return;
+    setBusy(`ticket-${policy}`);
+    setActionError(null);
+    try {
+      const next = await commands.setTicketPricing(policy);
+      setSummary(next);
+      setRefreshTick((value) => value + 1);
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(null);
+    }
+  };
 
   if (!club) {
     return (
@@ -74,32 +114,32 @@ export function FinancesScreen({
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto pr-0.5">
       {!embedded ? (
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <ClubBadge
-            shortName={club.shortName}
-            primaryColor={club.primaryColor}
-            secondaryColor={club.secondaryColor}
-            badgeShape={club.badgeShape}
-            badgePattern={club.badgePattern}
-            badgeMotif={club.badgeMotif}
-            badgeEstablished={club.badgeEstablished}
-            badgeText={club.badgeText}
-            size="md"
-            title={club.name}
-          />
-          <div className="min-w-0">
-            <SectionLabel>Club finances</SectionLabel>
-            <h1 className="mt-0.5 truncate text-[22px] font-semibold tracking-[-0.02em] text-paper">
-              {club.name}
-            </h1>
-            <p className="mt-1 text-[13px] text-muted">
-              {club.leagueName} · {club.leaguePosition ? `${club.leaguePosition} in the table` : "unplaced"} ·{" "}
-              {club.stadiumName} ({club.stadiumCapacity.toLocaleString("en-GB")})
-            </p>
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <ClubBadge
+              shortName={club.shortName}
+              primaryColor={club.primaryColor}
+              secondaryColor={club.secondaryColor}
+              badgeShape={club.badgeShape}
+              badgePattern={club.badgePattern}
+              badgeMotif={club.badgeMotif}
+              badgeEstablished={club.badgeEstablished}
+              badgeText={club.badgeText}
+              size="md"
+              title={club.name}
+            />
+            <div className="min-w-0">
+              <SectionLabel>Club finances</SectionLabel>
+              <h1 className="mt-0.5 truncate text-[22px] font-semibold tracking-[-0.02em] text-paper">
+                {club.name}
+              </h1>
+              <p className="mt-1 text-[13px] text-muted">
+                {club.leagueName} · {club.leaguePosition ? `${club.leaguePosition} in the table` : "unplaced"} ·{" "}
+                {club.stadiumName} ({club.stadiumCapacity.toLocaleString("en-GB")})
+              </p>
+            </div>
           </div>
         </div>
-      </div>
       ) : null}
 
       <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-line bg-ink-850 md:grid-cols-3 xl:grid-cols-6">
@@ -111,7 +151,7 @@ export function FinancesScreen({
         <Metric label="Average age" value={(club.averageAge ?? 0).toFixed(1)} className="border-b border-line" />
       </div>
 
-      <div className="grid gap-3 xl:grid-cols-[minmax(0,0.78fr)_minmax(0,1.22fr)]">
+      <div className="grid gap-3 xl:grid-cols-[minmax(0,0.72fr)_minmax(0,1.28fr)]">
         <div className="flex flex-col gap-3">
           <Panel title="Wage budget" bodyClassName="p-3.5">
             <div className="flex items-end justify-between gap-2">
@@ -142,6 +182,85 @@ export function FinancesScreen({
                   ? "Some headroom remains, but the board is watching the wage line."
                   : "The wage bill is comfortably inside the board's budget."}
             </p>
+          </Panel>
+
+          <Panel title="Revenue controls" bodyClassName="flex flex-col gap-3 p-3.5">
+            {actionError ? <ErrorBlock message={actionError} /> : null}
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <SectionLabel>Ticket pricing</SectionLabel>
+                <Segmented
+                  options={TICKET_POLICIES}
+                  value={summary?.ticketPricing ?? "standard"}
+                  onChange={(value) => void setTicketPolicy(value)}
+                  disabled={!summary || busy !== null}
+                />
+              </div>
+              <p className="mt-1.5 text-[12px] leading-relaxed text-faint">
+                {summary?.ticketPolicyHint ?? "Balanced gate price and attendance."}
+              </p>
+            </div>
+            <div className="border-t border-line pt-2.5">
+              <SectionLabel>Main sponsor</SectionLabel>
+              {summary?.sponsorOfferActive && summary.sponsorOffers.length > 0 ? (
+                <div className="mt-1.5 space-y-1.5">
+                  <p className="text-[12px] leading-relaxed text-amber-300">
+                    A new deal is waiting for your signature. Until you choose, the guaranteed
+                    fallback applies.
+                  </p>
+                  {summary.sponsorOffers.map((offer) => (
+                    <button
+                      key={offer.kind}
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => void chooseDeal(offer.kind)}
+                      className="w-full rounded-md border border-line bg-ink-900 px-2.5 py-2 text-left transition-colors hover:border-emerald-400/40 hover:bg-emerald-400/[0.06] disabled:opacity-50"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[13px] font-semibold text-paper">{offer.label}</span>
+                        <span className="text-[12px] tabnum text-emerald-300">
+                          {formatMoney(offer.baseSeasonal)}/yr · {offer.seasons} seasons
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[12px] text-muted">{offer.headline}</p>
+                      <p className="mt-0.5 text-[12px] leading-snug text-faint">{offer.detail}</p>
+                      {offer.performanceBonus > 0 || offer.cupBonus > 0 ? (
+                        <p className="mt-0.5 text-[11px] tabnum text-emerald-300/90">
+                          {offer.performanceBonus > 0
+                            ? `Promotion / Top 4 bonus ${formatMoney(offer.performanceBonus)}`
+                            : ""}
+                          {offer.performanceBonus > 0 && offer.cupBonus > 0 ? " · " : ""}
+                          {offer.cupBonus > 0 ? `Cup QF+ bonus ${formatMoney(offer.cupBonus)}` : ""}
+                        </p>
+                      ) : null}
+                      {offer.identityBonus > 0 ? (
+                        <p className="mt-0.5 text-[11px] tabnum text-emerald-300/90">
+                          Identity + U23 minutes bonus {formatMoney(offer.identityBonus)}
+                        </p>
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+              ) : summary ? (
+                <div className="mt-1.5 rounded-md border border-line bg-ink-950 px-2.5 py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[13px] font-semibold text-paper">
+                      {summary.sponsorContract.name}
+                    </span>
+                    <span className="shrink-0 text-[12px] tabnum text-emerald-300">
+                      {formatMoney(summary.sponsorContract.baseSeasonal)}/yr
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[12px] text-muted">
+                    {summary.sponsorContract.label} · {summary.sponsorContract.seasonsRemaining} season
+                    {summary.sponsorContract.seasonsRemaining === 1 ? "" : "s"} remaining
+                    {summary.sponsorContract.hasBonuses ? " · performance bonuses active" : " · no bonuses"}
+                  </p>
+                </div>
+              ) : (
+                <p className="mt-1.5 text-[13px] text-faint">Loading sponsor terms…</p>
+              )}
+            </div>
           </Panel>
 
           <Panel title="Club health" bodyClassName="px-3.5 py-1.5">
@@ -176,11 +295,11 @@ export function FinancesScreen({
 
         <div className="flex flex-col gap-3">
           <Panel
-            title="Season cash flow"
+            title="Season-to-date cash flow"
             right={
               summary ? (
                 <span className="text-[13px] text-faint">
-                  {summary.seasonLabel} · {summary.weeksElapsed} weeks · {summary.homeMatchesPlayed} home games
+                  {summary.seasonLabel} · {summary.weeksElapsed} weeks · {summary.homeMatchesPlayed} home league games
                 </span>
               ) : null
             }
@@ -189,7 +308,7 @@ export function FinancesScreen({
             {summaryError ? (
               <ErrorBlock message={summaryError} />
             ) : !summary ? (
-              <LoadingBlock label="Building cash-flow summary" />
+              <LoadingBlock label="Building season ledger" />
             ) : (
               <>
                 <div className="grid gap-4 sm:grid-cols-2">
@@ -223,7 +342,7 @@ export function FinancesScreen({
                   </div>
                 </div>
                 <div className="mt-3 flex items-center justify-between rounded-md border border-line bg-ink-950 px-3 py-2">
-                  <span className="text-[13px] text-muted">Net season position</span>
+                  <span className="text-[13px] text-muted">Net cash flow this season</span>
                   <span
                     className={cn(
                       "text-[14px] font-semibold tabnum",
@@ -235,7 +354,47 @@ export function FinancesScreen({
                   </span>
                 </div>
                 <p className="mt-2 text-[13px] leading-relaxed text-faint">
-                  Estimated from gate receipts, current wages, and recorded transfer fees.
+                  Actual ledger movements this season. Every wage, gate, prize, transfer, and
+                  running cost lands in exactly one line.
+                </p>
+              </>
+            )}
+          </Panel>
+
+          <Panel
+            title="Projected full-season run rate"
+            right={
+              summary ? (
+                <span className="text-[13px] text-faint">Current squad, prices, and schedule</span>
+              ) : null
+            }
+            bodyClassName="p-3.5"
+          >
+            {!summary ? (
+              <LoadingBlock label="Projecting full season" />
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <ProjectionMetric label="Income" value={summary.projectedTotalIncome} tone="text-emerald-300" />
+                  <ProjectionMetric label="Expenditure" value={summary.projectedTotalExpenditure} tone="text-red-300" />
+                  <ProjectionMetric
+                    label="Operating margin"
+                    value={summary.projectedOperatingMargin}
+                    tone={summary.projectedOperatingMargin >= 0 ? "text-emerald-300" : "text-red-300"}
+                  />
+                  <ProjectionMetric
+                    label="Projected net"
+                    value={summary.projectedNet}
+                    tone={summary.projectedNet >= 0 ? "text-emerald-300" : "text-red-300"}
+                  />
+                </div>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <CompactLineList title="Projected income" lines={summary.projectedIncome} tone="emerald" />
+                  <CompactLineList title="Projected expenditure" lines={summary.projectedExpenditure} tone="red" />
+                </div>
+                <p className="mt-2 text-[12px] leading-relaxed text-faint">
+                  Full-season estimate at today's squad, ticket policy, sponsor deal, and league
+                  position. Transfers and future facility projects are excluded from the run rate.
                 </p>
               </>
             )}
@@ -296,6 +455,52 @@ export function FinancesScreen({
             )}
           </Panel>
         </div>
+      </div>
+    </div>
+  );
+}
+
+function ProjectionMetric({
+  label,
+  value,
+  tone,
+}: {
+  label: string;
+  value: number;
+  tone: string;
+}) {
+  return (
+    <div className="rounded-md border border-line bg-ink-950 px-2.5 py-2">
+      <p className="truncate text-[11px] font-medium uppercase tracking-[0.12em] text-faint">{label}</p>
+      <p className={cn("mt-0.5 truncate text-[15px] font-semibold tabnum", tone)}>
+        {value >= 0 && label !== "Expenditure" ? "+" : ""}
+        {formatMoney(value)}
+      </p>
+    </div>
+  );
+}
+
+function CompactLineList({
+  title,
+  lines,
+  tone,
+}: {
+  title: string;
+  lines: FinanceLine[];
+  tone: "emerald" | "red";
+}) {
+  return (
+    <div>
+      <SectionLabel>{title}</SectionLabel>
+      <div className="mt-1 space-y-0.5">
+        {lines.map((line) => (
+          <div key={line.label} className="flex items-center justify-between gap-2 text-[12px]">
+            <span className="truncate text-muted">{line.label}</span>
+            <span className={cn("tabnum", tone === "emerald" ? "text-emerald-300/90" : "text-red-300/90")}>
+              {formatMoney(line.amount)}
+            </span>
+          </div>
+        ))}
       </div>
     </div>
   );

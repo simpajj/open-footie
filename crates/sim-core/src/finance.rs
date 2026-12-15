@@ -1,0 +1,1013 @@
+//! Club finances: the season ledger, sponsor deals, ticket pricing, and P&L.
+//!
+//! Every cash movement in the career goes through one ledger category. The
+//! finances screen and the soak P&L report read the same numbers, so a wage
+//! paid twice or a cost charged once a week and once a match shows up as a
+//! discrepancy instead of hiding in a presentation-only estimate.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Club, ClubId, Game, GameDate, LeagueId, World};
+
+/// Manager-controlled ticket pricing policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TicketPricingPolicy {
+    Low,
+    #[default]
+    Standard,
+    Premium,
+}
+
+impl TicketPricingPolicy {
+    pub const ALL: [Self; 3] = [Self::Low, Self::Standard, Self::Premium];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Standard => "standard",
+            Self::Premium => "premium",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "low" => Some(Self::Low),
+            "standard" => Some(Self::Standard),
+            "premium" => Some(Self::Premium),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Low => "Low",
+            Self::Standard => "Standard",
+            Self::Premium => "Premium",
+        }
+    }
+
+    /// Price multiplier applied to the base gate price.
+    pub fn price_multiplier(self) -> f64 {
+        match self {
+            Self::Low => 0.80,
+            Self::Standard => 1.00,
+            Self::Premium => 1.25,
+        }
+    }
+
+    /// Percentage-point adjustment to the deterministic fill percentage.
+    pub fn fill_delta(self) -> i32 {
+        match self {
+            Self::Low => 8,
+            Self::Standard => 0,
+            Self::Premium => -12,
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Low => "Packed stands, cheaper seats, and a small home morale lift.",
+            Self::Standard => "Balanced gate price and attendance.",
+            Self::Premium => "Higher yield per seat, emptier stands, fan pushback in poor runs.",
+        }
+    }
+}
+
+/// The three sponsor contract archetypes offered whenever a deal expires.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SponsorDealKind {
+    GuaranteedFlat,
+    Performance,
+    IdentityYouth,
+}
+
+impl SponsorDealKind {
+    pub const ALL: [Self; 3] = [Self::GuaranteedFlat, Self::Performance, Self::IdentityYouth];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::GuaranteedFlat => "guaranteed_flat",
+            Self::Performance => "performance",
+            Self::IdentityYouth => "identity_youth",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "guaranteed_flat" => Some(Self::GuaranteedFlat),
+            "performance" => Some(Self::Performance),
+            "identity_youth" => Some(Self::IdentityYouth),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::GuaranteedFlat => "Guaranteed Flat",
+            Self::Performance => "Performance",
+            Self::IdentityYouth => "Identity & Youth",
+        }
+    }
+}
+
+/// One sponsor offer shown on the finances screen and in the inbox.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SponsorOffer {
+    pub kind: SponsorDealKind,
+    pub name: String,
+    pub base_seasonal: i64,
+    pub seasons: u8,
+    /// Promotion / Top 4 bonus for the performance deal.
+    pub performance_bonus: i64,
+    /// Domestic or continental cup quarter-final+ bonus.
+    pub cup_bonus: i64,
+    /// High identity alignment and U23 minutes bonus.
+    pub identity_bonus: i64,
+    pub headline: String,
+    pub detail: String,
+}
+
+impl SponsorOffer {
+    pub fn from_club(club: &Club, _tier: u8) -> Vec<Self> {
+        let anchor = sponsor_anchor(club);
+        vec![
+            Self {
+                kind: SponsorDealKind::GuaranteedFlat,
+                name: format!("{} Main Partnership", club.name),
+                base_seasonal: anchor * 135 / 100,
+                seasons: 2,
+                performance_bonus: 0,
+                cup_bonus: 0,
+                identity_bonus: 0,
+                headline: "Highest fixed cash, no bonuses".to_string(),
+                detail: "Two seasons of guaranteed income. The safe choice for a tight budget."
+                    .to_string(),
+            },
+            Self {
+                kind: SponsorDealKind::Performance,
+                name: format!("{} Performance Pact", club.name),
+                base_seasonal: anchor * 95 / 100,
+                seasons: 3,
+                performance_bonus: anchor * 140 / 100,
+                cup_bonus: anchor * 55 / 100,
+                identity_bonus: 0,
+                headline: "Moderate base + promotion / top-four / cup bonuses".to_string(),
+                detail: "Three seasons. Rewards a promotion push, a top-four finish, or a cup quarter-final run."
+                    .to_string(),
+            },
+            Self {
+                kind: SponsorDealKind::IdentityYouth,
+                name: format!("{} Identity & Academy Fund", club.name),
+                base_seasonal: anchor * 105 / 100,
+                seasons: 3,
+                performance_bonus: 0,
+                cup_bonus: 0,
+                identity_bonus: anchor * 75 / 100,
+                headline: "Moderate base + identity and U23 minutes bonus".to_string(),
+                detail: "Three seasons. Pays a bonus when the club ends the season aligned to its identity and giving U23s real minutes."
+                    .to_string(),
+            },
+        ]
+    }
+
+    pub fn to_contract(&self, season_start_year: u16) -> SponsorContract {
+        SponsorContract {
+            kind: self.kind,
+            name: self.name.clone(),
+            base_seasonal: self.base_seasonal,
+            seasons_remaining: self.seasons.clamp(1, 3),
+            signed_season: season_start_year,
+            performance_bonus: self.performance_bonus,
+            cup_bonus: self.cup_bonus,
+            identity_bonus: self.identity_bonus,
+        }
+    }
+}
+
+/// The three offers generated together for a club.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SponsorOffers {
+    pub season_start_year: u16,
+    pub offers: Vec<SponsorOffer>,
+}
+
+impl SponsorOffers {
+    pub fn for_club(club: &Club, tier: u8, season_start_year: u16) -> Self {
+        Self {
+            season_start_year,
+            offers: SponsorOffer::from_club(club, tier),
+        }
+    }
+
+    pub fn find(&self, kind: SponsorDealKind) -> Option<&SponsorOffer> {
+        self.offers.iter().find(|offer| offer.kind == kind)
+    }
+}
+
+/// An active main sponsor contract.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SponsorContract {
+    pub kind: SponsorDealKind,
+    pub name: String,
+    pub base_seasonal: i64,
+    pub seasons_remaining: u8,
+    pub signed_season: u16,
+    pub performance_bonus: i64,
+    pub cup_bonus: i64,
+    pub identity_bonus: i64,
+}
+
+impl SponsorContract {
+    pub fn guaranteed_fallback(club: &Club, season_start_year: u16) -> Self {
+        let offer = SponsorOffer::from_club(club, 1)
+            .into_iter()
+            .find(|offer| offer.kind == SponsorDealKind::GuaranteedFlat)
+            .expect("every club receives a guaranteed offer");
+        offer.to_contract(season_start_year)
+    }
+
+    pub fn auto_for_ai(club: &Club, season_start_year: u16) -> Self {
+        let offers = SponsorOffer::from_club(club, 1);
+        let index = ((club.id as usize).wrapping_mul(7)
+            + (season_start_year as usize).wrapping_mul(3)
+            + club.reputation as usize)
+            % offers.len();
+        offers[index].to_contract(season_start_year)
+    }
+
+    pub fn has_bonuses(&self) -> bool {
+        self.performance_bonus > 0 || self.cup_bonus > 0 || self.identity_bonus > 0
+    }
+}
+
+/// Sponsor anchor keeps every club's deals proportional to its wage budget
+/// and reputation, so a Tier 2 side is never offered Tier 1 money.
+pub fn sponsor_anchor(club: &Club) -> i64 {
+    i64::from(club.wage_budget)
+        .saturating_mul(5)
+        .saturating_add(i64::from(club.reputation).saturating_mul(180_000))
+}
+
+/// All actual cash movements for one club in one season.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ClubFinanceLedger {
+    #[serde(default)]
+    pub season_start_year: u16,
+    #[serde(default)]
+    pub matchday: i64,
+    #[serde(default)]
+    pub commercial: i64,
+    #[serde(default)]
+    pub broadcast: i64,
+    #[serde(default)]
+    pub prize_money: i64,
+    #[serde(default)]
+    pub cup_gates: i64,
+    #[serde(default)]
+    pub transfer_income: i64,
+    #[serde(default)]
+    pub player_wages: i64,
+    #[serde(default)]
+    pub staff_wages: i64,
+    #[serde(default)]
+    pub facility_upkeep: i64,
+    #[serde(default)]
+    pub matchday_costs: i64,
+    #[serde(default)]
+    pub operations: i64,
+    #[serde(default)]
+    pub board_dividends: i64,
+    #[serde(default)]
+    pub transfer_spend: i64,
+    #[serde(default)]
+    pub facility_investment: i64,
+}
+
+impl ClubFinanceLedger {
+    pub fn new(season_start_year: u16) -> Self {
+        Self {
+            season_start_year,
+            ..Self::default()
+        }
+    }
+
+    pub fn total_income(&self) -> i64 {
+        self.matchday
+            .saturating_add(self.commercial)
+            .saturating_add(self.broadcast)
+            .saturating_add(self.prize_money)
+            .saturating_add(self.cup_gates)
+            .saturating_add(self.transfer_income)
+    }
+
+    pub fn total_expenditure(&self) -> i64 {
+        self.player_wages
+            .saturating_add(self.staff_wages)
+            .saturating_add(self.facility_upkeep)
+            .saturating_add(self.matchday_costs)
+            .saturating_add(self.operations)
+            .saturating_add(self.board_dividends)
+            .saturating_add(self.transfer_spend)
+            .saturating_add(self.facility_investment)
+    }
+
+    pub fn operating_income(&self) -> i64 {
+        self.total_income().saturating_sub(self.transfer_income)
+    }
+
+    pub fn operating_expenditure(&self) -> i64 {
+        self.player_wages
+            .saturating_add(self.staff_wages)
+            .saturating_add(self.facility_upkeep)
+            .saturating_add(self.matchday_costs)
+            .saturating_add(self.operations)
+    }
+
+    /// Operating result excluding player transfers and capital projects.
+    pub fn operating_margin_ex_transfers(&self) -> i64 {
+        self.operating_income()
+            .saturating_sub(self.operating_expenditure())
+    }
+
+    pub fn net_cash_change(&self) -> i64 {
+        self.total_income().saturating_sub(self.total_expenditure())
+    }
+
+    pub fn has_negative_category(&self) -> bool {
+        [
+            self.matchday,
+            self.commercial,
+            self.broadcast,
+            self.prize_money,
+            self.cup_gates,
+            self.transfer_income,
+            self.player_wages,
+            self.staff_wages,
+            self.facility_upkeep,
+            self.matchday_costs,
+            self.operations,
+            self.board_dividends,
+            self.transfer_spend,
+            self.facility_investment,
+        ]
+        .iter()
+        .any(|value| *value < 0)
+    }
+}
+
+/// Persistent finance choices and current-season ledgers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct FinanceState {
+    #[serde(default)]
+    pub ticket_pricing: TicketPricingPolicy,
+    #[serde(default)]
+    pub sponsor_contracts: BTreeMap<ClubId, SponsorContract>,
+    #[serde(default)]
+    pub sponsor_offers: Option<SponsorOffers>,
+    #[serde(default)]
+    pub sponsor_offer_prompted: bool,
+    #[serde(default)]
+    pub ledgers: BTreeMap<ClubId, ClubFinanceLedger>,
+}
+
+impl FinanceState {
+    pub fn initialize_club_ledgers(&mut self, world: &World, season_start_year: u16) {
+        for club in &world.clubs {
+            let ledger = self
+                .ledgers
+                .entry(club.id)
+                .or_insert_with(|| ClubFinanceLedger::new(season_start_year));
+            if ledger.season_start_year != season_start_year {
+                *ledger = ClubFinanceLedger::new(season_start_year);
+            }
+        }
+    }
+}
+
+/// Resolve the active sponsor contract for one club, falling back to a
+/// guaranteed deal while the manager is still deciding between offers.
+pub fn effective_sponsor_contract(game: &Game, club: &Club) -> SponsorContract {
+    if let Some(contract) = game.finance.sponsor_contracts.get(&club.id) {
+        return contract.clone();
+    }
+    if club.id == game.user_club_id {
+        if let Some(offers) = &game.finance.sponsor_offers {
+            if let Some(offer) = offers
+                .offers
+                .iter()
+                .find(|offer| offer.kind == SponsorDealKind::GuaranteedFlat)
+            {
+                return offer.to_contract(game.season_start_year);
+            }
+        }
+    }
+    SponsorContract::guaranteed_fallback(club, game.season_start_year)
+}
+
+/// Top-three current ability average drives star-player commercial pull.
+pub fn club_star_draw_factor(world: &World, club_id: ClubId) -> f64 {
+    let mut abilities: Vec<u8> = world
+        .senior_players_of_club(club_id)
+        .map(|player| player.hidden.current_ability)
+        .collect();
+    abilities.sort_unstable_by(|a, b| b.cmp(a));
+    if abilities.is_empty() {
+        return 0.65;
+    }
+    let top = &abilities[..abilities.len().min(3)];
+    let average = top.iter().map(|value| f64::from(*value)).sum::<f64>() / top.len() as f64;
+    (0.55 + average / 260.0).clamp(0.60, 1.45)
+}
+
+/// Annual baseline commercial income from reputation, tier, and star-player draw.
+pub fn annual_commercial_baseline(world: &World, club: &Club) -> i64 {
+    let tier = world.league(club.league_id).map_or(2, |league| league.tier);
+    let tier_factor = match tier {
+        1 => 1.0,
+        2 => 0.50,
+        _ => 0.25,
+    };
+    let star_factor = club_star_draw_factor(world, club.id);
+    let reputation = i64::from(club.reputation.max(1));
+    let raw = (reputation * reputation) as f64 * 18_000.0 * tier_factor * star_factor;
+    (raw.round() as i64).max(120_000)
+}
+
+pub fn annual_broadcast(club: &Club, tier: u8) -> i64 {
+    let reputation = i64::from(club.reputation);
+    if tier == 1 {
+        19_000_000 + reputation * 400_000
+    } else {
+        4_500_000 + reputation * 100_000
+    }
+}
+
+pub fn annual_operations(club: &Club) -> i64 {
+    let maintenance = i64::from(club.stadium.capacity) * 55;
+    let administration = i64::from(club.reputation) * i64::from(club.reputation) * 15_000;
+    maintenance
+        .saturating_add(administration)
+        .saturating_add(250_000)
+}
+
+pub fn matchday_cost_per_match(club: &Club) -> i64 {
+    i64::from(club.stadium.capacity)
+        .saturating_mul(3)
+        .max(15_000)
+}
+
+pub fn base_ticket_price(club: &Club) -> i64 {
+    // Close to the old 10 + rep/2 gate price with a small premium so the
+    // attendance-based fill percentage does not starve matchday income.
+    12 + i64::from(club.reputation.clamp(1, 20)) * 3 / 4
+}
+
+pub fn ticket_price(club: &Club, policy: TicketPricingPolicy) -> i64 {
+    let base = base_ticket_price(club) as f64;
+    ((base * policy.price_multiplier()).round() as i64).max(1)
+}
+
+/// Deterministic attendance for a fixture under the home club's ticket policy.
+pub fn attendance_for_fixture(
+    home: &Club,
+    away: &Club,
+    fixture_id: u32,
+    policy: TicketPricingPolicy,
+) -> u32 {
+    if home.stadium.capacity == 0 {
+        return 0;
+    }
+    let base = 45.0
+        + f64::from(home.reputation) * 1.8
+        + f64::from(away.reputation) * 0.5
+        + policy.fill_delta() as f64;
+    let hash = (u64::from(fixture_id)).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56;
+    let jitter = (hash % 9) as i64 - 4;
+    let fill = (base.round() as i64 + jitter).clamp(28, 100) as u32;
+    (u64::from(home.stadium.capacity) * u64::from(fill) / 100).min(u64::from(home.stadium.capacity))
+        as u32
+}
+
+pub fn gate_income_for_fixture(
+    home: &Club,
+    away: &Club,
+    fixture_id: u32,
+    policy: TicketPricingPolicy,
+) -> (u32, i64) {
+    let attendance = attendance_for_fixture(home, away, fixture_id, policy);
+    let price = ticket_price(home, policy);
+    (attendance, i64::from(attendance).saturating_mul(price))
+}
+
+/// End-of-season league position prize money. Every place higher pays more.
+pub fn league_position_prize(
+    tier: u8,
+    league_reputation: u8,
+    position: u16,
+    team_count: u16,
+) -> i64 {
+    let places_from_bottom = i64::from(team_count.saturating_sub(position).saturating_add(1));
+    let unit = if tier == 1 {
+        160_000 + i64::from(league_reputation) * 18_000
+    } else {
+        95_000 + i64::from(league_reputation) * 12_000
+    };
+    places_from_bottom.saturating_mul(unit)
+}
+
+pub fn cup_prize_for_round(domestic: bool, tier: u8, round_index: u8) -> i64 {
+    if domestic {
+        match round_index {
+            0 => 25_000,
+            1 => 45_000,
+            2 => 75_000,
+            3 => 150_000,
+            4 => 300_000,
+            _ => 650_000,
+        }
+    } else {
+        match round_index {
+            0 => 250_000,
+            1 => 500_000,
+            2 => 900_000,
+            _ => 2_000_000,
+        }
+    }
+    .max(i64::from(tier) * 0) // keep the signature explicit for future tier scaling
+}
+
+/// Projected sponsor bonus based on this season's contract and achievement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SponsorBonusResult {
+    pub performance: i64,
+    pub cup: i64,
+    pub identity: i64,
+}
+
+impl SponsorBonusResult {
+    pub fn total(self) -> i64 {
+        self.performance
+            .saturating_add(self.cup)
+            .saturating_add(self.identity)
+    }
+}
+
+/// Per-tier P&L snapshot captured with the season economy report.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct TierPnlBreakdown {
+    pub tier: u8,
+    pub clubs: u32,
+    pub avg_matchday: i64,
+    pub avg_commercial: i64,
+    pub avg_broadcast: i64,
+    pub avg_prize_money: i64,
+    pub avg_cup_gates: i64,
+    pub avg_transfers_in: i64,
+    pub avg_total_income: i64,
+    pub avg_player_wages: i64,
+    pub avg_staff_wages: i64,
+    pub avg_facility_upkeep: i64,
+    pub avg_matchday_costs: i64,
+    pub avg_operations: i64,
+    pub avg_board_dividends: i64,
+    pub avg_transfers_out: i64,
+    pub avg_facility_investment: i64,
+    pub avg_total_expenditure: i64,
+    pub avg_operating_margin_ex_transfers: i64,
+    pub median_operating_margin_ex_transfers: i64,
+    pub avg_net_cash_change: i64,
+    pub median_net_cash_change: i64,
+}
+
+/// Detailed club finance snapshot for the Finances screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClubFinanceSnapshot {
+    pub season_label: String,
+    pub weeks_elapsed: u32,
+    pub home_matches_played: u32,
+    pub actual: ClubFinanceLedger,
+    pub projected: ClubFinanceLedger,
+    pub weekly_wage_bill: i64,
+    pub annual_wage_bill: i64,
+    pub ticket_pricing: TicketPricingPolicy,
+    pub sponsor_contract: SponsorContract,
+    pub sponsor_offer_active: bool,
+    pub sponsor_offers: Vec<SponsorOffer>,
+}
+
+/// Build the season-to-date ledger and compact full-season projection.
+pub fn club_finance_snapshot(game: &Game, club_id: ClubId) -> Option<ClubFinanceSnapshot> {
+    let club = game.world.club(club_id)?;
+    let season_start = GameDate::new(game.season_start_year, 7, 1).ok()?;
+    let days_elapsed = season_start.days_until(game.date);
+    let weeks_elapsed = (days_elapsed / 7).max(1);
+    let actual = game
+        .finance
+        .ledgers
+        .get(&club_id)
+        .cloned()
+        .unwrap_or_else(|| ClubFinanceLedger::new(game.season_start_year));
+    let tier = game
+        .world
+        .league(club.league_id)
+        .map_or(2, |league| league.tier);
+
+    let player_wages: i64 = game
+        .world
+        .senior_players_of_club(club_id)
+        .map(|player| i64::from(player.wage))
+        .sum();
+    let staff_wages = i64::from(game.staff_wage_bill(club_id));
+    let upkeep = i64::from(game.facility_upkeep_weekly(club_id));
+    let weekly_wage_bill = player_wages.saturating_add(staff_wages);
+
+    let home_matches_played = game
+        .world
+        .fixtures
+        .iter()
+        .filter(|fixture| {
+            fixture.season_start_year == game.season_start_year
+                && fixture.competition == crate::FixtureCompetition::League
+                && fixture.home_club_id == club_id
+                && fixture.result.is_some()
+        })
+        .count() as u32;
+    let scheduled_home_league = game
+        .world
+        .fixtures
+        .iter()
+        .filter(|fixture| {
+            fixture.season_start_year == game.season_start_year
+                && fixture.competition == crate::FixtureCompetition::League
+                && fixture.home_club_id == club_id
+        })
+        .count() as u32;
+    let home_matches = if scheduled_home_league == 0 {
+        19
+    } else {
+        scheduled_home_league
+    };
+
+    let policy = if club_id == game.user_club_id {
+        game.finance.ticket_pricing
+    } else {
+        TicketPricingPolicy::Standard
+    };
+    let contract = effective_sponsor_contract(game, club);
+    let commercial_baseline = annual_commercial_baseline(&game.world, club);
+    let broadcast = annual_broadcast(club, tier);
+    let operations = annual_operations(club);
+    let matchday_cost = matchday_cost_per_match(club);
+    let ticket = ticket_price(club, policy);
+
+    // Expected gate for an average home league fixture. Reputation and away
+    // draw are close to the club's own profile in a balanced division.
+    let expected_fill = (45.0
+        + f64::from(club.reputation) * 1.8
+        + f64::from(club.reputation) * 0.5
+        + policy.fill_delta() as f64)
+        .clamp(28.0, 100.0);
+    let expected_attendance =
+        (f64::from(club.stadium.capacity) * expected_fill / 100.0).round() as i64;
+    let projected_matchday = i64::from(home_matches)
+        .saturating_mul(expected_attendance)
+        .saturating_mul(ticket);
+
+    // Project the user's current league position prize; before a match use mid-table.
+    let projected_position = game
+        .league_table(club.league_id)
+        .and_then(|table| table.position_of(club_id))
+        .filter(|_| {
+            game.league_table(club.league_id)
+                .is_some_and(|table| table.rows.iter().any(|row| row.played > 0))
+        })
+        .unwrap_or(10);
+    let team_count = game
+        .league_table(club.league_id)
+        .map_or(20, |table| table.rows.len() as u16);
+    let league_rep = game
+        .world
+        .league(club.league_id)
+        .map_or(10, |league| league.reputation);
+    let projected_prize = league_position_prize(tier, league_rep, projected_position, team_count);
+
+    let projected_income = ClubFinanceLedger {
+        season_start_year: game.season_start_year,
+        matchday: projected_matchday,
+        commercial: commercial_baseline.saturating_add(contract.base_seasonal),
+        broadcast,
+        prize_money: projected_prize,
+        cup_gates: 0,
+        transfer_income: 0,
+        ..Default::default()
+    };
+    let projected_expenditure = ClubFinanceLedger {
+        season_start_year: game.season_start_year,
+        player_wages: player_wages.saturating_mul(52),
+        staff_wages: staff_wages.saturating_mul(52),
+        facility_upkeep: upkeep.saturating_mul(52),
+        matchday_costs: i64::from(home_matches).saturating_mul(matchday_cost),
+        operations,
+        ..Default::default()
+    };
+    let projected = ClubFinanceLedger {
+        season_start_year: game.season_start_year,
+        matchday: projected_income.matchday,
+        commercial: projected_income.commercial,
+        broadcast: projected_income.broadcast,
+        prize_money: projected_income.prize_money,
+        cup_gates: 0,
+        transfer_income: 0,
+        player_wages: projected_expenditure.player_wages,
+        staff_wages: projected_expenditure.staff_wages,
+        facility_upkeep: projected_expenditure.facility_upkeep,
+        matchday_costs: projected_expenditure.matchday_costs,
+        operations: projected_expenditure.operations,
+        ..Default::default()
+    };
+
+    Some(ClubFinanceSnapshot {
+        season_label: game.season_label(),
+        weeks_elapsed,
+        home_matches_played,
+        actual,
+        projected,
+        weekly_wage_bill,
+        annual_wage_bill: weekly_wage_bill.saturating_mul(52),
+        ticket_pricing: policy,
+        sponsor_contract: contract,
+        sponsor_offer_active: game.finance.sponsor_offers.is_some(),
+        sponsor_offers: game
+            .finance
+            .sponsor_offers
+            .as_ref()
+            .map_or_else(Vec::new, |offers| offers.offers.clone()),
+    })
+}
+
+/// Sanity issues for one season's per-tier P&L. Empty means healthy.
+pub fn pnl_sanity_issues(report: &crate::SeasonEconomyReport) -> Vec<String> {
+    let mut issues = Vec::new();
+    if report.pnl_breakdown.is_empty() {
+        issues.push("missing per-tier P&L breakdown".to_string());
+        return issues;
+    }
+    for tier in &report.pnl_breakdown {
+        if tier.avg_total_income <= 0 || tier.avg_total_expenditure <= 0 {
+            issues.push(format!("tier {} has non-positive P&L totals", tier.tier));
+        }
+        if tier.avg_operating_margin_ex_transfers < -25_000_000 {
+            issues.push(format!(
+                "tier {} operating margin is a runaway deficit ({})",
+                tier.tier, tier.avg_operating_margin_ex_transfers
+            ));
+        }
+        if tier.median_operating_margin_ex_transfers < 0 {
+            issues.push(format!(
+                "tier {} median operating margin is negative ({})",
+                tier.tier, tier.median_operating_margin_ex_transfers
+            ));
+        }
+        if tier.median_net_cash_change < -50_000_000 {
+            issues.push(format!(
+                "tier {} median net cash change is a runaway deficit ({})",
+                tier.tier, tier.median_net_cash_change
+            ));
+        }
+        if tier.avg_player_wages <= 0 || tier.avg_staff_wages <= 0 || tier.avg_facility_upkeep <= 0
+        {
+            issues.push(format!(
+                "tier {} has a missing wage or upkeep cost",
+                tier.tier
+            ));
+        }
+        if tier.avg_operations <= 0 {
+            issues.push(format!("tier {} has no operations cost", tier.tier));
+        }
+        if tier.avg_matchday_costs > tier.avg_matchday.max(1).saturating_mul(3) {
+            issues.push(format!(
+                "tier {} matchday costs are mis-scaled against matchday income",
+                tier.tier
+            ));
+        }
+        if tier.avg_operations > tier.avg_total_expenditure.max(1) / 2 {
+            issues.push(format!(
+                "tier {} operations dominate the expenditure line",
+                tier.tier
+            ));
+        }
+        let ledger_like = [
+            tier.avg_matchday,
+            tier.avg_commercial,
+            tier.avg_broadcast,
+            tier.avg_prize_money,
+            tier.avg_cup_gates,
+            tier.avg_transfers_in,
+            tier.avg_player_wages,
+            tier.avg_staff_wages,
+            tier.avg_facility_upkeep,
+            tier.avg_matchday_costs,
+            tier.avg_operations,
+            tier.avg_board_dividends,
+            tier.avg_transfers_out,
+            tier.avg_facility_investment,
+        ];
+        if ledger_like.iter().any(|value| *value < 0) {
+            issues.push(format!("tier {} has a negative P&L category", tier.tier));
+        }
+    }
+    issues
+}
+
+/// Aggregate one round's worth of club ledgers into a tier P&L row.
+pub fn build_tier_pnl(tier: u8, ledgers: &[&ClubFinanceLedger]) -> TierPnlBreakdown {
+    let clubs = ledgers.len() as u32;
+    let divisor = i64::from(clubs.max(1));
+    let average = |value: i64| value / divisor;
+    let sum =
+        |f: fn(&ClubFinanceLedger) -> i64| -> i64 { ledgers.iter().map(|ledger| f(ledger)).sum() };
+    let mut operating_margins: Vec<i64> = ledgers
+        .iter()
+        .map(|ledger| ledger.operating_margin_ex_transfers())
+        .collect();
+    operating_margins.sort_unstable();
+    let mut net_changes: Vec<i64> = ledgers
+        .iter()
+        .map(|ledger| ledger.net_cash_change())
+        .collect();
+    net_changes.sort_unstable();
+    let median = |values: &[i64]| -> i64 {
+        if values.is_empty() {
+            0
+        } else {
+            values[values.len() / 2]
+        }
+    };
+    TierPnlBreakdown {
+        tier,
+        clubs,
+        avg_matchday: average(sum(|l| l.matchday)),
+        avg_commercial: average(sum(|l| l.commercial)),
+        avg_broadcast: average(sum(|l| l.broadcast)),
+        avg_prize_money: average(sum(|l| l.prize_money)),
+        avg_cup_gates: average(sum(|l| l.cup_gates)),
+        avg_transfers_in: average(sum(|l| l.transfer_income)),
+        avg_total_income: average(sum(ClubFinanceLedger::total_income)),
+        avg_player_wages: average(sum(|l| l.player_wages)),
+        avg_staff_wages: average(sum(|l| l.staff_wages)),
+        avg_facility_upkeep: average(sum(|l| l.facility_upkeep)),
+        avg_matchday_costs: average(sum(|l| l.matchday_costs)),
+        avg_operations: average(sum(|l| l.operations)),
+        avg_board_dividends: average(sum(|l| l.board_dividends)),
+        avg_transfers_out: average(sum(|l| l.transfer_spend)),
+        avg_facility_investment: average(sum(|l| l.facility_investment)),
+        avg_total_expenditure: average(sum(ClubFinanceLedger::total_expenditure)),
+        avg_operating_margin_ex_transfers: average(sum(
+            ClubFinanceLedger::operating_margin_ex_transfers,
+        )),
+        median_operating_margin_ex_transfers: median(&operating_margins),
+        avg_net_cash_change: average(sum(ClubFinanceLedger::net_cash_change)),
+        median_net_cash_change: median(&net_changes),
+    }
+}
+
+/// Utility used by the ledger and tests: is a league id a real league?
+pub fn is_league_id(world: &World, league_id: LeagueId) -> bool {
+    world.league(league_id).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{generate_world, WorldGenConfig};
+
+    #[test]
+    fn ticket_policy_trades_attendance_against_yield() {
+        let world = generate_world(&WorldGenConfig::default());
+        let home = world.club(1).expect("club");
+        let away = world.club(21).expect("club");
+        let low = gate_income_for_fixture(home, away, 42, TicketPricingPolicy::Low);
+        let standard = gate_income_for_fixture(home, away, 42, TicketPricingPolicy::Standard);
+        let premium = gate_income_for_fixture(home, away, 42, TicketPricingPolicy::Premium);
+        assert!(low.0 > standard.0, "low price should fill more seats");
+        assert!(
+            premium.0 < standard.0,
+            "premium price should fill fewer seats"
+        );
+        assert!(
+            premium.1 > standard.1,
+            "premium should yield more per attendee"
+        );
+        assert!(standard.1 > 0);
+    }
+
+    #[test]
+    fn sponsor_offers_have_three_distinct_shapes() {
+        let world = generate_world(&WorldGenConfig::default());
+        let club = world.club(1).expect("club");
+        let offers = SponsorOffer::from_club(club, 1);
+        assert_eq!(offers.len(), 3);
+        assert!(offers[0].base_seasonal > offers[1].base_seasonal);
+        assert!(offers[0].base_seasonal > offers[2].base_seasonal);
+        assert!(offers[1].performance_bonus > 0);
+        assert!(offers[2].identity_bonus > 0);
+        assert!(offers.iter().all(|offer| (2..=3).contains(&offer.seasons)));
+    }
+
+    #[test]
+    fn ledger_operating_margin_excludes_transfers_and_capital() {
+        let ledger = ClubFinanceLedger {
+            matchday: 10,
+            commercial: 5,
+            transfer_income: 100,
+            player_wages: 6,
+            transfer_spend: 40,
+            facility_investment: 20,
+            ..Default::default()
+        };
+        assert_eq!(ledger.operating_margin_ex_transfers(), 9);
+        assert_eq!(ledger.net_cash_change(), 49);
+    }
+    #[test]
+    fn pnl_sanity_flags_negative_median_and_runaway_deficits() {
+        let healthy_ledger = ClubFinanceLedger {
+            season_start_year: 2025,
+            matchday: 8_000_000,
+            commercial: 6_000_000,
+            broadcast: 12_000_000,
+            prize_money: 2_000_000,
+            cup_gates: 250_000,
+            player_wages: 9_000_000,
+            staff_wages: 1_000_000,
+            facility_upkeep: 500_000,
+            matchday_costs: 1_200_000,
+            operations: 2_500_000,
+            ..Default::default()
+        };
+        let tier = build_tier_pnl(1, &[&healthy_ledger]);
+        assert!(tier.avg_operating_margin_ex_transfers > 0);
+        let mut report = crate::SeasonEconomyReport {
+            season_label: "2025/26".to_string(),
+            season_start_year: 2025,
+            clubs: 20,
+            transfers: 0,
+            transfers_per_club: 0.0,
+            paid_transfers: 0,
+            free_signings: 0,
+            listed_players: 0,
+            listed_moved: 0,
+            listed_move_percent: 0.0,
+            median_fee: 0,
+            p90_fee: 0,
+            record_fee: 0,
+            median_fee_value_ratio: 0.0,
+            p90_fee_value_ratio: 0.0,
+            total_spend: 0,
+            total_cash: 0,
+            spend_to_cash_percent: 0.0,
+            balance_min: 0,
+            balance_median: 0,
+            balance_max: 0,
+            tier_balances: Vec::new(),
+            negative_clubs: 0,
+            wage_utilisation_percent: 0.0,
+            squad_min: 0,
+            squad_average: 0.0,
+            squad_max: 0,
+            clubs_under_two_gks: 0,
+            clubs_over_four_gks: 0,
+            clubs_without_defenders: 0,
+            clubs_without_midfielders: 0,
+            clubs_without_forwards: 0,
+            average_age: 0.0,
+            age_21_and_under_percent: 0.0,
+            age_22_to_29_percent: 0.0,
+            age_30_plus_percent: 0.0,
+            tier_moves_up: 0,
+            tier_moves_same: 0,
+            tier_moves_down: 0,
+            ping_pong_transfers: 0,
+            top_deals: Vec::new(),
+            facility_investment: 0,
+            facility_upkeep: 0,
+            staff_wage_bill: 0,
+            staff_count: 0,
+            academy_players: 0,
+            average_senior_ability: 0.0,
+            max_senior_ability: 0,
+            pnl_breakdown: vec![tier],
+        };
+        assert!(pnl_sanity_issues(&report).is_empty());
+        let mut broken = healthy_ledger;
+        broken.player_wages = 40_000_000;
+        report.pnl_breakdown = vec![build_tier_pnl(2, &[&broken])];
+        let issues = pnl_sanity_issues(&report);
+        assert!(issues
+            .iter()
+            .any(|issue| issue.contains("operating margin")));
+    }
+}
