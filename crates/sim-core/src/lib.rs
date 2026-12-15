@@ -67,7 +67,8 @@ pub use operations::{
     StaffRole, MAX_FACILITY_LEVEL, MAX_STADIUM_CAPACITY,
 };
 pub use schedule::{
-    berger_schedule, verify_league_schedule, ScheduleError, ScheduledMatch, ScheduledRound,
+    berger_schedule, berger_schedule_seeded, schedule_seed, verify_league_schedule, ScheduleError,
+    ScheduledMatch, ScheduledRound,
 };
 pub use stats::{LeagueTable, LeagueTableRow, PlayerMatchRating, PlayerSeasonStats, TopScorer};
 pub use world::{

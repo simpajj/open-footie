@@ -33,7 +33,7 @@ use crate::operations::{
     StaffId, StaffRole,
 };
 use crate::rng::SplitMix64;
-use crate::schedule::berger_schedule;
+use crate::schedule::{berger_schedule_seeded, schedule_seed};
 use crate::stats::{
     rate_match, record_match_stats, top_scorers, LeagueTable, PlayerMatchRating, PlayerSeasonStats,
     TopScorer,
@@ -5385,8 +5385,11 @@ impl Game {
                 .map(|club| club.id)
                 .collect();
             teams.sort_unstable();
-            let rounds = berger_schedule(&teams)
-                .map_err(|error| CareerError::InvalidState(error.to_string()))?;
+            let rounds = berger_schedule_seeded(
+                &teams,
+                schedule_seed(self.seed, self.season_start_year, league_id),
+            )
+            .map_err(|error| CareerError::InvalidState(error.to_string()))?;
             for round in rounds {
                 let date = kickoff.add_days(u32::from(round.matchday - 1) * 7);
                 for scheduled in round.matches {

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 use sim_core::{
-    berger_schedule, Attributes, Club, ClubColors, Fixture, GameDate, HiddenAttributes, League,
-    Nation, Player, PlayerArchetype, Stadium, World,
+    berger_schedule_seeded, schedule_seed, Attributes, Club, ClubColors, Fixture, GameDate,
+    HiddenAttributes, League, Nation, Player, PlayerArchetype, Stadium, World,
 };
 
 use super::derive::{default_hidden_attributes, default_wage, fill_minimum_squads};
@@ -260,7 +260,13 @@ fn build_world(pack: &WorldPackFiles) -> Result<PreparedWorld, WorldPackError> {
         })
         .collect::<Result<Vec<_>, WorldPackError>>()?;
 
-    let fixtures = build_fixtures(&leagues, &clubs, start_date, season_start_year)?;
+    let fixtures = build_fixtures(
+        &leagues,
+        &clubs,
+        start_date,
+        season_start_year,
+        pack.manifest.seed,
+    )?;
 
     let mut world = World {
         name: pack.manifest.name.clone(),
@@ -443,6 +449,7 @@ fn build_fixtures(
     clubs: &[Club],
     start_date: GameDate,
     season_start_year: u16,
+    world_seed: u64,
 ) -> Result<Vec<Fixture>, WorldPackError> {
     let mut clubs_by_league: HashMap<u32, Vec<u32>> = HashMap::new();
     for club in clubs {
@@ -457,7 +464,11 @@ fn build_fixtures(
     for league in leagues {
         let mut teams = clubs_by_league.remove(&league.id).unwrap_or_default();
         teams.sort_unstable();
-        let rounds = berger_schedule(&teams).map_err(|error| {
+        let rounds = berger_schedule_seeded(
+            &teams,
+            schedule_seed(world_seed, season_start_year, league.id),
+        )
+        .map_err(|error| {
             WorldPackError::InvalidPack(format!(
                 "league '{}' cannot be scheduled: {error}",
                 league.name
