@@ -93,7 +93,7 @@ export function PreMatchScreen({
           <button
             type="button"
             onClick={() => onNavigate({ kind: "fixtures" })}
-            className="mt-3 h-7 border border-line bg-ink-850 px-3 text-[10px] tracking-[0.1em] text-muted hover:border-mint/40 hover:text-mint"
+            className="mt-3 h-7 border border-line bg-ink-850 px-3 text-[12px] tracking-[0.1em] text-muted hover:border-mint/40 hover:text-mint"
           >
             BACK TO FIXTURES
           </button>
@@ -113,18 +113,18 @@ export function PreMatchScreen({
         <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 py-4">
           <PreviewTeamHeader side={preview.home} align="home" />
           <div className="flex min-w-[172px] flex-col items-center gap-1 text-center">
-            <p className="text-[9px] font-semibold tracking-[0.2em] text-faint">
+            <p className="text-[12px] font-semibold tracking-[0.2em] text-faint">
               PRE-MATCH · KICK OFF
             </p>
-            <p className="text-2xl font-bold tracking-[0.06em] text-paper">
+            <p className="text-2xl font-semibold tracking-[0.06em] text-paper">
               {preview.home.shortName}
               <span className="mx-2 text-faint">v</span>
               {preview.away.shortName}
             </p>
-            <p className="text-[10px] tracking-[0.1em] text-muted">
+            <p className="text-[12px] tracking-[0.1em] text-muted">
               {preview.leagueName.toUpperCase()} · MATCHDAY {preview.matchday}
             </p>
-            <p className="text-[9px] tabnum text-faint">
+            <p className="text-[12px] tabnum text-faint">
               {formatDate(preview.dateIso)} · {preview.venue}
             </p>
           </div>
@@ -132,22 +132,22 @@ export function PreMatchScreen({
         </div>
         <div className="grid grid-cols-1 gap-1 border-t border-line-soft px-4 py-1.5 sm:grid-cols-2">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[9px] tracking-[0.1em] text-faint">LAST 5</span>
+            <span className="text-[12px] tracking-[0.1em] text-faint">LAST 5</span>
             <FormPills results={preview.home.form} />
-            <span className="ml-auto text-[9px] tabnum text-muted">
+            <span className="ml-auto text-[12px] tabnum text-muted">
               {preview.home.leaguePosition
                 ? `${ordinal(preview.home.leaguePosition)} in the table`
                 : "No table position"}
             </span>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
-            <span className="text-[9px] tabnum text-muted">
+            <span className="text-[12px] tabnum text-muted">
               {preview.away.leaguePosition
                 ? `${ordinal(preview.away.leaguePosition)} in the table`
                 : "No table position"}
             </span>
             <FormPills results={preview.away.form} />
-            <span className="text-[9px] tracking-[0.1em] text-faint">LAST 5</span>
+            <span className="text-[12px] tracking-[0.1em] text-faint">LAST 5</span>
           </div>
         </div>
       </Panel>
@@ -170,10 +170,10 @@ export function PreMatchScreen({
       <Panel bodyClassName="p-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-[10px] font-semibold tracking-[0.14em] text-paper">
+            <p className="text-[12px] font-semibold tracking-[0.14em] text-paper">
               {userSide.name.toUpperCase()}
             </p>
-            <p className="mt-0.5 text-[9px] leading-relaxed text-faint">
+            <p className="mt-0.5 text-[12px] leading-relaxed text-faint">
               {userSide.formation} · {userSide.xi.length} players projected · check condition before
               kick-off.
             </p>
@@ -183,7 +183,7 @@ export function PreMatchScreen({
               type="button"
               onClick={() => setConfirmInstant(true)}
               disabled={busy}
-              className="h-8 border border-line bg-ink-850 px-3 text-[10px] tracking-[0.1em] text-muted hover:border-warn/40 hover:text-warn disabled:opacity-40"
+              className="h-8 border border-line bg-ink-850 px-3 text-[12px] tracking-[0.1em] text-muted hover:border-warn/40 hover:text-warn disabled:opacity-40"
             >
               Instant Result
             </button>
@@ -191,7 +191,7 @@ export function PreMatchScreen({
               type="button"
               onClick={kickOff}
               disabled={busy}
-              className="h-9 border border-mint/60 bg-mint/15 px-5 text-[11px] font-bold tracking-[0.16em] text-mint hover:bg-mint/25 disabled:opacity-40"
+              className="h-9 border border-mint/60 bg-mint/15 px-5 text-[13px] font-bold tracking-[0.16em] text-mint hover:bg-mint/25 disabled:opacity-40"
             >
               KICK OFF
             </button>
@@ -201,8 +201,8 @@ export function PreMatchScreen({
         {confirmInstant ? (
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border border-warn/35 bg-warn/[0.07] px-3 py-2">
             <div>
-              <p className="text-[10px] font-semibold text-warn">Confirm Instant Result?</p>
-              <p className="mt-0.5 text-[9px] text-muted">
+              <p className="text-[13px] font-semibold text-warn">Confirm Instant Result?</p>
+              <p className="mt-0.5 text-[12px] text-muted">
                 The whole match will be simulated without a live clock. This cannot be undone.
               </p>
             </div>
@@ -211,7 +211,7 @@ export function PreMatchScreen({
                 type="button"
                 onClick={() => setConfirmInstant(false)}
                 disabled={busy}
-                className="h-7 border border-line bg-ink-850 px-3 text-[10px] tracking-[0.08em] text-muted hover:text-paper disabled:opacity-40"
+                className="h-7 border border-line bg-ink-850 px-3 text-[12px] tracking-[0.08em] text-muted hover:text-paper disabled:opacity-40"
               >
                 Cancel
               </button>
@@ -219,7 +219,7 @@ export function PreMatchScreen({
                 type="button"
                 onClick={() => void instantResult()}
                 disabled={busy}
-                className="h-7 border border-warn/50 bg-warn/15 px-3 text-[10px] font-semibold tracking-[0.08em] text-warn hover:bg-warn/25 disabled:opacity-40"
+                className="h-7 border border-warn/50 bg-warn/15 px-3 text-[12px] font-semibold tracking-[0.08em] text-warn hover:bg-warn/25 disabled:opacity-40"
               >
                 {busy ? "Simulating…" : "Confirm Instant Result"}
               </button>
@@ -249,8 +249,8 @@ function PreviewTeamHeader({
         <Crest primary={side.primaryColor} secondary={side.secondaryColor} size={40} label={side.name} />
       ) : null}
       <div className="min-w-0">
-        <p className="truncate text-sm font-semibold text-paper">{side.name}</p>
-        <p className="text-[9px] tracking-[0.1em] text-faint">
+        <p className="truncate text-[15px] font-medium text-paper">{side.name}</p>
+        <p className="text-[12px] tracking-[0.1em] text-faint">
           {align === "home" ? "HOME" : "AWAY"} · {side.formation}
         </p>
       </div>
@@ -281,17 +281,17 @@ function XiPanel({
           <button
             type="button"
             onClick={onAdjust}
-            className="h-6 border border-line bg-ink-850 px-2 text-[9px] tracking-[0.08em] text-muted hover:border-mint/40 hover:text-mint"
+            className="h-6 border border-line bg-ink-850 px-2 text-[12px] tracking-[0.08em] text-muted hover:border-mint/40 hover:text-mint"
           >
             Squad &amp; Tactics
           </button>
         ) : (
-          <span className="text-[9px] tracking-[0.08em] text-faint">{side.formation}</span>
+          <span className="text-[12px] tracking-[0.08em] text-faint">{side.formation}</span>
         )
       }
       bodyClassName="p-0"
     >
-      <div className="flex items-center gap-1.5 border-b border-line-soft bg-ink-900/40 px-2.5 py-1 text-[8px] tracking-[0.1em] text-faint">
+      <div className="flex items-center gap-1.5 border-b border-line-soft bg-ink-900/40 px-2.5 py-1 text-[12px] tracking-[0.1em] text-faint">
         <span className="w-[30px] shrink-0">POS</span>
         <span className="min-w-0 flex-1">PLAYER</span>
         <span className="w-[64px] shrink-0 text-center">COND</span>
@@ -305,13 +305,13 @@ function XiPanel({
 
 function XiPlayerRow({ player, isUser }: { player: MatchPreviewPlayer; isUser: boolean }) {
   return (
-    <div className="flex h-[28px] items-center gap-1.5 border-b border-line-soft px-2.5 text-[10px] last:border-b-0">
+    <div className="flex h-[28px] items-center gap-1.5 border-b border-line-soft px-2.5 text-[13px] last:border-b-0">
       <PositionBadge
         code={player.position}
         group={player.positionGroup}
         className="min-w-[30px] shrink-0 px-0.5"
       />
-      <span className={cn("min-w-0 flex-1 truncate", isUser ? "text-paper" : "text-paper/85")}>
+      <span className={cn("min-w-0 flex-1 truncate font-medium", isUser ? "text-paper" : "text-paper/90")}>
         {player.name}
       </span>
       <ConditionBar

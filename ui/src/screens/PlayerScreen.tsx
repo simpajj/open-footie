@@ -164,7 +164,7 @@ function NumberField({
   width?: string;
 }) {
   return (
-    <label className="flex items-center justify-between gap-2 text-[10px] text-faint">
+    <label className="flex items-center justify-between gap-2 text-[13px] text-faint">
       <span className="truncate">{label}</span>
       <input
         type="number"
@@ -178,7 +178,7 @@ function NumberField({
             onCommit();
           }
         }}
-        className={`${width} h-6 rounded border border-line bg-ink-950 px-1 text-right tabnum text-[10px] text-paper outline-none focus:border-amber-400/40`}
+        className={`${width} h-6 rounded border border-line bg-ink-950 px-1 text-right tabnum text-[13px] text-paper outline-none focus:border-amber-400/40`}
       />
     </label>
   );
@@ -208,7 +208,7 @@ function AttributePanel({
           <div key={key} className="flex h-[27px] items-center justify-between gap-3 px-2.5">
             <span
               className={cn(
-                "text-[11px]",
+                "text-[13px]",
                 isKeyAttribute(player, key) ? "font-medium text-paper" : "text-muted",
               )}
             >
@@ -217,7 +217,7 @@ function AttributePanel({
             {exact ? (
               <AttributeValue value={values[key]} bar highlight={isKeyAttribute(player, key)} />
             ) : (
-              <span className="whitespace-nowrap tabnum text-[10px] text-faint">
+              <span className="whitespace-nowrap tabnum text-[13px] text-faint">
                 {low[key]}–{high[key]}
               </span>
             )}
@@ -494,7 +494,7 @@ export function PlayerScreen({
                 <Badge tone="amber">Ranges</Badge>
               )}
             </div>
-            <p className="mt-1 text-[11px] text-muted">
+            <p className="mt-1 text-[13px] text-muted">
               {player.positionLabel} · {player.age} years · {player.nation}
               {player.clubId ? (
                 <>
@@ -511,7 +511,7 @@ export function PlayerScreen({
                 " · Free agent"
               )}
             </p>
-            <div className="mt-1 flex items-center gap-2 text-[10px] text-muted">
+            <div className="mt-1 flex items-center gap-2 text-[13px] text-muted">
               <span className="text-faint">Morale</span>
               <MoraleMeter value={player.morale} showLabel />
             </div>
@@ -530,7 +530,7 @@ export function PlayerScreen({
             type="button"
             onClick={() => onToggleShortlist(player.id)}
             className={cn(
-              "inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[11px] font-medium",
+              "inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[13px] font-medium",
               isShortlisted
                 ? "border-amber-400/40 bg-amber-400/10 text-amber-300 hover:bg-amber-400/18"
                 : "border-line bg-ink-850 text-muted hover:bg-ink-800 hover:text-amber-300",
@@ -544,7 +544,7 @@ export function PlayerScreen({
               type="button"
               onClick={() => void startScouting()}
               disabled={saving}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-sky-400/35 bg-sky-400/10 px-2.5 text-[11px] font-medium text-sky-300 hover:bg-sky-400/18 disabled:opacity-45"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-sky-400/35 bg-sky-400/10 px-2.5 text-[13px] font-medium text-sky-300 hover:bg-sky-400/18 disabled:opacity-45"
             >
               <SearchIcon size={13} />
               Scout
@@ -555,7 +555,7 @@ export function PlayerScreen({
               type="button"
               onClick={() => void toggleTransferList()}
               disabled={saving}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-orange-400/30 bg-orange-400/10 px-2.5 text-[11px] font-medium text-orange-300 hover:bg-orange-400/18 disabled:opacity-45"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-orange-400/30 bg-orange-400/10 px-2.5 text-[13px] font-medium text-orange-300 hover:bg-orange-400/18 disabled:opacity-45"
             >
               <TransferIcon size={13} />
               {player.transferListed ? "Remove from list" : "Transfer list"}
@@ -566,7 +566,7 @@ export function PlayerScreen({
               onClick={() => setBidOpen((value) => !value)}
               disabled={!canBid || saving}
               title={!canBid && !windowOpen ? "The transfer window is closed." : undefined}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-emerald-400/40 bg-emerald-400/12 px-2.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-40"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-emerald-400/40 bg-emerald-400/12 px-2.5 text-[13px] font-semibold text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-40"
             >
               <WalletIcon size={13} />
               {isFreeAgent ? "Offer contract" : "Make bid"}
@@ -576,7 +576,7 @@ export function PlayerScreen({
       </div>
 
       {message ? (
-        <div className="flex items-center gap-2 rounded-md border border-emerald-400/25 bg-emerald-400/[0.06] px-3 py-2 text-[11px] text-emerald-200">
+        <div className="flex items-center gap-2 rounded-md border border-emerald-400/25 bg-emerald-400/[0.06] px-3 py-2 text-[13px] text-emerald-200">
           <CheckIcon size={13} />
           {message}
         </div>
@@ -590,7 +590,7 @@ export function PlayerScreen({
             <button
               type="button"
               onClick={() => setBidOpen(false)}
-              className="text-[11px] text-faint hover:text-paper"
+              className="text-[13px] text-faint hover:text-paper"
             >
               Cancel
             </button>
@@ -598,7 +598,7 @@ export function PlayerScreen({
           bodyClassName="p-3"
         >
           <div className="grid gap-2 sm:grid-cols-5">
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Fee
               <input
                 type="number"
@@ -606,20 +606,20 @@ export function PlayerScreen({
                 value={isFreeAgent ? "0" : bidFee}
                 disabled={isFreeAgent}
                 onChange={(event) => setBidFee(event.target.value)}
-                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[11px] text-paper outline-none focus:border-emerald-400/40 disabled:text-faint"
+                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-emerald-400/40 disabled:text-faint"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Weekly wage
               <input
                 type="number"
                 min={500}
                 value={bidWage}
                 onChange={(event) => setBidWage(event.target.value)}
-                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[11px] text-paper outline-none focus:border-emerald-400/40"
+                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-emerald-400/40"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Years
               <input
                 type="number"
@@ -627,16 +627,16 @@ export function PlayerScreen({
                 max={5}
                 value={bidYears}
                 onChange={(event) => setBidYears(event.target.value)}
-                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[11px] text-paper outline-none focus:border-emerald-400/40"
+                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-emerald-400/40"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Squad role
               <span className="relative">
                 <select
                   value={bidRole}
                   onChange={(event) => setBidRole(event.target.value)}
-                  className="h-8 w-full appearance-none rounded-md border border-line bg-ink-950 px-2 pr-7 text-[11px] text-paper outline-none focus:border-emerald-400/40"
+                  className="h-8 w-full appearance-none rounded-md border border-line bg-ink-950 px-2 pr-7 text-[13px] text-paper outline-none focus:border-emerald-400/40"
                 >
                   {ROLES.map(([value, label]) => (
                     <option key={value} value={value} className="bg-ink-900">
@@ -655,14 +655,14 @@ export function PlayerScreen({
                 type="button"
                 onClick={() => void submitBid()}
                 disabled={saving}
-                className="h-8 w-full rounded-md border border-emerald-400/45 bg-emerald-400/12 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-45"
+                className="h-8 w-full rounded-md border border-emerald-400/45 bg-emerald-400/12 text-[13px] font-semibold text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-45"
               >
                 {saving ? "Sending…" : isFreeAgent ? "Offer contract" : "Send bid"}
               </button>
             </div>
           </div>
           {!isFreeAgent && market?.windowOpen === false ? (
-            <p className="mt-2 flex items-center gap-1.5 text-[10px] text-amber-300">
+            <p className="mt-2 flex items-center gap-1.5 text-[13px] text-amber-300">
               <AlertIcon size={12} />
               The transfer window is closed. You can still shortlist and scout.
             </p>
@@ -671,11 +671,11 @@ export function PlayerScreen({
       ) : null}
 
       {profile.injury ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-400/30 bg-red-400/[0.05] px-3 py-2 text-[11px] text-red-300">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-400/30 bg-red-400/[0.05] px-3 py-2 text-[13px] text-red-300">
           <span>
             {profile.injury.label} · out for {profile.injury.daysRemaining} days
           </span>
-          <span className="text-[10px] text-red-300/70">Condition is reduced while injured.</span>
+          <span className="text-[13px] text-red-300/70">Condition is reduced while injured.</span>
         </div>
       ) : null}
 
@@ -713,7 +713,7 @@ export function PlayerScreen({
 
           <Panel title="Last 5 ratings" bodyClassName="p-3">
             {ratings.length === 0 ? (
-              <p className="text-[11px] text-faint">No appearances yet this season.</p>
+              <p className="text-[13px] text-faint">No appearances yet this season.</p>
             ) : (
               <div className="flex items-end gap-2">
                 {ratings.map((rating, index) => (
@@ -731,14 +731,14 @@ export function PlayerScreen({
                         style={{ height: `${Math.max(12, ((rating - 4) / 6) * 100)}%` }}
                       />
                     </div>
-                    <span className={cn("text-[11px] tabnum", ratingClass(rating))}>
+                    <span className={cn("text-[13px] tabnum", ratingClass(rating))}>
                       {rating.toFixed(1)}
                     </span>
                   </div>
                 ))}
               </div>
             )}
-            <div className="mt-2 flex items-center justify-between border-t border-line pt-2 text-[10px] text-faint">
+            <div className="mt-2 flex items-center justify-between border-t border-line pt-2 text-[13px] text-faint">
               <span>{player.apps} apps · {player.starts} starts · {player.minutes} mins</span>
               <span>{player.goals}G {player.assists}A</span>
             </div>
@@ -749,7 +749,7 @@ export function PlayerScreen({
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <SectionLabel>Attributes</SectionLabel>
-            <div className="flex flex-wrap items-center gap-3 text-[9px] text-faint">
+            <div className="flex flex-wrap items-center gap-3 text-[12px] text-faint">
               <span className="flex items-center gap-1">
                 <span className="h-1.5 w-1.5 rounded-full bg-slate-500" /> 1–9
               </span>
@@ -800,7 +800,7 @@ export function PlayerScreen({
               {keyList.map(([key, label]) => (
                 <span
                   key={key}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-line bg-ink-950 px-2 py-1 text-[10px] text-muted"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-line bg-ink-950 px-2 py-1 text-[13px] text-muted"
                 >
                   {label}
                   <span
@@ -818,7 +818,7 @@ export function PlayerScreen({
                 </span>
               ))}
             </div>
-            <p className="mt-2 text-[10px] leading-relaxed text-faint">
+            <p className="mt-2 text-[13px] leading-relaxed text-faint">
               {player.positionGroup === "GK"
                 ? "Goalkeeping, decisions, and composure carry the most weight for a keeper."
                 : player.positionGroup === "DEF"
@@ -838,7 +838,7 @@ export function PlayerScreen({
         >
           {saveError ? <ErrorBlock message={saveError} /> : null}
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Name
               <input
                 value={editor.name}
@@ -847,7 +847,7 @@ export function PlayerScreen({
                     current ? { ...current, name: event.target.value } : current,
                   )
                 }
-                className="h-7 rounded border border-line bg-ink-950 px-2 text-[11px] text-paper outline-none focus:border-amber-400/40"
+                className="h-7 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-amber-400/40"
               />
             </label>
             <NumberField
@@ -860,7 +860,7 @@ export function PlayerScreen({
                 setEditor((current) => (current ? { ...current, age: Number(value) } : current))
               }
             />
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Nation
               <select
                 value={editor.nationId}
@@ -869,7 +869,7 @@ export function PlayerScreen({
                     current ? { ...current, nationId: Number(event.target.value) } : current,
                   )
                 }
-                className="h-7 rounded border border-line bg-ink-950 px-1 text-[10px] text-paper outline-none focus:border-amber-400/40"
+                className="h-7 rounded border border-line bg-ink-950 px-1 text-[13px] text-paper outline-none focus:border-amber-400/40"
               >
                 {(worldOptions?.nations ?? []).map((nation) => (
                   <option key={nation.id} value={nation.id}>
@@ -881,7 +881,7 @@ export function PlayerScreen({
                 ) : null}
               </select>
             </label>
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Position
               <select
                 value={editor.position}
@@ -890,7 +890,7 @@ export function PlayerScreen({
                     current ? { ...current, position: event.target.value } : current,
                   )
                 }
-                className="h-7 rounded border border-line bg-ink-950 px-1 text-[10px] text-paper outline-none focus:border-amber-400/40"
+                className="h-7 rounded border border-line bg-ink-950 px-1 text-[13px] text-paper outline-none focus:border-amber-400/40"
               >
                 {POSITIONS.map(([code, label]) => (
                   <option key={code} value={code}>
@@ -899,7 +899,7 @@ export function PlayerScreen({
                 ))}
               </select>
             </label>
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Squad no
               <input
                 value={editor.squadNumber}
@@ -909,7 +909,7 @@ export function PlayerScreen({
                   )
                 }
                 placeholder="auto"
-                className="h-7 rounded border border-line bg-ink-950 px-2 text-right tabnum text-[11px] text-paper outline-none focus:border-amber-400/40"
+                className="h-7 rounded border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-amber-400/40"
               />
             </label>
             <NumberField
@@ -921,7 +921,7 @@ export function PlayerScreen({
                 setEditor((current) => (current ? { ...current, wage: Number(value) } : current))
               }
             />
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Contract expires
               <input
                 type="date"
@@ -931,10 +931,10 @@ export function PlayerScreen({
                     current ? { ...current, contractExpiresIso: event.target.value } : current,
                   )
                 }
-                className="h-7 rounded border border-line bg-ink-950 px-1 text-[10px] tabnum text-paper outline-none focus:border-amber-400/40"
+                className="h-7 rounded border border-line bg-ink-950 px-1 text-[13px] tabnum text-paper outline-none focus:border-amber-400/40"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Archetype
               <select
                 value={editor.archetype}
@@ -943,7 +943,7 @@ export function PlayerScreen({
                     current ? { ...current, archetype: event.target.value } : current,
                   )
                 }
-                className="h-7 rounded border border-line bg-ink-950 px-1 text-[10px] text-paper outline-none focus:border-amber-400/40"
+                className="h-7 rounded border border-line bg-ink-950 px-1 text-[13px] text-paper outline-none focus:border-amber-400/40"
               >
                 {ARCHETYPES.map(([code, label]) => (
                   <option key={code} value={code}>
@@ -959,7 +959,7 @@ export function PlayerScreen({
               type="button"
               onClick={() => void quickAction("heal", () => commands.healPlayerInjury(playerId))}
               disabled={quickBusy !== null}
-              className="h-7 rounded border border-emerald-400/35 bg-emerald-400/10 px-2.5 text-[10px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-45"
+              className="h-7 rounded border border-emerald-400/35 bg-emerald-400/10 px-2.5 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-45"
             >
               {quickBusy === "heal" ? "Healing…" : "Heal injury"}
             </button>
@@ -969,7 +969,7 @@ export function PlayerScreen({
                 void quickAction("fitness", () => commands.restorePlayerFitness(playerId))
               }
               disabled={quickBusy !== null}
-              className="h-7 rounded border border-emerald-400/35 bg-emerald-400/10 px-2.5 text-[10px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-45"
+              className="h-7 rounded border border-emerald-400/35 bg-emerald-400/10 px-2.5 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-45"
             >
               {quickBusy === "fitness" ? "Restoring…" : "Full fitness"}
             </button>
@@ -981,7 +981,7 @@ export function PlayerScreen({
                 )
               }
               disabled={quickBusy !== null}
-              className="h-7 rounded border border-amber-400/35 bg-amber-400/10 px-2.5 text-[10px] font-medium text-amber-300 hover:bg-amber-400/18 disabled:opacity-45"
+              className="h-7 rounded border border-amber-400/35 bg-amber-400/10 px-2.5 text-[13px] font-medium text-amber-300 hover:bg-amber-400/18 disabled:opacity-45"
             >
               {quickBusy === "morale" ? "Applying…" : "Max morale"}
             </button>
@@ -989,7 +989,7 @@ export function PlayerScreen({
               type="button"
               onClick={() => setForceOpen(true)}
               disabled={quickBusy !== null}
-              className="h-7 rounded border border-red-400/35 bg-red-400/10 px-2.5 text-[10px] font-medium text-red-300 hover:bg-red-400/18 disabled:opacity-45"
+              className="h-7 rounded border border-red-400/35 bg-red-400/10 px-2.5 text-[13px] font-medium text-red-300 hover:bg-red-400/18 disabled:opacity-45"
             >
               Force transfer
             </button>
@@ -1002,7 +1002,7 @@ export function PlayerScreen({
               ["Physical", PHYSICAL],
             ].map(([title, fields]) => (
               <div key={title as string} className="rounded border border-line bg-ink-950 px-2 py-1.5">
-                <p className="mb-1 text-[10px] font-medium text-muted">{title as string}</p>
+                <p className="mb-1 text-[13px] font-medium text-muted">{title as string}</p>
                 <div className="space-y-1">
                   {(fields as Array<[keyof Attributes, string]>).map(([key, label]) => (
                     <NumberField
@@ -1034,7 +1034,7 @@ export function PlayerScreen({
           </div>
 
           <div className="rounded border border-amber-400/25 bg-amber-400/[0.04] px-2 py-1.5">
-            <p className="mb-1.5 text-[10px] font-medium text-amber-300">Hidden attributes</p>
+            <p className="mb-1.5 text-[13px] font-medium text-amber-300">Hidden attributes</p>
             <div className="grid gap-x-4 gap-y-1 sm:grid-cols-2 lg:grid-cols-4">
               <NumberField
                 label="Current ability"
@@ -1088,14 +1088,14 @@ export function PlayerScreen({
           </div>
 
           <div className="flex items-center justify-between gap-2">
-            <p className="text-[10px] text-faint">
+            <p className="text-[13px] text-faint">
               Market value follows ability, age, and club reputation.
             </p>
             <button
               type="button"
               onClick={() => void saveEditor()}
               disabled={saving}
-              className="h-8 rounded-md border border-amber-400/45 bg-amber-400/12 px-3 text-[11px] font-semibold text-amber-300 hover:bg-amber-400/20 disabled:opacity-45"
+              className="h-8 rounded-md border border-amber-400/45 bg-amber-400/12 px-3 text-[13px] font-semibold text-amber-300 hover:bg-amber-400/20 disabled:opacity-45"
             >
               {saving ? "Saving…" : "Apply changes"}
             </button>
@@ -1131,8 +1131,8 @@ function InfoRow({
 }) {
   return (
     <div className={cn("flex h-8 items-center justify-between gap-3 border-b border-line", last && "border-b-0")}>
-      <span className="text-[11px] text-faint">{label}</span>
-      <span className="truncate text-[11px] text-muted">{value}</span>
+      <span className="text-[13px] text-faint">{label}</span>
+      <span className="truncate text-[13px] text-muted">{value}</span>
     </div>
   );
 }
@@ -1201,7 +1201,7 @@ function ForceTransferModal({
         <div className="flex items-center justify-between border-b border-line px-4 py-3">
           <div>
             <p className="text-[12px] font-semibold text-paper">Force transfer</p>
-            <p className="mt-0.5 text-[10px] text-muted">
+            <p className="mt-0.5 text-[13px] text-muted">
               {player.name} · {player.clubName} · {player.positionLabel}
             </p>
           </div>
@@ -1218,21 +1218,21 @@ function ForceTransferModal({
         <div className="flex min-h-0 flex-col gap-2 overflow-y-auto p-3">
           {error ? <ErrorBlock message={error} /> : null}
           <div className="grid gap-2 sm:grid-cols-2">
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Search clubs
               <input
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Name, code, league, or nation"
-                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-[11px] text-paper outline-none placeholder:text-faint focus:border-amber-400/40"
+                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none placeholder:text-faint focus:border-amber-400/40"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Destination
               <select
                 value={clubId}
                 onChange={(event) => setClubId(event.target.value)}
-                className="h-8 rounded-md border border-line bg-ink-950 px-1 text-[11px] text-paper outline-none focus:border-amber-400/40"
+                className="h-8 rounded-md border border-line bg-ink-950 px-1 text-[13px] text-paper outline-none focus:border-amber-400/40"
               >
                 <option value="">Release to free agents</option>
                 {clubs.map((club) => (
@@ -1245,17 +1245,17 @@ function ForceTransferModal({
           </div>
 
           <div className="grid gap-2 sm:grid-cols-4">
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Fee (0 = free)
               <input
                 type="number"
                 min={0}
                 value={fee}
                 onChange={(event) => setFee(event.target.value)}
-                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[11px] text-paper outline-none focus:border-amber-400/40"
+                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-amber-400/40"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               New wage
               <input
                 type="number"
@@ -1263,19 +1263,19 @@ function ForceTransferModal({
                 value={wage}
                 onChange={(event) => setWage(event.target.value)}
                 placeholder="Keep"
-                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[11px] text-paper outline-none placeholder:text-faint focus:border-amber-400/40"
+                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none placeholder:text-faint focus:border-amber-400/40"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Contract until
               <input
                 type="date"
                 value={expires}
                 onChange={(event) => setExpires(event.target.value)}
-                className="h-8 rounded-md border border-line bg-ink-950 px-1 text-[10px] tabnum text-paper outline-none focus:border-amber-400/40"
+                className="h-8 rounded-md border border-line bg-ink-950 px-1 text-[13px] tabnum text-paper outline-none focus:border-amber-400/40"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Squad no
               <input
                 type="number"
@@ -1284,24 +1284,24 @@ function ForceTransferModal({
                 value={squadNumber}
                 onChange={(event) => setSquadNumber(event.target.value)}
                 placeholder="Auto"
-                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[11px] text-paper outline-none placeholder:text-faint focus:border-amber-400/40"
+                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none placeholder:text-faint focus:border-amber-400/40"
               />
             </label>
           </div>
 
-          <p className="text-[10px] leading-relaxed text-faint">
+          <p className="text-[13px] leading-relaxed text-faint">
             The move is immediate. Both squads are revalidated before the change is saved.
           </p>
 
           <div className="flex items-center justify-between gap-2 border-t border-line pt-2">
-            <span className="text-[10px] text-faint">
+            <span className="text-[13px] text-faint">
               {clubId === "" ? "Destination: free agency" : "Destination: selected club"}
             </span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={onClose}
-                className="h-8 rounded-md border border-line bg-ink-850 px-3 text-[11px] text-muted hover:text-paper"
+                className="h-8 rounded-md border border-line bg-ink-850 px-3 text-[13px] text-muted hover:text-paper"
               >
                 Cancel
               </button>
@@ -1309,7 +1309,7 @@ function ForceTransferModal({
                 type="button"
                 onClick={() => void confirm()}
                 disabled={busy}
-                className="h-8 rounded-md border border-red-400/45 bg-red-400/12 px-3 text-[11px] font-semibold text-red-300 hover:bg-red-400/20 disabled:opacity-45"
+                className="h-8 rounded-md border border-red-400/45 bg-red-400/12 px-3 text-[13px] font-semibold text-red-300 hover:bg-red-400/20 disabled:opacity-45"
               >
                 {busy ? "Moving…" : "Confirm transfer"}
               </button>
