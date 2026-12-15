@@ -138,12 +138,12 @@ export function ClubScreen({
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="truncate text-lg font-semibold text-paper">{club.name}</h1>
               {club.isUserClub ? (
-                <span className="inline-flex h-[17px] items-center border border-mint/40 bg-mint/10 px-1.5 text-[8px] font-semibold tracking-[0.1em] text-mint">
+                <span className="inline-flex h-[22px] items-center border border-mint/40 bg-mint/10 px-2 text-[12px] font-semibold tracking-[0.08em] text-mint">
                   Your club
                 </span>
               ) : null}
             </div>
-            <p className="mt-0.5 text-[10px] text-faint">
+            <p className="mt-0.5 text-[13px] text-faint">
               {club.nation} · {club.leagueName} ·{" "}
               {club.leaguePosition ? `position ${club.leaguePosition}` : "unplaced"} · reputation{" "}
               {club.reputation}/20
@@ -161,14 +161,14 @@ export function ClubScreen({
           <button
             type="button"
             onClick={() => onNavigate({ kind: "fixtures" })}
-            className="h-7 border border-line bg-ink-850 px-2.5 text-[10px] tracking-[0.08em] text-muted hover:border-mint/40 hover:text-mint"
+            className="h-7 border border-line bg-ink-850 px-2.5 text-[12px] tracking-[0.08em] text-muted hover:border-mint/40 hover:text-mint"
           >
             FIXTURES
           </button>
           <button
             type="button"
             onClick={() => onNavigate({ kind: "league" })}
-            className="h-7 border border-line bg-ink-850 px-2.5 text-[10px] tracking-[0.08em] text-muted hover:border-mint/40 hover:text-mint"
+            className="h-7 border border-line bg-ink-850 px-2.5 text-[12px] tracking-[0.08em] text-muted hover:border-mint/40 hover:text-mint"
           >
             LEAGUE TABLE
           </button>
@@ -191,17 +191,17 @@ export function ClubScreen({
         >
           {saveError ? <ErrorBlock message={saveError} /> : null}
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Club name
               <input
                 value={editor.name}
                 onChange={(event) =>
                   setEditor((current) => (current ? { ...current, name: event.target.value } : current))
                 }
-                className="h-7 border border-line bg-ink-950 px-2 text-[11px] tracking-normal text-paper outline-none focus:border-gold/50"
+                className="h-7 border border-line bg-ink-950 px-2 text-[13px] tracking-normal text-paper outline-none focus:border-gold/50"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Short name
               <input
                 value={editor.shortName}
@@ -209,10 +209,10 @@ export function ClubScreen({
                 onChange={(event) =>
                   setEditor((current) => (current ? { ...current, shortName: event.target.value } : current))
                 }
-                className="h-7 border border-line bg-ink-950 px-2 text-[11px] tracking-normal text-paper outline-none focus:border-gold/50"
+                className="h-7 border border-line bg-ink-950 px-2 text-[13px] tracking-normal text-paper outline-none focus:border-gold/50"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Reputation (1–20)
               <input
                 type="number"
@@ -222,10 +222,10 @@ export function ClubScreen({
                 onChange={(event) =>
                   setEditor((current) => (current ? { ...current, reputation: Number(event.target.value) } : current))
                 }
-                className="h-7 border border-line bg-ink-950 px-2 text-right tabnum text-[11px] text-paper outline-none focus:border-gold/50"
+                className="h-7 border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-gold/50"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Balance
               <input
                 type="number"
@@ -234,10 +234,10 @@ export function ClubScreen({
                 onChange={(event) =>
                   setEditor((current) => (current ? { ...current, balance: Number(event.target.value) } : current))
                 }
-                className="h-7 border border-line bg-ink-950 px-2 text-right tabnum text-[11px] text-paper outline-none focus:border-gold/50"
+                className="h-7 border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-gold/50"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Weekly wage budget
               <input
                 type="number"
@@ -246,20 +246,20 @@ export function ClubScreen({
                 onChange={(event) =>
                   setEditor((current) => (current ? { ...current, wageBudget: Number(event.target.value) } : current))
                 }
-                className="h-7 border border-line bg-ink-950 px-2 text-right tabnum text-[11px] text-paper outline-none focus:border-gold/50"
+                className="h-7 border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-gold/50"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Stadium name
               <input
                 value={editor.stadiumName}
                 onChange={(event) =>
                   setEditor((current) => (current ? { ...current, stadiumName: event.target.value } : current))
                 }
-                className="h-7 border border-line bg-ink-950 px-2 text-[11px] tracking-normal text-paper outline-none focus:border-gold/50"
+                className="h-7 border border-line bg-ink-950 px-2 text-[13px] tracking-normal text-paper outline-none focus:border-gold/50"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[10px] text-faint">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
               Capacity
               <input
                 type="number"
@@ -268,11 +268,11 @@ export function ClubScreen({
                 onChange={(event) =>
                   setEditor((current) => (current ? { ...current, stadiumCapacity: Number(event.target.value) } : current))
                 }
-                className="h-7 border border-line bg-ink-950 px-2 text-right tabnum text-[11px] text-paper outline-none focus:border-gold/50"
+                className="h-7 border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-gold/50"
               />
             </label>
             <div className="grid grid-cols-2 gap-2">
-              <label className="flex flex-col gap-1 text-[10px] text-faint">
+              <label className="flex flex-col gap-1 text-[13px] text-faint">
                 Primary
                 <span className="flex items-center gap-1">
                   <input
@@ -288,11 +288,11 @@ export function ClubScreen({
                     onChange={(event) =>
                       setEditor((current) => (current ? { ...current, primaryColor: event.target.value } : current))
                     }
-                    className="h-7 min-w-0 flex-1 border border-line bg-ink-950 px-1 text-[10px] tabnum text-paper outline-none focus:border-gold/50"
+                    className="h-7 min-w-0 flex-1 border border-line bg-ink-950 px-1 text-[13px] tabnum text-paper outline-none focus:border-gold/50"
                   />
                 </span>
               </label>
-              <label className="flex flex-col gap-1 text-[10px] text-faint">
+              <label className="flex flex-col gap-1 text-[13px] text-faint">
                 Secondary
                 <span className="flex items-center gap-1">
                   <input
@@ -308,21 +308,21 @@ export function ClubScreen({
                     onChange={(event) =>
                       setEditor((current) => (current ? { ...current, secondaryColor: event.target.value } : current))
                     }
-                    className="h-7 min-w-0 flex-1 border border-line bg-ink-950 px-1 text-[10px] tabnum text-paper outline-none focus:border-gold/50"
+                    className="h-7 min-w-0 flex-1 border border-line bg-ink-950 px-1 text-[13px] tabnum text-paper outline-none focus:border-gold/50"
                   />
                 </span>
               </label>
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-2">
-            <p className="text-[10px] leading-relaxed text-faint">
+            <p className="text-[13px] leading-relaxed text-faint">
               Balance is the club&apos;s spendable cash. Colours use hex values.
             </p>
             <button
               type="button"
               onClick={() => void saveEditor()}
               disabled={saving}
-              className="h-7 border border-gold/50 bg-gold/15 px-3 text-[10px] font-semibold tracking-[0.1em] text-gold hover:bg-gold/25 disabled:opacity-50"
+              className="h-7 border border-gold/50 bg-gold/15 px-3 text-[12px] font-semibold tracking-[0.1em] text-gold hover:bg-gold/25 disabled:opacity-50"
             >
               {saving ? "Saving…" : "Apply changes"}
             </button>
@@ -332,25 +332,25 @@ export function ClubScreen({
 
       <Panel
         title={`Squad · ${club.players.length}`}
-        right={<span className="text-[9px] text-faint">{club.leagueName.toUpperCase()}</span>}
+        right={<span className="text-[12px] text-faint">{club.leagueName.toUpperCase()}</span>}
         className="min-h-0"
         bodyClassName="overflow-auto"
       >
-        <table className="w-full min-w-[900px] border-collapse text-left text-[11px]">
+        <table className="w-full min-w-[900px] border-collapse text-left text-[13px]">
           <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
             <tr>
-              <th className="h-8 w-10 px-2 text-center text-[10px] font-medium tracking-[0.12em] text-faint">#</th>
-              <th className="h-8 px-2 text-[10px] font-medium tracking-[0.12em] text-faint">PLAYER</th>
-              <th className="h-8 px-2 text-center text-[10px] font-medium tracking-[0.12em] text-faint">POS</th>
-              <th className="h-8 px-2 text-right text-[10px] font-medium tracking-[0.12em] text-faint">AGE</th>
-              <th className="h-8 px-2 text-[10px] font-medium tracking-[0.12em] text-faint">CONDITION</th>
-              <th className="h-8 px-2 text-center text-[10px] font-medium tracking-[0.12em] text-faint">MORALE</th>
-              <th className="h-8 px-2 text-center text-[10px] font-medium tracking-[0.12em] text-faint">FORM</th>
-              <th className="h-8 px-2 text-right text-[10px] font-medium tracking-[0.12em] text-faint">APPS</th>
-              <th className="h-8 px-2 text-right text-[10px] font-medium tracking-[0.12em] text-faint">GLS</th>
-              <th className="h-8 px-2 text-right text-[10px] font-medium tracking-[0.12em] text-faint">RAT</th>
-              <th className="h-8 px-2 text-right text-[10px] font-medium tracking-[0.12em] text-faint">VALUE</th>
-              <th className="h-8 px-2 text-right text-[10px] font-medium tracking-[0.12em] text-faint">CONTRACT</th>
+              <th className="h-8 w-10 px-2 text-center text-[12px] font-semibold tracking-[0.12em] text-faint">#</th>
+              <th className="h-8 px-2 text-[12px] font-semibold tracking-[0.12em] text-faint">PLAYER</th>
+              <th className="h-8 px-2 text-center text-[12px] font-semibold tracking-[0.12em] text-faint">POS</th>
+              <th className="h-8 px-2 text-right text-[12px] font-semibold tracking-[0.12em] text-faint">AGE</th>
+              <th className="h-8 px-2 text-[12px] font-semibold tracking-[0.12em] text-faint">CONDITION</th>
+              <th className="h-8 px-2 text-center text-[12px] font-semibold tracking-[0.12em] text-faint">MORALE</th>
+              <th className="h-8 px-2 text-center text-[12px] font-semibold tracking-[0.12em] text-faint">FORM</th>
+              <th className="h-8 px-2 text-right text-[12px] font-semibold tracking-[0.12em] text-faint">APPS</th>
+              <th className="h-8 px-2 text-right text-[12px] font-semibold tracking-[0.12em] text-faint">GLS</th>
+              <th className="h-8 px-2 text-right text-[12px] font-semibold tracking-[0.12em] text-faint">RAT</th>
+              <th className="h-8 px-2 text-right text-[12px] font-semibold tracking-[0.12em] text-faint">VALUE</th>
+              <th className="h-8 px-2 text-right text-[12px] font-semibold tracking-[0.12em] text-faint">CONTRACT</th>
             </tr>
           </thead>
           <tbody>
@@ -363,7 +363,7 @@ export function ClubScreen({
                 )}
                 onClick={() => onNavigate({ kind: "player", playerId: player.id })}
               >
-                <td className={cn("px-2 text-center text-[10px] tabnum", starters.has(player.id) ? "border-l-2 border-l-mint text-mint" : "text-faint")}>
+                <td className={cn("px-2 text-center text-[13px] tabnum", starters.has(player.id) ? "border-l-2 border-l-mint text-mint" : "text-faint")}>
                   {player.squadNumber ?? "—"}
                 </td>
                 <td className="max-w-52 px-2">
@@ -392,7 +392,7 @@ export function ClubScreen({
                   {player.averageRating && player.averageRating > 0 ? player.averageRating.toFixed(2) : "—"}
                 </td>
                 <td className="px-2 text-right tabnum text-gold">{formatMoney(player.value)}</td>
-                <td className="px-2 text-right text-[10px] tabnum text-faint">
+                <td className="px-2 text-right text-[13px] tabnum text-faint">
                   {formatDate(player.contractExpires)}
                 </td>
               </tr>

@@ -99,7 +99,7 @@ export function FixturesScreen({
           <h1 className="mt-0.5 text-[22px] font-semibold tracking-[-0.02em] text-paper">
             {scope === "club" ? "My club season" : "League matchdays"}
           </h1>
-          <p className="mt-1 text-[11px] tabnum text-muted">
+          <p className="mt-1 text-[13px] tabnum text-muted">
             {league?.name ?? "League"} · {clubFixtures.length} club fixtures
             {nextFixture ? ` · next ${formatShortDate(nextFixture.dateIso)}` : " · season complete"}
           </p>
@@ -113,12 +113,12 @@ export function FixturesScreen({
             value={scope}
             onChange={setScope}
           />
-          <label className="flex items-center gap-2 text-[10px] text-faint">
+          <label className="flex items-center gap-2 text-[13px] text-faint">
             Division
             <select
               value={leagueId}
               onChange={(event) => setLeagueId(Number(event.target.value))}
-              className="h-8 rounded-md border border-line bg-ink-900 px-2 text-[11px] text-paper outline-none focus:border-emerald-400/40"
+              className="h-8 rounded-md border border-line bg-ink-900 px-2 text-[13px] text-paper outline-none focus:border-emerald-400/40"
             >
               {leagues.map((entry) => (
                 <option key={entry.id} value={entry.id}>
@@ -140,7 +140,7 @@ export function FixturesScreen({
           value={filter}
           onChange={setFilter}
         />
-        <span className="text-[10px] text-faint">
+        <span className="text-[13px] text-faint">
           {total} fixtures · {fixtures.filter((fixture) => fixture.played).length} played
         </span>
       </div>
@@ -160,22 +160,22 @@ export function FixturesScreen({
             }
           />
         ) : (
-          <table className="w-full min-w-[640px] border-collapse text-left text-[11px]">
+          <table className="w-full min-w-[640px] border-collapse text-left text-[13px]">
             <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
               <tr>
-                <th className="h-8 w-[82px] px-2 text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                <th className="h-8 w-[82px] px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                   Date
                 </th>
-                <th className="h-8 px-2 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                <th className="h-8 px-2 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                   Home
                 </th>
-                <th className="h-8 w-[78px] px-2 text-center text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                <th className="h-8 w-[78px] px-2 text-center text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                   Score
                 </th>
-                <th className="h-8 px-2 text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                <th className="h-8 px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                   Away
                 </th>
-                <th className="h-8 w-[54px] px-2 text-right text-[10px] font-medium uppercase tracking-[0.12em] text-faint">
+                <th className="h-8 w-[54px] px-2 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                   Venue
                 </th>
               </tr>
@@ -217,7 +217,7 @@ function MatchdayGroup({
       <tr>
         <td
           colSpan={5}
-          className="h-7 border-y border-line bg-ink-950/45 px-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-faint"
+          className="h-7 border-y border-line bg-ink-950/45 px-2 text-[12px] font-semibold uppercase tracking-[0.16em] text-faint"
         >
           Matchday {matchday}
         </td>
@@ -239,10 +239,10 @@ function MatchdayGroup({
               if (clickable) onNavigate({ kind: "match", fixtureId: fixture.id });
             }}
           >
-            <td className="px-2 text-[10px] tabnum text-faint">{formatShortDate(fixture.dateIso)}</td>
+            <td className="px-2 text-[13px] tabnum text-faint">{formatShortDate(fixture.dateIso)}</td>
             <td className="px-2 text-right">
               <div className="flex items-center justify-end gap-2">
-                <span className="w-8 shrink-0 text-[9px] tabnum text-faint">{fixture.homeShort}</span>
+                <span className="w-8 shrink-0 text-[12px] tabnum text-faint">{fixture.homeShort}</span>
                 <EntityLink
                   kind="club"
                   id={fixture.homeClubId}
@@ -263,7 +263,7 @@ function MatchdayGroup({
                   {fixture.awayGoals}
                 </span>
               ) : (
-                <span className="inline-flex min-w-[56px] items-center justify-center rounded border border-line/60 bg-ink-900 px-1.5 py-0.5 text-[10px] text-faint">
+                <span className="inline-flex min-w-[56px] items-center justify-center rounded border border-line/60 bg-ink-900 px-1.5 py-0.5 text-[13px] text-faint">
                   v
                 </span>
               )}
@@ -280,10 +280,10 @@ function MatchdayGroup({
                     isUser && fixture.awayClubId === userClubId && "font-medium text-emerald-200",
                   )}
                 />
-                <span className="w-8 shrink-0 text-[9px] tabnum text-faint">{fixture.awayShort}</span>
+                <span className="w-8 shrink-0 text-[12px] tabnum text-faint">{fixture.awayShort}</span>
               </div>
             </td>
-            <td className="px-2 text-right text-[10px] uppercase tracking-[0.08em] text-faint">
+            <td className="px-2 text-right text-[12px] uppercase tracking-[0.08em] text-faint">
               {isUser ? (fixture.homeClubId === userClubId ? "Home" : "Away") : "—"}
             </td>
           </tr>

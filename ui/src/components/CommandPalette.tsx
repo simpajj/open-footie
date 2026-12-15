@@ -207,7 +207,7 @@ export function CommandPalette({
           {entries.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-1 py-12 text-center">
               <p className="text-[13px] font-medium text-paper">No matches</p>
-              <p className="text-[11px] text-muted">Try a player surname, club name, or division.</p>
+              <p className="text-[13px] text-muted">Try a player surname, club name, or division.</p>
             </div>
           ) : (
             <ul className="space-y-0.5">
@@ -230,7 +230,7 @@ export function CommandPalette({
                 return (
                   <li key={entry.key}>
                     {section ? (
-                      <p className="px-2.5 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-faint">
+                      <p className="px-2.5 pb-1 pt-2 text-[12px] font-semibold uppercase tracking-[0.16em] text-faint">
                         {section}
                       </p>
                     ) : null}
@@ -255,19 +255,19 @@ export function CommandPalette({
                         {Icon ? (
                           <Icon size={14} />
                         ) : (
-                          <span className="text-[9px] font-semibold">{worldItem?.badge}</span>
+                          <span className="text-[12px] font-semibold">{worldItem?.badge}</span>
                         )}
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[12px] text-paper">
                           {actionItem ? actionItem.label : worldItem?.label}
                         </span>
-                        <span className="block truncate text-[10px] text-muted">
+                        <span className="block truncate text-[13px] text-muted">
                           {actionItem ? actionItem.detail : worldItem?.sublabel}
                         </span>
                       </span>
                       {worldItem ? (
-                        <span className="shrink-0 rounded border border-line bg-ink-800 px-1.5 py-0.5 text-[10px] uppercase tracking-[0.08em] text-faint">
+                        <span className="shrink-0 rounded border border-line bg-ink-800 px-1.5 py-0.5 text-[12px] uppercase tracking-[0.08em] text-faint">
                           {worldItem.kind}
                         </span>
                       ) : null}
@@ -279,7 +279,7 @@ export function CommandPalette({
           )}
         </div>
 
-        <div className="flex h-9 shrink-0 items-center justify-between border-t border-line px-3 text-[10px] text-faint">
+        <div className="flex h-9 shrink-0 items-center justify-between border-t border-line px-3 text-[13px] text-faint">
           <span className="flex items-center gap-3">
             <span className="flex items-center gap-1">
               <Kbd>↑</Kbd>

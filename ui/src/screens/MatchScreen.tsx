@@ -89,14 +89,14 @@ export function MatchScreen({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-[13px] font-semibold tracking-[0.18em] text-paper">Match report</h1>
-          <p className="mt-0.5 text-[10px] tabnum text-faint">
+          <p className="mt-0.5 text-[13px] tabnum text-faint">
             {report.leagueName} · Matchday {fixture.matchday} · {formatDate(fixture.dateIso)} ·{" "}
             {report.venue}
           </p>
         </div>
         <div className="flex items-center gap-2">
           {fixture.isUserFixture ? (
-            <span className="inline-flex h-7 items-center border border-mint/40 bg-mint/10 px-2 text-[9px] font-semibold tracking-[0.1em] text-mint">
+            <span className="inline-flex h-7 items-center border border-mint/40 bg-mint/10 px-2 text-[12px] font-semibold tracking-[0.1em] text-mint">
               YOUR MATCH
             </span>
           ) : null}
@@ -104,7 +104,7 @@ export function MatchScreen({
             <button
               type="button"
               onClick={() => onNavigate({ kind: "pre_match", fixtureId })}
-              className="h-7 border border-mint/60 bg-mint/15 px-3 text-[10px] font-semibold tracking-[0.12em] text-mint hover:bg-mint/25"
+              className="h-7 border border-mint/60 bg-mint/15 px-3 text-[12px] font-semibold tracking-[0.12em] text-mint hover:bg-mint/25"
             >
               PLAY MATCH
             </button>
@@ -112,7 +112,7 @@ export function MatchScreen({
           <button
             type="button"
             onClick={() => onNavigate({ kind: "fixtures" })}
-            className="h-7 border border-line bg-ink-850 px-2.5 text-[10px] tracking-[0.08em] text-muted hover:border-mint/40 hover:text-mint"
+            className="h-7 border border-line bg-ink-850 px-2.5 text-[12px] tracking-[0.08em] text-muted hover:border-mint/40 hover:text-mint"
           >
             ALL FIXTURES
           </button>
@@ -140,7 +140,7 @@ export function MatchScreen({
             ) : (
               <p className="text-2xl font-semibold tracking-[0.2em] text-faint">VS</p>
             )}
-            <p className="text-[9px] tracking-[0.18em] text-faint">
+            <p className="text-[12px] tracking-[0.18em] text-faint">
               {fixture.played ? (homeWin ? "Home win" : awayWin ? "Away win" : "Draw") : "Upcoming"}
             </p>
           </div>
@@ -154,7 +154,7 @@ export function MatchScreen({
             onNavigate={onNavigate}
           />
         </div>
-        <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-1 border-t border-line-soft px-3 py-2 text-[9px] tracking-[0.1em] text-faint">
+        <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-1 border-t border-line-soft px-3 py-2 text-[12px] tracking-[0.1em] text-faint">
           <span className="tabnum">{formatDate(fixture.dateIso)}</span>
           <span>{report.venue.toUpperCase()}</span>
           <span>{report.leagueName.toUpperCase()}</span>
@@ -168,20 +168,20 @@ export function MatchScreen({
         <Panel title="Home form" bodyClassName="p-3">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <p className="text-[10px] text-faint">Last five</p>
+              <p className="text-[13px] text-faint">Last five</p>
               <FormPills results={report.home.form} className="mt-1" empty="No matches played" />
             </div>
             <div className="text-right">
-              <p className="text-[10px] text-faint">League position</p>
+              <p className="text-[13px] text-faint">League position</p>
               <p className="text-lg font-semibold tabnum text-paper">
                 {report.home.position ? ordinal(report.home.position) : "—"}
               </p>
             </div>
           </div>
           <div className="mt-3 border-t border-line-soft pt-2">
-            <p className="text-[9px] tracking-[0.14em] text-faint">Top scorer</p>
+            <p className="text-[12px] tracking-[0.14em] text-faint">Top scorer</p>
             {report.home.topScorer ? (
-              <div className="mt-1 flex items-center justify-between gap-2 text-[11px]">
+              <div className="mt-1 flex items-center justify-between gap-2 text-[13px]">
                 <EntityLink
                   kind="player"
                   id={report.home.topScorer.playerId}
@@ -191,7 +191,7 @@ export function MatchScreen({
                 <span className="tabnum text-mint">{report.home.topScorer.goals}</span>
               </div>
             ) : (
-              <p className="mt-1 text-[10px] text-faint">No goals yet.</p>
+              <p className="mt-1 text-[13px] text-faint">No goals yet.</p>
             )}
           </div>
         </Panel>
@@ -199,20 +199,20 @@ export function MatchScreen({
         <Panel title="Away form" bodyClassName="p-3">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <p className="text-[10px] text-faint">Last five</p>
+              <p className="text-[13px] text-faint">Last five</p>
               <FormPills results={report.away.form} className="mt-1" empty="No matches played" />
             </div>
             <div className="text-right">
-              <p className="text-[10px] text-faint">League position</p>
+              <p className="text-[13px] text-faint">League position</p>
               <p className="text-lg font-semibold tabnum text-paper">
                 {report.away.position ? ordinal(report.away.position) : "—"}
               </p>
             </div>
           </div>
           <div className="mt-3 border-t border-line-soft pt-2">
-            <p className="text-[9px] tracking-[0.14em] text-faint">Top scorer</p>
+            <p className="text-[12px] tracking-[0.14em] text-faint">Top scorer</p>
             {report.away.topScorer ? (
-              <div className="mt-1 flex items-center justify-between gap-2 text-[11px]">
+              <div className="mt-1 flex items-center justify-between gap-2 text-[13px]">
                 <EntityLink
                   kind="player"
                   id={report.away.topScorer.playerId}
@@ -222,7 +222,7 @@ export function MatchScreen({
                 <span className="tabnum text-mint">{report.away.topScorer.goals}</span>
               </div>
             ) : (
-              <p className="mt-1 text-[10px] text-faint">No goals yet.</p>
+              <p className="mt-1 text-[13px] text-faint">No goals yet.</p>
             )}
           </div>
         </Panel>
@@ -232,14 +232,14 @@ export function MatchScreen({
         {report.recentMeetings.length === 0 ? (
           <EmptyState title="First meeting" body="These clubs have not met earlier in the loaded season." />
         ) : (
-          <table className="w-full min-w-[560px] border-collapse text-left text-[11px]">
+          <table className="w-full min-w-[560px] border-collapse text-left text-[13px]">
             <thead className="bg-ink-850">
               <tr>
-                <th className="h-8 px-2 text-[10px] font-medium tracking-[0.12em] text-faint">DATE</th>
-                <th className="h-8 px-2 text-right text-[10px] font-medium tracking-[0.12em] text-faint">HOME</th>
-                <th className="h-8 w-20 px-2 text-center text-[10px] font-medium tracking-[0.12em] text-faint">SCORE</th>
-                <th className="h-8 px-2 text-[10px] font-medium tracking-[0.12em] text-faint">AWAY</th>
-                <th className="h-8 w-16 px-2 text-right text-[10px] font-medium tracking-[0.12em] text-faint">MD</th>
+                <th className="h-8 px-2 text-[12px] font-semibold tracking-[0.12em] text-faint">DATE</th>
+                <th className="h-8 px-2 text-right text-[12px] font-semibold tracking-[0.12em] text-faint">HOME</th>
+                <th className="h-8 w-20 px-2 text-center text-[12px] font-semibold tracking-[0.12em] text-faint">SCORE</th>
+                <th className="h-8 px-2 text-[12px] font-semibold tracking-[0.12em] text-faint">AWAY</th>
+                <th className="h-8 w-16 px-2 text-right text-[12px] font-semibold tracking-[0.12em] text-faint">MD</th>
               </tr>
             </thead>
             <tbody>
@@ -249,7 +249,7 @@ export function MatchScreen({
                   className="h-[30px] cursor-pointer border-b border-line-soft/60 hover:bg-mint/[0.045]"
                   onClick={() => onNavigate({ kind: "match", fixtureId: meeting.id })}
                 >
-                  <td className="px-2 text-[10px] tabnum text-faint">{formatDate(meeting.dateIso)}</td>
+                  <td className="px-2 text-[13px] tabnum text-faint">{formatDate(meeting.dateIso)}</td>
                   <td className="px-2 text-right">
                     <EntityLink
                       kind="club"
@@ -269,7 +269,7 @@ export function MatchScreen({
                       onNavigate={onNavigate}
                     />
                   </td>
-                  <td className="px-2 text-right text-[10px] tabnum text-faint">{meeting.matchday}</td>
+                  <td className="px-2 text-right text-[13px] tabnum text-faint">{meeting.matchday}</td>
                 </tr>
               ))}
             </tbody>
@@ -277,7 +277,7 @@ export function MatchScreen({
         )}
       </Panel>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-faint">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-faint">
         <span>
           {fixture.played
             ? `${fixture.homeName} ${fixture.homeGoals}–${fixture.awayGoals} ${fixture.awayName}`
@@ -312,15 +312,15 @@ function MatchTeamLink({
         side === "home" ? "items-start text-left" : "items-end text-right",
       )}
     >
-      <span className="text-[9px] tabnum tracking-[0.16em] text-faint">{short}</span>
+      <span className="text-[12px] tabnum tracking-[0.16em] text-faint">{short}</span>
       <EntityLink
         kind="club"
         id={clubId}
         label={name}
         onNavigate={onNavigate}
-        className="max-w-full text-base font-semibold"
+        className="max-w-full text-base font-medium"
       />
-      <span className="text-[10px] text-faint">
+      <span className="text-[13px] text-faint">
         {position ? `${position}${position === 1 ? "ST" : position === 2 ? "ND" : position === 3 ? "RD" : "TH"} in the table` : "Unplaced"}
       </span>
       <FormPills results={form} empty="No form" />
@@ -359,7 +359,7 @@ function LiveStatsPanel({ live }: { live: LiveMatch }) {
   return (
     <Panel
       title="Match statistics"
-      right={<span className="text-[9px] tracking-[0.1em] text-faint">90 MINUTES</span>}
+      right={<span className="text-[12px] tracking-[0.1em] text-faint">90 MINUTES</span>}
       bodyClassName="p-3"
     >
       <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -367,7 +367,7 @@ function LiveStatsPanel({ live }: { live: LiveMatch }) {
           {rows.map((row) => (
             <div
               key={row.label}
-              className="flex h-[24px] items-center justify-between border-b border-line-soft/60 text-[10px]"
+              className="flex h-[24px] items-center justify-between border-b border-line-soft/60 text-[13px]"
             >
               <span className="w-12 tabnum text-paper">{row.home}</span>
               <span className="tracking-[0.1em] text-faint">{row.label}</span>
@@ -393,12 +393,12 @@ function RatingTop({
 }) {
   return (
     <div className="min-w-0">
-      <p className="truncate text-[8px] tracking-[0.12em] text-faint">{team.toUpperCase()}</p>
+      <p className="truncate text-[12px] tracking-[0.12em] text-faint">{team.toUpperCase()}</p>
       <div className="mt-1 divide-y divide-line-soft/50">
         {players.map((player) => (
-          <div key={player.id} className="flex h-[21px] items-center gap-1 text-[9px]">
+          <div key={player.id} className="flex h-[24px] items-center gap-1 text-[12px]">
             <span className="min-w-0 flex-1 truncate text-muted">{player.name}</span>
-            <span className="text-[8px] tabnum text-faint">{player.position}</span>
+            <span className="text-[12px] tabnum text-faint">{player.position}</span>
             <span className={cn("w-7 text-right tabnum", ratingClass(player.rating ?? 0))}>
               {player.rating == null ? "—" : player.rating.toFixed(1)}
             </span>

@@ -8,10 +8,11 @@ use std::collections::HashMap;
 
 use db::WorldPackFiles;
 use serde::{Deserialize, Serialize};
-use sim_core::{Club, Game, MatchTeam, Player, Position, PositionGroup, TeamSide};
+use sim_core::{Club, Game, MatchPlayer, MatchTeam, Player, Position, PositionGroup, TeamSide};
 use specta::Type;
 
 use crate::career_dto;
+use crate::live_dto;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -24,6 +25,7 @@ pub struct MatchPreviewPlayerView {
     pub condition: u8,
     /// 1-20, with 10 neutral.
     pub form: u8,
+    pub injured: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -37,7 +39,11 @@ pub struct MatchPreviewSideView {
     pub league_position: Option<u16>,
     pub form: Vec<String>,
     pub formation: String,
+    pub mentality: String,
+    pub passing: String,
+    pub pressing: String,
     pub xi: Vec<MatchPreviewPlayerView>,
+    pub bench: Vec<MatchPreviewPlayerView>,
 }
 
 /// Everything the pre-match screen needs without creating a live session.
@@ -55,18 +61,32 @@ pub struct MatchPreviewView {
     pub away: MatchPreviewSideView,
 }
 
-fn preview_xi(team: &MatchTeam) -> Vec<MatchPreviewPlayerView> {
+fn preview_player(game: &Game, player: &MatchPlayer) -> MatchPreviewPlayerView {
+    MatchPreviewPlayerView {
+        id: player.id,
+        name: player.name.clone(),
+        position: player.position.code().to_string(),
+        position_group: position_group_code(player.position).to_string(),
+        condition: player.fitness,
+        form: player.form,
+        injured: game.is_injured(player.id),
+    }
+}
+
+fn preview_xi(game: &Game, team: &MatchTeam) -> Vec<MatchPreviewPlayerView> {
     team.starters
         .iter()
         .filter_map(|player_id| team.player(*player_id))
-        .map(|player| MatchPreviewPlayerView {
-            id: player.id,
-            name: player.name.clone(),
-            position: player.position.code().to_string(),
-            position_group: position_group_code(player.position).to_string(),
-            condition: player.fitness,
-            form: player.form,
-        })
+        .map(|player| preview_player(game, player))
+        .collect()
+}
+
+fn preview_bench(game: &Game, team: &MatchTeam) -> Vec<MatchPreviewPlayerView> {
+    let starters: std::collections::HashSet<u32> = team.starters.iter().copied().collect();
+    team.players
+        .iter()
+        .filter(|player| !starters.contains(&player.id))
+        .map(|player| preview_player(game, player))
         .collect()
 }
 
@@ -82,6 +102,7 @@ fn preview_side(
     let position = game
         .league_table(league_id)
         .and_then(|table| table.position_of(team.club_id));
+    let tactics = live_dto::tactics_view(team.tactics);
     MatchPreviewSideView {
         club_id: team.club_id,
         name: team.name.clone(),
@@ -90,8 +111,12 @@ fn preview_side(
         secondary_color: secondary.to_string(),
         league_position: position,
         form: career_dto::form_for(game, team.club_id, league_id, date),
-        formation: team.tactics.formation.code().to_string(),
-        xi: preview_xi(team),
+        formation: tactics.formation,
+        mentality: tactics.mentality,
+        passing: tactics.passing,
+        pressing: tactics.pressing,
+        xi: preview_xi(game, team),
+        bench: preview_bench(game, team),
     }
 }
 
@@ -879,6 +904,10 @@ mod tests {
         assert_eq!(preview.fixture_id, fixture_id);
         assert_eq!(preview.home.xi.len(), 11);
         assert_eq!(preview.away.xi.len(), 11);
+        assert!(!preview.home.bench.is_empty());
+        assert!(!preview.away.bench.is_empty());
+        assert!(!preview.home.mentality.is_empty());
+        assert!(!preview.away.pressing.is_empty());
         assert!(preview.home.form.len() <= 5);
         assert!(preview.away.form.len() <= 5);
         assert!(!preview.league_name.is_empty());

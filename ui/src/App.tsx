@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { commands, events } from "./bindings";
 import { CommandPalette } from "./components/CommandPalette";
@@ -26,6 +26,7 @@ import type {
   Fixture,
   InboxItem,
   LeagueSummary,
+  LiveMatch,
   LeagueTable,
   PlayerSummary,
   SaveSummary,
@@ -75,6 +76,28 @@ type TacticsChange = {
   lineup: number[] | null;
 };
 
+type ActiveMatch = {
+  fixtureId: number;
+  minute: number;
+  homeScore: number;
+  awayScore: number;
+  paused: boolean;
+  finished: boolean;
+  committed: boolean;
+};
+
+function activeMatchFromLive(live: LiveMatch): ActiveMatch {
+  return {
+    fixtureId: live.fixtureId,
+    minute: live.minute,
+    homeScore: live.home.score,
+    awayScore: live.away.score,
+    paused: live.paused,
+    finished: live.finished,
+    committed: live.committed,
+  };
+}
+
 function isTypingTarget(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLInputElement ||
@@ -113,6 +136,65 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [saves, setSaves] = useState<SaveSummary[]>([]);
   const [savesLoading, setSavesLoading] = useState(true);
+  const [activeMatch, setActiveMatch] = useState<ActiveMatch | null>(null);
+
+  const activeMatchRef = useRef<ActiveMatch | null>(null);
+  const previousRouteKindRef = useRef(route.kind);
+
+  const updateActiveMatch = useCallback((live: LiveMatch) => {
+    const snapshot = activeMatchFromLive(live);
+    if (snapshot.committed || snapshot.finished) {
+      setActiveMatch(null);
+      return;
+    }
+    setActiveMatch((current) => {
+      if (
+        current &&
+        current.fixtureId === snapshot.fixtureId &&
+        current.minute === snapshot.minute &&
+        current.homeScore === snapshot.homeScore &&
+        current.awayScore === snapshot.awayScore &&
+        current.paused === snapshot.paused &&
+        current.finished === snapshot.finished &&
+        current.committed === snapshot.committed
+      ) {
+        return current;
+      }
+      return snapshot;
+    });
+  }, []);
+
+  useEffect(() => {
+    activeMatchRef.current = activeMatch;
+  }, [activeMatch]);
+
+  // Leaving a live match freezes the clock server-side and keeps the active
+  // match indicator alive so Return to Match reopens the exact session.
+  useEffect(() => {
+    const wasLive = previousRouteKindRef.current === "live";
+    previousRouteKindRef.current = route.kind;
+    if (!wasLive || route.kind === "live") return;
+    const current = activeMatchRef.current;
+    if (!current || current.finished || current.committed || current.paused) return;
+    void commands
+      .pauseLiveMatch()
+      .then((view) => updateActiveMatch(view))
+      .catch(() => undefined);
+  }, [route.kind, updateActiveMatch]);
+
+  // A kicked-off fixture always returns to the live screen, never the pre-match
+  // team sheet.
+  useEffect(() => {
+    if (
+      route.kind === "pre_match" &&
+      activeMatch &&
+      activeMatch.fixtureId === route.fixtureId &&
+      !activeMatch.finished &&
+      !activeMatch.committed
+    ) {
+      push({ kind: "live", fixtureId: route.fixtureId });
+    }
+  }, [route, activeMatch, push]);
 
   const refreshGame = useCallback(async (): Promise<AppStatus> => {
     const nextStatus = await commands.getAppStatus();
@@ -169,6 +251,7 @@ export default function App() {
         await commands.loadGame(saveId);
         const nextStatus = await refreshGame();
         setLastReport(null);
+        setActiveMatch(null);
         setCareerActive(true);
         reset(nextStatus.engine.unreadInbox > 0 ? { kind: "inbox" } : { kind: "squad" });
       } catch (cause) {
@@ -186,6 +269,7 @@ export default function App() {
     try {
       await refreshGame();
       setLastReport(null);
+      setActiveMatch(null);
       setCareerActive(true);
       reset({ kind: "inbox" });
       await loadSaves();
@@ -295,22 +379,34 @@ export default function App() {
         market.negotiations.some((negotiation) => negotiation.status === "countered")),
   );
 
+  const returnToMatch = Boolean(activeMatch && !inLiveMatch);
+  const activeMatchLabel =
+    activeMatch && !inLiveMatch
+      ? `Return to Match · ${activeMatch.minute}' (${activeMatch.homeScore}–${activeMatch.awayScore})`
+      : null;
   const continueLabel = inLiveMatch
     ? "Matchday live"
-    : inPreMatch
-      ? "Pre-match ready"
-      : urgent
-      ? "Action required"
-      : pendingFixture
-        ? "Matchday · Kick Off"
-        : nextFixture && engine
-          ? `Continue · Next: ${nextFixture.homeClubId === engine.clubId ? nextFixture.awayName : nextFixture.homeName} (${
-              nextFixture.homeClubId === engine.clubId ? "H" : "A"
-            }) in ${daysBetween(engine.dateIso, nextFixture.dateIso)}d`
-          : "Continue";
+    : activeMatchLabel
+      ? activeMatchLabel
+      : inPreMatch
+        ? "Pre-match ready"
+        : urgent
+          ? "Action required"
+          : pendingFixture
+            ? "Matchday · Kick Off"
+            : nextFixture && engine
+              ? `Continue · Next: ${nextFixture.homeClubId === engine.clubId ? nextFixture.awayName : nextFixture.homeName} (${
+                  nextFixture.homeClubId === engine.clubId ? "H" : "A"
+                }) in ${daysBetween(engine.dateIso, nextFixture.dateIso)}d`
+              : "Continue";
 
   const onContinue = () => {
-    if (inLiveMatch || inPreMatch) return;
+    if (inLiveMatch) return;
+    if (activeMatch) {
+      push({ kind: "live", fixtureId: activeMatch.fixtureId });
+      return;
+    }
+    if (inPreMatch) return;
     if (urgent) {
       push({ kind: "search", tab: "centre" });
       return;
@@ -427,7 +523,7 @@ export default function App() {
         <Panel title="Desktop bridge" className="w-full max-w-xl">
           <div className="p-5">
             <ErrorBlock message={error ?? "Desktop bridge not detected."} />
-            <p className="mt-3 text-[11px] leading-relaxed text-muted">
+            <p className="mt-3 text-[13px] leading-relaxed text-muted">
               Launch the desktop app with <code className="rounded bg-ink-800 px-1">cargo tauri dev</code>.
               The Vite preview alone cannot reach the simulation.
             </p>
@@ -552,7 +648,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => void startCareer()}
-              className="mt-3 h-8 rounded-md border border-emerald-400/40 bg-emerald-400/10 px-3 text-[11px] text-emerald-300 hover:bg-emerald-400/20"
+              className="mt-3 h-8 rounded-md border border-emerald-400/40 bg-emerald-400/10 px-3 text-[13px] text-emerald-300 hover:bg-emerald-400/20"
             >
               Retry
             </button>
@@ -723,8 +819,10 @@ export default function App() {
           <PreMatchScreen
             fixtureId={route.fixtureId}
             onNavigate={push}
+            onMatchStarted={updateActiveMatch}
             onFinished={() => {
               setLastReport(null);
+              setActiveMatch(null);
               void refreshGame().catch((cause: unknown) =>
                 setError(cause instanceof Error ? cause.message : String(cause)),
               );
@@ -736,8 +834,10 @@ export default function App() {
           <LiveMatchScreen
             fixtureId={route.fixtureId}
             onNavigate={push}
+            onMatchState={updateActiveMatch}
             onFinished={() => {
               setLastReport(null);
+              setActiveMatch(null);
               void refreshGame().catch((cause: unknown) =>
                 setError(cause instanceof Error ? cause.message : String(cause)),
               );
@@ -798,7 +898,7 @@ export default function App() {
             <p className="truncate text-[13px] font-semibold leading-tight text-paper">
               {engine?.clubName ?? "OpenFootie"}
             </p>
-            <p className="mt-0.5 truncate text-[10px] text-muted">
+            <p className="mt-0.5 truncate text-[13px] text-muted">
               {engine?.leagueName ?? "—"}
               {engine?.leaguePosition ? ` · ${ordinal(engine.leaguePosition)}` : ""} ·{" "}
               {PHASE_LABELS[engine?.phase ?? "pre_season"]}
@@ -810,13 +910,13 @@ export default function App() {
 
         <div className="hidden min-w-0 items-center gap-6 md:flex">
           <div>
-            <p className="text-[10px] font-medium uppercase tracking-[0.14em] text-faint">Date</p>
+            <p className="text-[12px] font-medium uppercase tracking-[0.14em] text-faint">Date</p>
             <p className="mt-0.5 whitespace-nowrap text-[12px] font-semibold tabnum text-paper">
               {engine?.date ?? "—"}
             </p>
           </div>
           <div className="hidden lg:block">
-            <p className="text-[10px] font-medium uppercase tracking-[0.14em] text-faint">
+            <p className="text-[12px] font-medium uppercase tracking-[0.14em] text-faint">
               Balance
             </p>
             <p className="mt-0.5 whitespace-nowrap text-[12px] font-semibold tabnum text-emerald-300">
@@ -824,7 +924,7 @@ export default function App() {
             </p>
           </div>
           <div className="hidden xl:block">
-            <p className="text-[10px] font-medium uppercase tracking-[0.14em] text-faint">
+            <p className="text-[12px] font-medium uppercase tracking-[0.14em] text-faint">
               Season
             </p>
             <p className="mt-0.5 whitespace-nowrap text-[12px] tabnum text-muted">
@@ -837,18 +937,18 @@ export default function App() {
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
-            className="hidden h-8 items-center gap-2 rounded-md border border-line bg-ink-850 px-2.5 text-[11px] text-muted hover:bg-ink-800 hover:text-paper sm:flex"
+            className="hidden h-8 items-center gap-2 rounded-md border border-line bg-ink-850 px-2.5 text-[13px] text-muted hover:bg-ink-800 hover:text-paper sm:flex"
             title="Command palette (⌘K)"
           >
             <SearchIcon size={13} />
             <span className="hidden lg:inline">Search</span>
-            <span className="rounded border border-line bg-ink-900 px-1 py-0.5 text-[9px] text-faint">
+            <span className="rounded border border-line bg-ink-900 px-1 py-0.5 text-[12px] text-faint">
               ⌘K
             </span>
           </button>
 
           {editorEnabled ? (
-            <span className="hidden h-8 items-center gap-1.5 rounded-md border border-amber-400/30 bg-amber-400/[0.08] px-2.5 text-[10px] font-medium text-amber-300 lg:inline-flex">
+            <span className="hidden h-8 items-center gap-1.5 rounded-md border border-amber-400/30 bg-amber-400/[0.08] px-2.5 text-[13px] font-medium text-amber-300 lg:inline-flex">
               <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
               Editor
             </span>
@@ -857,13 +957,15 @@ export default function App() {
           <button
             type="button"
             onClick={onContinue}
-            disabled={advancing || loading || inLiveMatch || inPreMatch || !status}
-            title="Continue (Space)"
+            disabled={advancing || loading || inLiveMatch || (!activeMatch && inPreMatch) || !status}
+            title={returnToMatch ? "Return to live match" : "Continue (Space)"}
             className={cn(
-              "group flex h-9 max-w-[320px] items-center justify-center gap-2 rounded-md border px-3 text-[11px] font-semibold transition-colors disabled:opacity-50",
-              urgent
-                ? "border-amber-400/45 bg-amber-400/10 text-amber-300 hover:bg-amber-400/20"
-                : "border-emerald-400/45 bg-emerald-400/12 text-emerald-300 hover:bg-emerald-400/20",
+              "group flex h-9 max-w-[360px] items-center justify-center gap-2 rounded-md border px-3 text-[13px] font-semibold transition-colors disabled:opacity-50",
+              returnToMatch
+                ? "border-amber-400/50 bg-amber-400/12 text-amber-200 hover:bg-amber-400/20"
+                : urgent
+                  ? "border-amber-400/45 bg-amber-400/10 text-amber-300 hover:bg-amber-400/20"
+                  : "border-emerald-400/45 bg-emerald-400/12 text-emerald-300 hover:bg-emerald-400/20",
             )}
           >
             {advancing ? (
@@ -872,7 +974,7 @@ export default function App() {
               "Matchday live"
             ) : (
               <>
-                {!urgent ? <PlayIcon size={11} /> : null}
+                {returnToMatch || !urgent ? <PlayIcon size={11} /> : null}
                 <span className="truncate">{continueLabel}</span>
               </>
             )}
@@ -881,8 +983,8 @@ export default function App() {
       </header>
 
       {lastReport ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line bg-ink-900/60 px-4 py-2 text-[11px]">
-          <span className="inline-flex h-[20px] items-center rounded border border-emerald-400/35 bg-emerald-400/10 px-1.5 text-[10px] font-medium text-emerald-300">
+        <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line bg-ink-900/60 px-4 py-2 text-[13px]">
+          <span className="inline-flex h-[22px] items-center rounded border border-emerald-400/35 bg-emerald-400/10 px-2 text-[12px] font-semibold text-emerald-300">
             {lastReport.stop ? STOP_LABELS[lastReport.stop] : "Continue"}
           </span>
           <span className="tabnum text-muted">
@@ -910,13 +1012,22 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  if (lastReport.pendingMatch) {
+                  if (activeMatch) {
+                    push({ kind: "live", fixtureId: activeMatch.fixtureId });
+                  } else if (lastReport.pendingMatch) {
                     push({ kind: "pre_match", fixtureId: lastReport.pendingMatch.fixtureId });
                   }
                 }}
-                className="h-6 rounded border border-emerald-400/40 bg-emerald-400/12 px-2 text-[10px] font-medium text-emerald-300 hover:bg-emerald-400/20"
+                className={cn(
+                  "h-6 rounded border px-2 text-[13px] font-semibold",
+                  activeMatch
+                    ? "border-amber-400/50 bg-amber-400/12 text-amber-200 hover:bg-amber-400/20"
+                    : "border-emerald-400/40 bg-emerald-400/12 font-medium text-emerald-300 hover:bg-emerald-400/20",
+                )}
               >
-                Kick off
+                {activeMatch
+                  ? `Return to Match · ${activeMatch.minute}' (${activeMatch.homeScore}–${activeMatch.awayScore})`
+                  : "Kick off"}
               </button>
             </div>
           ) : null}
@@ -924,7 +1035,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => push({ kind: "inbox" })}
-              className="text-[11px] text-emerald-300/90 hover:text-emerald-300"
+              className="text-[13px] text-emerald-300/90 hover:text-emerald-300"
             >
               {lastReport.newInbox.length} new{" "}
               {lastReport.newInbox.length === 1 ? "story" : "stories"}
@@ -943,7 +1054,7 @@ export default function App() {
       ) : null}
 
       {error && status ? (
-        <div className="shrink-0 border-b border-red-400/25 bg-red-400/[0.05] px-4 py-1.5 text-[11px] text-red-300">
+        <div className="shrink-0 border-b border-red-400/25 bg-red-400/[0.05] px-4 py-1.5 text-[13px] text-red-300">
           {error}
         </div>
       ) : null}
@@ -951,11 +1062,11 @@ export default function App() {
       <div className="flex min-h-0 flex-1">
         <aside className="hidden w-[212px] shrink-0 flex-col border-r border-line bg-ink-900 md:flex">
           <div className="px-3 pb-2 pt-3">
-            <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-faint">Manager</p>
+            <p className="text-[12px] font-medium uppercase tracking-[0.16em] text-faint">Manager</p>
             <p className="mt-1 truncate text-[12px] font-medium text-paper">
               {engine?.managerName ?? "—"}
             </p>
-            <p className="truncate text-[10px] text-muted">
+            <p className="truncate text-[13px] text-muted">
               {engine?.managerNationality || "Nationality unset"} · {engine?.clubName ?? "—"}
             </p>
           </div>
@@ -983,7 +1094,7 @@ export default function App() {
                   {item.badge && item.badge > 0 ? (
                     <span
                       className={cn(
-                        "inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-semibold tabnum",
+                        "inline-flex h-[22px] min-w-[22px] items-center justify-center rounded-full px-1 text-[12px] font-semibold tabnum",
                         item.active
                           ? "bg-emerald-400/20 text-emerald-200"
                           : "bg-ink-800 text-muted",
@@ -999,12 +1110,12 @@ export default function App() {
 
           <div className="mt-auto border-t border-line px-3 py-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] text-faint">Shortlist</span>
-              <span className="text-[11px] tabnum text-muted">{shortlist.size}</span>
+              <span className="text-[13px] text-faint">Shortlist</span>
+              <span className="text-[13px] tabnum text-muted">{shortlist.size}</span>
             </div>
             <div className="mt-1 flex items-center justify-between gap-2">
-              <span className="text-[10px] text-faint">Editor</span>
-              <span className={cn("text-[10px]", editorEnabled ? "text-amber-300" : "text-red-300")}>
+              <span className="text-[13px] text-faint">Editor</span>
+              <span className={cn("text-[13px]", editorEnabled ? "text-amber-300" : "text-red-300")}>
                 {editorEnabled ? "Available" : "Ironman"}
               </span>
             </div>

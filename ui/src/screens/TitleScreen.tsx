@@ -55,10 +55,10 @@ export function TitleScreen({
                     <span className="block text-[12px] font-semibold text-paper">
                       Continue Latest Save
                     </span>
-                    <span className="mt-0.5 block truncate text-[10px] text-muted">
+                    <span className="mt-0.5 block truncate text-[13px] text-muted">
                       {latest.clubName} · {latest.managerName}
                     </span>
-                    <span className="block truncate text-[10px] tabnum text-faint">
+                    <span className="block truncate text-[13px] tabnum text-faint">
                       {latest.seasonLabel} · {formatDate(latest.gameDate)}
                     </span>
                   </span>
@@ -96,8 +96,8 @@ export function TitleScreen({
             {showLoad ? (
               <div className="mt-2 rounded-lg border border-line bg-ink-950/45">
                 <div className="flex items-center justify-between border-b border-line px-3 py-2">
-                  <p className="text-[11px] font-semibold text-paper">Saved careers</p>
-                  <span className="text-[10px] text-faint">{saves.length}</span>
+                  <p className="text-[13px] font-semibold text-paper">Saved careers</p>
+                  <span className="text-[13px] text-faint">{saves.length}</span>
                 </div>
                 {saves.length === 0 ? (
                   <EmptyState title="No saved careers" body="Start a new career to create your first save." />
@@ -114,17 +114,17 @@ export function TitleScreen({
                           <Crest primary="#334155" secondary="#0b0f14" size={26} />
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-[12px] text-paper">{save.name}</span>
-                            <span className="block truncate text-[10px] tabnum text-muted">
+                            <span className="block truncate text-[13px] tabnum text-muted">
                               {save.clubName} · {save.managerName} · {formatDate(save.gameDate)}
                             </span>
                           </span>
                           {save.autoSave ? (
-                            <span className="rounded border border-line px-1.5 py-0.5 text-[9px] text-faint">
+                            <span className="rounded border border-line px-1.5 py-0.5 text-[12px] text-faint">
                               Auto
                             </span>
                           ) : null}
                           {!save.editorEnabled ? (
-                            <span className="rounded border border-red-400/25 px-1.5 py-0.5 text-[9px] text-red-300">
+                            <span className="rounded border border-red-400/25 px-1.5 py-0.5 text-[12px] text-red-300">
                               Ironman
                             </span>
                           ) : null}

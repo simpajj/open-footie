@@ -7,7 +7,9 @@
 use std::sync::{Arc, Mutex};
 
 use db::{LiveMatchRecord, LoadedGame};
-use sim_core::{Game, MatchResult, MatchSession, NewGameConfig};
+use sim_core::{
+    Game, LiveMatchSetup, MatchResult, MatchSession, MatchTeam, NewGameConfig, TeamSide,
+};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::advance;
@@ -21,7 +23,9 @@ use crate::game_dto::{
     LeagueTableView, NewGameRequest, PendingFixtureView, SaveSummaryView, WorldOptionsView,
     WorldSearchResultView,
 };
-use crate::live_dto::{self, LiveMatchView, LiveSubstitutionRequest, LiveTacticsRequest};
+use crate::live_dto::{
+    self, LiveMatchView, LiveSubstitutionRequest, LiveTacticsRequest, StartLiveMatchRequest,
+};
 use crate::operations_dto::{
     self, AcademySquadView, ClubOperationsView, HireStaffRequest, StaffRoleView, StaffView,
     StartFacilityUpgradeRequest,
@@ -242,12 +246,58 @@ pub fn cancel_advance(control: State<'_, Arc<AdvanceControl>>) -> bool {
     control.request_cancel()
 }
 
+/// Apply pre-match-only tactics and lineup adjustments to the in-memory match
+/// setup without touching the career's saved defaults.
+fn prepare_live_setup(
+    game: &Game,
+    request: &StartLiveMatchRequest,
+) -> Result<LiveMatchSetup, String> {
+    let mut setup = game
+        .live_match_setup(request.fixture_id)
+        .map_err(|error| error.to_string())?;
+    if request.tactics.is_none() && request.lineup.is_none() {
+        return Ok(setup);
+    }
+    let side = setup.user_side;
+    let current = match side {
+        TeamSide::Home => &setup.config.home,
+        TeamSide::Away => &setup.config.away,
+    };
+    let tactics = match &request.tactics {
+        Some(request) => live_dto::parse_live_tactics(request)?,
+        None => current.tactics,
+    };
+    let starters = match &request.lineup {
+        Some(lineup) => {
+            if let Some(injured) = lineup.iter().find(|player_id| game.is_injured(**player_id)) {
+                return Err(format!("player {injured} is injured and cannot start"));
+            }
+            lineup.clone()
+        }
+        None => current.starters.clone(),
+    };
+    let updated = MatchTeam::new(
+        current.club_id,
+        current.name.clone(),
+        tactics,
+        current.players.clone(),
+        starters,
+    )
+    .map_err(|error| error.to_string())?;
+    match side {
+        TeamSide::Home => setup.config.home = updated,
+        TeamSide::Away => setup.config.away = updated,
+    }
+    Ok(setup)
+}
+
 /// Start, or re-open, the live session for the user's pending fixture.
 #[tauri::command]
 pub fn start_live_match(
     state: State<'_, Mutex<AppState>>,
-    fixture_id: u32,
+    request: StartLiveMatchRequest,
 ) -> Result<LiveMatchView, String> {
+    let fixture_id = request.fixture_id;
     let mut state = state
         .lock()
         .map_err(|_| "application state is unavailable".to_string())?;
@@ -263,16 +313,15 @@ pub fn start_live_match(
         }
     }
 
-    let setup = state
-        .game
-        .live_match_setup(fixture_id)
-        .map_err(|error| error.to_string())?;
+    let persist_tactics = request.tactics.is_none();
+    let setup = prepare_live_setup(&state.game, &request)?;
     let session = MatchSession::new(setup.config.clone()).map_err(|error| error.to_string())?;
     state.live_match = Some(LiveMatchState {
         setup,
         session,
         paused: false,
         committed: false,
+        persist_tactics,
     });
     Ok(live_view(
         state.live_match.as_ref().expect("live match was just set"),
@@ -516,13 +565,15 @@ fn commit_live(state: &mut AppState) -> Result<LiveMatchView, String> {
         return Err("the match has not reached full time".to_string());
     }
     let setup = &live.setup;
-    let final_tactics = live.session.tactics(setup.user_side);
+    let final_tactics = live
+        .persist_tactics
+        .then(|| live.session.tactics(setup.user_side));
     game.commit_live_match(
         setup.fixture_id,
         report,
         setup.config.home.clone(),
         setup.config.away.clone(),
-        Some(final_tactics),
+        final_tactics,
     )
     .map_err(|error| error.to_string())?;
     live.committed = true;
@@ -1116,6 +1167,73 @@ mod tests {
     }
 
     #[test]
+    fn pre_match_adjustments_are_match_only() {
+        let mut game = Game::new(NewGameConfig::default()).expect("new game");
+        for _ in 0..20 {
+            game.advance_to_matchday().expect("continue");
+            if game.pending_user_fixture().is_some() {
+                break;
+            }
+        }
+        let fixture_id = game
+            .pending_user_fixture()
+            .expect("pending user fixture")
+            .id;
+        let saved_tactics = game.user_tactics;
+        let saved_lineup = game.user_lineup.clone();
+        let saved_starter_sheet = game.user_starting_xi();
+        let baseline = game.live_match_setup(fixture_id).expect("baseline setup");
+        let side = baseline.user_side;
+        let baseline_team = match side {
+            TeamSide::Home => &baseline.config.home,
+            TeamSide::Away => &baseline.config.away,
+        };
+        let bench_player = baseline_team
+            .players
+            .iter()
+            .find(|player| {
+                !baseline_team.starters.contains(&player.id) && !game.is_injured(player.id)
+            })
+            .expect("bench player");
+        let mut lineup = baseline_team.starters.clone();
+        lineup[0] = bench_player.id;
+        let request = StartLiveMatchRequest {
+            fixture_id,
+            tactics: Some(LiveTacticsRequest {
+                formation: "3-5-2".to_string(),
+                mentality: "attacking".to_string(),
+                passing: "direct".to_string(),
+                pressing: "high".to_string(),
+            }),
+            lineup: Some(lineup.clone()),
+        };
+        let adjusted = prepare_live_setup(&game, &request).expect("adjusted setup");
+        let adjusted_team = match side {
+            TeamSide::Home => &adjusted.config.home,
+            TeamSide::Away => &adjusted.config.away,
+        };
+        assert_eq!(adjusted_team.tactics.formation.code(), "3-5-2");
+        assert_eq!(adjusted_team.starters, lineup);
+        assert_eq!(game.user_tactics, saved_tactics);
+        assert_eq!(game.user_lineup, saved_lineup);
+        assert_eq!(game.user_starting_xi(), saved_starter_sheet);
+
+        let mut session = MatchSession::new(adjusted.config.clone()).expect("session");
+        session.advance_to(90).expect("full match");
+        let mut state = AppState::new(game, Database::open_in_memory().expect("database"));
+        state.live_match = Some(LiveMatchState {
+            setup: adjusted,
+            session,
+            paused: false,
+            committed: false,
+            persist_tactics: false,
+        });
+        commit_live(&mut state).expect("commit live match");
+        assert_eq!(state.game.user_tactics, saved_tactics);
+        assert_eq!(state.game.user_lineup, saved_lineup);
+    }
+
+    #[test]
     fn a_finished_live_match_archives_stats_and_auto_saves() {
         let mut game = Game::new(NewGameConfig::default()).expect("new game");
         for _ in 0..20 {
@@ -1138,6 +1256,7 @@ mod tests {
             session,
             paused: false,
             committed: false,
+            persist_tactics: true,
         });
         let view = commit_live(&mut state).expect("commit live match");
 
