@@ -265,6 +265,9 @@ export function MatchScreen({
           awayPulse={report.awayIdentityPulse}
           homeShort={report.home.clubShort}
           awayShort={report.away.clubShort}
+          homeClubId={report.home.clubId}
+          awayClubId={report.away.clubId}
+          onNavigate={onNavigate}
         />
       ) : null}
 
@@ -386,11 +389,16 @@ export function MatchScreen({
               stats={detail.stats}
               homeShort={report.home.clubShort}
               awayShort={report.away.clubShort}
+              homeClubId={report.home.clubId}
+              awayClubId={report.away.clubId}
+              onNavigate={onNavigate}
             />
             <KeyEventsPanel
               events={detail.events}
               homeShort={report.home.clubShort}
               awayShort={report.away.clubShort}
+              homeClubId={report.home.clubId}
+              awayClubId={report.away.clubId}
               onNavigate={onNavigate}
             />
           </div>
@@ -518,10 +526,30 @@ export function MatchScreen({
       </Panel>
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-faint">
-        <span>
-          {fixture.played
-            ? `${fixture.homeName} ${fixture.homeGoals}–${fixture.awayGoals} ${fixture.awayName}`
-            : "Fixture preview · result not yet played"}
+        <span className="inline-flex flex-wrap items-center gap-1">
+          {fixture.played ? (
+            <>
+              <EntityLink
+                kind="club"
+                id={report.home.clubId}
+                label={fixture.homeName}
+                onNavigate={onNavigate}
+                className="font-normal text-faint"
+              />{" "}
+              <span className="tabnum">
+                {fixture.homeGoals}–{fixture.awayGoals}
+              </span>{" "}
+              <EntityLink
+                kind="club"
+                id={report.away.clubId}
+                label={fixture.awayName}
+                onNavigate={onNavigate}
+                className="font-normal text-faint"
+              />
+            </>
+          ) : (
+            "Fixture preview · result not yet played"
+          )}
         </span>
       </div>
     </div>
@@ -533,26 +561,38 @@ function IdentityPulseStrip({
   awayPulse,
   homeShort,
   awayShort,
+  homeClubId,
+  awayClubId,
+  onNavigate,
 }: {
   homePulse: MatchIdentityPulse | null;
   awayPulse: MatchIdentityPulse | null;
   homeShort: string;
   awayShort: string;
+  homeClubId: number;
+  awayClubId: number;
+  onNavigate: Navigate;
 }) {
-  const sides: Array<{ short: string; pulse: MatchIdentityPulse | null }> = [
-    { short: homeShort, pulse: homePulse },
-    { short: awayShort, pulse: awayPulse },
+  const sides: Array<{ short: string; clubId: number; pulse: MatchIdentityPulse | null }> = [
+    { short: homeShort, clubId: homeClubId, pulse: homePulse },
+    { short: awayShort, clubId: awayClubId, pulse: awayPulse },
   ];
   return (
     <Panel title="Identity pulse" bodyClassName="grid gap-2 p-2 sm:grid-cols-2">
-      {sides.map(({ short, pulse }) =>
+      {sides.map(({ short, clubId, pulse }) =>
         pulse ? (
           <div
             key={short}
             className="flex min-w-0 flex-col gap-1 rounded-md border border-line bg-ink-950 px-2.5 py-1.5"
           >
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="text-[12px] font-semibold tracking-[0.08em] text-faint">{short}</span>
+              <EntityLink
+                kind="club"
+                id={clubId}
+                label={short}
+                onNavigate={onNavigate}
+                className="text-[12px] font-semibold tracking-[0.08em] text-faint"
+              />
               <span className="min-w-0 truncate text-[12px] text-muted">{pulse.presetLabel}</span>
               <span
                 title={pulse.verdictDetail}
@@ -789,7 +829,17 @@ function SideSummary({
           <span className="inline-flex h-[18px] items-center rounded border border-red-400/40 bg-red-400/10 px-1 text-[12px] font-semibold text-red-300">
             RED
           </span>
-          <span className="text-muted">{card.playerName}</span>
+          {card.playerId !== null ? (
+            <EntityLink
+              kind="player"
+              id={card.playerId}
+              label={card.playerName}
+              onNavigate={onNavigate}
+              className="font-normal text-muted"
+            />
+          ) : (
+            <span className="text-muted">{card.playerName}</span>
+          )}
           <span className="tabnum text-faint">{card.minute}'</span>
         </div>
       ))}
@@ -801,10 +851,16 @@ function MatchStatsPanel({
   stats,
   homeShort,
   awayShort,
+  homeClubId,
+  awayClubId,
+  onNavigate,
 }: {
   stats: ReportStats;
   homeShort: string;
   awayShort: string;
+  homeClubId: number;
+  awayClubId: number;
+  onNavigate: Navigate;
 }) {
   const rows: Array<{ label: string; home: number; away: number; suffix?: string }> = [
     {
@@ -827,8 +883,22 @@ function MatchStatsPanel({
     <Panel
       title="Match stats"
       right={
-        <span className="text-[12px] tabnum tracking-[0.12em] text-faint">
-          {homeShort} · {awayShort}
+        <span className="inline-flex items-center gap-1 text-[12px] tabnum tracking-[0.12em] text-faint">
+          <EntityLink
+            kind="club"
+            id={homeClubId}
+            label={homeShort}
+            onNavigate={onNavigate}
+            className="font-normal text-faint"
+          />{" "}
+          ·{" "}
+          <EntityLink
+            kind="club"
+            id={awayClubId}
+            label={awayShort}
+            onNavigate={onNavigate}
+            className="font-normal text-faint"
+          />
         </span>
       }
       bodyClassName="p-1.5"
@@ -875,11 +945,15 @@ function KeyEventsPanel({
   events,
   homeShort,
   awayShort,
+  homeClubId,
+  awayClubId,
   onNavigate,
 }: {
   events: ReportEvent[];
   homeShort: string;
   awayShort: string;
+  homeClubId: number;
+  awayClubId: number;
   onNavigate: Navigate;
 }) {
   return (
@@ -915,6 +989,8 @@ function KeyEventsPanel({
                       : "SUB";
             const sideCode =
               event.side === "home" ? homeShort : event.side === "away" ? awayShort : "";
+            const sideClubId =
+              event.side === "home" ? homeClubId : event.side === "away" ? awayClubId : null;
             return (
               <li
                 key={`${event.kind}-${event.minute}-${event.playerId ?? index}-${index}`}
@@ -934,7 +1010,15 @@ function KeyEventsPanel({
                 <div className="min-w-0 leading-snug">
                   <EventDescription event={event} onNavigate={onNavigate} />
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[12px] text-faint">
-                    {sideCode ? <span className="tracking-[0.08em]">{sideCode}</span> : null}
+                    {sideCode && sideClubId !== null ? (
+                      <EntityLink
+                        kind="club"
+                        id={sideClubId}
+                        label={sideCode}
+                        onNavigate={onNavigate}
+                        className="font-normal tracking-[0.08em] text-faint"
+                      />
+                    ) : null}
                     {event.kind === "goal" &&
                     event.scoreHome !== null &&
                     event.scoreAway !== null ? (
@@ -966,8 +1050,29 @@ function EventDescription({
   if (event.kind === "substitution") {
     return (
       <p className="text-muted">
-        <span className="font-medium text-paper">{event.partnerName ?? "Substitute"}</span> on for{" "}
-        <span className="text-paper">{event.playerName}</span>
+        {event.partnerId !== null ? (
+          <EntityLink
+            kind="player"
+            id={event.partnerId}
+            label={event.partnerName ?? "Substitute"}
+            onNavigate={onNavigate}
+            className="font-medium text-paper"
+          />
+        ) : (
+          <span className="font-medium text-paper">{event.partnerName ?? "Substitute"}</span>
+        )}{" "}
+        on for{" "}
+        {event.playerId !== null ? (
+          <EntityLink
+            kind="player"
+            id={event.playerId}
+            label={event.playerName}
+            onNavigate={onNavigate}
+            className="font-normal text-paper"
+          />
+        ) : (
+          <span className="text-paper">{event.playerName}</span>
+        )}
       </p>
     );
   }
@@ -985,7 +1090,20 @@ function EventDescription({
         <span className="font-medium text-paper">{event.playerName}</span>
       )}
       {event.kind === "goal" && event.partnerName ? (
-        <span className="text-faint"> · assist {event.partnerName}</span>
+        <span className="text-faint">
+          {" "}· assist{" "}
+          {event.partnerId !== null ? (
+            <EntityLink
+              kind="player"
+              id={event.partnerId}
+              label={event.partnerName}
+              onNavigate={onNavigate}
+              className="font-normal text-faint"
+            />
+          ) : (
+            event.partnerName
+          )}
+        </span>
       ) : null}
     </p>
   );

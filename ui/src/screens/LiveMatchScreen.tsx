@@ -6,10 +6,13 @@ import { ClubBadge } from "../components/ClubBadge";
 import {
   Badge,
   ConditionBar,
+  EntityLink,
   ErrorBlock,
+  LinkifiedText,
   LoadingBlock,
   Panel,
   PositionBadge,
+  type LinkEntity,
   type Navigate,
 } from "../components/ui";
 import {
@@ -70,10 +73,26 @@ type GoalFlash = {
   team: LiveTeam;
   side: "home" | "away";
   scorer: string;
+  scorerId: number | null;
   minute: number;
   score: string;
   sequence: number;
 };
+
+function liveLinkEntities(live: LiveMatch): LinkEntity[] {
+  const clubs: LinkEntity[] = [live.home, live.away].map((team) => ({
+    kind: "club",
+    id: team.clubId,
+    label: team.name,
+    aliases: [team.shortName],
+  }));
+  const players: LinkEntity[] = [...live.home.players, ...live.away.players].map((player) => ({
+    kind: "player",
+    id: player.id,
+    label: player.name,
+  }));
+  return [...clubs, ...players];
+}
 
 type MatchAttention = {
   id: number;
@@ -229,6 +248,7 @@ export function LiveMatchScreen({
       team,
       side: scoringSide,
       scorer: goal?.actorName ?? "Unknown scorer",
+      scorerId: goal?.actorId ?? null,
       minute: goal?.minute ?? live.minute,
       score: `${live.home.score}–${live.away.score}`,
       sequence: goalSequenceRef.current,
@@ -446,13 +466,13 @@ export function LiveMatchScreen({
         subSelectionActive={selectedOff !== null}
       />
 
-      <Scoreboard live={live} goalFlash={goalFlash} />
+      <Scoreboard live={live} goalFlash={goalFlash} onNavigate={onNavigate} />
 
-      <LiveCommentaryBanner live={live} goalFlash={goalFlash} />
+      <LiveCommentaryBanner live={live} goalFlash={goalFlash} onNavigate={onNavigate} />
 
-      <LiveMilestoneStrip live={live} />
+      <LiveMilestoneStrip live={live} onNavigate={onNavigate} />
 
-      <PitchZoneStrip live={live} />
+      <PitchZoneStrip live={live} onNavigate={onNavigate} />
 
       <div className="grid min-h-0 gap-2 xl:flex-1 xl:grid-cols-[minmax(0,1.95fr)_minmax(300px,1fr)]">
         <TouchlinePanel
@@ -471,6 +491,7 @@ export function LiveMatchScreen({
           onCancel={cancelSubstitution}
           onDismissAttention={() => setAttention(null)}
           onTactics={setLiveTactics}
+          onNavigate={onNavigate}
         />
 
         <div className="flex min-h-0 flex-col gap-2">
@@ -492,7 +513,7 @@ export function LiveMatchScreen({
                 WAITING FOR THE FIRST KEY MOMENT…
               </div>
             ) : (
-              <EventsFeed live={live} feed={feed} />
+              <EventsFeed live={live} feed={feed} onNavigate={onNavigate} />
             )}
           </Panel>
         </div>
@@ -502,7 +523,12 @@ export function LiveMatchScreen({
         <div className="flex flex-wrap items-center justify-between gap-2 border border-mint/30 bg-mint/[0.055] px-3 py-2">
           <div>
             <p className="text-[12px] font-semibold tracking-[0.16em] text-mint">
-              FULL TIME · {live.home.name} {live.home.score}–{live.away.score} {live.away.name}
+              FULL TIME ·{" "}
+              <LinkifiedText
+                text={`${live.home.name} ${live.home.score}–${live.away.score} ${live.away.name}`}
+                entities={liveLinkEntities(live)}
+                onNavigate={onNavigate}
+              />
             </p>
             <p className="mt-0.5 text-[12px] text-faint">
               Result, player ratings, and match stats are final.
@@ -543,7 +569,7 @@ export function LiveMatchScreen({
   );
 }
 
-function LiveMilestoneStrip({ live }: { live: LiveMatch }) {
+function LiveMilestoneStrip({ live, onNavigate }: { live: LiveMatch; onNavigate: Navigate }) {
   const notes = live.milestoneNotes ?? [];
   const latest = notes[notes.length - 1];
   if (!latest) return null;
@@ -552,12 +578,26 @@ function LiveMilestoneStrip({ live }: { live: LiveMatch }) {
       <span className="inline-flex h-[20px] shrink-0 items-center rounded border border-gold/40 bg-gold/15 px-1.5 text-[11px] font-semibold tracking-[0.08em] text-gold">
         MILESTONE · {latest.minute}&apos;
       </span>
-      <span className="min-w-0 truncate text-paper">{latest.text}</span>
+      <span className="min-w-0 truncate text-paper">
+        <LinkifiedText
+          text={latest.text}
+          entities={liveLinkEntities(live)}
+          onNavigate={onNavigate}
+        />
+      </span>
     </div>
   );
 }
 
-function Scoreboard({ live, goalFlash }: { live: LiveMatch; goalFlash: GoalFlash | null }) {
+function Scoreboard({
+  live,
+  goalFlash,
+  onNavigate,
+}: {
+  live: LiveMatch;
+  goalFlash: GoalFlash | null;
+  onNavigate: Navigate;
+}) {
   const active = !live.finished && !live.committed;
   const homePossession = live.ball.possession === "home";
   const homeScore = Math.max(0, Math.trunc(Number(live.home.score) || 0));
@@ -565,7 +605,12 @@ function Scoreboard({ live, goalFlash }: { live: LiveMatch; goalFlash: GoalFlash
   return (
     <Panel bodyClassName="p-0">
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 py-3">
-        <TeamHeader team={live.home} side="home" possessing={active && homePossession} />
+        <TeamHeader
+          team={live.home}
+          side="home"
+          possessing={active && homePossession}
+          onNavigate={onNavigate}
+        />
         <div className="flex min-w-[190px] flex-col items-center gap-1.5">
           <p
             className="text-4xl font-semibold tabnum tracking-[0.04em] text-paper-bright"
@@ -581,11 +626,34 @@ function Scoreboard({ live, goalFlash }: { live: LiveMatch; goalFlash: GoalFlash
           </p>
           <MatchClock live={live} />
         </div>
-        <TeamHeader team={live.away} side="away" possessing={active && !homePossession} />
+        <TeamHeader
+          team={live.away}
+          side="away"
+          possessing={active && !homePossession}
+          onNavigate={onNavigate}
+        />
       </div>
-      {live.home.score + live.away.score > 0 ? <GoalScorers live={live} /> : null}
+      {live.home.score + live.away.score > 0 ? (
+        <GoalScorers live={live} onNavigate={onNavigate} />
+      ) : null}
       <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 border-t border-line-soft px-3 py-1.5 text-[12px] tracking-[0.1em] text-faint">
-        <span className="text-muted">{live.home.shortName} v {live.away.shortName}</span>
+        <span className="inline-flex items-center gap-1.5 text-muted">
+          <EntityLink
+            kind="club"
+            id={live.home.clubId}
+            label={live.home.shortName}
+            onNavigate={onNavigate}
+            className="font-normal text-muted"
+          />
+          v
+          <EntityLink
+            kind="club"
+            id={live.away.clubId}
+            label={live.away.shortName}
+            onNavigate={onNavigate}
+            className="font-normal text-muted"
+          />
+        </span>
         {live.rivalryKind ? (
           <Badge
             tone={live.rivalryKind === "derby" ? "amber" : "orange"}
@@ -657,10 +725,12 @@ function TeamHeader({
   team,
   side,
   possessing,
+  onNavigate,
 }: {
   team: LiveTeam;
   side: "home" | "away";
   possessing: boolean;
+  onNavigate: Navigate;
 }) {
   const accent = visibleKitColor(team.primaryColor);
   const accentText = readableText(accent);
@@ -692,7 +762,13 @@ function TeamHeader({
           />
         ) : null}
         <div className="min-w-0">
-          <p className="truncate text-[15px] font-medium text-paper">{team.name}</p>
+          <EntityLink
+            kind="club"
+            id={team.clubId}
+            label={team.name}
+            onNavigate={onNavigate}
+            className="block max-w-full truncate text-[15px] font-medium text-paper"
+          />
           <div
             className={cn(
               "mt-0.5 flex min-h-[22px] items-center gap-2",
@@ -740,6 +816,7 @@ function TeamHeader({
 
 type GroupedLiveGoal = {
   key: string;
+  actorId: number | null;
   actorName: string;
   minutes: number[];
 };
@@ -759,6 +836,7 @@ function groupedGoalsFor(live: LiveMatch, side: "home" | "away"): GroupedLiveGoa
     } else {
       groups.set(key, {
         key,
+        actorId: event.actorId ?? null,
         actorName: event.actorName ?? "Goal",
         minutes: [event.minute],
       });
@@ -771,23 +849,41 @@ function groupedGoalsFor(live: LiveMatch, side: "home" | "away"): GroupedLiveGoa
   );
 }
 
-function GoalScorers({ live }: { live: LiveMatch }) {
+function GoalScorers({ live, onNavigate }: { live: LiveMatch; onNavigate: Navigate }) {
   const homeGoals = groupedGoalsFor(live, "home");
   const awayGoals = groupedGoalsFor(live, "away");
   return (
     <div className="grid grid-cols-2 gap-3 border-t border-line-soft px-4 py-1.5 text-[12px] leading-relaxed">
-      <GoalList goals={homeGoals} align="left" />
-      <GoalList goals={awayGoals} align="right" />
+      <GoalList goals={homeGoals} align="left" onNavigate={onNavigate} />
+      <GoalList goals={awayGoals} align="right" onNavigate={onNavigate} />
     </div>
   );
 }
 
-function GoalList({ goals, align }: { goals: GroupedLiveGoal[]; align: "left" | "right" }) {
+function GoalList({
+  goals,
+  align,
+  onNavigate,
+}: {
+  goals: GroupedLiveGoal[];
+  align: "left" | "right";
+  onNavigate: Navigate;
+}) {
   return (
     <div className={cn("min-w-0", align === "right" ? "text-right" : "text-left")}>
       {goals.map((goal) => (
         <span key={goal.key} className="mr-2 inline-block whitespace-nowrap text-muted">
-          <span className="font-medium text-paper">{goal.actorName}</span>{" "}
+          {goal.actorId !== null ? (
+            <EntityLink
+              kind="player"
+              id={goal.actorId}
+              label={goal.actorName}
+              onNavigate={onNavigate}
+              className="font-medium text-paper"
+            />
+          ) : (
+            <span className="font-medium text-paper">{goal.actorName}</span>
+          )}{" "}
           <span className="tabnum text-faint">
             {goal.minutes.map((minute) => `${minute}'`).join(", ")}
           </span>
@@ -800,9 +896,11 @@ function GoalList({ goals, align }: { goals: GroupedLiveGoal[]; align: "left" | 
 function LiveCommentaryBanner({
   live,
   goalFlash,
+  onNavigate,
 }: {
   live: LiveMatch;
   goalFlash: GoalFlash | null;
+  onNavigate: Navigate;
 }) {
   const possessionTeam = live.ball.possession === "home" ? live.home : live.away;
   const activeTeam = goalFlash?.team ?? possessionTeam;
@@ -877,10 +975,28 @@ function LiveCommentaryBanner({
       {goalFlash ? (
         <div className="goal-flash-text mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <span className="text-[22px] font-bold leading-tight tracking-[0.02em]">
-            GOAL! {goalFlash.minute}' — {goalFlash.scorer}
+            GOAL! {goalFlash.minute}' —{" "}
+            {goalFlash.scorerId !== null ? (
+              <EntityLink
+                kind="player"
+                id={goalFlash.scorerId}
+                label={goalFlash.scorer}
+                onNavigate={onNavigate}
+                className="font-bold text-inherit"
+              />
+            ) : (
+              goalFlash.scorer
+            )}
           </span>
           <span className="text-[13px] font-semibold opacity-95">
-            {goalFlash.team.name} · {goalFlash.score}
+            <EntityLink
+              kind="club"
+              id={goalFlash.team.clubId}
+              label={goalFlash.team.name}
+              onNavigate={onNavigate}
+              className="font-semibold text-inherit"
+            />{" "}
+            · {goalFlash.score}
           </span>
         </div>
       ) : (
@@ -889,7 +1005,15 @@ function LiveCommentaryBanner({
             {line?.label ?? (live.paused ? "PAUSED" : "LIVE")}
           </span>
           <p className="min-w-0 text-[14px] font-medium leading-snug opacity-95">
-            {line?.text ?? "Waiting for the first passage of play…"}
+            {line ? (
+              <LinkifiedText
+                text={line.text}
+                entities={liveLinkEntities(live)}
+                onNavigate={onNavigate}
+              />
+            ) : (
+              "Waiting for the first passage of play…"
+            )}
           </p>
         </div>
       )}
@@ -1013,7 +1137,7 @@ function Segmented({
   );
 }
 
-function PitchZoneStrip({ live }: { live: LiveMatch }) {
+function PitchZoneStrip({ live, onNavigate }: { live: LiveMatch; onNavigate: Navigate }) {
   const length = Math.max(0, Math.min(4, live.ball.zoneLength));
   const lane = Math.max(0, Math.min(2, live.ball.zoneLane));
   const possessionTeam = live.ball.possession === "home" ? live.home : live.away;
@@ -1026,8 +1150,15 @@ function PitchZoneStrip({ live }: { live: LiveMatch }) {
     <div className="shrink-0 border border-line bg-ink-900 px-2.5 py-1.5">
       <div className="flex items-center justify-between gap-2 text-[12px] tracking-[0.08em]">
         <span className="text-faint">PITCH ZONE · MOMENTUM</span>
-        <span className="truncate text-muted">
-          {possessionTeam.shortName} · {lanes[lane]} · {["Home third", "Midfield", "Away third"][activeThird]}
+        <span className="inline-flex truncate items-center gap-1 text-muted">
+          <EntityLink
+            kind="club"
+            id={possessionTeam.clubId}
+            label={possessionTeam.shortName}
+            onNavigate={onNavigate}
+            className="font-normal text-muted"
+          />{" "}
+          · {lanes[lane]} · {["Home third", "Midfield", "Away third"][activeThird]}
         </span>
       </div>
       <div className="relative mt-1 grid h-[22px] grid-cols-3 gap-px overflow-hidden border border-line-soft">
@@ -1155,7 +1286,16 @@ function StatRow({
   );
 }
 
-function EventsFeed({ live, feed }: { live: LiveMatch; feed: LiveEvent[] }) {
+function EventsFeed({
+  live,
+  feed,
+  onNavigate,
+}: {
+  live: LiveMatch;
+  feed: LiveEvent[];
+  onNavigate: Navigate;
+}) {
+  const entities = liveLinkEntities(live);
   return (
     <div className="flex flex-col">
       {feed.map((event) => {
@@ -1186,7 +1326,11 @@ function EventsFeed({ live, feed }: { live: LiveMatch; feed: LiveEvent[] }) {
                 line.tone === "goal" && "font-semibold text-paper",
               )}
             >
-              {line.text}
+              <LinkifiedText
+                text={line.text}
+                entities={entities}
+                onNavigate={onNavigate}
+              />
             </span>
           </div>
         );
@@ -1211,6 +1355,7 @@ function TouchlinePanel({
   onCancel,
   onDismissAttention,
   onTactics,
+  onNavigate,
 }: {
   live: LiveMatch;
   tab: TouchlineTab;
@@ -1229,6 +1374,7 @@ function TouchlinePanel({
   onTactics: (
     change: Partial<{ formation: string; mentality: string; passing: string; pressing: string }>,
   ) => void;
+  onNavigate: Navigate;
 }) {
   const userTeam = live.userSide === "home" ? live.home : live.away;
   const locked = live.finished || live.committed;
@@ -1286,8 +1432,19 @@ function TouchlinePanel({
           )}
         >
           <span className="min-w-0 truncate">
-            {attention.kind === "injury" ? "INJURY" : "RED CARD"} · {attention.name} ·{" "}
-            {attention.minute}' — match paused
+            {attention.kind === "injury" ? "INJURY" : "RED CARD"} ·{" "}
+            {attention.id >= 0 ? (
+              <EntityLink
+                kind="player"
+                id={attention.id}
+                label={attention.name}
+                onNavigate={onNavigate}
+                className="font-medium text-inherit"
+              />
+            ) : (
+              attention.name
+            )}{" "}
+            · {attention.minute}' — match paused
           </span>
           <button
             type="button"
@@ -1302,7 +1459,14 @@ function TouchlinePanel({
       {offPlayer ? (
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-400/45 bg-amber-400/12 px-3 py-2">
           <p className="min-w-0 truncate text-[13px] font-semibold text-amber-200">
-            Subbing off: {offPlayer.name}
+            Subbing off:{" "}
+            <EntityLink
+              kind="player"
+              id={offPlayer.id}
+              label={offPlayer.name}
+              onNavigate={onNavigate}
+              className="font-semibold text-amber-100"
+            />
           </p>
           <button
             type="button"
@@ -1334,9 +1498,12 @@ function TouchlinePanel({
             onSelectOff={onSelectOff}
             onConfirmSub={onConfirmSub}
             onTactics={onTactics}
+            onNavigate={onNavigate}
           />
         ) : null}
-        {tab === "opposition" ? <OppositionTab live={live} team={opponent} /> : null}
+        {tab === "opposition" ? (
+          <OppositionTab live={live} team={opponent} onNavigate={onNavigate} />
+        ) : null}
         {tab === "tactics" ? (
           <TacticsTab live={live} busy={busy} onChange={onTactics} />
         ) : null}
@@ -1358,6 +1525,7 @@ function MyTeamTab({
   onSelectOff,
   onConfirmSub,
   onTactics,
+  onNavigate,
 }: {
   live: LiveMatch;
   userTeam: LiveTeam;
@@ -1373,6 +1541,7 @@ function MyTeamTab({
   onTactics: (
     change: Partial<{ formation: string; mentality: string; passing: string; pressing: string }>,
   ) => void;
+  onNavigate: Navigate;
 }) {
   const locked = live.finished || live.committed;
   const sortedOnPitch = sortPlayersByPosition(onPitch);
@@ -1391,13 +1560,21 @@ function MyTeamTab({
           selectedOff={selectedOff}
           attentionId={attentionId}
           onSelect={onSelectOff}
+          onNavigate={onNavigate}
         />
       </div>
 
       <div className="min-h-0 overflow-y-auto">
         <div className="flex items-center justify-between border-b border-line-soft bg-ink-900/40 px-2.5 py-1.5 text-[12px] tracking-[0.08em] text-faint">
-          <span>
-            {userTeam.name.toUpperCase()} · {live.userTactics.formation}
+          <span className="inline-flex items-center gap-1">
+            <EntityLink
+              kind="club"
+              id={userTeam.clubId}
+              label={userTeam.name}
+              onNavigate={onNavigate}
+              className="font-normal uppercase text-faint"
+            />{" "}
+            · {live.userTactics.formation}
           </span>
           <span className="font-semibold tabnum text-paper">
             Subs: {substitutionsUsed}/{live.maxSubstitutions}
@@ -1418,6 +1595,7 @@ function MyTeamTab({
             flagged={attentionId === player.id}
             canSub={canSub}
             onSub={() => onSelectOff(player.id)}
+            onNavigate={onNavigate}
           />
         ))}
 
@@ -1441,9 +1619,13 @@ function MyTeamTab({
                   group={player.positionGroup}
                   className="min-w-[28px] shrink-0 px-0.5"
                 />
-                <span className="min-w-0 flex-1 truncate font-medium text-red-200">
-                  {player.name}
-                </span>
+                <EntityLink
+                  kind="player"
+                  id={player.id}
+                  label={player.name}
+                  onNavigate={onNavigate}
+                  className="min-w-0 flex-1 truncate font-medium text-red-200"
+                />
                 <span className="shrink-0 text-[12px] font-semibold tracking-[0.06em] text-red-300">
                   RED CARD
                 </span>
@@ -1482,6 +1664,7 @@ function MyTeamTab({
                 fits={fit}
                 disabled={selectedOff === null || busy || locked || live.substitutionsLeft === 0}
                 onBringOn={() => onConfirmSub(player.id)}
+                onNavigate={onNavigate}
               />
             );
           })
@@ -1584,12 +1767,14 @@ function TacticalPitch({
   selectedOff,
   attentionId,
   onSelect,
+  onNavigate,
 }: {
   live: LiveMatch;
   players: LivePlayer[];
   selectedOff: number | null;
   attentionId: number | null;
   onSelect: (id: number) => void;
+  onNavigate: Navigate;
 }) {
   const assigned = assignPlayersToFormation(
     sortPlayersByPosition(players),
@@ -1615,10 +1800,17 @@ function TacticalPitch({
           const surname = player.name.split(" ").slice(-1)[0] ?? player.name;
           const condition = Math.round(player.stamina ?? 0);
           return (
-            <button
+            <div
               key={slot.index}
-              type="button"
+              role="button"
+              tabIndex={0}
               onClick={() => onSelect(player.id)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  onSelect(player.id);
+                }
+              }}
               title={`${player.name} · ${player.position} · ${slot.position} · condition ${condition}`}
               className={cn(
                 "absolute z-10 flex w-[74px] -translate-x-1/2 -translate-y-1/2 flex-col gap-0.5 rounded-md border px-1.5 py-1 text-left transition-colors",
@@ -1633,14 +1825,16 @@ function TacticalPitch({
               style={{ left: `${slot.x}%`, top: `${slot.y}%` }}
             >
               <span className="flex w-full items-center justify-between gap-1">
-                <span
+                <EntityLink
+                  kind="player"
+                  id={player.id}
+                  label={surname}
+                  onNavigate={onNavigate}
                   className={cn(
                     "min-w-0 truncate text-[12px] font-semibold",
                     selected ? "text-amber-100" : flagged ? "text-red-200" : "text-paper",
                   )}
-                >
-                  {surname}
-                </span>
+                />
                 <span
                   className={cn(
                     "shrink-0 text-[12px] font-semibold tabnum",
@@ -1663,7 +1857,7 @@ function TacticalPitch({
                   style={{ width: `${Math.max(3, Math.min(100, condition))}%` }}
                 />
               </span>
-            </button>
+            </div>
           );
         })}
       </div>
@@ -1677,12 +1871,14 @@ function PitchPlayerRow({
   flagged,
   canSub,
   onSub,
+  onNavigate,
 }: {
   player: LivePlayer;
   selected: boolean;
   flagged: boolean;
   canSub: boolean;
   onSub: () => void;
+  onNavigate: Navigate;
 }) {
   return (
     <div
@@ -1706,7 +1902,16 @@ function PitchPlayerRow({
           selected ? "text-amber-100" : flagged ? "text-red-200" : "text-paper",
         )}
       >
-        {player.name}
+        <EntityLink
+          kind="player"
+          id={player.id}
+          label={player.name}
+          onNavigate={onNavigate}
+          className={cn(
+            "font-medium",
+            selected ? "text-amber-100" : flagged ? "text-red-200" : "text-paper",
+          )}
+        />
         <PlayerFlags player={player} />
       </span>
       <ConditionBar
@@ -1742,12 +1947,14 @@ function BenchPlayerRow({
   fits,
   disabled,
   onBringOn,
+  onNavigate,
 }: {
   player: LivePlayer;
   highlighted: boolean;
   fits: boolean;
   disabled: boolean;
   onBringOn: () => void;
+  onNavigate: Navigate;
 }) {
   return (
     <div
@@ -1760,7 +1967,13 @@ function BenchPlayerRow({
     >
       <span className="w-[30px] shrink-0 text-[12px] tabnum text-faint">{player.position}</span>
       <span className="min-w-0 flex-1 truncate font-medium">
-        {player.name}
+        <EntityLink
+          kind="player"
+          id={player.id}
+          label={player.name}
+          onNavigate={onNavigate}
+          className={cn("font-medium", disabled ? "text-muted" : "text-paper")}
+        />
         <PlayerFlags player={player} />
       </span>
       <ConditionBar
@@ -1788,15 +2001,45 @@ function BenchPlayerRow({
   );
 }
 
-function OppositionTab({ live, team }: { live: LiveMatch; team: LiveTeam }) {
+function OppositionTab({
+  live,
+  team,
+  onNavigate,
+}: {
+  live: LiveMatch;
+  team: LiveTeam;
+  onNavigate: Navigate;
+}) {
   const onPitch = sortPlayersByPosition(
     team.players.filter((player) => player.onPitch || player.sentOff),
   );
   return (
     <div className="pb-2">
       <div className="flex items-center justify-between border-b border-line-soft bg-ink-900/40 px-2.5 py-1.5 text-[12px] tracking-[0.1em] text-faint">
-        <span>
-          {team.name.toUpperCase()} · {live.home.shortName} v {live.away.shortName}
+        <span className="inline-flex items-center gap-1">
+          <EntityLink
+            kind="club"
+            id={team.clubId}
+            label={team.name}
+            onNavigate={onNavigate}
+            className="font-normal uppercase text-faint"
+          />{" "}
+          ·{" "}
+          <EntityLink
+            kind="club"
+            id={live.home.clubId}
+            label={live.home.shortName}
+            onNavigate={onNavigate}
+            className="font-normal text-faint"
+          />
+          v{" "}
+          <EntityLink
+            kind="club"
+            id={live.away.clubId}
+            label={live.away.shortName}
+            onNavigate={onNavigate}
+            className="font-normal text-faint"
+          />
         </span>
         <span className="text-[13px] font-semibold tabnum text-paper">{team.score}</span>
       </div>
@@ -1817,7 +2060,13 @@ function OppositionTab({ live, team }: { live: LiveMatch; team: LiveTeam }) {
             className="min-w-[28px] shrink-0 px-0.5"
           />
           <span className="min-w-0 flex-1 truncate font-medium text-paper">
-            {player.name}
+            <EntityLink
+              kind="player"
+              id={player.id}
+              label={player.name}
+              onNavigate={onNavigate}
+              className="font-medium text-paper"
+            />
             <PlayerFlags player={player} />
           </span>
           <ConditionBar

@@ -9,6 +9,7 @@ import {
   ErrorBlock,
   FormPills,
   LoadingBlock,
+  EntityLink,
   Panel,
   PositionBadge,
   type Navigate,
@@ -285,15 +286,28 @@ export function PreMatchScreen({
             side={preview.home}
             align="home"
             formation={userIsHome ? effectiveTactics.formation : preview.home.formation}
+            onNavigate={onNavigate}
           />
           <div className="flex min-w-[172px] flex-col items-center gap-1 text-center">
             <p className="text-[12px] font-semibold tracking-[0.2em] text-faint">
               PRE-MATCH · KICK OFF
             </p>
             <p className="text-2xl font-semibold tracking-[0.06em] text-paper">
-              {preview.home.shortName}
+              <EntityLink
+                kind="club"
+                id={preview.home.clubId}
+                label={preview.home.shortName}
+                onNavigate={onNavigate}
+                className="font-semibold"
+              />
               <span className="mx-2 text-faint">v</span>
-              {preview.away.shortName}
+              <EntityLink
+                kind="club"
+                id={preview.away.clubId}
+                label={preview.away.shortName}
+                onNavigate={onNavigate}
+                className="font-semibold"
+              />
             </p>
             <p className="text-[12px] tracking-[0.1em] text-muted">
               {preview.leagueName.toUpperCase()} · MATCHDAY {preview.matchday}
@@ -330,6 +344,7 @@ export function PreMatchScreen({
             side={preview.away}
             align="away"
             formation={userIsHome ? preview.away.formation : effectiveTactics.formation}
+            onNavigate={onNavigate}
           />
         </div>
         <div className="grid grid-cols-1 gap-1 border-t border-line-soft px-4 py-1.5 sm:grid-cols-2">
@@ -374,12 +389,13 @@ export function PreMatchScreen({
               onSelect={selectPlayer}
               onTacticsChange={updateTactics}
               onReset={resetJit}
+              onNavigate={onNavigate}
             />
-            <XiPanel side={preview.away} eyebrow="Projected XI" />
+            <XiPanel side={preview.away} eyebrow="Projected XI" onNavigate={onNavigate} />
           </>
         ) : (
           <>
-            <XiPanel side={preview.home} eyebrow="Projected XI" />
+            <XiPanel side={preview.home} eyebrow="Projected XI" onNavigate={onNavigate} />
             <UserXiPanel
               side={previewSide}
               starters={starters}
@@ -390,6 +406,7 @@ export function PreMatchScreen({
               onSelect={selectPlayer}
               onTacticsChange={updateTactics}
               onReset={resetJit}
+              onNavigate={onNavigate}
             />
           </>
         )}
@@ -398,8 +415,14 @@ export function PreMatchScreen({
       <Panel bodyClassName="p-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-[12px] font-semibold tracking-[0.14em] text-paper">
-              {previewSide.name.toUpperCase()}
+            <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-paper">
+              <EntityLink
+                kind="club"
+                id={previewSide.clubId}
+                label={previewSide.name}
+                onNavigate={onNavigate}
+                className="font-semibold"
+              />
             </p>
             <p className="mt-0.5 text-[12px] leading-relaxed text-faint">
               {effectiveTactics.formation} · {effectiveLineup.length} players projected · check
@@ -464,10 +487,12 @@ function PreviewTeamHeader({
   side,
   align,
   formation,
+  onNavigate,
 }: {
   side: MatchPreviewSide;
   align: "home" | "away";
   formation: string;
+  onNavigate: Navigate;
 }) {
   return (
     <div
@@ -500,7 +525,13 @@ function PreviewTeamHeader({
         </span>
       ) : null}
       <div className="min-w-0">
-        <p className="truncate text-[15px] font-medium text-paper">{side.name}</p>
+        <EntityLink
+          kind="club"
+          id={side.clubId}
+          label={side.name}
+          onNavigate={onNavigate}
+          className="block max-w-full truncate text-[15px] font-medium text-paper"
+        />
         <p className="text-[12px] tracking-[0.1em] text-faint">
           {align === "home" ? "HOME" : "AWAY"} · {formation}
         </p>
@@ -535,13 +566,26 @@ function PreviewTeamHeader({
 function XiPanel({
   side,
   eyebrow,
+  onNavigate,
 }: {
   side: MatchPreviewSide;
   eyebrow: string;
+  onNavigate: Navigate;
 }) {
   return (
     <Panel
-      title={`${eyebrow} · ${side.name}`}
+      title={
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          <span>{eyebrow} ·</span>
+          <EntityLink
+            kind="club"
+            id={side.clubId}
+            label={side.name}
+            onNavigate={onNavigate}
+            className="truncate font-semibold"
+          />
+        </span>
+      }
       right={<span className="text-[12px] tracking-[0.08em] text-faint">{side.formation}</span>}
       bodyClassName="p-0"
     >
@@ -555,6 +599,7 @@ function XiPanel({
           key={player.id}
           player={player}
           assignedPosition={formationSlots(side.formation)[index]?.position}
+          onNavigate={onNavigate}
         />
       ))}
     </Panel>
@@ -564,9 +609,11 @@ function XiPanel({
 function XiPlayerRow({
   player,
   assignedPosition,
+  onNavigate,
 }: {
   player: MatchPreviewPlayer;
   assignedPosition?: string;
+  onNavigate: Navigate;
 }) {
   return (
     <div className="flex h-[34px] items-center gap-1.5 border-b border-line-soft px-2.5 text-[13px] last:border-b-0">
@@ -576,7 +623,13 @@ function XiPlayerRow({
         className="min-w-[30px] shrink-0 px-0.5"
       />
       <AssignedSlotChip assigned={assignedPosition} natural={player.position} />
-      <span className="min-w-0 flex-1 truncate font-medium text-paper">{player.name}</span>
+      <EntityLink
+        kind="player"
+        id={player.id}
+        label={player.name}
+        onNavigate={onNavigate}
+        className="min-w-0 flex-1 truncate font-medium text-paper"
+      />
       <ConditionBar value={Math.round(player.condition)} className="w-[92px] shrink-0" />
     </div>
   );
@@ -610,6 +663,7 @@ function UserXiPanel({
   onSelect,
   onTacticsChange,
   onReset,
+  onNavigate,
 }: {
   side: MatchPreviewSide;
   starters: MatchPreviewPlayer[];
@@ -620,13 +674,25 @@ function UserXiPanel({
   onSelect: (playerId: number, starter: boolean) => void;
   onTacticsChange: (patch: Partial<JitTactics>) => void;
   onReset: () => void;
+  onNavigate: Navigate;
 }) {
   const selectedName = selectedSwap
     ? [...starters, ...bench].find((player) => player.id === selectedSwap.id)?.name
     : null;
   return (
     <Panel
-      title={`Your XI · ${side.name}`}
+      title={
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          <span>Your XI ·</span>
+          <EntityLink
+            kind="club"
+            id={side.clubId}
+            label={side.name}
+            onNavigate={onNavigate}
+            className="truncate font-semibold"
+          />
+        </span>
+      }
       className="border-mint/25"
       right={
         <div className="flex items-center gap-2">
@@ -684,8 +750,19 @@ function UserXiPanel({
       {selectedSwap ? (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/40 bg-amber-400/12 px-2.5 py-2 text-[13px]">
           <p className="min-w-0 text-amber-200">
-            Selected: <span className="font-semibold">{selectedName ?? "Player"}</span> (
-            {selectedSwap.starter ? "starter" : "bench"}) — click a{" "}
+            Selected:{" "}
+            {selectedName ? (
+              <EntityLink
+                kind="player"
+                id={selectedSwap.id}
+                label={selectedName}
+                onNavigate={onNavigate}
+                className="font-semibold text-amber-100"
+              />
+            ) : (
+              <span className="font-semibold">Player</span>
+            )}{" "}
+            ({selectedSwap.starter ? "starter" : "bench"}) — click a{" "}
             {selectedSwap.starter ? "bench/reserve player" : "starter"} to swap.
           </p>
           <button
@@ -717,6 +794,7 @@ function UserXiPanel({
               selected={selectedSwap?.starter === true && selectedSwap.id === player.id}
               eligible={selectedSwap?.starter === false}
               onClick={() => onSelect(player.id, true)}
+              onNavigate={onNavigate}
             />
           ))}
         </div>
@@ -736,6 +814,7 @@ function UserXiPanel({
                 selected={selectedSwap?.starter === false && selectedSwap.id === player.id}
                 eligible={selectedSwap?.starter === true && !player.injured}
                 onClick={() => onSelect(player.id, false)}
+                onNavigate={onNavigate}
               />
             ))
           )}
@@ -780,21 +859,32 @@ function SwapPlayerRow({
   selected,
   eligible,
   onClick,
+  onNavigate,
 }: {
   player: MatchPreviewPlayer;
   assignedPosition?: string;
   selected: boolean;
   eligible: boolean;
   onClick: () => void;
+  onNavigate: Navigate;
 }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={player.injured}
+    <div
+      role="button"
+      tabIndex={player.injured ? -1 : 0}
+      onClick={() => {
+        if (!player.injured) onClick();
+      }}
+      onKeyDown={(event) => {
+        if (!player.injured && (event.key === "Enter" || event.key === " ")) {
+          event.preventDefault();
+          onClick();
+        }
+      }}
       title={`${player.name} · ${player.position}${player.injured ? " · injured" : ""}`}
       className={cn(
-        "flex h-[38px] w-full items-center gap-1.5 border-b border-line-soft px-2.5 text-left text-[13px] last:border-b-0 transition-colors disabled:cursor-not-allowed disabled:opacity-45",
+        "flex h-[38px] w-full items-center gap-1.5 border-b border-line-soft px-2.5 text-left text-[13px] last:border-b-0 transition-colors",
+        player.injured && "cursor-not-allowed opacity-45",
         selected
           ? "bg-amber-400/16 shadow-[inset_2px_0_0_#fbbf24]"
           : eligible
@@ -809,7 +899,13 @@ function SwapPlayerRow({
       />
       <AssignedSlotChip assigned={assignedPosition} natural={player.position} />
       <span className={cn("min-w-0 flex-1 truncate font-medium", selected ? "text-amber-100" : "text-paper")}>
-        {player.name}
+        <EntityLink
+          kind="player"
+          id={player.id}
+          label={player.name}
+          onNavigate={onNavigate}
+          className={selected ? "font-medium text-amber-100" : "font-medium text-paper"}
+        />
         {player.injured ? <span className="ml-1.5 text-[12px] font-semibold text-red-300">INJ</span> : null}
       </span>
       <span className="hidden shrink-0 text-[12px] uppercase tracking-[0.06em] text-faint sm:inline">
@@ -820,6 +916,6 @@ function SwapPlayerRow({
         showValue
         className="shrink-0"
       />
-    </button>
+    </div>
   );
 }

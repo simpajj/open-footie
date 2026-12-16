@@ -6,8 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 use sim_core::{
-    Game, ScoutingAgeBracket, ScoutingPositionGroup, SquadRole, StaffRole, TransferNegotiation,
-    TransferNegotiationStatus,
+    deadline_time_label, Game, ScoutingAgeBracket, ScoutingPositionGroup, SquadRole, StaffRole,
+    TransferNegotiation, TransferNegotiationStatus,
 };
 use specta::Type;
 
@@ -232,6 +232,38 @@ pub struct ScoutingReportView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct DeadlineFeedEntryView {
+    pub beat: u8,
+    pub time_label: String,
+    pub kind: String,
+    pub headline: String,
+    pub detail: String,
+    pub player_id: Option<u32>,
+    pub player_name: Option<String>,
+    pub from_club_id: Option<u32>,
+    pub from_club_name: Option<String>,
+    pub to_club_id: Option<u32>,
+    pub to_club_name: Option<String>,
+    pub fee: i64,
+    pub value: Option<i64>,
+    pub discount_percent: Option<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DeadlineDayView {
+    pub date_iso: String,
+    pub beat: u8,
+    pub time_label: String,
+    pub status_label: String,
+    pub active: bool,
+    pub closed: bool,
+    pub incoming_offers: u32,
+    pub feed: Vec<DeadlineFeedEntryView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct TransferMarketView {
     pub window_open: bool,
     pub balance: i64,
@@ -249,6 +281,7 @@ pub struct TransferMarketView {
     pub scouting_reports: Vec<ScoutingReportView>,
     pub scouting_nations: Vec<ScoutingNationView>,
     pub scouting_leagues: Vec<ScoutingLeagueView>,
+    pub deadline: Option<DeadlineDayView>,
 }
 
 pub fn market_view(game: &Game) -> TransferMarketView {
@@ -264,7 +297,7 @@ pub fn market_view(game: &Game) -> TransferMarketView {
         .filter(|player| game.transfer_list.contains(&player.id))
         .map(|player| player.id)
         .collect();
-    let offers = game
+    let offers: Vec<TransferOfferView> = game
         .active_transfer_offers()
         .into_iter()
         .map(|offer| TransferOfferView {
@@ -323,6 +356,40 @@ pub fn market_view(game: &Game) -> TransferMarketView {
             tier: league.tier,
         })
         .collect();
+    let incoming_offers = offers.len() as u32;
+    let deadline = game
+        .deadline_day
+        .as_ref()
+        .filter(|state| state.date == game.date)
+        .map(|state| DeadlineDayView {
+            date_iso: state.date.to_iso(),
+            beat: state.beat,
+            time_label: state.time_label().to_string(),
+            status_label: state.status_label().to_string(),
+            active: !state.is_closed(),
+            closed: state.is_closed(),
+            incoming_offers,
+            feed: state
+                .feed
+                .iter()
+                .map(|entry| DeadlineFeedEntryView {
+                    beat: entry.beat,
+                    time_label: deadline_time_label(entry.beat).to_string(),
+                    kind: entry.kind.code().to_string(),
+                    headline: entry.headline.clone(),
+                    detail: entry.detail.clone(),
+                    player_id: entry.player_id,
+                    player_name: entry.player_name.clone(),
+                    from_club_id: entry.from_club_id,
+                    from_club_name: entry.from_club_name.clone(),
+                    to_club_id: entry.to_club_id,
+                    to_club_name: entry.to_club_name.clone(),
+                    fee: entry.fee,
+                    value: entry.value,
+                    discount_percent: entry.discount_percent,
+                })
+                .collect(),
+        });
     TransferMarketView {
         window_open: game.transfer_window_open(),
         balance: user_club.balance,
@@ -340,6 +407,7 @@ pub fn market_view(game: &Game) -> TransferMarketView {
         scouting_reports,
         scouting_nations,
         scouting_leagues,
+        deadline,
     }
 }
 

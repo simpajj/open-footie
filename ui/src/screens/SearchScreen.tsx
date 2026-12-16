@@ -16,6 +16,7 @@ import {
   EmptyState,
   EntityLink,
   ErrorBlock,
+  LinkifiedText,
   LoadingBlock,
   Panel,
   PositionBadge,
@@ -24,7 +25,7 @@ import {
   type Navigate,
 } from "../components/ui";
 import { attributeClass, cn, formatCompactMoney, formatMoney } from "../lib/format";
-import type { PlayerSummary, TransferMarket } from "../lib/models";
+import type { DeadlineDay, PlayerSummary, TransferMarket } from "../lib/models";
 import { ScoutingTab } from "./ScoutingTab";
 
 type Tab = "search" | "shortlist" | "centre" | "scouting";
@@ -776,6 +777,287 @@ function AttributeCell({
   );
 }
 
+function DeadlineDayPanel({
+  deadline,
+  offers,
+  busy,
+  onNavigate,
+  onAction,
+}: {
+  deadline: DeadlineDay;
+  offers: TransferMarket["offers"];
+  busy: boolean;
+  onNavigate: Navigate;
+  onAction: (name: string, action: () => Promise<TransferMarket>) => Promise<void>;
+}) {
+  const beats = ["09:00", "14:00", "19:00", "22:00", "23:00"];
+  const feed = [...deadline.feed].reverse();
+  const kindTone = (kind: string): "amber" | "emerald" | "sky" | "neutral" | "orange" => {
+    switch (kind) {
+      case "transfer":
+        return "amber";
+      case "panic_bid":
+        return "orange";
+      case "bargain":
+        return "emerald";
+      case "window_closed":
+        return "neutral";
+      default:
+        return "sky";
+    }
+  };
+  const kindLabel = (kind: string) => {
+    switch (kind) {
+      case "transfer":
+        return "Deal";
+      case "panic_bid":
+        return "Late bid";
+      case "bargain":
+        return "Bargain";
+      case "window_closed":
+        return "Closed";
+      default:
+        return "Update";
+    }
+  };
+  return (
+    <Panel
+      title="Transfer Deadline Day"
+      right={
+        <span
+          className={cn(
+            "text-[12px] font-semibold",
+            deadline.closed ? "text-muted" : "text-amber-300",
+          )}
+        >
+          {deadline.dateIso}
+        </span>
+      }
+      bodyClassName="p-3"
+      className={cn("shrink-0", !deadline.closed && "border-amber-400/35")}
+    >
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex items-baseline gap-2">
+          <span
+            className={cn(
+              "text-[28px] font-semibold leading-none tabnum",
+              deadline.closed ? "text-muted" : "text-amber-300",
+            )}
+          >
+            {deadline.timeLabel}
+          </span>
+          <span className={cn("text-[13px]", deadline.closed ? "text-muted" : "text-amber-200")}>
+            {deadline.statusLabel}
+          </span>
+        </div>
+        <div className="flex items-center gap-1">
+          {beats.map((label, index) => {
+            const current = deadline.beat === index;
+            const done = deadline.beat > index;
+            return (
+              <span
+                key={label}
+                className={cn(
+                  "rounded border px-1.5 py-0.5 text-[12px] tabnum",
+                  current
+                    ? "border-amber-400/50 bg-amber-400/15 text-amber-200"
+                    : done
+                      ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-300/80"
+                      : "border-line bg-ink-950 text-faint",
+                )}
+              >
+                {label}
+              </span>
+            );
+          })}
+        </div>
+        {!deadline.closed ? (
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void onAction("deadline-advance", () => commands.advanceDeadlineBeat())
+              }
+              className="h-8 rounded-md border border-amber-400/45 bg-amber-400/12 px-3 text-[13px] font-semibold text-amber-200 hover:bg-amber-400/20 disabled:opacity-45"
+            >
+              Advance to Next Beat
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void onAction("deadline-skip", () => commands.skipTransferDeadline())
+              }
+              className="h-8 rounded-md border border-line bg-ink-850 px-3 text-[13px] text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-45"
+            >
+              Skip to Window Close
+            </button>
+          </div>
+        ) : null}
+      </div>
+
+      {offers.length > 0 ? (
+        <div className="mt-3 border-t border-line pt-2">
+          <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-faint">
+            Incoming offers requiring a decision
+          </p>
+          <div className="mt-1.5 space-y-1.5">
+            {offers.map((offer) => (
+              <div
+                key={offer.id}
+                className="flex flex-wrap items-center gap-2 rounded-md border border-amber-400/20 bg-amber-400/[0.04] px-2.5 py-1.5"
+              >
+                <Badge tone="amber">
+                  <AlertIcon size={11} />
+                  Bid
+                </Badge>
+                <EntityLink
+                  kind="player"
+                  id={offer.playerId}
+                  label={offer.playerName}
+                  onNavigate={onNavigate}
+                  className="text-[12px] text-paper"
+                />
+                <span className="inline-flex items-center gap-1 text-[13px] text-muted">
+                  from{" "}
+                  <EntityLink
+                    kind="club"
+                    id={offer.fromClubId}
+                    label={offer.fromClubName}
+                    onNavigate={onNavigate}
+                    className="font-normal text-muted"
+                  />
+                </span>
+                <span className="text-[12px] font-semibold tabnum text-amber-300">
+                  {formatMoney(offer.fee)}
+                </span>
+                <div className="ml-auto flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void onAction(`deadline-offer-accept-${offer.id}`, () =>
+                        commands.respondTransferOffer({ offerId: offer.id, accept: true }),
+                      )
+                    }
+                    className="h-7 rounded border border-emerald-400/35 bg-emerald-400/10 px-2 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-45"
+                  >
+                    Accept
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void onAction(`deadline-offer-reject-${offer.id}`, () =>
+                        commands.respondTransferOffer({ offerId: offer.id, accept: false }),
+                      )
+                    }
+                    className="h-7 rounded border border-line px-2 text-[13px] text-muted hover:bg-ink-800 hover:text-red-300 disabled:opacity-45"
+                  >
+                    Reject
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      <div className="mt-3 border-t border-line pt-2">
+        <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-faint">
+          Deadline Day Feed
+        </p>
+        {feed.length === 0 ? (
+          <p className="mt-1.5 text-[13px] text-faint">
+            No deadline activity yet. Advance the clock to see late moves.
+          </p>
+        ) : (
+          <div className="mt-1.5 max-h-[220px] space-y-1.5 overflow-y-auto pr-1">
+            {feed.map((entry, index) => {
+              const entryEntities = [
+                entry.playerId && entry.playerName
+                  ? { kind: "player" as const, id: entry.playerId, label: entry.playerName }
+                  : null,
+                entry.fromClubId && entry.fromClubName
+                  ? { kind: "club" as const, id: entry.fromClubId, label: entry.fromClubName }
+                  : null,
+                entry.toClubId && entry.toClubName
+                  ? { kind: "club" as const, id: entry.toClubId, label: entry.toClubName }
+                  : null,
+              ].filter((entity): entity is NonNullable<typeof entity> => entity !== null);
+              return (
+              <div
+                key={`${entry.beat}-${entry.kind}-${entry.playerId ?? "x"}-${index}`}
+                className="rounded-md border border-line bg-ink-950 px-2.5 py-1.5"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[12px] tabnum text-faint">{entry.timeLabel}</span>
+                  <Badge tone={kindTone(entry.kind)}>{kindLabel(entry.kind)}</Badge>
+                  <span className="text-[13px] font-medium text-paper">
+                    <LinkifiedText
+                      text={entry.headline}
+                      entities={entryEntities}
+                      onNavigate={onNavigate}
+                    />
+                  </span>
+                  {entry.discountPercent ? (
+                    <span className="text-[12px] tabnum text-emerald-300">
+                      -{entry.discountPercent}%
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mt-0.5 text-[12px] leading-relaxed text-muted">
+                  <LinkifiedText
+                    text={entry.detail}
+                    entities={entryEntities}
+                    onNavigate={onNavigate}
+                  />
+                </p>
+                {entry.playerId || entry.fromClubId || entry.toClubId ? (
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px]">
+                    {entry.playerId ? (
+                      <EntityLink
+                        kind="player"
+                        id={entry.playerId}
+                        label={entry.playerName ?? "Player"}
+                        onNavigate={onNavigate}
+                        className="text-paper"
+                      />
+                    ) : null}
+                    {entry.fromClubId ? (
+                      <EntityLink
+                        kind="club"
+                        id={entry.fromClubId}
+                        label={entry.fromClubName ?? "Club"}
+                        onNavigate={onNavigate}
+                        className="text-muted"
+                      />
+                    ) : null}
+                    {entry.toClubId ? (
+                      <>
+                        <span className="text-faint">→</span>
+                        <EntityLink
+                          kind="club"
+                          id={entry.toClubId}
+                          label={entry.toClubName ?? "Club"}
+                          onNavigate={onNavigate}
+                          className="text-muted"
+                        />
+                      </>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
 function TransferCentre({
   market,
   error,
@@ -807,7 +1089,17 @@ function TransferCentre({
     (entry) => entry.status === "pending" || entry.status === "countered",
   );
   return (
-    <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto xl:grid-cols-[minmax(0,1.2fr)_minmax(320px,0.8fr)]">
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
+      {market.deadline ? (
+        <DeadlineDayPanel
+          deadline={market.deadline}
+          offers={market.offers}
+          busy={busy}
+          onNavigate={onNavigate}
+          onAction={onAction}
+        />
+      ) : null}
+      <div className="grid min-h-0 gap-3 xl:grid-cols-[minmax(0,1.2fr)_minmax(320px,0.8fr)]">
       <div className="flex min-h-0 flex-col gap-3">
         {error ? <ErrorBlock message={error} /> : null}
         <Panel
@@ -839,7 +1131,16 @@ function TransferCentre({
                     onNavigate={onNavigate}
                     className="text-[12px] text-paper"
                   />
-                  <span className="text-[13px] text-muted">from {offer.fromClubName}</span>
+                  <span className="inline-flex items-center gap-1 text-[13px] text-muted">
+                    from{" "}
+                    <EntityLink
+                      kind="club"
+                      id={offer.fromClubId}
+                      label={offer.fromClubName}
+                      onNavigate={onNavigate}
+                      className="font-normal text-muted"
+                    />
+                  </span>
                   <span className="text-[12px] font-semibold tabnum text-amber-300">
                     {formatMoney(offer.fee)}
                   </span>
@@ -912,7 +1213,17 @@ function TransferCentre({
                       onNavigate={onNavigate}
                       className="text-[12px] text-paper"
                     />
-                    <span className="text-[13px] text-muted">{negotiation.fromClubName}</span>
+                    {negotiation.fromClubId ? (
+                      <EntityLink
+                        kind="club"
+                        id={negotiation.fromClubId}
+                        label={negotiation.fromClubName}
+                        onNavigate={onNavigate}
+                        className="font-normal text-[13px] text-muted"
+                      />
+                    ) : (
+                      <span className="text-[13px] text-muted">{negotiation.fromClubName}</span>
+                    )}
                     <span className="text-[12px] tabnum text-amber-300">
                       {formatMoney(negotiation.fee)}
                     </span>
@@ -921,7 +1232,28 @@ function TransferCentre({
                       {negotiation.roleLabel}
                     </span>
                   </div>
-                  <p className="mt-1 text-[13px] leading-relaxed text-muted">{negotiation.message}</p>
+                  <p className="mt-1 text-[13px] leading-relaxed text-muted">
+                    <LinkifiedText
+                      text={negotiation.message}
+                      entities={[
+                        {
+                          kind: "player",
+                          id: negotiation.playerId,
+                          label: negotiation.playerName,
+                        },
+                        ...(negotiation.fromClubId
+                          ? [
+                              {
+                                kind: "club" as const,
+                                id: negotiation.fromClubId,
+                                label: negotiation.fromClubName,
+                              },
+                            ]
+                          : []),
+                      ]}
+                      onNavigate={onNavigate}
+                    />
+                  </p>
                   {negotiation.status === "countered" ? (
                     <div className="mt-1.5 flex flex-wrap items-center gap-2 border-t border-line pt-1.5">
                       <span className="text-[13px] text-amber-300">
@@ -1041,6 +1373,7 @@ function TransferCentre({
             Club finances
           </button>
         </Panel>
+      </div>
       </div>
     </div>
   );

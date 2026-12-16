@@ -247,8 +247,9 @@ pub fn match_preview(game: &Game, fixture_id: u32) -> Result<MatchPreviewView, S
 
 use crate::game_dto::{
     ClubFinanceSummaryView, ClubOptionView, ClubPreviewPlayerView, FinanceLineView,
-    LeagueLeaderView, LeagueLeadersView, NationOptionView, SponsorContractView, SponsorOfferView,
-    SponsorProgressView, TicketPolicyImpactView, WorldOptionsView, WorldSearchResultView,
+    LeagueLeaderView, LeagueLeadersView, MonthlyAwardsView, NationOptionView, SponsorContractView,
+    SponsorOfferView, SponsorProgressView, TicketPolicyImpactView, WorldOptionsView,
+    WorldSearchResultView,
 };
 
 fn position_group_code(position: Position) -> &'static str {
@@ -858,6 +859,9 @@ pub fn league_leaders(game: &Game, league_id: u32, limit: u32) -> Option<LeagueL
         top_scorers: scorers,
         top_assists: assists,
         top_rated: rated,
+        monthly_award: game
+            .latest_monthly_awards_for_league(league_id)
+            .map(MonthlyAwardsView::from),
     })
 }
 

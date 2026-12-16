@@ -5,7 +5,7 @@
 //! combines the player's current wage, squad role, and the buying club's
 //! reputation. Nothing here knows about Tauri, SQLite, or the match engine.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +15,109 @@ use crate::{Club, ClubId, GameDate, LeagueId, Player, PlayerId, World};
 /// Transfer windows: the summer window and the January window.
 pub fn in_transfer_window(date: GameDate) -> bool {
     matches!(date.month(), 7 | 8 | 1)
+}
+
+/// True on the final day of a transfer window (31 August or 31 January).
+pub fn transfer_deadline_day(date: GameDate) -> bool {
+    in_transfer_window(date) && !in_transfer_window(date.add_days(1))
+}
+
+/// The four active beats of deadline day plus the 23:00 close.
+pub const DEADLINE_CLOSED_BEAT: u8 = 4;
+pub const DEADLINE_BEATS: u8 = 4;
+
+pub fn deadline_time_label(beat: u8) -> &'static str {
+    match beat {
+        0 => "09:00",
+        1 => "14:00",
+        2 => "19:00",
+        3 => "22:00",
+        _ => "23:00",
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeadlineFeedKind {
+    Transfer,
+    PanicBid,
+    Bargain,
+    WindowClosed,
+}
+
+impl DeadlineFeedKind {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Transfer => "transfer",
+            Self::PanicBid => "panic_bid",
+            Self::Bargain => "bargain",
+            Self::WindowClosed => "window_closed",
+        }
+    }
+}
+
+/// One headline in the deadline-day feed. Optional ids become clickable links
+/// in the Transfer Centre while the string fields keep the feed readable in
+/// tests and older saves.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeadlineFeedEntry {
+    pub beat: u8,
+    pub kind: DeadlineFeedKind,
+    pub headline: String,
+    pub detail: String,
+    pub player_id: Option<PlayerId>,
+    pub player_name: Option<String>,
+    pub from_club_id: Option<ClubId>,
+    pub from_club_name: Option<String>,
+    pub to_club_id: Option<ClubId>,
+    pub to_club_name: Option<String>,
+    pub fee: i64,
+    pub value: Option<i64>,
+    pub discount_percent: Option<u8>,
+}
+
+/// Live deadline-day state for the current window close. Beats run 09:00,
+/// 14:00, 19:00, 22:00 and then 23:00 when the window shuts (`beat == 4`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeadlineDayState {
+    pub date: GameDate,
+    pub beat: u8,
+    #[serde(default)]
+    pub feed: Vec<DeadlineFeedEntry>,
+    /// Players whose completed deadline-day transfers have been surfaced.
+    #[serde(default)]
+    pub revealed_transfers: BTreeSet<PlayerId>,
+    /// Players already offered as last-minute bargains, with discount percent.
+    #[serde(default)]
+    pub bargains: BTreeMap<PlayerId, u8>,
+}
+
+impl DeadlineDayState {
+    pub fn new(date: GameDate) -> Self {
+        Self {
+            date,
+            beat: 0,
+            feed: Vec::new(),
+            revealed_transfers: BTreeSet::new(),
+            bargains: BTreeMap::new(),
+        }
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.beat >= DEADLINE_CLOSED_BEAT
+    }
+
+    pub fn time_label(&self) -> &'static str {
+        deadline_time_label(self.beat)
+    }
+
+    pub fn status_label(&self) -> &'static str {
+        if self.is_closed() {
+            "Window closed"
+        } else {
+            "Window open"
+        }
+    }
 }
 
 /// The role promised in a contract. It is a single-screen choice, not a

@@ -15,7 +15,7 @@ use std::fmt;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::attributes::{PlayerArchetype, PositionGroup};
+use crate::attributes::{AttributeDeltas, Attributes, PlayerArchetype, PositionGroup};
 use crate::club_memory::{
     detect_player_milestones, ensure_world_rivalries, match_stakes, ClubRecordChange, ClubRecords,
     PlayerClubTotal, PlayerMilestone, PlayerMilestoneKind,
@@ -28,12 +28,14 @@ use crate::identity::{
     TacticalAxes,
 };
 use crate::inbox::{
-    format_scorer_summary, group_goal_scorers, InboxEntity, InboxItem, InboxKind, MAX_INBOX_ITEMS,
+    format_scorer_summary, group_goal_scorers, InboxEntity, InboxItem, InboxKind,
+    MAX_INBOX_ENTITIES, MAX_INBOX_ITEMS,
 };
 use crate::market::{
-    contract_demand, in_transfer_window, percentile_f64, percentile_i64, player_value, wage_bills,
-    AwardWinner, DealLine, SeasonAwards, SeasonEconomyReport, SquadRole, SquadShape, TierBalance,
-    TransferKind, TransferRecord,
+    contract_demand, deadline_time_label, in_transfer_window, percentile_f64, percentile_i64,
+    player_value, transfer_deadline_day, wage_bills, AwardWinner, DeadlineDayState,
+    DeadlineFeedEntry, DeadlineFeedKind, DealLine, SeasonAwards, SeasonEconomyReport, SquadRole,
+    SquadShape, TierBalance, TransferKind, TransferRecord, DEADLINE_BEATS, DEADLINE_CLOSED_BEAT,
 };
 use crate::match_engine::{
     simulate_match, InjurySeverity, MatchConfig, MatchError, MatchEvent, MatchReport, MatchTeam,
@@ -54,7 +56,8 @@ use crate::scouting::{
 };
 use crate::stats::{
     match_attendance, rate_match, record_match_stats, top_scorers, ClubSeasonStats, LeagueTable,
-    PlayerCareerHonor, PlayerCareerSeason, PlayerMatchRating, PlayerSeasonStats, TopScorer,
+    MonthlyAwards, MonthlyManagerAward, MonthlyPlayerAward, PlayerCareerHonor, PlayerCareerSeason,
+    PlayerMatchRating, PlayerSeasonStats, TopScorer,
 };
 use crate::visual::{derive_club_visual_identity, ClubVisualIdentity};
 use crate::world::RivalryKind;
@@ -151,6 +154,7 @@ pub enum StopReason {
     UserMatch,
     InjuryToStarter,
     TransferOffer,
+    TransferDeadline,
     MonthEnd,
     SeasonEnd,
 }
@@ -161,6 +165,7 @@ impl StopReason {
             Self::UserMatch => "Matchday",
             Self::InjuryToStarter => "Injury",
             Self::TransferOffer => "Transfer offer",
+            Self::TransferDeadline => "Transfer deadline day",
             Self::MonthEnd => "End of month",
             Self::SeasonEnd => "End of season",
         }
@@ -596,6 +601,18 @@ pub struct Game {
     /// Cup competitions and brackets for the current season.
     #[serde(default)]
     pub cups: crate::cup::CupState,
+    /// Per-month player stats for the user's division, keyed `YYYY-MM`.
+    #[serde(default)]
+    pub monthly_player_stats: BTreeMap<String, BTreeMap<PlayerId, PlayerSeasonStats>>,
+    /// Monthly award history across the whole career.
+    #[serde(default)]
+    pub monthly_awards: Vec<MonthlyAwards>,
+    /// Rolling attribute snapshot used for exact season changes and arrows.
+    #[serde(default)]
+    pub season_attribute_baselines: BTreeMap<PlayerId, Attributes>,
+    /// Active transfer deadline day state, cleared once the calendar moves on.
+    #[serde(default)]
+    pub deadline_day: Option<DeadlineDayState>,
     rng: SplitMix64,
 }
 
@@ -742,8 +759,13 @@ impl Game {
             season_facility_upkeep: 0,
             finance: crate::finance::FinanceState::default(),
             cups: crate::cup::CupState::default(),
+            monthly_player_stats: BTreeMap::new(),
+            monthly_awards: Vec::new(),
+            season_attribute_baselines: BTreeMap::new(),
+            deadline_day: None,
             rng: SplitMix64::new(seed ^ 0xC0DE_CAFE_1234_5678),
         };
+        game.ensure_attribute_baselines();
         game.ensure_club_memory();
         game.initialize_finance_and_cups();
         game.finance.ledger_tracking_initialized = true;
@@ -1029,6 +1051,151 @@ impl Game {
                 }
             }
         }
+        self.ensure_attribute_baselines();
+    }
+
+    // ----- Attribute snapshots and development notes -----------------------
+
+    /// Fill in missing attribute baselines without touching existing ones.
+    /// Legacy saves therefore start at zero deltas until the next rollover,
+    /// while retired players are pruned from the map.
+    pub fn ensure_attribute_baselines(&mut self) {
+        let existing: HashSet<PlayerId> =
+            self.world.players.iter().map(|player| player.id).collect();
+        self.season_attribute_baselines
+            .retain(|player_id, _| existing.contains(player_id));
+        for player in &self.world.players {
+            self.season_attribute_baselines
+                .entry(player.id)
+                .or_insert(player.attributes);
+        }
+    }
+
+    /// Snapshot current attributes before annual development so the new season
+    /// shows the exact change applied at rollover (and during the season).
+    fn snapshot_attribute_baselines_before_development(&mut self) {
+        self.season_attribute_baselines = self
+            .world
+            .players
+            .iter()
+            .map(|player| (player.id, player.attributes))
+            .collect();
+    }
+
+    /// Exact changes for every attribute against the stored season snapshot.
+    pub fn attribute_deltas_for_player(&self, player_id: PlayerId) -> AttributeDeltas {
+        let Some(player) = self.world.player(player_id) else {
+            return AttributeDeltas::default();
+        };
+        let baseline = self
+            .season_attribute_baselines
+            .get(&player_id)
+            .unwrap_or(&player.attributes);
+        player.attributes.deltas_from(baseline)
+    }
+
+    /// Short, explainable development line for a managed player.
+    pub fn development_note_for_player(&self, player: &Player) -> Option<String> {
+        if player.club_id != Some(self.user_club_id) {
+            return None;
+        }
+        let facilities = self.club_facilities(self.user_club_id);
+        let is_academy = player.squad_tier == SquadTier::Academy;
+        let goalkeeper = player.position == crate::Position::Goalkeeper;
+        let (facility_label, level, coach_label, coach_rating) = if is_academy {
+            (
+                "Youth Academy",
+                facilities.youth_level,
+                "Head of Youth",
+                self.staff_rating(self.user_club_id, StaffRole::HeadOfYouth),
+            )
+        } else {
+            (
+                "Training Ground",
+                facilities.training_level,
+                if goalkeeper {
+                    "Goalkeeping Coach"
+                } else {
+                    "First-Team Coach"
+                },
+                self.staff_rating(
+                    self.user_club_id,
+                    if goalkeeper {
+                        StaffRole::GoalkeepingCoach
+                    } else {
+                        StaffRole::FirstTeamCoach
+                    },
+                ),
+            )
+        };
+        let coach_text = if coach_rating > 0 {
+            format!("{coach_label} ({coach_rating})")
+        } else {
+            format!("{coach_label} vacant")
+        };
+        let support = format!("{facility_label} Lv. {level} + {coach_text}");
+        let deltas = self.attribute_deltas_for_player(player.id);
+        let total = deltas.total();
+        let room = player
+            .hidden
+            .potential
+            .saturating_sub(player.hidden.current_ability);
+
+        if player.age >= 31 || deltas.physical_total() < 0 {
+            return Some(format!("Age-related physical decline — {support}"));
+        }
+        if total > 0 {
+            let label = if total >= 2 {
+                "Developing well"
+            } else {
+                "Improving"
+            };
+            return Some(format!("{label} — {support}"));
+        }
+        if total < 0 {
+            return Some(format!("Declining — {support}"));
+        }
+        if player.age >= 28 || room == 0 {
+            return Some(format!("Peaking — {support}"));
+        }
+        if player.age <= 24 {
+            return Some(format!("Developing — {support}"));
+        }
+        Some(format!("Steady — {support}"))
+    }
+
+    // ----- Monthly award accessors ----------------------------------------
+
+    pub fn latest_monthly_awards_for_league(&self, league_id: LeagueId) -> Option<&MonthlyAwards> {
+        self.monthly_awards
+            .iter()
+            .rev()
+            .find(|awards| awards.league_id == league_id)
+    }
+
+    pub fn monthly_awards_for_player(&self, player_id: PlayerId) -> Vec<&MonthlyAwards> {
+        self.monthly_awards
+            .iter()
+            .filter(|awards| {
+                awards
+                    .player_of_month
+                    .as_ref()
+                    .is_some_and(|winner| winner.player_id == player_id)
+            })
+            .collect()
+    }
+
+    pub fn monthly_award_count_for_player(&self, player_id: PlayerId) -> u32 {
+        self.monthly_awards_for_player(player_id).len() as u32
+    }
+
+    pub fn latest_monthly_award_for_player(&self, player_id: PlayerId) -> Option<&MonthlyAwards> {
+        self.monthly_awards.iter().rev().find(|awards| {
+            awards
+                .player_of_month
+                .as_ref()
+                .is_some_and(|winner| winner.player_id == player_id)
+        })
     }
 
     // ----- Club records, rivalries, and memory -----------------------------
@@ -1545,14 +1712,15 @@ impl Game {
         let Some((axis, actual, target)) = identity.adjacent_axis(&profile) else {
             return;
         };
-        let assistant = self
+        let assistant_member = self
             .world
             .staff_of_club(self.user_club_id)
             .find(|member| member.role == StaffRole::AssistantManager)
-            .map_or_else(
-                || "Assistant Manager".to_string(),
-                |member| member.name.clone(),
-            );
+            .cloned();
+        let assistant = assistant_member.as_ref().map_or_else(
+            || "Assistant Manager".to_string(),
+            |member| member.name.clone(),
+        );
         let club_name = self.user_club().name.clone();
         let wanted = if actual < target {
             axis.right_label()
@@ -1571,12 +1739,16 @@ impl Game {
             identity.preset.label(),
             wanted.to_lowercase()
         );
+        let mut entities = vec![InboxEntity::club(self.user_club_id, club_name)];
+        if let Some(member) = assistant_member {
+            entities.push(InboxEntity::staff(member.id, member.name));
+        }
         self.push_inbox(
             report,
             InboxKind::IdentityReview,
             format!("Assistant's identity note — Matchday {played}"),
             vec![first, second],
-            vec![InboxEntity::club(self.user_club_id, club_name)],
+            entities,
         );
     }
 
@@ -2107,7 +2279,26 @@ impl Game {
 
     /// Whether the user can bid on attached players.
     pub fn transfer_window_open(&self) -> bool {
-        in_transfer_window(self.date)
+        if !in_transfer_window(self.date) {
+            return false;
+        }
+        !self
+            .deadline_day
+            .as_ref()
+            .is_some_and(|state| state.date == self.date && state.is_closed())
+    }
+
+    fn deadline_is_active(&self) -> bool {
+        self.deadline_day
+            .as_ref()
+            .is_some_and(|state| state.date == self.date && !state.is_closed())
+    }
+
+    fn deadline_bargain_discount(&self, player_id: PlayerId) -> Option<u8> {
+        self.deadline_day
+            .as_ref()
+            .filter(|state| state.date == self.date && !state.is_closed())
+            .and_then(|state| state.bargains.get(&player_id).copied())
     }
 
     /// Players in the user's division are fully known. Everyone else starts as
@@ -2434,7 +2625,12 @@ impl Game {
             .and_then(|club_id| self.world.club(club_id))
             .map_or_else(|| "Free agent".to_string(), |club| club.name.clone());
         let player_name = player.name.clone();
-        let decision_on = self.date.add_days(self.rng.range_u32(1, 2));
+        let on_deadline = self.deadline_is_active();
+        let decision_on = if on_deadline {
+            self.date
+        } else {
+            self.date.add_days(self.rng.range_u32(1, 2))
+        };
         let id = self.next_transfer_negotiation_id.max(1);
         self.next_transfer_negotiation_id = id.saturating_add(1);
         self.transfer_negotiations.push(TransferNegotiation {
@@ -2454,7 +2650,13 @@ impl Game {
                 role,
             },
             counter_terms: None,
-            message: format!("Bid sent to {from_club_name}. A decision is due by {decision_on}."),
+            message: if on_deadline {
+                format!(
+                    "Bid sent to {from_club_name}. A decision is due at the next deadline beat."
+                )
+            } else {
+                format!("Bid sent to {from_club_name}. A decision is due by {decision_on}.")
+            },
         });
         let mut report = DayReport::new(self.date, self.date);
         self.push_inbox(
@@ -2469,12 +2671,22 @@ impl Game {
                     contract_years,
                     role.label()
                 ),
-                format!("A response is expected within 1–2 days."),
+                if on_deadline {
+                    "A response is expected at the next deadline beat.".to_string()
+                } else {
+                    "A response is expected within 1–2 days.".to_string()
+                },
             ],
-            vec![
-                InboxEntity::player(player_id, player_name),
-                InboxEntity::club(self.user_club_id, self.user_club().name.clone()),
-            ],
+            {
+                let mut entities = vec![
+                    InboxEntity::player(player_id, player_name),
+                    InboxEntity::club(self.user_club_id, self.user_club().name.clone()),
+                ];
+                if let Some(club_id) = from_club_id {
+                    entities.push(InboxEntity::club(club_id, from_club_name.clone()));
+                }
+                entities
+            },
         );
         Ok(id)
     }
@@ -2587,10 +2799,10 @@ impl Game {
                     self.club_name(offer.from_club_id),
                     money(offer.fee)
                 )],
-                vec![InboxEntity::player(
-                    offer.player_id,
-                    self.player_name(offer.player_id),
-                )],
+                vec![
+                    InboxEntity::player(offer.player_id, self.player_name(offer.player_id)),
+                    InboxEntity::club(offer.from_club_id, self.club_name(offer.from_club_id)),
+                ],
             );
             return Ok(false);
         }
@@ -2983,10 +3195,25 @@ impl Game {
     fn step_day_with_mode(&mut self, defer_user_match: bool) -> Result<DayReport, CareerError> {
         let from = self.date;
         let to = from.add_days(1);
+        let mut report = DayReport::new(from, to);
+
+        // Moving past deadline day resolves any remaining beats so headless
+        // soaks and players who ignored the stop both finish the window cleanly.
+        if self
+            .deadline_day
+            .as_ref()
+            .is_some_and(|state| state.date == from)
+        {
+            self.resolve_deadline_remaining(&mut report);
+            self.deadline_day = None;
+        }
+
         self.date = to;
         self.days_simulated = self.days_simulated.saturating_add(1);
 
-        let mut report = DayReport::new(from, to);
+        if from.month() != to.month() {
+            self.maybe_award_month_end(from, &mut report);
+        }
 
         if self.should_rollover_season() {
             self.rollover_season(&mut report)?;
@@ -3049,13 +3276,18 @@ impl Game {
         if self.maybe_transfer_offer(&mut report) {
             report.transfer_offer_received = true;
         }
+        let deadline_started = self.maybe_begin_transfer_deadline(&mut report);
 
         report.month_changed = from.month() != to.month();
         if report.month_changed && !report.season_changed {
             self.add_board_update(&mut report);
         }
 
-        report.stop = if report.user_match.is_some() || deferred_user_match {
+        report.stop = if report.user_match.is_some() {
+            Some(StopReason::UserMatch)
+        } else if deadline_started {
+            Some(StopReason::TransferDeadline)
+        } else if deferred_user_match {
             Some(StopReason::UserMatch)
         } else if report.injury_to_starter {
             Some(StopReason::InjuryToStarter)
@@ -3686,6 +3918,14 @@ impl Game {
         self.ensure_player_season_stints();
         let debuts = self.detect_debuts(&played, &ratings);
         record_match_stats(&mut self.player_stats, &ratings);
+        let user_league_id = self.user_league_id();
+        if fixture_snapshot.competition == crate::FixtureCompetition::League
+            && fixture_snapshot.league_id == user_league_id
+        {
+            let key = format!("{:04}-{:02}", self.date.year(), self.date.month());
+            let monthly = self.monthly_player_stats.entry(key).or_default();
+            record_match_stats(monthly, &ratings);
+        }
         for rating in &ratings {
             if rating.minutes > 0 {
                 self.record_player_stint_match(rating);
@@ -4028,6 +4268,10 @@ impl Game {
             let report_data =
                 self.file_structured_report(&player, best_scout.as_ref(), region_bonus);
             let band = report_data.potential_band.label();
+            let mut entities = vec![InboxEntity::player(player_id, name.clone())];
+            if let Some(club_id) = player.club_id {
+                entities.push(InboxEntity::club(club_id, club_name.clone()));
+            }
             self.push_inbox(
                 report,
                 InboxKind::ScoutingReport,
@@ -4036,7 +4280,7 @@ impl Game {
                     format!("{club_name} · CA {ability} · potential {potential} · {band}."),
                     "Exact attributes are now available on the player screen.".to_string(),
                 ],
-                vec![InboxEntity::player(player_id, name)],
+                entities,
             );
         }
 
@@ -4345,13 +4589,22 @@ impl Game {
                                 terms.contract_years
                             ),
                         ],
-                        vec![
-                            InboxEntity::player(
-                                negotiation.player_id,
-                                negotiation.player_name.clone(),
-                            ),
-                            InboxEntity::club(self.user_club_id, self.user_club().name.clone()),
-                        ],
+                        {
+                            let mut entities = vec![
+                                InboxEntity::player(
+                                    negotiation.player_id,
+                                    negotiation.player_name.clone(),
+                                ),
+                                InboxEntity::club(self.user_club_id, self.user_club().name.clone()),
+                            ];
+                            if let Some(club_id) = negotiation.from_club_id {
+                                entities.push(InboxEntity::club(
+                                    club_id,
+                                    negotiation.from_club_name.clone(),
+                                ));
+                            }
+                            entities
+                        },
                     );
                 }
                 TransferVerdict::Reject(message) => {
@@ -4374,15 +4627,22 @@ impl Game {
             None,
             message.to_string(),
         );
+        let mut entities = vec![InboxEntity::player(
+            negotiation.player_id,
+            negotiation.player_name.clone(),
+        )];
+        if let Some(club_id) = negotiation.from_club_id {
+            entities.push(InboxEntity::club(
+                club_id,
+                negotiation.from_club_name.clone(),
+            ));
+        }
         self.push_inbox(
             report,
             InboxKind::TransferNews,
             format!("Bid rejected: {}", negotiation.player_name),
             vec![message.to_string()],
-            vec![InboxEntity::player(
-                negotiation.player_id,
-                negotiation.player_name.clone(),
-            )],
+            entities,
         );
     }
 
@@ -4422,6 +4682,7 @@ impl Game {
             let group_count = shape.count_for_group(group);
             let minimum = SquadShape::minimum_for_group(group);
             let listed = self.transfer_list.contains(&player.id);
+            let deadline_discount = self.deadline_bargain_discount(player.id);
             let top_three = self
                 .world
                 .senior_players_of_club(from_club_id)
@@ -4441,13 +4702,16 @@ impl Game {
             }
             let value = player_value(player).max(1) as f64;
             let ratio = terms.fee as f64 / value;
-            let threshold = if listed {
+            let mut threshold = if listed {
                 0.82
             } else if top_three {
                 1.18
             } else {
                 0.96
             };
+            if let Some(discount) = deadline_discount {
+                threshold *= 1.0 - f64::from(discount) / 100.0;
+            }
             if ratio < threshold * 0.70 {
                 return TransferVerdict::Reject(format!(
                     "{} dismissed the bid as far below their valuation.",
@@ -4715,6 +4979,435 @@ impl Game {
         self.record_player_transfer_stint(player_id, to_club_id, fee);
         let changes = self.record_transfer_club_records(&record);
         Ok((record, changes))
+    }
+
+    // ----- Transfer deadline day ------------------------------------------
+
+    fn maybe_begin_transfer_deadline(&mut self, report: &mut DayReport) -> bool {
+        if !transfer_deadline_day(self.date) {
+            return false;
+        }
+        if self
+            .deadline_day
+            .as_ref()
+            .is_some_and(|state| state.date == self.date)
+        {
+            return false;
+        }
+        self.deadline_day = Some(DeadlineDayState::new(self.date));
+        self.run_deadline_beat_activity(0, report);
+        if let Some(state) = self.deadline_day.as_mut() {
+            state.feed.push(DeadlineFeedEntry {
+                beat: 0,
+                kind: DeadlineFeedKind::Transfer,
+                headline: "Transfer deadline day is open".to_string(),
+                detail: format!(
+                    "The window shuts at 23:00. {} is on the clock.",
+                    deadline_time_label(0)
+                ),
+                player_id: None,
+                player_name: None,
+                from_club_id: None,
+                from_club_name: None,
+                to_club_id: None,
+                to_club_name: None,
+                fee: 0,
+                value: None,
+                discount_percent: None,
+            });
+        }
+        true
+    }
+
+    fn run_deadline_beat_activity(&mut self, beat: u8, report: &mut DayReport) {
+        if beat >= DEADLINE_BEATS {
+            return;
+        }
+        self.deadline_reveal_headline_deals(beat);
+        self.deadline_surface_bargains(beat);
+        self.deadline_panic_bids(beat, report);
+    }
+
+    fn deadline_reveal_headline_deals(&mut self, beat: u8) {
+        let date = self.date;
+        let user_league = self.user_league_id();
+        let revealed: BTreeSet<PlayerId> = self
+            .deadline_day
+            .as_ref()
+            .map(|state| state.revealed_transfers.clone())
+            .unwrap_or_default();
+        let in_division = |record: &&TransferRecord| {
+            let to_league = self
+                .world
+                .club(record.to_club_id)
+                .map(|club| club.league_id);
+            let from_league = record
+                .from_club_id
+                .and_then(|club_id| self.world.club(club_id))
+                .map(|club| club.league_id);
+            to_league == Some(user_league) || from_league == Some(user_league)
+        };
+        let mut today: Vec<TransferRecord> = self
+            .transfer_history
+            .iter()
+            .filter(|record| record.date == date && !revealed.contains(&record.player_id))
+            .filter(in_division)
+            .cloned()
+            .collect();
+        today.sort_by(|first, second| {
+            second
+                .fee
+                .cmp(&first.fee)
+                .then_with(|| first.player_id.cmp(&second.player_id))
+        });
+        let mut selected: Vec<TransferRecord> = today.into_iter().take(2).collect();
+        if selected.is_empty() {
+            let mut recent: Vec<TransferRecord> = self
+                .transfer_history
+                .iter()
+                .filter(|record| {
+                    record.date <= date
+                        && record.date.add_days(3) >= date
+                        && !revealed.contains(&record.player_id)
+                })
+                .filter(in_division)
+                .cloned()
+                .collect();
+            recent.sort_by(|first, second| {
+                second
+                    .date
+                    .cmp(&first.date)
+                    .then_with(|| second.fee.cmp(&first.fee))
+                    .then_with(|| first.player_id.cmp(&second.player_id))
+            });
+            if let Some(record) = recent.into_iter().next() {
+                selected.push(record);
+            }
+        }
+        let mut entries = Vec::new();
+        let mut ids = Vec::new();
+        for record in selected {
+            let detail = if record.fee > 0 {
+                format!(
+                    "{} · {}y · {} fee · {} value",
+                    record.position.code(),
+                    record.age,
+                    money(record.fee),
+                    money(record.value)
+                )
+            } else {
+                format!(
+                    "{} · {}y · free transfer · {} value",
+                    record.position.code(),
+                    record.age,
+                    money(record.value)
+                )
+            };
+            entries.push(DeadlineFeedEntry {
+                beat,
+                kind: DeadlineFeedKind::Transfer,
+                headline: format!(
+                    "Done deal: {} joins {} from {}",
+                    record.player_name, record.to_club_name, record.from_club_name
+                ),
+                detail,
+                player_id: Some(record.player_id),
+                player_name: Some(record.player_name.clone()),
+                from_club_id: record.from_club_id,
+                from_club_name: Some(record.from_club_name.clone()),
+                to_club_id: Some(record.to_club_id),
+                to_club_name: Some(record.to_club_name.clone()),
+                fee: record.fee,
+                value: Some(record.value),
+                discount_percent: None,
+            });
+            ids.push(record.player_id);
+        }
+        if let Some(state) = self.deadline_day.as_mut() {
+            state.feed.extend(entries);
+            for id in ids {
+                state.revealed_transfers.insert(id);
+            }
+        }
+    }
+
+    fn deadline_surface_bargains(&mut self, beat: u8) {
+        let date = self.date;
+        let user_league = self.user_league_id();
+        let revealed: BTreeSet<PlayerId> = self
+            .deadline_day
+            .as_ref()
+            .map(|state| state.bargains.keys().copied().collect())
+            .unwrap_or_default();
+        let seed = self.seed
+            ^ u64::from(date.year()).rotate_left(17)
+            ^ (u64::from(date.month()) << 40)
+            ^ (u64::from(date.day()) << 48);
+        let mut candidates: Vec<(u8, PlayerId, ClubId, String, String, u8)> = Vec::new();
+        for player_id in &self.transfer_list {
+            if revealed.contains(player_id) {
+                continue;
+            }
+            let Some(player) = self.world.player(*player_id) else {
+                continue;
+            };
+            let Some(club_id) = player.club_id else {
+                continue;
+            };
+            if club_id == self.user_club_id {
+                continue;
+            }
+            let Some(club) = self.world.club(club_id) else {
+                continue;
+            };
+            let division_rank = if club.league_id == user_league { 0 } else { 1 };
+            candidates.push((
+                division_rank,
+                player.id,
+                club_id,
+                player.name.clone(),
+                club.name.clone(),
+                player.age,
+            ));
+        }
+        candidates
+            .sort_by(|first, second| first.0.cmp(&second.0).then_with(|| first.1.cmp(&second.1)));
+        let mut entries = Vec::new();
+        let mut new_bargains = Vec::new();
+        for (_, player_id, _, _, _, _) in candidates.into_iter().take(2) {
+            let Some(player) = self.world.player(player_id).cloned() else {
+                continue;
+            };
+            let value = player_value(&player);
+            let hash = deadline_mix(seed, beat, u64::from(player_id));
+            let discount = 15 + (hash % 16) as u8;
+            let asking = round_fee((value as f64) * (1.0 - f64::from(discount) / 100.0)).max(5_000);
+            let club_id = player.club_id;
+            let club_name = club_id
+                .and_then(|club_id| self.world.club(club_id))
+                .map_or_else(|| "Free agent".to_string(), |club| club.name.clone());
+            entries.push(DeadlineFeedEntry {
+                beat,
+                kind: DeadlineFeedKind::Bargain,
+                headline: format!(
+                    "Late bargain: {} available at {}% off",
+                    player.name, discount
+                ),
+                detail: format!(
+                    "{} · {}y · {} asking price vs {} value",
+                    player.position.code(),
+                    player.age,
+                    money(asking),
+                    money(value)
+                ),
+                player_id: Some(player_id),
+                player_name: Some(player.name.clone()),
+                from_club_id: club_id,
+                from_club_name: Some(club_name),
+                to_club_id: None,
+                to_club_name: None,
+                fee: asking,
+                value: Some(value),
+                discount_percent: Some(discount),
+            });
+            new_bargains.push((player_id, discount));
+        }
+        if let Some(state) = self.deadline_day.as_mut() {
+            state.feed.extend(entries);
+            for (player_id, discount) in new_bargains {
+                state.bargains.insert(player_id, discount);
+            }
+        }
+    }
+
+    fn deadline_panic_bids(&mut self, beat: u8, report: &mut DayReport) {
+        let date = self.date;
+        let mut gaps: Vec<(ClubId, PositionGroup)> = Vec::new();
+        for club in &self.world.clubs {
+            if club.id == self.user_club_id {
+                continue;
+            }
+            let shape = SquadShape::from_world(&self.world, club.id);
+            for group in [
+                PositionGroup::Goalkeeper,
+                PositionGroup::Defence,
+                PositionGroup::Midfield,
+                PositionGroup::Attack,
+            ] {
+                if shape.count_for_group(group) < SquadShape::minimum_for_group(group) {
+                    gaps.push((club.id, group));
+                }
+            }
+        }
+        if gaps.is_empty() {
+            return;
+        }
+        let seed = self.seed
+            ^ u64::from(date.year()).rotate_left(17)
+            ^ (u64::from(date.month()) << 40)
+            ^ (u64::from(date.day()) << 48);
+        let start = (deadline_mix(seed, beat, 1) as usize) % gaps.len();
+        for offset in 0..gaps.len().min(8) {
+            let (club_id, group) = gaps[(start + offset) % gaps.len()];
+            let Some(club) = self.world.club(club_id).cloned() else {
+                continue;
+            };
+            let shape = SquadShape::from_world(&self.world, club_id);
+            if shape.size >= 28 || club.balance <= 0 {
+                continue;
+            }
+            let mut players: Vec<PlayerId> =
+                self.world
+                    .senior_players_of_club(self.user_club_id)
+                    .filter(|player| player.position.group() == group)
+                    .filter(|player| !self.injuries.contains_key(&player.id))
+                    .filter(|player| {
+                        !self.transfer_offers.iter().any(|offer| {
+                            offer.player_id == player.id && offer.is_active_on(self.date)
+                        })
+                    })
+                    .map(|player| player.id)
+                    .collect();
+            if players.is_empty() {
+                continue;
+            }
+            players.sort_unstable();
+            let hash = deadline_mix(seed, beat, u64::from(club_id) << 16 | offset as u64);
+            let player_id = players[(hash as usize) % players.len()];
+            let Some(player) = self.world.player(player_id).cloned() else {
+                continue;
+            };
+            let value = player_value(&player);
+            let factor = 1.05 + f64::from((hash % 12) as u32) / 100.0;
+            let fee = round_fee(value as f64 * factor).max(5_000);
+            if club.balance <= fee {
+                continue;
+            }
+            if !self.create_incoming_offer(club_id, player_id, fee, report) {
+                continue;
+            }
+            let user_club_name = self.user_club().name.clone();
+            if let Some(state) = self.deadline_day.as_mut() {
+                state.feed.push(DeadlineFeedEntry {
+                    beat,
+                    kind: DeadlineFeedKind::PanicBid,
+                    headline: format!("Late bid: {} move for {}", club.name, player.name),
+                    detail: format!(
+                        "{} bid {} ({:.2}x value) to fill their {} gap.",
+                        club.name,
+                        money(fee),
+                        factor,
+                        group_label(group)
+                    ),
+                    player_id: Some(player_id),
+                    player_name: Some(player.name.clone()),
+                    from_club_id: Some(club_id),
+                    from_club_name: Some(club.name.clone()),
+                    to_club_id: Some(self.user_club_id),
+                    to_club_name: Some(user_club_name),
+                    fee,
+                    value: Some(value),
+                    discount_percent: None,
+                });
+            }
+            break;
+        }
+    }
+
+    fn push_deadline_closed_feed(&mut self) {
+        if let Some(state) = self.deadline_day.as_mut() {
+            state.feed.push(DeadlineFeedEntry {
+                beat: DEADLINE_CLOSED_BEAT,
+                kind: DeadlineFeedKind::WindowClosed,
+                headline: "23:00 — Transfer window closed".to_string(),
+                detail: "The window has shut until the next transfer period.".to_string(),
+                player_id: None,
+                player_name: None,
+                from_club_id: None,
+                from_club_name: None,
+                to_club_id: None,
+                to_club_name: None,
+                fee: 0,
+                value: None,
+                discount_percent: None,
+            });
+        }
+    }
+
+    fn advance_deadline_beat_internal(
+        &mut self,
+        report: &mut DayReport,
+    ) -> Result<bool, CareerError> {
+        let Some(state) = self.deadline_day.as_ref() else {
+            return Err(CareerError::InvalidState(
+                "no transfer deadline day is active".to_string(),
+            ));
+        };
+        if state.date != self.date {
+            return Err(CareerError::InvalidState(
+                "the active deadline day is not today".to_string(),
+            ));
+        }
+        if state.is_closed() {
+            return Ok(true);
+        }
+        let next = state.beat.saturating_add(1).min(DEADLINE_CLOSED_BEAT);
+        if let Some(state) = self.deadline_day.as_mut() {
+            state.beat = next;
+        }
+        if next < DEADLINE_CLOSED_BEAT {
+            self.run_deadline_beat_activity(next, report);
+        }
+        self.process_pending_transfer_negotiations(report);
+        if next == DEADLINE_CLOSED_BEAT {
+            self.push_deadline_closed_feed();
+        }
+        Ok(next >= DEADLINE_CLOSED_BEAT)
+    }
+
+    /// Move deadline day to the next countdown beat. Returns the updated state.
+    pub fn advance_deadline_beat(&mut self) -> Result<DeadlineDayState, CareerError> {
+        let mut report = DayReport::new(self.date, self.date);
+        self.advance_deadline_beat_internal(&mut report)?;
+        Ok(self
+            .deadline_day
+            .clone()
+            .unwrap_or_else(|| DeadlineDayState::new(self.date)))
+    }
+
+    /// Skip the remaining deadline beats and close the window immediately.
+    pub fn skip_transfer_deadline(&mut self) -> Result<DeadlineDayState, CareerError> {
+        let mut report = DayReport::new(self.date, self.date);
+        while self
+            .deadline_day
+            .as_ref()
+            .is_some_and(|state| !state.is_closed())
+        {
+            if self.advance_deadline_beat_internal(&mut report)? {
+                break;
+            }
+        }
+        if self.deadline_day.is_none() {
+            return Err(CareerError::InvalidState(
+                "no transfer deadline day is active".to_string(),
+            ));
+        }
+        Ok(self.deadline_day.clone().expect("deadline state exists"))
+    }
+
+    fn resolve_deadline_remaining(&mut self, report: &mut DayReport) {
+        while self
+            .deadline_day
+            .as_ref()
+            .is_some_and(|state| !state.is_closed())
+        {
+            let Ok(closed) = self.advance_deadline_beat_internal(report) else {
+                break;
+            };
+            if closed {
+                break;
+            }
+        }
     }
 
     /// Daily AI activity: list surplus, identify gaps, and sign targets within
@@ -5688,6 +6381,19 @@ impl Game {
                 self.player_name(top.player_id),
             ));
         }
+        for scorer in &scorers {
+            if entities.len() >= MAX_INBOX_ENTITIES {
+                break;
+            }
+            if !entities.iter().any(|entity| {
+                entity.kind == crate::EntityKind::Player && entity.id == scorer.player_id
+            }) {
+                entities.push(InboxEntity::player(
+                    scorer.player_id,
+                    scorer.player_name.clone(),
+                ));
+            }
+        }
         let mut body = vec![scorer_line, second_line];
         if let Some(shootout) = &match_report.shootout {
             let winner = match shootout.winner {
@@ -5727,7 +6433,7 @@ impl Game {
 
     fn add_league_roundup(&mut self, summary: &MatchSummary, report: &mut DayReport) {
         let league_id = summary.league_id;
-        let mut results: Vec<(FixtureId, u8, String)> = self
+        let mut results: Vec<(FixtureId, u8, String, ClubId, ClubId)> = self
             .world
             .fixtures
             .iter()
@@ -5750,6 +6456,8 @@ impl Game {
                     fixture.id,
                     result.home_goals + result.away_goals,
                     format!("{home} {}-{} {away}", result.home_goals, result.away_goals),
+                    fixture.home_club_id,
+                    fixture.away_club_id,
                 )
             })
             .collect();
@@ -5761,7 +6469,7 @@ impl Game {
         let picked: Vec<&str> = results
             .iter()
             .take(3)
-            .map(|(_, _, text)| text.as_str())
+            .map(|(_, _, text, _, _)| text.as_str())
             .collect();
         let line = format!("Results: {}.", picked.join(" · "));
         let league = self
@@ -5792,8 +6500,22 @@ impl Game {
             self.user_club_id,
             self.user_club().name.clone(),
         ));
-        if let Some((fixture_id, _, _)) = results.first() {
+        if let Some((fixture_id, _, _, _, _)) = results.first() {
             entities.push(InboxEntity::match_item(*fixture_id, "Match report"));
+        }
+        for (_, _, _, home_id, away_id) in results.iter().take(3) {
+            for club_id in [home_id, away_id] {
+                if entities.len() >= MAX_INBOX_ENTITIES {
+                    break;
+                }
+                if !entities
+                    .iter()
+                    .any(|entity| entity.kind == crate::EntityKind::Club && entity.id == *club_id)
+                {
+                    let club_name = self.club_name(*club_id);
+                    entities.push(InboxEntity::club(*club_id, club_name));
+                }
+            }
         }
         self.push_inbox(
             report,
@@ -5817,7 +6539,7 @@ impl Game {
         let cup_id = fixture.cup_id.unwrap_or(0);
         let stage = fixture.stage.unwrap_or(crate::CupStage::Group);
         let (competition_name, stage_label) = self.cup_descriptor(&fixture);
-        let mut results: Vec<(FixtureId, String)> = self
+        let mut results: Vec<(FixtureId, String, ClubId, ClubId)> = self
             .world
             .fixtures
             .iter()
@@ -5838,10 +6560,12 @@ impl Game {
                         result.away_goals,
                         self.club_name(other.away_club_id)
                     ),
+                    other.home_club_id,
+                    other.away_club_id,
                 )
             })
             .collect();
-        results.sort_by_key(|(fixture_id, _)| *fixture_id);
+        results.sort_by_key(|(fixture_id, _, _, _)| *fixture_id);
         let line = if results.is_empty() {
             "The round is complete.".to_string()
         } else {
@@ -5850,22 +6574,37 @@ impl Game {
                 results
                     .iter()
                     .take(6)
-                    .map(|(_, text)| text.as_str())
+                    .map(|(_, text, _, _)| text.as_str())
                     .collect::<Vec<_>>()
                     .join(" · ")
             )
         };
         let user_line = format!("Your tie: {}. {}.", summary.scoreline(), stage_label);
         let user_name = self.user_club().name.clone();
+        let mut entities = vec![
+            InboxEntity::club(self.user_club_id, user_name),
+            InboxEntity::match_item(fixture.id, summary.scoreline()),
+        ];
+        for (_, _, home_id, away_id) in results.iter().take(6) {
+            for club_id in [home_id, away_id] {
+                if entities.len() >= MAX_INBOX_ENTITIES {
+                    break;
+                }
+                if !entities
+                    .iter()
+                    .any(|entity| entity.kind == crate::EntityKind::Club && entity.id == *club_id)
+                {
+                    let club_name = self.club_name(*club_id);
+                    entities.push(InboxEntity::club(*club_id, club_name));
+                }
+            }
+        }
         self.push_inbox(
             report,
             InboxKind::CupRoundup,
             format!("{competition_name} — {}", stage_label),
             vec![user_line, line],
-            vec![
-                InboxEntity::club(self.user_club_id, user_name),
-                InboxEntity::match_item(fixture.id, summary.scoreline()),
-            ],
+            entities,
         );
     }
 
@@ -5892,6 +6631,396 @@ impl Game {
                 (name, stage)
             }
         }
+    }
+
+    // ----- Monthly awards --------------------------------------------------
+
+    fn maybe_award_month_end(&mut self, month_date: GameDate, report: &mut DayReport) -> bool {
+        let year = month_date.year();
+        let month = month_date.month();
+        let key = format!("{year:04}-{month:02}");
+        let league_id = self.user_league_id();
+        let league_fixture_count = self
+            .world
+            .fixtures
+            .iter()
+            .filter(|fixture| {
+                fixture.competition == crate::FixtureCompetition::League
+                    && fixture.league_id == league_id
+                    && fixture.date.year() == year
+                    && fixture.date.month() == month
+                    && fixture.result.is_some()
+            })
+            .count();
+        let Some(league) = self.world.league(league_id).cloned() else {
+            return false;
+        };
+        let month_stats = self.monthly_player_stats.remove(&key).unwrap_or_default();
+        if league_fixture_count < 3 {
+            return false;
+        }
+
+        let player_shortlist = self.monthly_player_shortlist(&month_stats, league_id);
+        let player_of_month = player_shortlist.first().cloned();
+        let (manager_of_month, manager_runner_up) =
+            self.monthly_manager_ranking(league_id, year, month);
+        if player_of_month.is_none() && manager_of_month.is_none() {
+            return false;
+        }
+        let month_label = format!(
+            "{} {}",
+            GameDate::new(year, month, 1).map_or("", |date| date.month_name()),
+            year
+        );
+        let awards = MonthlyAwards {
+            season_start_year: self.season_start_year,
+            year,
+            month,
+            month_label,
+            league_id,
+            league_name: league.name,
+            player_of_month,
+            player_shortlist,
+            manager_of_month,
+            manager_runner_up,
+        };
+        self.monthly_awards.push(awards.clone());
+
+        if let Some(winner) = &awards.player_of_month {
+            if let Some(player) = self
+                .world
+                .players
+                .iter_mut()
+                .find(|player| player.id == winner.player_id)
+            {
+                if player.club_id == Some(self.user_club_id) {
+                    player.morale = player.morale.saturating_add(2).min(20);
+                }
+            }
+            let season = self.season_label();
+            self.add_player_honor(
+                winner.player_id,
+                PlayerCareerHonor {
+                    season,
+                    season_start_year: self.season_start_year,
+                    kind: "player_of_month".to_string(),
+                    label: format!(
+                        "Player of the Month · {} · {}",
+                        awards.month_label, winner.detail
+                    ),
+                    club_name: winner.club_name.clone(),
+                },
+            );
+        }
+        self.add_monthly_awards_inbox(&awards, report);
+        true
+    }
+
+    fn monthly_player_shortlist(
+        &self,
+        month_stats: &BTreeMap<PlayerId, PlayerSeasonStats>,
+        league_id: LeagueId,
+    ) -> Vec<MonthlyPlayerAward> {
+        const MIN_APPS: u16 = 2;
+        const MAX_TIEBREAK: f64 = 0.05;
+        const MIN_SPREAD: f64 = 0.01;
+        let qualified: Vec<(PlayerId, PositionGroup, f64)> = month_stats
+            .values()
+            .filter(|stats| stats.apps >= MIN_APPS && stats.rating_count > 0)
+            .filter_map(|stats| {
+                let player = self.world.player(stats.player_id)?;
+                let club_id = stats.club_id.or(player.club_id)?;
+                let club = self.world.club(club_id)?;
+                if club.league_id != league_id {
+                    return None;
+                }
+                let rating = stats.average_rating();
+                (rating > 0.0).then_some((stats.player_id, player.position.group(), rating))
+            })
+            .collect();
+        if qualified.is_empty() {
+            return Vec::new();
+        }
+
+        let mut group_stats: BTreeMap<PositionGroup, (f64, f64, u32)> = BTreeMap::new();
+        let mut total = (0.0_f64, 0.0_f64, 0_u32);
+        for (_, group, rating) in &qualified {
+            let entry = group_stats.entry(*group).or_insert((0.0, 0.0, 0));
+            entry.0 += rating;
+            entry.1 += rating * rating;
+            entry.2 = entry.2.saturating_add(1);
+            total.0 += rating;
+            total.1 += rating * rating;
+            total.2 = total.2.saturating_add(1);
+        }
+        let mean_spread = |(sum, squares, count): (f64, f64, u32)| -> (f64, f64) {
+            let n = f64::from(count.max(1));
+            let mean = sum / n;
+            let variance = (squares / n - mean * mean).max(0.0);
+            (mean, variance.sqrt().max(MIN_SPREAD))
+        };
+        let overall = mean_spread(total);
+        let baseline = |group: PositionGroup| -> (f64, f64) {
+            match group_stats.get(&group) {
+                Some(stats) if stats.2 >= 3 => mean_spread(*stats),
+                _ => overall,
+            }
+        };
+
+        let mut ranked: Vec<(f64, u32, PlayerId, MonthlyPlayerAward)> = qualified
+            .into_iter()
+            .filter_map(|(player_id, group, rating)| {
+                let stats = month_stats.get(&player_id)?;
+                let player = self.world.player(player_id)?;
+                let (group_mean, group_spread) = baseline(group);
+                let deviations = (rating - group_mean) / group_spread;
+                let appearances = f64::from(stats.apps.max(1));
+                let clean_sheets =
+                    if matches!(group, PositionGroup::Goalkeeper | PositionGroup::Defence) {
+                        stats.clean_sheets
+                    } else {
+                        0
+                    };
+                let contributions = f64::from(stats.goals)
+                    + f64::from(stats.assists) * 0.6
+                    + f64::from(clean_sheets) * 1.2;
+                let tiebreak =
+                    ((contributions / appearances).clamp(0.0, 1.25) * 0.04).min(MAX_TIEBREAK);
+                let mut detail = format!(
+                    "{:.2} avg · {:+.1}σ {} · {}g {}a",
+                    rating,
+                    deviations,
+                    position_group_code(group),
+                    stats.goals,
+                    stats.assists
+                );
+                if matches!(group, PositionGroup::Goalkeeper | PositionGroup::Defence) {
+                    detail.push_str(&format!(" · {}cs", stats.clean_sheets));
+                }
+                let club_id = stats.club_id.or(player.club_id);
+                let club_name = club_id
+                    .and_then(|club_id| self.world.club(club_id))
+                    .map_or_else(|| "Free agent".to_string(), |club| club.name.clone());
+                Some((
+                    deviations * 0.1 + tiebreak,
+                    (contributions * 10.0).round() as u32,
+                    player_id,
+                    MonthlyPlayerAward {
+                        player_id,
+                        player_name: player.name.clone(),
+                        club_id,
+                        club_name,
+                        detail,
+                        goals: stats.goals,
+                    },
+                ))
+            })
+            .collect();
+        ranked.sort_by(|first, second| {
+            second
+                .0
+                .partial_cmp(&first.0)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| second.1.cmp(&first.1))
+                .then_with(|| first.2.cmp(&second.2))
+        });
+        ranked.truncate(3);
+        ranked.into_iter().map(|(_, _, _, award)| award).collect()
+    }
+
+    fn monthly_manager_ranking(
+        &self,
+        league_id: LeagueId,
+        year: u16,
+        month: u8,
+    ) -> (Option<MonthlyManagerAward>, Option<MonthlyManagerAward>) {
+        #[derive(Clone)]
+        struct MonthLine {
+            club_id: ClubId,
+            played: u32,
+            points: u32,
+            goal_diff: i32,
+            expected: f64,
+        }
+        let mut lines: BTreeMap<ClubId, MonthLine> = BTreeMap::new();
+        for club in self.world.clubs_in_league(league_id) {
+            lines.insert(
+                club.id,
+                MonthLine {
+                    club_id: club.id,
+                    played: 0,
+                    points: 0,
+                    goal_diff: 0,
+                    expected: 0.0,
+                },
+            );
+        }
+        for fixture in &self.world.fixtures {
+            if fixture.competition != crate::FixtureCompetition::League
+                || fixture.league_id != league_id
+                || fixture.date.year() != year
+                || fixture.date.month() != month
+            {
+                continue;
+            }
+            let Some(result) = fixture.result else {
+                continue;
+            };
+            let home_rep = self
+                .world
+                .club(fixture.home_club_id)
+                .map_or(10, |club| club.reputation);
+            let away_rep = self
+                .world
+                .club(fixture.away_club_id)
+                .map_or(10, |club| club.reputation);
+            let home_expected =
+                (1.35 + (f64::from(home_rep) - f64::from(away_rep)) * 0.07).clamp(0.4, 2.6);
+            let away_expected =
+                (1.35 + (f64::from(away_rep) - f64::from(home_rep)) * 0.07).clamp(0.4, 2.6);
+            let home_goals = i32::from(result.home_goals);
+            let away_goals = i32::from(result.away_goals);
+            if let Some(line) = lines.get_mut(&fixture.home_club_id) {
+                line.played += 1;
+                line.goal_diff += home_goals - away_goals;
+                line.expected += home_expected;
+                line.points += match home_goals.cmp(&away_goals) {
+                    std::cmp::Ordering::Greater => 3,
+                    std::cmp::Ordering::Equal => 1,
+                    std::cmp::Ordering::Less => 0,
+                };
+            }
+            if let Some(line) = lines.get_mut(&fixture.away_club_id) {
+                line.played += 1;
+                line.goal_diff += away_goals - home_goals;
+                line.expected += away_expected;
+                line.points += match away_goals.cmp(&home_goals) {
+                    std::cmp::Ordering::Greater => 3,
+                    std::cmp::Ordering::Equal => 1,
+                    std::cmp::Ordering::Less => 0,
+                };
+            }
+        }
+        let mut ranked: Vec<(f64, f64, i32, ClubId, MonthlyManagerAward)> = lines
+            .values()
+            .filter(|line| line.played > 0)
+            .map(|line| {
+                let played = f64::from(line.played.max(1));
+                let ppg = f64::from(line.points) / played;
+                let over = f64::from(line.points) - line.expected;
+                let score = ppg * 2.0 + (f64::from(line.goal_diff) / played) * 0.5 + over * 0.75;
+                let club_name = self.club_name(line.club_id);
+                (
+                    score,
+                    ppg,
+                    line.goal_diff,
+                    line.club_id,
+                    MonthlyManagerAward {
+                        club_id: line.club_id,
+                        club_name,
+                        detail: format!(
+                            "{:.2} PPG · {:+} GD · {:+.1} xP",
+                            ppg, line.goal_diff, over
+                        ),
+                    },
+                )
+            })
+            .collect();
+        ranked.sort_by(|first, second| {
+            second
+                .0
+                .partial_cmp(&first.0)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| {
+                    second
+                        .1
+                        .partial_cmp(&first.1)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .then_with(|| second.2.cmp(&first.2))
+                .then_with(|| first.3.cmp(&second.3))
+        });
+        let winner = ranked.first().map(|(_, _, _, _, award)| award.clone());
+        let runner_up = ranked.get(1).map(|(_, _, _, _, award)| award.clone());
+        (winner, runner_up)
+    }
+
+    fn add_monthly_awards_inbox(&mut self, awards: &MonthlyAwards, report: &mut DayReport) {
+        let mut body = Vec::new();
+        let mut entities = Vec::new();
+        if let Some(winner) = &awards.player_of_month {
+            body.push(format!(
+                "Player of the Month: {} ({}) — {}.",
+                winner.player_name, winner.club_name, winner.detail
+            ));
+            entities.push(InboxEntity::player(
+                winner.player_id,
+                winner.player_name.clone(),
+            ));
+            if let Some(club_id) = winner.club_id {
+                entities.push(InboxEntity::club(club_id, winner.club_name.clone()));
+            }
+        }
+        let other_shortlist: Vec<&MonthlyPlayerAward> =
+            awards.player_shortlist.iter().skip(1).collect();
+        if !other_shortlist.is_empty() {
+            let names = other_shortlist
+                .iter()
+                .map(|player| format!("{} ({})", player.player_name, player.club_name))
+                .collect::<Vec<_>>()
+                .join(", ");
+            body.push(format!("Shortlist: {names}."));
+            for player in &other_shortlist {
+                if entities.len() >= MAX_INBOX_ENTITIES {
+                    break;
+                }
+                entities.push(InboxEntity::player(
+                    player.player_id,
+                    player.player_name.clone(),
+                ));
+                if let Some(club_id) = player.club_id {
+                    if entities.len() < MAX_INBOX_ENTITIES
+                        && !entities.iter().any(|entity| {
+                            entity.kind == crate::EntityKind::Club && entity.id == club_id
+                        })
+                    {
+                        entities.push(InboxEntity::club(club_id, player.club_name.clone()));
+                    }
+                }
+            }
+        }
+        if let Some(manager) = &awards.manager_of_month {
+            let mut line = format!(
+                "Manager of the Month: {} — {}.",
+                manager.club_name, manager.detail
+            );
+            if let Some(runner_up) = &awards.manager_runner_up {
+                line.push_str(&format!(" Runner-up: {}.", runner_up.club_name));
+            }
+            body.push(line);
+            if entities.len() < MAX_INBOX_ENTITIES {
+                entities.push(InboxEntity::club(
+                    manager.club_id,
+                    manager.club_name.clone(),
+                ));
+            }
+            if let Some(runner_up) = &awards.manager_runner_up {
+                if entities.len() < MAX_INBOX_ENTITIES {
+                    entities.push(InboxEntity::club(
+                        runner_up.club_id,
+                        runner_up.club_name.clone(),
+                    ));
+                }
+            }
+        }
+        entities.truncate(MAX_INBOX_ENTITIES);
+        self.push_inbox(
+            report,
+            InboxKind::MonthlyAwards,
+            format!("Monthly awards — {}", awards.month_label),
+            body,
+            entities,
+        );
     }
 
     fn add_board_update(&mut self, report: &mut DayReport) {
@@ -6061,7 +7190,7 @@ impl Game {
         ];
         let mut seen_players = HashSet::new();
         for milestone in &user_milestones {
-            if entities.len() >= 6 {
+            if entities.len() >= MAX_INBOX_ENTITIES {
                 break;
             }
             if seen_players.insert(milestone.player_id)
@@ -6213,6 +7342,7 @@ impl Game {
             self.economy_reports.push(economy);
         }
         self.apply_promotion_relegation(report);
+        self.snapshot_attribute_baselines_before_development();
         self.age_and_develop_players();
         let club_retirements = self.retire_players(report);
         self.promote_ai_academy_prospects();
@@ -6260,9 +7390,11 @@ impl Game {
         self.ensure_roster_minimums();
         self.generate_next_season_fixtures()?;
         crate::cup::generate_cups_for_season(self, self.season_start_year);
+        self.ensure_attribute_baselines();
         let season_label = self.season_label();
         self.tables = build_tables(&self.world, &season_label);
         self.player_stats.clear();
+        self.monthly_player_stats.clear();
         self.match_details.clear();
         self.match_identity_pulses.clear();
         self.season_style.clear();
@@ -7093,12 +8225,26 @@ impl Game {
     fn add_season_awards(&mut self, awards: &SeasonAwards, report: &mut DayReport) {
         let mut body = Vec::new();
         let mut entities = Vec::new();
+        let add_club_for = |entities: &mut Vec<InboxEntity>, club_name: &str| {
+            if entities.len() >= MAX_INBOX_ENTITIES {
+                return;
+            }
+            if let Some(club) = self.world.clubs.iter().find(|club| club.name == club_name) {
+                if !entities
+                    .iter()
+                    .any(|entity| entity.kind == crate::EntityKind::Club && entity.id == club.id)
+                {
+                    entities.push(InboxEntity::club(club.id, club.name.clone()));
+                }
+            }
+        };
         if let Some(winner) = &awards.golden_boot {
             body.push(format!(
                 "Golden Boot: {} ({}, {}).",
                 winner.name, winner.club_name, winner.detail
             ));
             entities.push(InboxEntity::player(winner.id, winner.name.clone()));
+            add_club_for(&mut entities, &winner.club_name);
         }
         if let Some(winner) = &awards.player_of_season {
             body.push(format!(
@@ -7106,6 +8252,7 @@ impl Game {
                 winner.name, winner.club_name, winner.detail
             ));
             entities.push(InboxEntity::player(winner.id, winner.name.clone()));
+            add_club_for(&mut entities, &winner.club_name);
         }
         if let Some(winner) = &awards.manager_of_season {
             body.push(format!(
@@ -7558,14 +8705,14 @@ impl Game {
         if released.is_empty() {
             return;
         }
-        let user_released: Vec<String> = self
+        let user_released: Vec<(PlayerId, String)> = self
             .world
             .players
             .iter()
             .filter(|player| {
                 released.contains(&player.id) && player.club_id == Some(self.user_club_id)
             })
-            .map(|player| player.name.clone())
+            .map(|player| (player.id, player.name.clone()))
             .collect();
         for player in &mut self.world.players {
             if released.contains(&player.id) {
@@ -7580,7 +8727,7 @@ impl Game {
             let names = user_released
                 .iter()
                 .take(2)
-                .cloned()
+                .map(|(_, name)| name.clone())
                 .collect::<Vec<_>>()
                 .join(", ");
             let suffix = if user_released.len() > 2 {
@@ -7588,15 +8735,19 @@ impl Game {
             } else {
                 String::new()
             };
+            let mut entities = vec![InboxEntity::club(
+                self.user_club_id,
+                self.user_club().name.clone(),
+            )];
+            for (player_id, name) in user_released.iter().take(2) {
+                entities.push(InboxEntity::player(*player_id, name.clone()));
+            }
             self.push_inbox(
                 report,
                 InboxKind::BoardUpdate,
                 format!("Squad trimmed: {} released", user_released.len()),
                 vec![format!("Released: {names}{suffix}.")],
-                vec![InboxEntity::club(
-                    self.user_club_id,
-                    self.user_club().name.clone(),
-                )],
+                entities,
             );
         }
     }
@@ -8680,6 +9831,19 @@ fn round_fee(value: f64) -> i64 {
     ((value / 5_000.0).round() as i64) * 5_000
 }
 
+/// Deterministic hash for deadline-day presentation and panic bids. It never
+/// touches the career RNG, so extra deadline activity cannot shift match or
+/// transfer randomness elsewhere in the season.
+fn deadline_mix(seed: u64, beat: u8, salt: u64) -> u64 {
+    let mut z = seed
+        ^ u64::from(beat).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ salt.wrapping_mul(0xBF58_476D_1CE4_E5B9)
+        ^ 0xD1B5_4A32_D192_ED03;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
 /// Short position-group code used in award details.
 fn position_group_code(group: PositionGroup) -> &'static str {
     match group {
@@ -9215,6 +10379,7 @@ mod tests {
                 Some(StopReason::InjuryToStarter) => injury_stops += 1,
                 Some(StopReason::TransferOffer) => transfer_stops += 1,
                 Some(StopReason::MonthEnd) => month_stops += 1,
+                Some(StopReason::TransferDeadline) => {}
                 Some(StopReason::SeasonEnd) => {}
                 None => panic!("Continue stalled without a stop"),
             }
@@ -9697,6 +10862,317 @@ mod tests {
             "a 24-appearance cameo must not be eligible"
         );
         assert!(midfielders.contains(&winner.id));
+    }
+
+    #[test]
+    fn monthly_awards_use_positional_fairness_and_report_shortlist() {
+        let mut game = game();
+        let league_id = game.user_league_id();
+        let user_club_id = game.user_club_id;
+        for fixture in &mut game.world.fixtures {
+            if fixture.league_id == league_id
+                && fixture.competition == crate::FixtureCompetition::League
+                && fixture.date.year() == 2025
+                && fixture.date.month() == 8
+            {
+                fixture.result = Some(if fixture.home_club_id == user_club_id {
+                    MatchResult {
+                        home_goals: 3,
+                        away_goals: 0,
+                    }
+                } else if fixture.away_club_id == user_club_id {
+                    MatchResult {
+                        home_goals: 0,
+                        away_goals: 3,
+                    }
+                } else {
+                    MatchResult {
+                        home_goals: 1,
+                        away_goals: 1,
+                    }
+                });
+            }
+        }
+
+        let mut keepers: Vec<PlayerId> = game
+            .world
+            .players
+            .iter()
+            .filter(|player| {
+                player
+                    .club_id
+                    .and_then(|club_id| game.world.club(club_id))
+                    .is_some_and(|club| club.league_id == league_id)
+                    && player.position.group() == PositionGroup::Goalkeeper
+            })
+            .map(|player| player.id)
+            .collect();
+        assert!(keepers.len() >= 4);
+        if let Some(index) = keepers.iter().position(|player_id| {
+            game.world
+                .player(*player_id)
+                .and_then(|player| player.club_id)
+                == Some(user_club_id)
+        }) {
+            keepers.swap(0, index);
+        }
+        keepers.truncate(5);
+        let mut month_stats = BTreeMap::new();
+        for (index, player_id) in keepers.iter().enumerate() {
+            let club_id = game
+                .world
+                .player(*player_id)
+                .and_then(|player| player.club_id);
+            let mut line = PlayerSeasonStats::new(*player_id, club_id);
+            line.apps = 4;
+            line.starts = 4;
+            line.minutes = 360;
+            line.rating_count = 4;
+            line.rating_total = if index == 0 { 7.10 } else { 6.60 } * 4.0;
+            line.clean_sheets = if index == 0 { 4 } else { 1 };
+            month_stats.insert(*player_id, line);
+        }
+        let mut attackers: Vec<PlayerId> = game
+            .world
+            .players
+            .iter()
+            .filter(|player| {
+                player
+                    .club_id
+                    .and_then(|club_id| game.world.club(club_id))
+                    .is_some_and(|club| club.league_id == league_id)
+                    && player.position.group() == PositionGroup::Attack
+            })
+            .map(|player| player.id)
+            .take(6)
+            .collect();
+        attackers.sort_unstable();
+        for (index, player_id) in attackers.iter().enumerate() {
+            let club_id = game
+                .world
+                .player(*player_id)
+                .and_then(|player| player.club_id);
+            let mut line = PlayerSeasonStats::new(*player_id, club_id);
+            line.apps = 4;
+            line.starts = 4;
+            line.minutes = 360;
+            line.rating_count = 4;
+            line.rating_total = (7.0 + index as f64 * 0.1) * 4.0;
+            line.goals = if index == 5 { 6 } else { 2 };
+            line.assists = 1;
+            month_stats.insert(*player_id, line);
+        }
+        game.monthly_player_stats
+            .insert("2025-08".to_string(), month_stats);
+
+        let winner_id = keepers[0];
+        let morale_before = game.world.player(winner_id).expect("keeper").morale;
+        if let Some(player) = game.world.players.iter_mut().find(|p| p.id == winner_id) {
+            player.morale = 10.min(morale_before);
+        }
+        let mut report = DayReport::new(game.date, game.date);
+        let announced = game
+            .maybe_award_month_end(GameDate::new(2025, 8, 31).expect("valid date"), &mut report);
+        assert!(announced, "August had enough league fixtures for awards");
+        let awards = game.monthly_awards.last().expect("award record");
+        assert_eq!(awards.month_label, "Aug 2025");
+        assert_eq!(
+            awards.player_of_month.as_ref().map(|p| p.player_id),
+            Some(winner_id)
+        );
+        assert_eq!(awards.player_shortlist.len(), 3);
+        assert_eq!(awards.player_shortlist[0].player_id, winner_id);
+        assert!(awards
+            .player_of_month
+            .as_ref()
+            .unwrap()
+            .detail
+            .contains("GK"));
+        let manager = awards.manager_of_month.as_ref().expect("manager winner");
+        assert_eq!(manager.club_id, user_club_id);
+        assert!(manager.detail.contains("PPG"));
+        assert!(awards.manager_runner_up.is_some());
+        assert!(game.inbox.iter().any(|item| {
+            item.kind == InboxKind::MonthlyAwards
+                && item.entities.iter().any(|entity| {
+                    entity.kind == crate::EntityKind::Player && entity.id == winner_id
+                })
+                && item
+                    .entities
+                    .iter()
+                    .any(|entity| entity.kind == crate::EntityKind::Club)
+        }));
+        assert!(game
+            .player_honors_for(winner_id)
+            .iter()
+            .any(|honor| { honor.kind == "player_of_month" && honor.label.contains("Aug 2025") }));
+        let winner_club = game
+            .world
+            .player(winner_id)
+            .and_then(|player| player.club_id);
+        if winner_club == Some(user_club_id) {
+            assert!(game.world.player(winner_id).unwrap().morale > 10);
+        }
+
+        let mut sparse_report = DayReport::new(game.date, game.date);
+        assert!(!game.maybe_award_month_end(
+            GameDate::new(2025, 7, 31).expect("valid date"),
+            &mut sparse_report,
+        ));
+    }
+
+    #[test]
+    fn attribute_deltas_are_exact_and_legacy_saves_initialize_lazily() {
+        let mut game = game();
+        let player_id = game
+            .world
+            .senior_players_of_club(game.user_club_id)
+            .next()
+            .expect("user player")
+            .id;
+        assert!(game.season_attribute_baselines.contains_key(&player_id));
+        assert_eq!(game.attribute_deltas_for_player(player_id).total(), 0);
+
+        let baseline = *game.season_attribute_baselines.get(&player_id).unwrap();
+        {
+            let player = game
+                .world
+                .players
+                .iter_mut()
+                .find(|player| player.id == player_id)
+                .expect("player exists");
+            player.attributes.finishing = if baseline.finishing <= 18 {
+                baseline.finishing + 2
+            } else {
+                baseline.finishing - 2
+            };
+            player.attributes.pace = if baseline.pace >= 3 {
+                baseline.pace - 1
+            } else {
+                baseline.pace + 1
+            };
+        }
+        let deltas = game.attribute_deltas_for_player(player_id);
+        let current = game.world.player(player_id).unwrap().attributes;
+        assert_eq!(
+            i16::from(deltas.finishing),
+            i16::from(current.finishing) - i16::from(baseline.finishing)
+        );
+        assert_eq!(
+            i16::from(deltas.pace),
+            i16::from(current.pace) - i16::from(baseline.pace)
+        );
+
+        let base = current;
+        let mut gain = base;
+        gain.finishing = (base.finishing + 1).min(20);
+        gain.passing = (base.passing + 1).min(20);
+        let gain_deltas = gain.deltas_from(&base);
+        assert!(gain_deltas.total() >= 1);
+        let mut loss = base;
+        loss.pace = base.pace.saturating_sub(2).max(1);
+        loss.strength = base.strength.saturating_sub(2).max(1);
+        let loss_deltas = loss.deltas_from(&base);
+        assert!(loss_deltas.physical_total() < 0);
+        assert_eq!(loss_deltas.trend(), -1);
+
+        // A legacy payload with none of the new fields still parses and is
+        // lazily backfilled from current attributes on load.
+        let mut value = serde_json::to_value(&game).expect("serialize game");
+        let object = value.as_object_mut().expect("game object");
+        for key in [
+            "season_attribute_baselines",
+            "monthly_player_stats",
+            "monthly_awards",
+            "deadline_day",
+        ] {
+            object.remove(key);
+        }
+        let mut legacy: Game = serde_json::from_value(value).expect("legacy game parses");
+        assert!(legacy.season_attribute_baselines.is_empty());
+        assert_eq!(legacy.attribute_deltas_for_player(player_id).total(), 0);
+        legacy.ensure_support_data();
+        assert_eq!(
+            legacy.season_attribute_baselines.len(),
+            legacy.world.players.len()
+        );
+        assert_eq!(
+            legacy.season_attribute_baselines.get(&player_id).copied(),
+            legacy
+                .world
+                .player(player_id)
+                .map(|player| player.attributes)
+        );
+        legacy.validate().expect("backfilled legacy game is valid");
+
+        // Development notes distinguish growth, peak, and age decline.
+        if let Some(player) = legacy.world.players.iter_mut().find(|p| p.id == player_id) {
+            player.age = 22;
+            player.squad_tier = SquadTier::Senior;
+            player.hidden.current_ability = 100;
+            player.hidden.potential = 170;
+        }
+        let young_note = legacy
+            .development_note_for_player(legacy.world.player(player_id).unwrap())
+            .expect("managed player note");
+        assert!(young_note.contains("Training Ground Lv."), "{young_note}");
+        if let Some(player) = legacy.world.players.iter_mut().find(|p| p.id == player_id) {
+            player.age = 34;
+        }
+        let veteran_note = legacy
+            .development_note_for_player(legacy.world.player(player_id).unwrap())
+            .expect("managed player note");
+        assert!(
+            veteran_note.contains("Age-related physical decline"),
+            "{veteran_note}"
+        );
+    }
+
+    #[test]
+    fn deadline_day_advances_beats_and_skips_to_window_close() {
+        let mut first = game();
+        first.advance_days(61).expect("reach 31 August");
+        assert_eq!(first.date.to_iso(), "2025-08-31");
+        let state = first.deadline_day.clone().expect("deadline day state");
+        assert_eq!(state.beat, 0);
+        assert_eq!(state.time_label(), "09:00");
+        assert!(!state.feed.is_empty());
+
+        for (expected_beat, expected_time) in [(1u8, "14:00"), (2, "19:00"), (3, "22:00")] {
+            let next = first.advance_deadline_beat().expect("advance beat");
+            assert_eq!(next.beat, expected_beat);
+            assert_eq!(next.time_label(), expected_time);
+            assert!(!next.is_closed());
+        }
+        let closed = first.advance_deadline_beat().expect("close window");
+        assert_eq!(closed.beat, 4);
+        assert_eq!(closed.time_label(), "23:00");
+        assert!(closed.is_closed());
+        assert!(closed
+            .feed
+            .iter()
+            .any(|entry| entry.kind == DeadlineFeedKind::WindowClosed));
+        assert!(!first.transfer_window_open());
+        let idempotent = first.advance_deadline_beat().expect("already closed");
+        assert!(idempotent.is_closed());
+        first.advance_days(1).expect("leave deadline day");
+        assert_eq!(first.date.to_iso(), "2025-09-01");
+        assert!(first.deadline_day.is_none());
+        first.validate().expect("closed deadline state is valid");
+
+        let mut skipped = game();
+        skipped.advance_days(61).expect("reach 31 August");
+        let transfers_before = skipped.transfer_history.len();
+        let after_skip = skipped.skip_transfer_deadline().expect("skip deadline day");
+        assert_eq!(after_skip.beat, 4);
+        assert!(after_skip.is_closed());
+        assert!(after_skip
+            .feed
+            .iter()
+            .any(|entry| entry.kind == DeadlineFeedKind::WindowClosed));
+        assert_eq!(skipped.transfer_history.len(), transfers_before);
+        assert!(!skipped.transfer_window_open());
+        skipped.validate().expect("skipped deadline state is valid");
     }
 
     #[test]

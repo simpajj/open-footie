@@ -42,6 +42,7 @@ import {
   ratingClass,
 } from "../lib/format";
 import type {
+  AttributeDeltas,
   Attributes,
   PlayerProfile,
   Squad,
@@ -200,6 +201,8 @@ function AttributePanel({
   high,
   exact,
   player,
+  deltas,
+  showDeltas,
 }: {
   title: string;
   fields: Array<[keyof Attributes, string]>;
@@ -208,29 +211,47 @@ function AttributePanel({
   high: Attributes;
   exact: boolean;
   player: PlayerProfile["player"];
+  deltas: AttributeDeltas;
+  showDeltas: boolean;
 }) {
   return (
     <Panel title={title} bodyClassName="py-1">
       <div className="divide-y divide-line/60">
-        {fields.map(([key, label]) => (
-          <div key={key} className="flex h-[27px] items-center justify-between gap-3 px-2.5">
-            <span
-              className={cn(
-                "text-[13px]",
-                isKeyAttribute(player, key) ? "font-medium text-paper" : "text-muted",
-              )}
-            >
-              {label}
-            </span>
-            {exact ? (
-              <AttributeValue value={values[key]} bar highlight={isKeyAttribute(player, key)} />
-            ) : (
-              <span className="whitespace-nowrap tabnum text-[13px] text-faint">
-                {low[key]}–{high[key]}
+        {fields.map(([key, label]) => {
+          const delta = deltas[key];
+          return (
+            <div key={key} className="flex h-[27px] items-center justify-between gap-3 px-2.5">
+              <span
+                className={cn(
+                  "text-[13px]",
+                  isKeyAttribute(player, key) ? "font-medium text-paper" : "text-muted",
+                )}
+              >
+                {label}
               </span>
-            )}
-          </div>
-        ))}
+              <span className="inline-flex items-center justify-end gap-1.5">
+                {exact ? (
+                  <AttributeValue value={values[key]} bar highlight={isKeyAttribute(player, key)} />
+                ) : (
+                  <span className="whitespace-nowrap tabnum text-[13px] text-faint">
+                    {low[key]}–{high[key]}
+                  </span>
+                )}
+                {exact && showDeltas && delta !== 0 ? (
+                  <span
+                    title={`${delta > 0 ? "+" : ""}${delta} this season`}
+                    className={cn(
+                      "w-3 text-center text-[11px] font-semibold leading-none",
+                      delta > 0 ? "text-emerald-400" : "text-rose-300/85",
+                    )}
+                  >
+                    {delta > 0 ? "↑" : "↓"}
+                  </span>
+                ) : null}
+              </span>
+            </div>
+          );
+        })}
       </div>
     </Panel>
   );
@@ -261,6 +282,7 @@ export function PlayerScreen({
 }) {
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
   const [profileTab, setProfileTab] = useState<"overview" | "history">("overview");
+  const [showAttributeDeltas, setShowAttributeDeltas] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
@@ -542,6 +564,14 @@ export function PlayerScreen({
                 <Badge tone="amber">Ranges</Badge>
               )}
               <IdentityFitBadge fit={profile.identityFit} showNeutral />
+              {profile.monthlyAwardCount > 0 ? (
+                <Badge
+                  tone="amber"
+                  title={profile.latestMonthlyAward ?? "Player of the Month"}
+                >
+                  {profile.monthlyAwardCount}× Player of the Month
+                </Badge>
+              ) : null}
             </div>
             <p className="mt-1 text-[13px] text-muted">
               {player.positionLabel} · {player.age} years · {player.nation}
@@ -564,6 +594,11 @@ export function PlayerScreen({
               <span className="text-faint">Morale</span>
               <MoraleMeter value={player.morale} showLabel />
             </div>
+            {profile.developmentNote ? (
+              <p className="mt-1 text-[12px] leading-snug text-sky-300/90">
+                <span className="text-faint">Development:</span> {profile.developmentNote}
+              </p>
+            ) : null}
           </div>
         </div>
 
@@ -823,7 +858,25 @@ export function PlayerScreen({
 
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <SectionLabel>Attributes</SectionLabel>
+            <SectionLabel
+              right={
+                <button
+                  type="button"
+                  onClick={() => setShowAttributeDeltas((value) => !value)}
+                  title="Show or hide attribute changes since season start"
+                  className={cn(
+                    "inline-flex h-[22px] items-center rounded border px-2 text-[12px] font-medium transition-colors",
+                    showAttributeDeltas
+                      ? "border-emerald-400/35 bg-emerald-400/10 text-emerald-300"
+                      : "border-line bg-ink-850 text-faint hover:text-paper",
+                  )}
+                >
+                  {showAttributeDeltas ? "vs. Season Start" : "Changes hidden"}
+                </button>
+              }
+            >
+              Attributes
+            </SectionLabel>
             <div className="flex flex-wrap items-center gap-3 text-[12px] text-faint">
               <span className="flex items-center gap-1">
                 <span className="h-1.5 w-1.5 rounded-full bg-slate-500" /> 1–9
@@ -849,6 +902,8 @@ export function PlayerScreen({
               high={attributesHigh}
               exact={player.scouted}
               player={player}
+              deltas={profile.attributeDeltas}
+              showDeltas={showAttributeDeltas}
             />
             <AttributePanel
               title="Mental"
@@ -858,6 +913,8 @@ export function PlayerScreen({
               high={attributesHigh}
               exact={player.scouted}
               player={player}
+              deltas={profile.attributeDeltas}
+              showDeltas={showAttributeDeltas}
             />
             <AttributePanel
               title="Physical"
@@ -867,6 +924,8 @@ export function PlayerScreen({
               high={attributesHigh}
               exact={player.scouted}
               player={player}
+              deltas={profile.attributeDeltas}
+              showDeltas={showAttributeDeltas}
             />
           </div>
 
@@ -1274,7 +1333,8 @@ function PlayerHistoryPanel({
                 tone={
                   honor.kind === "league_title" || honor.kind === "golden_boot"
                     ? "amber"
-                    : honor.kind === "player_of_season"
+                    : honor.kind === "player_of_season" ||
+                        honor.kind === "player_of_month"
                       ? "emerald"
                       : "sky"
                 }
