@@ -107,8 +107,11 @@ export function LeagueScreen({
   userLeagueId,
   userClubId,
   initialLeagueId,
+  initialView,
   editorEnabled,
   onNavigate,
+  onViewChange,
+  onLeagueChange,
   onLeagueUpdated,
 }: {
   leagues: LeagueSummary[];
@@ -117,8 +120,11 @@ export function LeagueScreen({
   userLeagueId: number;
   userClubId: number;
   initialLeagueId?: number;
+  initialView?: LeagueView;
   editorEnabled: boolean;
   onNavigate: Navigate;
+  onViewChange?: (view: LeagueView) => void;
+  onLeagueChange?: (leagueId: number) => void;
   onLeagueUpdated: () => void;
 }) {
   const [leagueId, setLeagueId] = useState(initialLeagueId ?? userLeagueId);
@@ -135,7 +141,7 @@ export function LeagueScreen({
   const [loading, setLoading] = useState(leagueId !== userLeagueId);
   const [error, setError] = useState<string | null>(null);
   const [leadersError, setLeadersError] = useState<string | null>(null);
-  const [view, setView] = useState<LeagueView>("standings");
+  const [view, setView] = useState<LeagueView>(initialView ?? "standings");
   const [playerStats, setPlayerStats] = useState<LeaguePlayerStatRow[] | null>(null);
   const [clubStats, setClubStats] = useState<LeagueClubStatRow[] | null>(null);
   const [statsLoading, setStatsLoading] = useState(false);
@@ -155,11 +161,16 @@ export function LeagueScreen({
   const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (initialLeagueId && initialLeagueId !== leagueId) {
-      setLeagueId(initialLeagueId);
+    const target = initialLeagueId ?? userLeagueId;
+    if (target !== leagueId) {
+      setLeagueId(target);
       setCupSelection("none");
     }
-  }, [initialLeagueId, leagueId]);
+  }, [initialLeagueId, userLeagueId, leagueId]);
+
+  useEffect(() => {
+    setView(initialView ?? "standings");
+  }, [initialView]);
 
   useEffect(() => {
     let cancelled = false;
@@ -367,6 +378,7 @@ export function LeagueScreen({
     setPlayerSort(key);
     setPlayerDirection("desc");
     setView("player_stats");
+    onViewChange?.("player_stats");
   };
   const promotionSpots = league?.promotionSpots ?? 0;
   const relegationSpots = league?.relegationSpots ?? 0;
@@ -543,7 +555,9 @@ export function LeagueScreen({
                 setEditorOpen(false);
                 if (value.startsWith("league:")) {
                   setCupSelection("none");
-                  setLeagueId(Number(value.slice("league:".length)));
+                  const nextLeagueId = Number(value.slice("league:".length));
+                  setLeagueId(nextLeagueId);
+                  onLeagueChange?.(nextLeagueId);
                 } else {
                   setCupSelection(value);
                 }
@@ -635,7 +649,10 @@ export function LeagueScreen({
             { value: "club_stats", label: "Club Stats" },
           ]}
           value={view}
-          onChange={setView}
+          onChange={(next) => {
+            setView(next);
+            onViewChange?.(next);
+          }}
         />
         {view !== "standings" && statsLoading ? (
           <span className="text-[12px] text-faint">Loading stats…</span>

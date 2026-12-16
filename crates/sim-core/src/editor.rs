@@ -88,13 +88,16 @@ pub struct ClubEdit {
     pub badge_text: Option<String>,
 }
 
-/// Editable facility levels. Active construction is intentionally not edited;
-/// the editor changes the current baseline, not a project's completion date.
+/// Editable facility levels and stadium capacity. Active construction is
+/// intentionally not edited; the editor changes the current baseline, not a
+/// project's completion date.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FacilityEdit {
     pub club_id: ClubId,
     pub training_level: u8,
     pub youth_level: u8,
+    pub scouting_level: u8,
+    pub stadium_capacity: u32,
 }
 
 /// Full replacement for editable staff fields, including the employing club.
@@ -647,7 +650,8 @@ impl Game {
         Ok(())
     }
 
-    /// Edit the training and youth baseline for a club.
+    /// Edit every facility baseline for a club: training, youth, scouting
+    /// network, and stadium capacity.
     pub fn edit_facilities(&mut self, edit: FacilityEdit) -> Result<(), CareerError> {
         self.require_editor()?;
         let max = crate::operations::MAX_FACILITY_LEVEL;
@@ -656,10 +660,30 @@ impl Game {
                 "facility levels must be 1-{max}"
             )));
         }
+        let max_scouting = crate::operations::MAX_SCOUTING_LEVEL;
+        if !(1..=max_scouting).contains(&edit.scouting_level) {
+            return Err(CareerError::InvalidState(format!(
+                "scouting network level must be 1-{max_scouting}"
+            )));
+        }
+        let max_stadium = crate::operations::MAX_STADIUM_CAPACITY;
+        if edit.stadium_capacity == 0 || edit.stadium_capacity > max_stadium {
+            return Err(CareerError::InvalidState(format!(
+                "stadium capacity must be 1-{max_stadium}"
+            )));
+        }
         if self.world.club(edit.club_id).is_none() {
             return Err(CareerError::UnknownClub {
                 club_id: edit.club_id,
             });
+        }
+        if let Some(club) = self
+            .world
+            .clubs
+            .iter_mut()
+            .find(|club| club.id == edit.club_id)
+        {
+            club.stadium.capacity = edit.stadium_capacity;
         }
         let facilities = self
             .world
@@ -670,6 +694,7 @@ impl Game {
             Some(facilities) => {
                 facilities.training_level = edit.training_level;
                 facilities.youth_level = edit.youth_level;
+                facilities.scouting_level = edit.scouting_level;
             }
             None => {
                 let reputation = self
@@ -680,6 +705,7 @@ impl Game {
                     crate::operations::default_club_facilities(edit.club_id, reputation);
                 facilities.training_level = edit.training_level;
                 facilities.youth_level = edit.youth_level;
+                facilities.scouting_level = edit.scouting_level;
                 self.world.facilities.push(facilities);
                 self.world.facilities.sort_by_key(|entry| entry.club_id);
             }
@@ -1049,6 +1075,54 @@ mod tests {
             }
         };
         assert!(game.edit_club(invalid).is_err());
+    }
+
+    #[test]
+    fn facility_edit_updates_all_four_tracks_and_validates_ranges() {
+        let mut game = game();
+        let club_id = game.user_club_id;
+        game.edit_facilities(FacilityEdit {
+            club_id,
+            training_level: 8,
+            youth_level: 7,
+            scouting_level: 4,
+            stadium_capacity: 42_500,
+        })
+        .expect("facility edit");
+        let facilities = game.club_facilities(club_id);
+        assert_eq!(facilities.training_level, 8);
+        assert_eq!(facilities.youth_level, 7);
+        assert_eq!(facilities.scouting_level, 4);
+        assert_eq!(
+            game.world.club(club_id).expect("club").stadium.capacity,
+            42_500
+        );
+
+        for invalid in [
+            FacilityEdit {
+                club_id,
+                training_level: 0,
+                youth_level: 7,
+                scouting_level: 4,
+                stadium_capacity: 42_500,
+            },
+            FacilityEdit {
+                club_id,
+                training_level: 8,
+                youth_level: 7,
+                scouting_level: 6,
+                stadium_capacity: 42_500,
+            },
+            FacilityEdit {
+                club_id,
+                training_level: 8,
+                youth_level: 7,
+                scouting_level: 4,
+                stadium_capacity: 0,
+            },
+        ] {
+            assert!(game.edit_facilities(invalid).is_err());
+        }
     }
 
     #[test]

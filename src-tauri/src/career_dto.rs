@@ -9,8 +9,10 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 use sim_core::{
-    Attributes, Club, Fixture, Formation, FormationLine, Game, GameDate, League, MatchResult,
-    Mentality, PassingStyle, Player, Position, PositionGroup, Pressing, Tactics,
+    contract_expiry_status, scout_status_for_player, Attributes, Club, ContractExpiryFilter,
+    ContractExpiryStatus, Fixture, Formation, FormationLine, Game, GameDate, League, MatchResult,
+    Mentality, PassingStyle, Player, Position, PositionGroup, Pressing, ScoutStatusFilter, Tactics,
+    TransferInterest, TransferInterestAssessment, TransferInterestModel,
 };
 use specta::Type;
 
@@ -20,6 +22,167 @@ use crate::visual_dto::{
     BadgeMotifView, BadgePatternView, BadgeShapeView, ClubVisualView, KitPatternView,
 };
 use sim_core::IdentityFitBaseline;
+
+/// Serializable transfer-interest tier for Player Search rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferInterestView {
+    Keen,
+    Open,
+    Doubtful,
+    Uninterested,
+}
+
+impl From<TransferInterest> for TransferInterestView {
+    fn from(tier: TransferInterest) -> Self {
+        match tier {
+            TransferInterest::Keen => Self::Keen,
+            TransferInterest::Open => Self::Open,
+            TransferInterest::Doubtful => Self::Doubtful,
+            TransferInterest::Uninterested => Self::Uninterested,
+        }
+    }
+}
+
+/// Serializable contract-expiry bucket for a Player Search row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ContractExpiryStatusView {
+    FreeAgent,
+    #[serde(rename = "within_6_months")]
+    Within6Months,
+    #[serde(rename = "within_1_year")]
+    Within1Year,
+    Beyond,
+}
+
+impl From<ContractExpiryStatus> for ContractExpiryStatusView {
+    fn from(status: ContractExpiryStatus) -> Self {
+        match status {
+            ContractExpiryStatus::FreeAgent => Self::FreeAgent,
+            ContractExpiryStatus::Within6Months => Self::Within6Months,
+            ContractExpiryStatus::Within1Year => Self::Within1Year,
+            ContractExpiryStatus::Beyond => Self::Beyond,
+        }
+    }
+}
+
+/// Contract-expiry filter option for Player Search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ContractExpiryFilterView {
+    Any,
+    #[serde(rename = "within_6_months")]
+    Within6Months,
+    #[serde(rename = "within_1_year")]
+    Within1Year,
+}
+
+impl From<ContractExpiryFilterView> for ContractExpiryFilter {
+    fn from(filter: ContractExpiryFilterView) -> Self {
+        match filter {
+            ContractExpiryFilterView::Any => Self::Any,
+            ContractExpiryFilterView::Within6Months => Self::Within6Months,
+            ContractExpiryFilterView::Within1Year => Self::Within1Year,
+        }
+    }
+}
+
+/// Scout-status filter option for Player Search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ScoutStatusFilterView {
+    All,
+    Scouted,
+    Unscouted,
+}
+
+impl From<ScoutStatusFilterView> for ScoutStatusFilter {
+    fn from(filter: ScoutStatusFilterView) -> Self {
+        match filter {
+            ScoutStatusFilterView::All => Self::All,
+            ScoutStatusFilterView::Scouted => Self::Scouted,
+            ScoutStatusFilterView::Unscouted => Self::Unscouted,
+        }
+    }
+}
+
+/// Full Player Search filter payload shared with the Tauri command.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlayerSearchFilter {
+    pub query: String,
+    pub position: Option<String>,
+    pub min_age: u8,
+    pub max_age: u8,
+    pub max_value: Option<i64>,
+    pub min_ability: u8,
+    pub min_finishing: u8,
+    pub min_passing: u8,
+    pub min_tackling: u8,
+    pub min_pace: u8,
+    pub min_goalkeeping: u8,
+    pub free_agents_only: bool,
+    pub transfer_listed_only: bool,
+    pub fits_identity_only: bool,
+    pub realistic_only: bool,
+    pub contract_expiry: ContractExpiryFilterView,
+    pub nation_id: Option<u32>,
+    pub league_id: Option<u32>,
+    pub scout_status: ScoutStatusFilterView,
+}
+
+impl Default for PlayerSearchFilter {
+    fn default() -> Self {
+        Self {
+            query: String::new(),
+            position: None,
+            min_age: 15,
+            max_age: 50,
+            max_value: None,
+            min_ability: 0,
+            min_finishing: 0,
+            min_passing: 0,
+            min_tackling: 0,
+            min_pace: 0,
+            min_goalkeeping: 0,
+            free_agents_only: false,
+            transfer_listed_only: false,
+            fits_identity_only: false,
+            realistic_only: false,
+            contract_expiry: ContractExpiryFilterView::Any,
+            nation_id: None,
+            league_id: None,
+            scout_status: ScoutStatusFilterView::All,
+        }
+    }
+}
+
+impl PlayerSearchFilter {
+    pub fn to_core(&self) -> sim_core::PlayerSearchFilter {
+        sim_core::PlayerSearchFilter {
+            query: self.query.clone(),
+            position: self.position.clone(),
+            min_age: self.min_age,
+            max_age: self.max_age,
+            max_value: self.max_value,
+            min_ability: self.min_ability,
+            min_finishing: self.min_finishing,
+            min_passing: self.min_passing,
+            min_tackling: self.min_tackling,
+            min_pace: self.min_pace,
+            min_goalkeeping: self.min_goalkeeping,
+            free_agents_only: self.free_agents_only,
+            transfer_listed_only: self.transfer_listed_only,
+            fits_identity_only: self.fits_identity_only,
+            realistic_only: self.realistic_only,
+            contract_expiry: self.contract_expiry.into(),
+            nation_id: self.nation_id,
+            league_id: self.league_id,
+            scout_status: self.scout_status.into(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -149,9 +312,11 @@ pub struct PlayerSummaryView {
     pub potential: u8,
     /// Exact (true) or a deterministic estimate (false).
     pub scouted: bool,
-    /// `known`, `scouting`, or `unknown` for players outside the user's league.
+    /// `known`, `scouted`, `in_progress`, or `unscouted`.
     pub scout_status: String,
     pub scouting_days_remaining: Option<u16>,
+    pub league_id: Option<u32>,
+    pub league_name: String,
     pub ability_low: u8,
     pub ability_high: u8,
     /// Attribute bands. They collapse to the same value once scouted.
@@ -183,6 +348,11 @@ pub struct PlayerSummaryView {
     pub youth_clean_sheets: u16,
     /// Transparent, explainable fit against the managed club's identity.
     pub identity_fit: IdentityFitView,
+    /// Shared transfer-interest tier for the managed club.
+    pub interest_tier: TransferInterestView,
+    pub interest_reason: String,
+    /// Contract expiry bucket relative to the current game date.
+    pub contract_expiry: ContractExpiryStatusView,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -747,51 +917,37 @@ pub(crate) fn summary(
     starters: &HashSet<u32>,
     fit_baseline: &IdentityFitBaseline,
 ) -> PlayerSummaryView {
+    let model = TransferInterestModel::for_game(game, game.user_club_id);
+    summary_with_model(game, player, starters, fit_baseline, model.as_ref())
+}
+
+fn summary_with_model(
+    game: &Game,
+    player: &Player,
+    starters: &HashSet<u32>,
+    fit_baseline: &IdentityFitBaseline,
+    interest_model: Option<&TransferInterestModel>,
+) -> PlayerSummaryView {
     let stats = game.player_stats.get(&player.id);
     let youth = game.academy_stats.get(&player.id);
     let injury = game.injuries.get(&player.id);
-    let knowledge = game.player_knowledge(player.id);
-    let (
-        scouted,
-        scout_status,
-        scouting_days_remaining,
-        ability_low,
-        ability_high,
-        attributes_low,
-        attributes_high,
-    ) = match knowledge {
-        Some(knowledge) if knowledge.fully_scouted => (
-            true,
-            "known".to_string(),
-            None,
-            player.hidden.current_ability,
-            player.hidden.current_ability,
-            AttributeView::from(player.attributes),
-            AttributeView::from(player.attributes),
-        ),
-        Some(knowledge) => (
-            false,
-            if knowledge.days_remaining.is_some() {
-                "scouting".to_string()
-            } else {
-                "unknown".to_string()
-            },
-            knowledge.days_remaining,
-            knowledge.ability_low,
-            knowledge.ability_high,
-            AttributeView::from(knowledge.attributes_low),
-            AttributeView::from(knowledge.attributes_high),
-        ),
-        None => (
-            false,
-            "unknown".to_string(),
-            None,
-            1,
-            200,
-            AttributeView::from(player.attributes),
-            AttributeView::from(player.attributes),
-        ),
-    };
+    let knowledge = game.player_knowledge_for(player);
+    let scouted = knowledge.fully_scouted;
+    let scout_status = scout_status_for_player(game, player).code().to_string();
+    let scouting_days_remaining = knowledge.days_remaining;
+    let ability_low = knowledge.ability_low;
+    let ability_high = knowledge.ability_high;
+    let attributes_low = AttributeView::from(knowledge.attributes_low);
+    let attributes_high = AttributeView::from(knowledge.attributes_high);
+    let league = player
+        .club_id
+        .and_then(|club_id| game.world.club(club_id))
+        .and_then(|club| game.world.league(club.league_id));
+    let interest = interest_model
+        .map(|model| model.evaluate(&game.world, player))
+        .unwrap_or_else(|| {
+            TransferInterestAssessment::new(TransferInterest::Uninterested, "Unknown buying club")
+        });
     PlayerSummaryView {
         id: player.id,
         name: player.name.clone(),
@@ -817,6 +973,8 @@ pub(crate) fn summary(
         scouted,
         scout_status,
         scouting_days_remaining,
+        league_id: league.map(|league| league.id),
+        league_name: league.map_or_else(|| "Free agent".to_string(), |league| league.name.clone()),
         ability_low,
         ability_high,
         attributes_low,
@@ -851,6 +1009,9 @@ pub(crate) fn summary(
         youth_average_rating: youth.map_or(0.0, |line| line.average_rating()),
         youth_clean_sheets: youth.map_or(0, |line| line.clean_sheets),
         identity_fit: identity_dto::identity_fit_view_with_baseline(game, player, fit_baseline),
+        interest_tier: interest.tier.into(),
+        interest_reason: interest.reason,
+        contract_expiry: contract_expiry_status(player, game.date).into(),
     }
 }
 
@@ -1008,11 +1169,20 @@ pub fn player_profile(game: &Game, player_id: u32) -> Result<PlayerProfileView, 
 pub fn all_players(game: &Game) -> Vec<PlayerSummaryView> {
     let starters = starter_set(game);
     let fit_baseline = game.identity_fit_baseline();
+    let interest_model = TransferInterestModel::for_game(game, game.user_club_id);
     let mut players: Vec<PlayerSummaryView> = game
         .world
         .players
         .iter()
-        .map(|player| summary(game, player, &starters, &fit_baseline))
+        .map(|player| {
+            summary_with_model(
+                game,
+                player,
+                &starters,
+                &fit_baseline,
+                interest_model.as_ref(),
+            )
+        })
         .collect();
     players.sort_by(|first, second| {
         second
@@ -1022,6 +1192,16 @@ pub fn all_players(game: &Game) -> Vec<PlayerSummaryView> {
             .then_with(|| first.id.cmp(&second.id))
     });
     players
+}
+
+/// Server-side Player Search filtering over the same row DTO the UI renders.
+pub fn search_players(game: &Game, filter: &PlayerSearchFilter) -> Vec<PlayerSummaryView> {
+    let core_filter = filter.to_core();
+    let matching: HashSet<u32> = game.search_players(&core_filter).into_iter().collect();
+    all_players(game)
+        .into_iter()
+        .filter(|row| matching.contains(&row.id))
+        .collect()
 }
 
 pub fn tactics_view(game: &Game) -> TacticsView {
@@ -1900,10 +2080,84 @@ mod tests {
             .iter()
             .find(|player| player.club_id.is_some() && !player.scouted)
             .expect("a player outside the user league");
-        assert_eq!(foreign.scout_status, "unknown");
+        assert_eq!(foreign.scout_status, "unscouted");
         assert!(foreign.ability_low < foreign.ability_high);
         assert!(foreign.attributes_low.finishing <= foreign.attributes_high.finishing);
         assert!(!foreign.transfer_listed || foreign.club_id.is_some());
+    }
+
+    #[test]
+    fn player_search_rows_carry_interest_contract_and_scout_status() {
+        let mut game = game();
+        let foreign_id = game
+            .world
+            .players
+            .iter()
+            .find(|player| {
+                player.club_id.is_some()
+                    && player
+                        .club_id
+                        .and_then(|club_id| game.world.club(club_id))
+                        .is_some_and(|club| club.league_id != game.user_league_id())
+            })
+            .map(|player| player.id)
+            .expect("foreign player");
+        let rows = search_players(&game, &PlayerSearchFilter::default());
+        assert_eq!(rows.len(), game.world.players.len());
+        assert!(rows.iter().all(|row| !row.interest_reason.is_empty()));
+        let foreign = rows
+            .iter()
+            .find(|row| row.id == foreign_id)
+            .expect("foreign row");
+        assert_eq!(foreign.scout_status, "unscouted");
+        assert!(matches!(
+            foreign.contract_expiry,
+            ContractExpiryStatusView::Within6Months
+                | ContractExpiryStatusView::Within1Year
+                | ContractExpiryStatusView::Beyond
+        ));
+
+        let realistic = search_players(
+            &game,
+            &PlayerSearchFilter {
+                realistic_only: true,
+                ..Default::default()
+            },
+        );
+        assert!(!realistic.is_empty());
+        assert!(realistic.len() < rows.len());
+        assert!(realistic.iter().all(|row| matches!(
+            row.interest_tier,
+            TransferInterestView::Keen | TransferInterestView::Open
+        )));
+
+        let days = game.start_scouting(foreign_id).expect("scout brief");
+        let while_scouting = search_players(
+            &game,
+            &PlayerSearchFilter {
+                scout_status: ScoutStatusFilterView::Unscouted,
+                ..Default::default()
+            },
+        );
+        let row = while_scouting
+            .iter()
+            .find(|row| row.id == foreign_id)
+            .expect("in-progress row remains unscouted");
+        assert_eq!(row.scout_status, "in_progress");
+
+        game.advance_days(u32::from(days)).expect("scout lands");
+        let scouted = search_players(
+            &game,
+            &PlayerSearchFilter {
+                scout_status: ScoutStatusFilterView::Scouted,
+                ..Default::default()
+            },
+        );
+        let row = scouted
+            .iter()
+            .find(|row| row.id == foreign_id)
+            .expect("scouted row");
+        assert_eq!(row.scout_status, "scouted");
     }
 
     #[test]

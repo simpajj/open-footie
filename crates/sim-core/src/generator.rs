@@ -151,7 +151,6 @@ pub fn generate_world_with_free_agents(config: &WorldGenConfig, free_agents: usi
 
     let mut players = Vec::with_capacity(clubs.len() * PLAYERS_PER_CLUB + free_agents);
     let mut used_names = vec![HashSet::new(); NATIONS];
-    let mut extra_names = HashSet::new();
     let mut next_player_id: PlayerId = 1;
 
     for club in &clubs {
@@ -203,7 +202,8 @@ pub fn generate_world_with_free_agents(config: &WorldGenConfig, free_agents: usi
             };
             (archetype, 12)
         };
-        let name = is_extra.then(|| generate_extra_name(&mut extra_names, &mut rng));
+        let name =
+            is_extra.then(|| generate_name(blueprint, &mut used_names[nation_index], &mut rng));
         players.push(build_player(
             PlayerDraft {
                 id: next_player_id,
@@ -709,7 +709,9 @@ pub fn seed_world_support(world: &mut World) {
             } else {
                 youth_potential(current_ability, rng.range_u16(0, 999), &mut rng)
             };
-            let name = match NATION_BLUEPRINTS.get(nation_index) {
+            let name = match blueprint_for_nation(world, club.nation_id)
+                .or_else(|| NATION_BLUEPRINTS.get(nation_index))
+            {
                 Some(blueprint) if nation_index < used_names.len() => {
                     generate_name(blueprint, &mut used_names[nation_index], &mut rng)
                 }
@@ -848,11 +850,18 @@ pub(crate) fn generate_youth_intake(
 
     for index in 0..total {
         let club = &clubs[index % clubs.len()];
-        let nation_index = (club.nation_id.saturating_sub(1)) as usize;
-        if nation_index >= NATION_BLUEPRINTS.len() {
+        let Some(nation_index) = world
+            .nations
+            .iter()
+            .position(|nation| nation.id == club.nation_id)
+        else {
             continue;
-        }
-        let blueprint = &NATION_BLUEPRINTS[nation_index];
+        };
+        let Some(blueprint) = blueprint_for_nation(world, club.nation_id)
+            .or_else(|| NATION_BLUEPRINTS.get(nation_index))
+        else {
+            continue;
+        };
         let slot = index / clubs.len();
         let mut position = YOUTH_POSITIONS[(club.id as usize + slot) % YOUTH_POSITIONS.len()];
         if position == Position::Goalkeeper {
@@ -1035,10 +1044,8 @@ pub(crate) fn generate_emergency_player(
 ) -> Option<PlayerId> {
     let club = world.club(club_id)?.clone();
     let nation_index = (club.nation_id.saturating_sub(1)) as usize;
-    if nation_index >= NATION_BLUEPRINTS.len() {
-        return None;
-    }
-    let blueprint = &NATION_BLUEPRINTS[nation_index];
+    let blueprint = blueprint_for_nation(world, club.nation_id)
+        .or_else(|| NATION_BLUEPRINTS.get(nation_index))?;
     let mut used_names: HashSet<String> = world
         .players
         .iter()
@@ -1518,62 +1525,13 @@ fn at_least(value: &mut u8, floor: u8) {
     }
 }
 
-fn generate_extra_name(used: &mut HashSet<String>, rng: &mut SplitMix64) -> String {
-    // Draw from every nation so a deep scouting pool reads naturally instead of
-    // filling up with numbered duplicates.
-    for _ in 0..256 {
-        let blueprint = &NATION_BLUEPRINTS[rng.range_usize(0, NATION_BLUEPRINTS.len() - 1)];
-        let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
-        let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
-        let name = format!("{first} {last}");
-        if used.insert(name.clone()) {
-            return name;
-        }
-    }
-
-    // Middle initials and double-barrelled surnames grow the name space enough
-    // for a 10,000-player world without ever resorting to "Danny Hunt 2".
-    for _ in 0..1_024 {
-        let blueprint = &NATION_BLUEPRINTS[rng.range_usize(0, NATION_BLUEPRINTS.len() - 1)];
-        let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
-        let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
-        let initial = (b'A' + rng.range_u8(0, 25)) as char;
-        let name = if rng.chance(55) {
-            format!("{first} {initial}. {last}")
-        } else {
-            let second = (b'A' + rng.range_u8(0, 25)) as char;
-            format!("{first} {initial}. {second}. {last}")
-        };
-        if used.insert(name.clone()) {
-            return name;
-        }
-    }
-
-    let blueprint = &NATION_BLUEPRINTS[rng.range_usize(0, NATION_BLUEPRINTS.len() - 1)];
-    let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
-    let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
-    for _ in 0..512 {
-        let second = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
-        let name = format!("{first} {last}-{second}");
-        if used.insert(name.clone()) {
-            return name;
-        }
-    }
-    let second = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
-    let mut name = format!("{first} {last}-{second}");
-    while used.contains(&name) {
-        name.push_str(" Jr.");
-    }
-    used.insert(name.clone());
-    name
-}
-
 fn generate_name(
     blueprint: &NationBlueprint,
     used: &mut HashSet<String>,
     rng: &mut SplitMix64,
 ) -> String {
-    for _ in 0..128 {
+    // Plain First Last covers the initial pool naturally.
+    for _ in 0..256 {
         let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
         let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
         let name = format!("{first} {last}");
@@ -1582,40 +1540,76 @@ fn generate_name(
         }
     }
 
-    // Once the direct first-last space is used up, middle initials keep names
-    // readable and unique. A nation has roughly 3,500 players, so two initials
-    // provide ample headroom.
+    // Compound surnames fit football naming conventions and keep names
+    // readable without resorting to initials.
     for _ in 0..1_024 {
         let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
         let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
-        let initial = (b'A' + rng.range_u8(0, 25)) as char;
-        let name = if rng.chance(55) {
-            format!("{first} {initial}. {last}")
-        } else {
-            let second = (b'A' + rng.range_u8(0, 25)) as char;
-            format!("{first} {initial}. {second}. {last}")
+        let second = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
+        if last == second {
+            continue;
+        }
+        let name = match blueprint.code {
+            "ESP" => format!("{first} {last} {second}"),
+            _ => format!("{first} {last}-{second}"),
         };
         if used.insert(name.clone()) {
             return name;
         }
     }
 
-    let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
-    let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
-    for _ in 0..512 {
-        let second = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
-        let name = format!("{first} {last}-{second}");
+    // Two given names provide another large natural space.
+    for _ in 0..1_024 {
+        let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
+        let middle = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
+        if first == middle {
+            continue;
+        }
+        let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
+        let name = format!("{first} {middle} {last}");
         if used.insert(name.clone()) {
             return name;
         }
     }
-    let second = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
-    let mut name = format!("{first} {last}-{second}");
-    while used.contains(&name) {
-        name.push_str(" Jr.");
+
+    // Two given names plus a compound surname if a deep pool ever needs it.
+    for _ in 0..2_048 {
+        let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
+        let middle = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
+        if first == middle {
+            continue;
+        }
+        let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
+        let second = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
+        if last == second {
+            continue;
+        }
+        let name = match blueprint.code {
+            "ESP" => format!("{first} {middle} {last} {second}"),
+            _ => format!("{first} {middle} {last}-{second}"),
+        };
+        if used.insert(name.clone()) {
+            return name;
+        }
     }
-    used.insert(name.clone());
-    name
+
+    // The spaces above are large enough for any generated world. Keep a
+    // non-numeric suffix fallback for pathological imports without ever
+    // reintroducing middle initials.
+    let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
+    let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
+    let base = format!("{first} {last}");
+    for suffix in ["", " Jr.", " II", " III", " IV", " V"] {
+        let candidate = format!("{base}{suffix}");
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+    }
+    let mut candidate = base;
+    while !used.insert(candidate.clone()) {
+        candidate.push_str(" Jr.");
+    }
+    candidate
 }
 
 fn make_short_name(city: &str, hint: &str, used: &mut HashSet<String>) -> String {
@@ -2470,6 +2464,61 @@ mod tests {
                 }),
                 "numeric regen name: {}",
                 player.name
+            );
+        }
+    }
+
+    fn name_tokens_are_regionalized(name: &str, blueprint: &NationBlueprint) -> bool {
+        let tokens: Vec<&str> = name
+            .split(|character: char| character.is_whitespace() || character == '-')
+            .filter(|token| !token.is_empty())
+            .filter(|token| !matches!(*token, "Jr." | "II" | "III" | "IV" | "V"))
+            .collect();
+        let Some((first, rest)) = tokens.split_first() else {
+            return false;
+        };
+        if !blueprint.first_names.contains(first) {
+            return false;
+        }
+        rest.iter().all(|token| {
+            blueprint.last_names.contains(token) || blueprint.first_names.contains(token)
+        }) && rest
+            .iter()
+            .any(|token| blueprint.last_names.contains(token))
+    }
+
+    #[test]
+    fn player_and_staff_names_are_regionalized_without_middle_initials() {
+        let world = generate_world_with_free_agents(&WorldGenConfig::default(), 7_400);
+        for player in &world.players {
+            let blueprint =
+                blueprint_for_nation(&world, player.nation_id).expect("generated nation blueprint");
+            assert!(
+                name_tokens_are_regionalized(&player.name, blueprint),
+                "{} name {} does not match {} pools",
+                blueprint.name,
+                player.name,
+                blueprint.name
+            );
+            assert!(
+                !player.name.contains('.') || player.name.ends_with("Jr."),
+                "middle initial leaked into player name: {}",
+                player.name
+            );
+        }
+        for member in &world.staff {
+            let blueprint = blueprint_for_nation(&world, member.nationality_id)
+                .expect("generated nation blueprint");
+            assert!(
+                name_tokens_are_regionalized(&member.name, blueprint),
+                "staff name {} does not match {} pools",
+                member.name,
+                blueprint.name
+            );
+            assert!(
+                !member.name.contains('.') || member.name.ends_with("Jr."),
+                "middle initial leaked into staff name: {}",
+                member.name
             );
         }
     }

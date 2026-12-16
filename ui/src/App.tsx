@@ -111,7 +111,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 export default function App() {
-  const { route, push, reset, back, forward, canBack, canForward } = useRouteHistory({
+  const { route, push, replace, reset, back, forward, canBack, canForward } = useRouteHistory({
     kind: "title",
   });
 
@@ -289,7 +289,7 @@ export default function App() {
     setSearchLoading(true);
     setSearchError(null);
     try {
-      setAllPlayers(await commands.getAllPlayers());
+      setAllPlayers(await commands.searchPlayers({}));
     } catch (cause) {
       setSearchError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -722,6 +722,8 @@ export default function App() {
                 )
             }
             editorEnabled={editorEnabled}
+            initialView={route.view}
+            onViewChange={(view) => replace({ ...route, view })}
           />
         );
       case "league":
@@ -733,8 +735,11 @@ export default function App() {
             userLeagueId={status.engine.leagueId}
             userClubId={status.engine.clubId}
             initialLeagueId={route.leagueId}
+            initialView={route.view}
             editorEnabled={editorEnabled}
             onNavigate={push}
+            onViewChange={(view) => replace({ ...route, view })}
+            onLeagueChange={(leagueId) => replace({ ...route, leagueId })}
             onLeagueUpdated={() => {
               void refreshGame().catch((cause: unknown) =>
                 setError(cause instanceof Error ? cause.message : String(cause)),
@@ -749,6 +754,10 @@ export default function App() {
             initialFixtures={fixtures}
             userLeagueId={status.engine.leagueId}
             userClubId={status.engine.clubId}
+            initialScope={route.scope}
+            initialFilter={route.filter}
+            onScopeChange={(scope) => replace({ ...route, scope })}
+            onFilterChange={(filter) => replace({ ...route, filter })}
             onNavigate={push}
           />
         );
@@ -767,6 +776,7 @@ export default function App() {
             initialTab={route.tab}
             initialPosition={route.position}
             initialFitsIdentity={route.fitsIdentity}
+            onTabChange={(tab) => replace({ ...route, tab })}
             onMarketChanged={setMarket}
             onChanged={() => {
               void loadSearch();
@@ -784,6 +794,17 @@ export default function App() {
             loading={loading}
             editorEnabled={editorEnabled}
             initialTab={route.kind === "club_ops" ? route.tab : "finances"}
+            initialAnalyticsTab={route.kind === "club_ops" ? route.analyticsTab : undefined}
+            onTabChange={(tab) =>
+              replace(route.kind === "club_ops" ? { ...route, tab } : { kind: "club_ops", tab })
+            }
+            onAnalyticsTabChange={(analyticsTab) =>
+              replace(
+                route.kind === "club_ops"
+                  ? { ...route, analyticsTab }
+                  : { kind: "club_ops", tab: "analytics", analyticsTab },
+              )
+            }
             onNavigate={push}
             onClubUpdated={() => {
               void refreshGame().catch((cause: unknown) =>
@@ -827,6 +848,8 @@ export default function App() {
             userClubId={status.engine.clubId}
             market={market}
             onToggleShortlist={toggleShortlist}
+            initialProfileTab={route.profileTab}
+            onProfileTabChange={(profileTab) => replace({ ...route, profileTab })}
             onNavigate={push}
             onPlayerUpdated={() => {
               void refreshGame().catch((cause: unknown) =>

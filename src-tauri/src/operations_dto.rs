@@ -215,6 +215,8 @@ pub struct FacilityEditorRequest {
     pub club_id: u32,
     pub training_level: u8,
     pub youth_level: u8,
+    pub scouting_level: u8,
+    pub stadium_capacity: u32,
 }
 
 fn with_thousands(value: u32) -> String {

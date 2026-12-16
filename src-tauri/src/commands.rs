@@ -17,7 +17,7 @@ use crate::advance;
 use crate::analytics_dto::{self, ClubAnalyticsView};
 use crate::career_dto::{
     self, ClubView, CupsView, FixtureView, LeagueSummaryView, MatchReportView, PlayerProfileView,
-    PlayerSummaryView, SquadView, TacticsRequest, TacticsView,
+    PlayerSearchFilter, PlayerSummaryView, SquadView, TacticsRequest, TacticsView,
 };
 use crate::editor::persist_current_game;
 use crate::game_dto::{
@@ -819,6 +819,18 @@ pub fn get_all_players(
         .lock()
         .map_err(|_| "application state is unavailable".to_string())?;
     Ok(career_dto::all_players(&state.game))
+}
+
+/// Filtered Player Search rows with transfer interest and scouting status.
+#[tauri::command]
+pub fn search_players(
+    state: State<'_, Mutex<AppState>>,
+    filter: PlayerSearchFilter,
+) -> Result<Vec<PlayerSummaryView>, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    Ok(career_dto::search_players(&state.game, &filter))
 }
 
 /// Transfer window, budget, live negotiations, bids, and scouting briefs.
