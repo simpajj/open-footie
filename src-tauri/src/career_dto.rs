@@ -12,8 +12,8 @@ use sim_core::{
     contract_expiry_status, positional_familiarity, retraining_estimated_weeks,
     scout_status_for_player, Attributes, Club, ContractExpiryFilter, ContractExpiryStatus, Fixture,
     Formation, FormationLine, Game, GameDate, League, Marking, MatchResult, Mentality,
-    PassingStyle, Player, Position, PositionGroup, Pressing, ScoutStatusFilter, StaffRole, Tactics,
-    TransferInterest, TransferInterestAssessment, TransferInterestModel,
+    PassingStyle, Player, PlayerTrait, Position, PositionGroup, Pressing, ScoutStatusFilter,
+    StaffRole, Tactics, TransferInterest, TransferInterestAssessment, TransferInterestModel,
 };
 use specta::Type;
 
@@ -364,6 +364,42 @@ pub struct PlayerRetrainingView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct PlayerTraitView {
+    pub code: String,
+    pub label: String,
+    pub description: String,
+}
+
+impl From<PlayerTrait> for PlayerTraitView {
+    fn from(trait_kind: PlayerTrait) -> Self {
+        Self {
+            code: trait_kind.code().to_string(),
+            label: trait_kind.label().to_string(),
+            description: trait_kind.description().to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LineupSynergyView {
+    pub kind: String,
+    pub name: String,
+    pub effect: String,
+    pub tier: String,
+    pub tier_label: String,
+    pub bonus_percent: f32,
+    pub starts_together: u16,
+    pub slot_a: u16,
+    pub slot_b: u16,
+    pub player_a: u32,
+    pub player_b: u32,
+    pub player_a_name: String,
+    pub player_b_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct PlayerSummaryView {
     pub id: u32,
     pub name: String,
@@ -431,6 +467,10 @@ pub struct PlayerSummaryView {
     pub interest_reason: String,
     /// Contract expiry bucket relative to the current game date.
     pub contract_expiry: ContractExpiryStatusView,
+    /// Visible personality traits.
+    pub traits: Vec<PlayerTraitView>,
+    pub is_captain: bool,
+    pub is_vice_captain: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -545,6 +585,8 @@ pub struct SquadView {
     pub pressing: String,
     pub marking: String,
     pub starters: Vec<u32>,
+    pub captain_id: Option<u32>,
+    pub vice_captain_id: Option<u32>,
     pub players: Vec<PlayerSummaryView>,
 }
 
@@ -583,6 +625,9 @@ pub struct TacticsView {
     pub identity_preset_label: String,
     pub tactical_fit_score: u8,
     pub tactical_fit_label: String,
+    pub captain_id: Option<u32>,
+    pub vice_captain_id: Option<u32>,
+    pub synergies: Vec<LineupSynergyView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -1196,6 +1241,19 @@ fn summary_with_model(
         interest_tier: interest.tier.into(),
         interest_reason: interest.reason,
         contract_expiry: contract_expiry_status(player, game.date).into(),
+        traits: player
+            .traits
+            .iter()
+            .map(|trait_kind| PlayerTraitView::from(*trait_kind))
+            .collect(),
+        is_captain: player
+            .club_id
+            .and_then(|club_id| game.world.club(club_id))
+            .is_some_and(|club| club.captain_id == Some(player.id)),
+        is_vice_captain: player
+            .club_id
+            .and_then(|club_id| game.world.club(club_id))
+            .is_some_and(|club| club.vice_captain_id == Some(player.id)),
     }
 }
 
@@ -1247,6 +1305,8 @@ pub fn squad_view(game: &Game) -> SquadView {
         pressing: pressing_code(tactics.pressing).to_string(),
         marking: marking_code(tactics.marking).to_string(),
         starters: starters.into_iter().collect(),
+        captain_id: club.captain_id,
+        vice_captain_id: club.vice_captain_id,
         players,
     }
 }
@@ -1436,6 +1496,37 @@ pub fn tactics_view(game: &Game) -> TacticsView {
     } else {
         format!("Clashes with {}", identity.preset.label())
     };
+    let club = game.user_club();
+    let synergies = sim_core::evaluate_lineup_synergies(
+        tactics.formation,
+        &starters,
+        |player_id| game.world.player(player_id).map(|player| player.attributes),
+        &game.pair_starts,
+    )
+    .into_iter()
+    .map(|synergy| {
+        let name_for = |player_id: u32| {
+            game.world
+                .player(player_id)
+                .map_or_else(|| "Player".to_string(), |player| player.name.clone())
+        };
+        LineupSynergyView {
+            kind: synergy.kind.code().to_string(),
+            name: synergy.name().to_string(),
+            effect: synergy.effect_sentence(),
+            tier: synergy.tier.code().to_string(),
+            tier_label: synergy.tier.label().to_string(),
+            bonus_percent: synergy.tier.bonus_percent(),
+            starts_together: synergy.starts_together,
+            slot_a: u16::from(synergy.slot_a),
+            slot_b: u16::from(synergy.slot_b),
+            player_a: synergy.player_a,
+            player_b: synergy.player_b,
+            player_a_name: name_for(synergy.player_a),
+            player_b_name: name_for(synergy.player_b),
+        }
+    })
+    .collect();
     TacticsView {
         formation: tactics.formation.code().to_string(),
         mentality: mentality_code(tactics.mentality).to_string(),
@@ -1448,6 +1539,9 @@ pub fn tactics_view(game: &Game) -> TacticsView {
         identity_preset_label: identity.preset.label().to_string(),
         tactical_fit_score,
         tactical_fit_label,
+        captain_id: club.captain_id,
+        vice_captain_id: club.vice_captain_id,
+        synergies,
     }
 }
 

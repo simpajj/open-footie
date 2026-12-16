@@ -365,6 +365,16 @@ fn build_world(pack: &WorldPackFiles) -> Result<PreparedWorld, WorldPackError> {
                     }),
                     None => None,
                 },
+                captain_id: club
+                    .captain_id
+                    .as_deref()
+                    .map(|slug| lookup(&player_ids, slug, "player"))
+                    .transpose()?,
+                vice_captain_id: club
+                    .vice_captain_id
+                    .as_deref()
+                    .map(|slug| lookup(&player_ids, slug, "player"))
+                    .transpose()?,
             })
         })
         .collect::<Result<Vec<_>, WorldPackError>>()?;
@@ -495,6 +505,19 @@ fn build_player(
         })?,
     };
 
+    let traits = player
+        .traits
+        .iter()
+        .map(|code| {
+            sim_core::PlayerTrait::from_code(code).ok_or_else(|| {
+                WorldPackError::InvalidPack(format!(
+                    "player '{}' has unknown trait '{code}'",
+                    player.id
+                ))
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
     Ok(Player {
         id: lookup(player_ids, &player.id, "player")?,
         club_id: player
@@ -525,6 +548,7 @@ fn build_player(
         contract_expires,
         archetype,
         squad_tier,
+        traits,
     })
 }
 

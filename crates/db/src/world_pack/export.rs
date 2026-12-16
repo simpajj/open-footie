@@ -213,6 +213,14 @@ fn world_to_pack(
             away_kit_pattern: Some(club.away_kit_pattern.code().to_string()),
             badge_established: club.badge_established.map(i64::from),
             badge_text: club.badge_text.clone(),
+            captain_id: club
+                .captain_id
+                .map(|id| slug_of(&player_slugs, id))
+                .filter(|slug| !slug.is_empty()),
+            vice_captain_id: club
+                .vice_captain_id
+                .map(|id| slug_of(&player_slugs, id))
+                .filter(|slug| !slug.is_empty()),
             identity: Some({
                 let identity = club.identity.clone().unwrap_or_else(|| {
                     let code = world
@@ -259,6 +267,11 @@ fn world_to_pack(
             contract_expires: Some(player.contract_expires.to_iso()),
             archetype: Some(player.archetype.code().to_string()),
             squad_tier: Some(player.squad_tier.code().to_string()),
+            traits: player
+                .traits
+                .iter()
+                .map(|trait_kind| trait_kind.code().to_string())
+                .collect(),
         })
         .collect();
 

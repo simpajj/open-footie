@@ -56,6 +56,16 @@ const FORMATIONS = ["4-4-2", "4-3-3", "3-5-2", "4-2-3-1"].map((value) => ({
   label: value,
 }));
 
+type Synergy = Tactics["synergies"][number];
+
+function synergyKey(synergy: Synergy): string {
+  return `${synergy.kind}:${synergy.playerA}:${synergy.playerB}`;
+}
+
+function synergyTitle(synergy: Synergy): string {
+  return `${synergy.name} · ${synergy.tierLabel} · ${synergy.startsTogether} starts together — ${synergy.effect}`;
+}
+
 function slotY(slot: Tactics["slots"][number], hasAttackingMid: boolean): number {
   if (slot.line === "gk") return 91;
   if (slot.line === "def") return 72;
@@ -132,6 +142,7 @@ export function SquadScreen({
   onNavigate,
   onSetTactics,
   onAutoPick,
+  onSetCaptains,
   onSquadChanged,
   editorEnabled,
   initialView,
@@ -145,6 +156,7 @@ export function SquadScreen({
   onNavigate: Navigate;
   onSetTactics: (change: TacticsChange) => void;
   onAutoPick: () => void;
+  onSetCaptains: (captainId: number | null, viceCaptainId: number | null) => void | Promise<void>;
   onSquadChanged: () => void | Promise<void>;
   editorEnabled: boolean;
   initialView?: SquadViewTab;
@@ -163,6 +175,7 @@ export function SquadScreen({
   const [groupFilter, setGroupFilter] = useState<GroupFilter>("ALL");
   const [dragSource, setDragSource] = useState<DragSource>(null);
   const [dropSlot, setDropSlot] = useState<number | null>(null);
+  const [hoveredSynergyKey, setHoveredSynergyKey] = useState<string | null>(null);
 
   const playerMap = useMemo(
     () => new Map<number, PlayerSummary>((squad?.players ?? []).map((player) => [player.id, player])),
@@ -177,6 +190,8 @@ export function SquadScreen({
   );
 
   const positions = useMemo(() => (tactics ? pitchPositions(tactics) : new Map()), [tactics]);
+  const synergies = tactics?.synergies ?? [];
+  const hoveredSynergy = synergies.find((synergy) => synergyKey(synergy) === hoveredSynergyKey) ?? null;
 
   const selectedPlayer =
     selectedPlayerId !== null ? playerMap.get(selectedPlayerId) ?? null : null;
@@ -308,6 +323,20 @@ export function SquadScreen({
       lineup: tactics.starters,
       ...patch,
     });
+  };
+
+  const changeCaptain = (playerId: number) => {
+    const currentCaptain = squad.captainId ?? null;
+    const currentVice = squad.viceCaptainId ?? null;
+    const nextVice = currentVice === playerId ? currentCaptain : currentVice;
+    void Promise.resolve(onSetCaptains(playerId, nextVice)).catch(() => undefined);
+  };
+
+  const changeViceCaptain = (playerId: number) => {
+    const currentCaptain = squad.captainId ?? null;
+    const currentVice = squad.viceCaptainId ?? null;
+    const nextCaptain = currentCaptain === playerId ? currentVice : currentCaptain;
+    void Promise.resolve(onSetCaptains(nextCaptain, playerId)).catch(() => undefined);
   };
 
   const swapSlots = (first: number, second: number) => {
@@ -623,18 +652,56 @@ export function SquadScreen({
                 onChange={(value) => startChange({ marking: value })}
               />
             </div>
-            <div className="mt-2 flex items-center justify-between gap-2 border-t border-line pt-2">
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2">
               <span className="text-[13px] text-faint">
                 {saving ? "Saving changes…" : `${tactics.formation} · ${tactics.mentality}`}
               </span>
-              <button
-                type="button"
-                onClick={onAutoPick}
-                disabled={saving}
-                className="h-7 rounded-md border border-emerald-400/35 bg-emerald-400/10 px-2.5 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-45"
-              >
-                Auto-pick XI
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <label className="flex items-center gap-1 text-[12px] text-faint">
+                  <span className="font-semibold text-amber-300">C</span>
+                  <select
+                    value={squad.captainId ?? ""}
+                    disabled={saving}
+                    onChange={(event) => {
+                      const id = Number(event.target.value);
+                      if (Number.isFinite(id) && id > 0) changeCaptain(id);
+                    }}
+                    className="h-7 max-w-[110px] rounded border border-line bg-ink-950 px-1.5 text-[12px] text-paper outline-none focus:border-amber-400/40 disabled:opacity-45"
+                  >
+                    {squad.players.map((player) => (
+                      <option key={player.id} value={player.id} className="bg-ink-900">
+                        {player.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex items-center gap-1 text-[12px] text-faint">
+                  <span className="font-semibold text-sky-300">VC</span>
+                  <select
+                    value={squad.viceCaptainId ?? ""}
+                    disabled={saving}
+                    onChange={(event) => {
+                      const id = Number(event.target.value);
+                      if (Number.isFinite(id) && id > 0) changeViceCaptain(id);
+                    }}
+                    className="h-7 max-w-[110px] rounded border border-line bg-ink-950 px-1.5 text-[12px] text-paper outline-none focus:border-sky-400/40 disabled:opacity-45"
+                  >
+                    {squad.players.map((player) => (
+                      <option key={player.id} value={player.id} className="bg-ink-900">
+                        {player.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  onClick={onAutoPick}
+                  disabled={saving}
+                  className="h-7 rounded-md border border-emerald-400/35 bg-emerald-400/10 px-2.5 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-45"
+                >
+                  Auto-pick XI
+                </button>
+              </div>
             </div>
           </div>
 
@@ -655,6 +722,66 @@ export function SquadScreen({
                 <div className="absolute left-1/2 top-0 h-[15%] w-[34%] -translate-x-1/2 border-x border-b border-emerald-400/12" />
                 <div className="absolute bottom-0 left-1/2 h-[15%] w-[48%] -translate-x-1/2 border-x border-t border-emerald-400/12" />
                 <div className="absolute bottom-0 left-1/2 h-[7%] w-[24%] -translate-x-1/2 border-x border-t border-emerald-400/18" />
+
+                {synergies.length > 0 ? (
+                  <svg
+                    className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
+                    viewBox="0 0 100 100"
+                    preserveAspectRatio="none"
+                    aria-hidden="true"
+                  >
+                    {synergies.map((synergy) => {
+                      const first = positions.get(synergy.slotA);
+                      const second = positions.get(synergy.slotB);
+                      if (!first || !second) return null;
+                      const developing = synergy.tier === "developing";
+                      const iconic = synergy.tier === "iconic";
+                      const key = synergyKey(synergy);
+                      return (
+                        <g key={key}>
+                          <line
+                            x1={first.x}
+                            y1={first.y}
+                            x2={second.x}
+                            y2={second.y}
+                            stroke={developing ? "rgba(148,163,184,0.55)" : iconic ? "#6ee7b7" : "#34d399"}
+                            strokeWidth={developing ? 0.38 : iconic ? 0.72 : 0.55}
+                            strokeDasharray={developing ? "2 2" : undefined}
+                            strokeLinecap="round"
+                            opacity={developing ? 0.55 : 0.8}
+                            className="pointer-events-none"
+                          >
+                            <title>{synergyTitle(synergy)}</title>
+                          </line>
+                          <line
+                            x1={first.x}
+                            y1={first.y}
+                            x2={second.x}
+                            y2={second.y}
+                            stroke="transparent"
+                            strokeWidth={3}
+                            style={{ pointerEvents: "stroke" }}
+                            className="cursor-help"
+                            onMouseEnter={() => setHoveredSynergyKey(key)}
+                            onMouseLeave={() => setHoveredSynergyKey((value) => (value === key ? null : value))}
+                          >
+                            <title>{synergyTitle(synergy)}</title>
+                          </line>
+                        </g>
+                      );
+                    })}
+                  </svg>
+                ) : null}
+
+                {hoveredSynergy ? (
+                  <div className="pointer-events-none absolute left-1/2 top-2 z-30 w-[78%] -translate-x-1/2 rounded-md border border-emerald-400/35 bg-ink-950/95 px-2 py-1 text-center text-[12px] leading-snug text-paper shadow-lg">
+                    <span className="font-semibold text-emerald-300">{hoveredSynergy.name}</span>
+                    <span className="text-faint">
+                      {" "}· {hoveredSynergy.tierLabel} · {hoveredSynergy.startsTogether} starts
+                    </span>
+                    <div className="text-[11px] text-muted">{hoveredSynergy.effect}</div>
+                  </div>
+                ) : null}
 
                 {tactics.slots.map((slot) => {
                   const position = positions.get(slot.index) ?? { x: 50, y: 50 };
@@ -701,6 +828,14 @@ export function SquadScreen({
                         event.preventDefault();
                         dropOnSlot(slot.index);
                       }}
+                      onMouseEnter={() => {
+                        if (!player) return;
+                        const linked = synergies.find(
+                          (synergy) => synergy.playerA === player.id || synergy.playerB === player.id,
+                        );
+                        setHoveredSynergyKey(linked ? synergyKey(linked) : null);
+                      }}
+                      onMouseLeave={() => setHoveredSynergyKey(null)}
                       onClick={() => onSlotClick(slot.index)}
                       className={cn(
                         "absolute z-10 flex w-[108px] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-0.5 rounded-lg border px-1.5 py-1.5 text-center transition-colors",
@@ -713,7 +848,7 @@ export function SquadScreen({
                       style={{ left: `${position.x}%`, top: `${position.y}%` }}
                       title={
                         player
-                          ? `${player.name} · Natural ${naturalPosition ?? player.position} · Secondary ${secondaryText} · ${slot.familiarityTierLabel ?? "Natural"} (${familiarityPercent}%)`
+                          ? `${player.name} · Natural ${naturalPosition ?? player.position} · Secondary ${secondaryText} · ${slot.familiarityTierLabel ?? "Natural"} (${familiarityPercent}%)${player.isCaptain ? " · Captain" : player.isViceCaptain ? " · Vice-captain" : ""}${synergies.filter((synergy) => synergy.playerA === player.id || synergy.playerB === player.id).map((synergy) => ` · ${synergyTitle(synergy)}`).join("")}`
                           : `${slot.positionLabel} · empty`
                       }
                     >
@@ -733,13 +868,30 @@ export function SquadScreen({
                           className="h-[18px] min-w-[26px] shrink-0 rounded-sm px-1 text-[12px]"
                         />
                         {player ? (
-                          <EntityLink
-                            kind="player"
-                            id={player.id}
-                            label={player.name.split(" ").slice(-1)[0] ?? player.name}
-                            onNavigate={onNavigate}
-                            className="min-w-0 flex-1 truncate text-[12px] font-medium text-paper"
-                          />
+                          <>
+                            <EntityLink
+                              kind="player"
+                              id={player.id}
+                              label={player.name.split(" ").slice(-1)[0] ?? player.name}
+                              onNavigate={onNavigate}
+                              className="min-w-0 flex-1 truncate text-[12px] font-medium text-paper"
+                            />
+                            {player.isCaptain ? (
+                              <span
+                                title="Club captain"
+                                className="inline-flex h-[15px] shrink-0 items-center rounded border border-amber-400/40 bg-amber-400/15 px-1 text-[10px] font-semibold leading-none text-amber-300"
+                              >
+                                C
+                              </span>
+                            ) : player.isViceCaptain ? (
+                              <span
+                                title="Vice-captain"
+                                className="inline-flex h-[15px] shrink-0 items-center rounded border border-sky-400/40 bg-sky-400/15 px-1 text-[10px] font-semibold leading-none text-sky-300"
+                              >
+                                VC
+                              </span>
+                            ) : null}
+                          </>
                         ) : (
                           <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-paper">
                             Empty
@@ -870,6 +1022,41 @@ export function SquadScreen({
               ) : null}
               {starterAlerts.injured.length === 0 && starterAlerts.tired.length === 0 ? (
                 <p className="text-muted">No injury or condition alerts in the starting XI.</p>
+              ) : null}
+              {synergies.length > 0 ? (
+                <div className="border-t border-line pt-1.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint">
+                    Pitch Synergies
+                  </span>
+                  <div className="mt-1 flex flex-col gap-0.5">
+                    {synergies.slice(0, 6).map((synergy) => (
+                      <button
+                        key={synergyKey(synergy)}
+                        type="button"
+                        onMouseEnter={() => setHoveredSynergyKey(synergyKey(synergy))}
+                        onMouseLeave={() => setHoveredSynergyKey(null)}
+                        title={synergyTitle(synergy)}
+                        className={cn(
+                          "flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left text-[12px]",
+                          synergy.tier === "developing"
+                            ? "text-faint hover:bg-white/[0.03]"
+                            : "text-emerald-300 hover:bg-emerald-400/[0.06]",
+                        )}
+                      >
+                        <span className="truncate">
+                          <span className="font-medium">{synergy.name}</span>
+                          <span className="text-faint">
+                            {" "}· {synergy.playerAName.split(" ").slice(-1)[0]} +{" "}
+                            {synergy.playerBName.split(" ").slice(-1)[0]}
+                          </span>
+                        </span>
+                        <span className="shrink-0 tabnum text-[11px] text-faint">
+                          {synergy.tierLabel} · {synergy.startsTogether}st
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
               ) : null}
               <p
                 className={cn(
@@ -1360,6 +1547,21 @@ function GroupRows({
                     className="truncate text-paper"
                   />
                   <TrendMarker total={player.attributeChangeTotal} />
+                  {player.isCaptain ? (
+                    <span
+                      title="Club captain"
+                      className="inline-flex h-[18px] shrink-0 items-center rounded border border-amber-400/40 bg-amber-400/12 px-1 text-[11px] font-semibold text-amber-300"
+                    >
+                      C
+                    </span>
+                  ) : player.isViceCaptain ? (
+                    <span
+                      title="Vice-captain"
+                      className="inline-flex h-[18px] shrink-0 items-center rounded border border-sky-400/40 bg-sky-400/12 px-1 text-[11px] font-semibold text-sky-300"
+                    >
+                      VC
+                    </span>
+                  ) : null}
                   {player.injured ? (
                     <span className="inline-flex h-[20px] items-center rounded-sm border border-red-400/30 bg-red-400/10 px-1.5 text-[12px] font-semibold text-red-300">
                       INJ

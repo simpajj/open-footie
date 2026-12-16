@@ -1772,4 +1772,97 @@ mod tests {
             .expect("player totals count");
         assert!(totals > 0);
     }
+
+    #[test]
+    fn legacy_save_without_personality_and_captains_backfills_on_load() {
+        let game = fresh_game();
+        let mut value = serde_json::to_value(&game).expect("serialize game");
+        let object = value.as_object_mut().expect("game object");
+        for key in [
+            "pair_starts",
+            "mentor_assignments",
+            "mentoring_progress",
+            "mentoring_season_gains",
+        ] {
+            object.remove(key);
+        }
+        if let Some(world) = value
+            .get_mut("world")
+            .and_then(|world| world.as_object_mut())
+        {
+            if let Some(players) = world.get_mut("players").and_then(|v| v.as_array_mut()) {
+                for player in players {
+                    if let Some(player) = player.as_object_mut() {
+                        player.remove("traits");
+                    }
+                }
+            }
+            if let Some(clubs) = world.get_mut("clubs").and_then(|v| v.as_array_mut()) {
+                for club in clubs {
+                    if let Some(club) = club.as_object_mut() {
+                        club.remove("captain_id");
+                        club.remove("vice_captain_id");
+                    }
+                }
+            }
+        }
+        let legacy_json = serde_json::to_string(&value).expect("legacy json");
+        let database = Database::open_in_memory().expect("database");
+        database
+            .connection()
+            .execute(
+                "INSERT INTO game_saves (
+                     name, manager_name, club_id, club_name, season_label, game_date,
+                     format_version, is_auto, editor_enabled, state_json
+                 ) VALUES ('Legacy personality', 'Old Manager', 1, 'Old Club', '2025/26',
+                           '2025-07-01', 1, 0, 1, ?1)",
+                [&legacy_json],
+            )
+            .expect("insert legacy save");
+        let loaded = database.load_game(1).expect("legacy save loads");
+        assert!(loaded
+            .game
+            .world
+            .players
+            .iter()
+            .any(|player| !player.traits.is_empty()));
+        assert!(loaded
+            .game
+            .world
+            .clubs
+            .iter()
+            .all(|club| club.captain_id.is_some() && club.vice_captain_id.is_some()));
+        loaded.game.validate().expect("seeded legacy game is valid");
+        let traits: Vec<_> = loaded
+            .game
+            .world
+            .players
+            .iter()
+            .map(|player| (player.id, player.traits.clone()))
+            .collect();
+        let captains: Vec<_> = loaded
+            .game
+            .world
+            .clubs
+            .iter()
+            .map(|club| (club.id, club.captain_id, club.vice_captain_id))
+            .collect();
+        let reloaded = database.load_game(1).expect("reload legacy save");
+        let traits_again: Vec<_> = reloaded
+            .game
+            .world
+            .players
+            .iter()
+            .map(|player| (player.id, player.traits.clone()))
+            .collect();
+        let captains_again: Vec<_> = reloaded
+            .game
+            .world
+            .clubs
+            .iter()
+            .map(|club| (club.id, club.captain_id, club.vice_captain_id))
+            .collect();
+        assert_eq!(traits, traits_again);
+        assert_eq!(captains, captains_again);
+    }
 }

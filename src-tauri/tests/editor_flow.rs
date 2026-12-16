@@ -58,6 +58,7 @@ fn edit_request(player: &Player) -> PlayerEditorRequest {
         consistency: 20,
         injury_proneness: 1,
         archetype: player.archetype.code().to_string(),
+        traits: vec!["model_pro".to_string(), "big_game_player".to_string()],
     }
 }
 
@@ -255,6 +256,15 @@ fn player_edit_and_heal_persist_and_change_the_next_match_sheet() {
     assert_eq!(profile.player.current_ability, 200);
     assert_eq!(profile.player.potential, 200);
     assert_eq!(profile.player.attributes.finishing, 20);
+    assert_eq!(
+        profile
+            .player
+            .traits
+            .iter()
+            .map(|trait_view| trait_view.code.as_str())
+            .collect::<Vec<_>>(),
+        vec!["model_pro", "big_game_player"]
+    );
 
     let healed = editor::apply_heal_player(&mut state, player.id).expect("heal");
     assert!(healed.injury.is_none());
@@ -271,6 +281,13 @@ fn player_edit_and_heal_persist_and_change_the_next_match_sheet() {
     assert_eq!(persisted.attributes.finishing, 20);
     assert_eq!(persisted.hidden.current_ability, 200);
     assert_eq!(persisted.fitness, 100);
+    assert_eq!(
+        persisted.traits,
+        vec![
+            sim_core::PlayerTrait::ModelPro,
+            sim_core::PlayerTrait::BigGamePlayer
+        ]
+    );
     assert!(!loaded.game.injuries.contains_key(&player.id));
 
     let user_club_id = state.game.user_club_id;
@@ -328,6 +345,13 @@ fn player_edit_and_heal_persist_and_change_the_next_match_sheet() {
     let match_player = user_team.player(player.id).expect("edited player selected");
     assert_eq!(match_player.attributes.finishing, 20);
     assert_eq!(match_player.fitness, 100);
+    assert_eq!(
+        match_player.traits,
+        vec![
+            sim_core::PlayerTrait::ModelPro,
+            sim_core::PlayerTrait::BigGamePlayer
+        ]
+    );
 
     let mut played = false;
     for _ in 0..40 {
