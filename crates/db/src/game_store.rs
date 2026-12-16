@@ -1294,4 +1294,23 @@ mod tests {
             .expect("cup count");
         assert!(cups >= 4);
     }
+    #[test]
+    fn an_in_progress_twelve_club_continental_cup_survives_a_save_round_trip() {
+        let mut game = fresh_game();
+        if let Some(cup) = game.cups.continental.as_mut() {
+            cup.entrants.truncate(12);
+        }
+        game.date = sim_core::GameDate::new(2025, 9, 20).expect("date");
+        let mut database = Database::open_in_memory().expect("database");
+        let saved = database.save_game("Legacy cup", &game).expect("save");
+        let loaded = database.load_game(saved.id).expect("load");
+        let cup = loaded
+            .game
+            .cups
+            .continental
+            .as_ref()
+            .expect("continental cup");
+        assert_eq!(cup.entrants.len(), 12);
+        loaded.game.validate().expect("legacy cup save is valid");
+    }
 }

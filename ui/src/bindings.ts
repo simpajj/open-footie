@@ -469,6 +469,7 @@ export type ClubFinanceSummaryView = {
 	expenditure: FinanceLineView[],
 	totalIncome: number,
 	totalExpenditure: number,
+	operatingMargin: number,
 	net: number,
 	annualWageBill: number,
 	projectedIncome: FinanceLineView[],
@@ -482,6 +483,9 @@ export type ClubFinanceSummaryView = {
 	sponsorContract: SponsorContractView,
 	sponsorOfferActive: boolean,
 	sponsorOffers: SponsorOfferView[],
+	ledgerBackfilled: boolean,
+	ticketPolicyOptions: TicketPolicyImpactView[],
+	sponsorProgress: SponsorProgressView,
 };
 
 export type ClubIdentityHistoryView = ClubIdentityHistoryView_Serialize | ClubIdentityHistoryView_Deserialize;
@@ -2809,6 +2813,15 @@ export type SponsorOfferView = {
 	identityBonus: number,
 };
 
+export type SponsorProgressView = {
+	performanceTargetLabel: string,
+	performanceMet: boolean,
+	cupMet: boolean,
+	identityAlignment: number,
+	identityU23Percent: number,
+	identityMet: boolean,
+};
+
 export type SquadAgeProfileView = {
 	le21: number,
 	age2229: number,
@@ -3041,6 +3054,15 @@ export type TacticsView_Serialize = {
 	starters: number[],
 	slots: TacticsSlotView_Serialize[],
 	bench: number[],
+};
+
+export type TicketPolicyImpactView = {
+	policy: string,
+	label: string,
+	ticketPrice: number,
+	projectedAttendance: number,
+	perHomeMatchGate: number,
+	projectedSeasonGate: number,
 };
 
 export type TopScorerView = {

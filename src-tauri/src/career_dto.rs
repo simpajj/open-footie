@@ -1520,17 +1520,27 @@ pub fn cups_view(game: &Game) -> CupsView {
                         points: row.points,
                     })
                     .collect(),
-                fixtures: group
-                    .fixture_ids
-                    .iter()
-                    .filter_map(|fixture_id| {
-                        game.world
-                            .fixtures
-                            .iter()
-                            .find(|fixture| fixture.id == *fixture_id)
-                            .map(|fixture| fixture_view(game, fixture, None))
-                    })
-                    .collect(),
+                fixtures: {
+                    let mut fixtures: Vec<FixtureView> = group
+                        .fixture_ids
+                        .iter()
+                        .filter_map(|fixture_id| {
+                            game.world
+                                .fixtures
+                                .iter()
+                                .find(|fixture| fixture.id == *fixture_id)
+                                .map(|fixture| fixture_view(game, fixture, None))
+                        })
+                        .collect();
+                    fixtures.sort_by(|first, second| {
+                        first
+                            .date_iso
+                            .cmp(&second.date_iso)
+                            .then_with(|| first.matchday.cmp(&second.matchday))
+                            .then_with(|| first.id.cmp(&second.id))
+                    });
+                    fixtures
+                },
             })
             .collect();
         ContinentalCupView {

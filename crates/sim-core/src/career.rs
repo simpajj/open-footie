@@ -724,6 +724,7 @@ impl Game {
             rng: SplitMix64::new(seed ^ 0xC0DE_CAFE_1234_5678),
         };
         game.initialize_finance_and_cups();
+        game.finance.ledger_tracking_initialized = true;
         if game.finance.sponsor_offers.is_some() {
             let mut report = DayReport::new(game.date, game.date);
             game.finance.sponsor_offer_prompted = true;
@@ -962,6 +963,7 @@ impl Game {
     pub fn ensure_support_data(&mut self) {
         crate::generator::seed_world_support(&mut self.world);
         self.initialize_finance_and_cups();
+        crate::finance::backfill_legacy_ledgers(self);
         let max_report_id = self
             .scouting_reports
             .iter()

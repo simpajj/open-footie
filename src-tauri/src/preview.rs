@@ -215,7 +215,7 @@ pub fn match_preview(game: &Game, fixture_id: u32) -> Result<MatchPreviewView, S
 use crate::game_dto::{
     ClubFinanceSummaryView, ClubOptionView, ClubPreviewPlayerView, FinanceLineView,
     LeagueLeaderView, LeagueLeadersView, NationOptionView, SponsorContractView, SponsorOfferView,
-    WorldOptionsView, WorldSearchResultView,
+    SponsorProgressView, TicketPolicyImpactView, WorldOptionsView, WorldSearchResultView,
 };
 
 fn position_group_code(position: Position) -> &'static str {
@@ -846,6 +846,17 @@ pub fn finance_summary(game: &Game, club: &Club) -> ClubFinanceSummaryView {
             sponsor_contract: sim_core::SponsorContract::guaranteed_fallback(club, season),
             sponsor_offer_active: false,
             sponsor_offers: Vec::new(),
+            ledger_backfilled: false,
+            projected_home_matches: 19,
+            ticket_policy_projections: Vec::new(),
+            sponsor_progress: sim_core::finance::SponsorBonusProgress {
+                performance_target_label: "Top 4 finish".to_string(),
+                performance_met: false,
+                cup_met: false,
+                identity_alignment: 0,
+                identity_u23_percent: 0,
+                identity_met: false,
+            },
         }
     });
     let line = |label: &str, amount: i64, hint: String| FinanceLineView {
@@ -1001,6 +1012,7 @@ pub fn finance_summary(game: &Game, club: &Club) -> ClubFinanceSummaryView {
         home_matches_played: snapshot.home_matches_played,
         total_income: actual.total_income(),
         total_expenditure: actual.total_expenditure(),
+        operating_margin: actual.operating_margin_ex_transfers(),
         net: actual.net_cash_change(),
         annual_wage_bill: snapshot.annual_wage_bill,
         income,
@@ -1022,6 +1034,7 @@ pub fn finance_summary(game: &Game, club: &Club) -> ClubFinanceSummaryView {
             has_bonuses: snapshot.sponsor_contract.has_bonuses(),
         },
         sponsor_offer_active: snapshot.sponsor_offer_active,
+        ledger_backfilled: snapshot.ledger_backfilled,
         sponsor_offers: snapshot
             .sponsor_offers
             .iter()
@@ -1038,6 +1051,26 @@ pub fn finance_summary(game: &Game, club: &Club) -> ClubFinanceSummaryView {
                 identity_bonus: offer.identity_bonus,
             })
             .collect(),
+        ticket_policy_options: snapshot
+            .ticket_policy_projections
+            .iter()
+            .map(|option| TicketPolicyImpactView {
+                policy: option.policy.code().to_string(),
+                label: option.policy.label().to_string(),
+                ticket_price: option.ticket_price,
+                projected_attendance: option.projected_attendance,
+                per_home_match_gate: option.per_home_match_gate,
+                projected_season_gate: option.projected_season_gate,
+            })
+            .collect(),
+        sponsor_progress: SponsorProgressView {
+            performance_target_label: snapshot.sponsor_progress.performance_target_label.clone(),
+            performance_met: snapshot.sponsor_progress.performance_met,
+            cup_met: snapshot.sponsor_progress.cup_met,
+            identity_alignment: snapshot.sponsor_progress.identity_alignment,
+            identity_u23_percent: snapshot.sponsor_progress.identity_u23_percent,
+            identity_met: snapshot.sponsor_progress.identity_met,
+        },
     }
 }
 

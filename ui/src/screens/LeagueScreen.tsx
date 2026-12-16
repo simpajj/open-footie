@@ -398,6 +398,45 @@ export function LeagueScreen({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [editorOpen, baseline]);
 
+  const isDomesticCupSelection = cupSelection.startsWith("domestic:");
+  const isContinentalCupSelection = cupSelection === "continental";
+  const selectedDomesticCup = isDomesticCupSelection
+    ? cups?.domestic.find(
+        (cup) => cup.id === Number(cupSelection.slice("domestic:".length)),
+      ) ?? null
+    : null;
+  const selectedContinentalCup = isContinentalCupSelection ? cups?.continental ?? null : null;
+  const cupSeasonLabel = cups?.seasonLabel ?? "";
+  const headerEyebrow = isContinentalCupSelection
+    ? "CONTINENTAL CUP"
+    : isDomesticCupSelection
+      ? "DOMESTIC CUP"
+      : "LEAGUE TABLE";
+  const headerTitle = isContinentalCupSelection
+    ? selectedContinentalCup?.name ?? cups?.continental?.name ?? "Continental Cup"
+    : isDomesticCupSelection
+      ? selectedDomesticCup?.name ?? "Domestic Cup"
+      : table?.leagueName ?? league?.name ?? "Standings";
+  const headerSubtitle = isContinentalCupSelection
+    ? selectedContinentalCup
+      ? `${cupSeasonLabel} · 16 clubs · 4 groups of 4 · top two advance${
+          selectedContinentalCup.winnerName
+            ? ` · Holder: ${selectedContinentalCup.winnerName}`
+            : ""
+        }`
+      : "Loading cup format"
+    : isDomesticCupSelection
+      ? selectedDomesticCup
+        ? `${cupSeasonLabel} · 40 clubs · Tier 1 + Tier 2 knockout${
+            selectedDomesticCup.winnerName ? ` · Winner: ${selectedDomesticCup.winnerName}` : ""
+          }`
+        : "Loading cup format"
+      : table
+        ? `${table.seasonLabel} · ${table.rows.length} clubs${
+            league ? ` · Reputation ${league.reputation}/20` : ""
+          }`
+        : "Loading standings";
+
   const nameDirty = editorName !== baseline.name;
   const reputationDirty = editorReputation !== baseline.reputation;
   const dirty = nameDirty || reputationDirty;
@@ -437,14 +476,11 @@ export function LeagueScreen({
     <div className="flex h-full min-h-0 flex-col gap-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <SectionLabel>League table</SectionLabel>
+          <SectionLabel>{headerEyebrow}</SectionLabel>
           <h1 className="mt-0.5 text-[22px] font-semibold tracking-[-0.02em] text-paper">
-            {table?.leagueName ?? league?.name ?? "Standings"}
+            {headerTitle}
           </h1>
-          <p className="mt-1 text-[13px] text-muted">
-            {table ? `${table.seasonLabel} · ${table.rows.length} clubs` : "Loading standings"}
-            {league ? ` · Reputation ${league.reputation}/20` : ""}
-          </p>
+          <p className="mt-1 text-[13px] text-muted">{headerSubtitle}</p>
         </div>
         <div className="flex items-center gap-2">
           {saved ? <SavedPill /> : null}
