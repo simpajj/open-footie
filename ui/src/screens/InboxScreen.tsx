@@ -13,7 +13,15 @@ import {
   TrophyIcon,
   AlertIcon,
 } from "../components/icons";
-import { Badge, EmptyState, EntityLink, LoadingBlock, Panel, type Navigate } from "../components/ui";
+import {
+  Badge,
+  EmptyState,
+  EntityLink,
+  LinkifiedText,
+  LoadingBlock,
+  Panel,
+  type Navigate,
+} from "../components/ui";
 
 type Category = "all" | "board" | "match" | "transfer" | "injury" | "scout" | "season";
 
@@ -38,6 +46,7 @@ const KIND_LABEL: Record<InboxItem["kind"], string> = {
   scouting_report: "Scout",
   season_review: "Season",
   season_awards: "Awards",
+  monthly_awards: "Awards",
   facility_update: "Facility",
   academy_update: "Academy",
   staff_news: "Staff",
@@ -60,6 +69,7 @@ const KIND_TONE: Record<InboxItem["kind"], "neutral" | "emerald" | "amber" | "re
   scouting_report: "sky",
   season_review: "neutral",
   season_awards: "amber",
+  monthly_awards: "amber",
   facility_update: "sky",
   academy_update: "emerald",
   staff_news: "neutral",
@@ -90,6 +100,7 @@ function categoryOf(kind: InboxItem["kind"]): Category {
       return "scout";
     case "season_review":
     case "season_awards":
+    case "monthly_awards":
       return "season";
     case "facility_update":
     case "academy_update":
@@ -254,6 +265,12 @@ export function InboxScreen({
   const selected = visible.find((item) => item.id === selectedId) ?? null;
   const action = selected ? actionFor(selected, onNavigate) : null;
   const ActionIcon = action?.icon ?? InboxIcon;
+  const selectedLinks = (selected?.entities ?? []).map((entity) => ({
+    kind: entity.kind,
+    id: entity.id,
+    label: entity.label,
+    aliases: entity.clubShortName ? [entity.clubShortName] : undefined,
+  }));
 
   const select = (item: InboxItem) => {
     setSelectedId(item.id);
@@ -408,11 +425,21 @@ export function InboxScreen({
                 <span className="text-[13px] tabnum text-faint">{formatDate(selected.date)}</span>
               </div>
               <h2 className="mt-3 text-[20px] font-semibold leading-snug tracking-[-0.01em] text-paper">
-                {selected.headline}
+                <LinkifiedText
+                  text={selected.headline}
+                  entities={selectedLinks}
+                  onNavigate={onNavigate}
+                />
               </h2>
               <div className="mt-3 space-y-2 text-[14px] leading-relaxed text-muted">
                 {selected.body.map((line, index) => (
-                  <p key={index}>{line}</p>
+                  <p key={index}>
+                    <LinkifiedText
+                      text={line}
+                      entities={selectedLinks}
+                      onNavigate={onNavigate}
+                    />
+                  </p>
                 ))}
               </div>
 

@@ -1,6 +1,7 @@
 import type {
   AdvanceReportView_Serialize,
   AppStatus_Serialize,
+  AttributeDeltaView,
   AttributeView,
   BadgeMotifView,
   BadgePatternView,
@@ -117,6 +118,8 @@ export type TacticalAxes = TacticalAxesView;
 export type InboxItem = InboxItemView;
 export type AdvanceReport = AdvanceReportView_Serialize;
 export type Attributes = AttributeView;
+export type AttributeDeltas = AttributeDeltaView;
+export type DeadlineDay = NonNullable<TransferMarket["deadline"]>;
 export type LiveMatch = LiveMatchView_Serialize;
 export type LiveTeam = LiveTeamView_Serialize;
 export type LivePlayer = LivePlayerView_Serialize;

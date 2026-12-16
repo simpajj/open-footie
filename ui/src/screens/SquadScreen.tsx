@@ -408,11 +408,34 @@ export function SquadScreen({
   }, [selectedSlotDefinition, squad.players]);
 
   const conditionLabel =
-    selectedSlotDefinition !== null
-      ? `Assigning ${selectedSlotDefinition.positionLabel}${selectedPlayer ? ` · ${selectedPlayer.name}` : ""}`
-      : selectedPlayer
-        ? `${selectedPlayer.name} ready`
-        : null;
+    selectedSlotDefinition !== null ? (
+      <>
+        Assigning {selectedSlotDefinition.positionLabel}
+        {selectedPlayer ? (
+          <>
+            {" "}·{" "}
+            <EntityLink
+              kind="player"
+              id={selectedPlayer.id}
+              label={selectedPlayer.name}
+              onNavigate={onNavigate}
+              className="font-medium text-paper"
+            />
+          </>
+        ) : null}
+      </>
+    ) : selectedPlayer ? (
+      <>
+        <EntityLink
+          kind="player"
+          id={selectedPlayer.id}
+          label={selectedPlayer.name}
+          onNavigate={onNavigate}
+          className="font-medium text-paper"
+        />{" "}
+        ready
+      </>
+    ) : null;
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
@@ -570,10 +593,17 @@ export function SquadScreen({
                   const isDropTarget = dropSlot === slot.index;
                   const fit = player ? familiarity(slot.position, player.position) : null;
                   return (
-                    <button
+                    <div
                       key={slot.index}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       draggable={Boolean(player)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          onSlotClick(slot.index);
+                        }
+                      }}
                       onDragStart={(event) => {
                         if (!player) return;
                         setDragSource({ kind: "slot", index: slot.index });
@@ -626,9 +656,19 @@ export function SquadScreen({
                           code={slot.position}
                           className="h-[18px] min-w-[26px] rounded-sm px-1 text-[12px]"
                         />
-                        <span className="max-w-[54px] truncate text-[13px] font-medium text-paper">
-                          {player ? player.name.split(" ").slice(-1)[0] : "Empty"}
-                        </span>
+                        {player ? (
+                          <EntityLink
+                            kind="player"
+                            id={player.id}
+                            label={player.name.split(" ").slice(-1)[0] ?? player.name}
+                            onNavigate={onNavigate}
+                            className="max-w-[54px] truncate text-[13px] font-medium text-paper"
+                          />
+                        ) : (
+                          <span className="max-w-[54px] truncate text-[13px] font-medium text-paper">
+                            Empty
+                          </span>
+                        )}
                       </span>
                       {player ? (
                         <>
@@ -666,7 +706,7 @@ export function SquadScreen({
                           </span>
                         </>
                       ) : null}
-                    </button>
+                    </div>
                   );
                 })}
               </div>
@@ -680,17 +720,28 @@ export function SquadScreen({
                   </div>
                   <div className="mt-1 flex flex-wrap gap-1">
                     {orderedForSlot.map((player) => (
-                      <button
+                      <div
                         key={player.id}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => assignPlayer(player.id, selectedSlotDefinition.index)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            assignPlayer(player.id, selectedSlotDefinition.index);
+                          }
+                        }}
                         className="inline-flex items-center gap-1.5 rounded border border-line bg-ink-900 px-1.5 py-0.5 text-[13px] text-muted hover:border-emerald-400/30 hover:text-paper"
                       >
-                        <span className="font-medium text-paper">
-                          {player.name.split(" ").slice(-1)[0]}
-                        </span>
+                        <EntityLink
+                          kind="player"
+                          id={player.id}
+                          label={player.name.split(" ").slice(-1)[0] ?? player.name}
+                          onNavigate={onNavigate}
+                          className="font-medium text-paper"
+                        />
                         <span className="tabnum">{player.currentAbility}</span>
-                      </button>
+                      </div>
                     ))}
                   </div>
                 </div>
@@ -835,6 +886,30 @@ export function SquadScreen({
   );
 }
 
+function TrendMarker({ total }: { total: number }) {
+  if (total >= 2) {
+    return (
+      <span
+        title={`+${total} attribute points this season`}
+        className="shrink-0 text-[12px] font-semibold leading-none text-emerald-400"
+      >
+        ↑
+      </span>
+    );
+  }
+  if (total <= -2) {
+    return (
+      <span
+        title={`${total} attribute points this season`}
+        className="shrink-0 text-[12px] font-semibold leading-none text-rose-300/85"
+      >
+        ↓
+      </span>
+    );
+  }
+  return null;
+}
+
 function academyAssessment(potential: number): { label: string; tone: "neutral" | "emerald" | "amber" | "red" | "sky" | "orange" } {
   if (potential >= 170) return { label: "Elite prospect", tone: "emerald" };
   if (potential >= 140) return { label: "Strong prospect", tone: "sky" };
@@ -928,13 +1003,16 @@ function AcademyView({
                 return (
                   <tr key={player.id} className="h-[34px] border-b border-line/60 hover:bg-ink-800/60">
                     <td className="max-w-56 px-2.5">
-                      <EntityLink
-                        kind="player"
-                        id={player.id}
-                        label={player.name}
-                        onNavigate={onNavigate}
-                        className="block truncate text-paper"
-                      />
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <EntityLink
+                          kind="player"
+                          id={player.id}
+                          label={player.name}
+                          onNavigate={onNavigate}
+                          className="truncate text-paper"
+                        />
+                        <TrendMarker total={player.attributeChangeTotal} />
+                      </div>
                     </td>
                     <td className="px-1 text-center">
                       <PositionBadge code={player.position} group={player.positionGroup} />
@@ -984,7 +1062,13 @@ function AcademyView({
       </div>
       <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line px-3 py-1.5 text-[13px] text-faint">
         <span>Players turn 20 at the season rollover.</span>
-        <span>{academy.clubName}</span>
+        <EntityLink
+          kind="club"
+          id={academy.clubId}
+          label={academy.clubName}
+          onNavigate={onNavigate}
+          className="font-normal text-faint"
+        />
       </div>
     </div>
   );
@@ -1097,6 +1181,7 @@ function GroupRows({
                     onNavigate={onNavigate}
                     className="truncate text-paper"
                   />
+                  <TrendMarker total={player.attributeChangeTotal} />
                   {player.injured ? (
                     <span className="inline-flex h-[20px] items-center rounded-sm border border-red-400/30 bg-red-400/10 px-1.5 text-[12px] font-semibold text-red-300">
                       INJ

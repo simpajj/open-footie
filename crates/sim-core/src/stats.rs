@@ -617,12 +617,49 @@ impl PlayerCareerSeason {
     }
 }
 
+/// One player line in the monthly awards shortlist.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MonthlyPlayerAward {
+    pub player_id: PlayerId,
+    pub player_name: String,
+    pub club_id: Option<ClubId>,
+    pub club_name: String,
+    pub detail: String,
+    pub goals: u16,
+}
+
+/// The manager award for one division and calendar month.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MonthlyManagerAward {
+    pub club_id: ClubId,
+    pub club_name: String,
+    pub detail: String,
+}
+
+/// Monthly awards for the user's division: top-three player shortlist plus the
+/// manager winner and runner-up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MonthlyAwards {
+    pub season_start_year: u16,
+    pub year: u16,
+    pub month: u8,
+    pub month_label: String,
+    pub league_id: LeagueId,
+    pub league_name: String,
+    pub player_of_month: Option<MonthlyPlayerAward>,
+    #[serde(default)]
+    pub player_shortlist: Vec<MonthlyPlayerAward>,
+    pub manager_of_month: Option<MonthlyManagerAward>,
+    pub manager_runner_up: Option<MonthlyManagerAward>,
+}
+
 /// Compact career honour or appearance milestone shown on the player profile.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerCareerHonor {
     pub season: String,
     pub season_start_year: u16,
-    /// `league_title`, `golden_boot`, `player_of_season`, or `appearance_milestone`.
+    /// `league_title`, `golden_boot`, `player_of_season`, `player_of_month`,
+    /// or `appearance_milestone`.
     pub kind: String,
     pub label: String,
     pub club_name: String,

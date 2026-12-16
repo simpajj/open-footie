@@ -669,6 +669,15 @@ pub fn get_club_operations(
     operations_dto::club_operations(&state.game, club_id)
 }
 
+/// One staff member's profile by id.
+#[tauri::command]
+pub fn get_staff(state: State<'_, Mutex<AppState>>, staff_id: u32) -> Result<StaffView, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    operations_dto::staff_profile(&state.game, staff_id)
+}
+
 /// Free agents and poachable staff, optionally filtered by role or name.
 #[tauri::command]
 pub fn get_available_staff(
@@ -858,6 +867,36 @@ pub fn accept_transfer_counter(
     state
         .game
         .accept_transfer_counter(negotiation_id)
+        .map_err(|error| error.to_string())?;
+    Ok(transfer_dto::market_view(&state.game))
+}
+
+/// Advance transfer deadline day to the next countdown beat.
+#[tauri::command]
+pub fn advance_deadline_beat(
+    state: State<'_, Mutex<AppState>>,
+) -> Result<TransferMarketView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state
+        .game
+        .advance_deadline_beat()
+        .map_err(|error| error.to_string())?;
+    Ok(transfer_dto::market_view(&state.game))
+}
+
+/// Skip the remaining deadline-day beats and close the transfer window.
+#[tauri::command]
+pub fn skip_transfer_deadline(
+    state: State<'_, Mutex<AppState>>,
+) -> Result<TransferMarketView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state
+        .game
+        .skip_transfer_deadline()
         .map_err(|error| error.to_string())?;
     Ok(transfer_dto::market_view(&state.game))
 }

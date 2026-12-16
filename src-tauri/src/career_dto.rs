@@ -63,6 +63,48 @@ impl From<Attributes> for AttributeView {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AttributeDeltaView {
+    pub finishing: i8,
+    pub passing: i8,
+    pub dribbling: i8,
+    pub tackling: i8,
+    pub marking: i8,
+    pub crossing: i8,
+    pub goalkeeping: i8,
+    pub decisions: i8,
+    pub vision: i8,
+    pub composure: i8,
+    pub work_rate: i8,
+    pub leadership: i8,
+    pub pace: i8,
+    pub stamina: i8,
+    pub strength: i8,
+}
+
+impl From<sim_core::AttributeDeltas> for AttributeDeltaView {
+    fn from(deltas: sim_core::AttributeDeltas) -> Self {
+        Self {
+            finishing: deltas.finishing,
+            passing: deltas.passing,
+            dribbling: deltas.dribbling,
+            tackling: deltas.tackling,
+            marking: deltas.marking,
+            crossing: deltas.crossing,
+            goalkeeping: deltas.goalkeeping,
+            decisions: deltas.decisions,
+            vision: deltas.vision,
+            composure: deltas.composure,
+            work_rate: deltas.work_rate,
+            leadership: deltas.leadership,
+            pace: deltas.pace,
+            stamina: deltas.stamina,
+            strength: deltas.strength,
+        }
+    }
+}
+
 impl From<AttributeView> for Attributes {
     fn from(attributes: AttributeView) -> Self {
         Self {
@@ -129,6 +171,8 @@ pub struct PlayerSummaryView {
     pub injury_days: Option<u16>,
     pub starter: bool,
     pub attributes: AttributeView,
+    /// Sum of all visible attribute changes since the stored snapshot.
+    pub attribute_change_total: i16,
     /// `senior` or `academy`.
     pub squad_tier: String,
     pub youth_apps: u16,
@@ -185,6 +229,12 @@ pub struct PlayerProfileView {
     pub identity_fit: IdentityFitView,
     pub history: Vec<PlayerCareerSeasonView>,
     pub honors: Vec<PlayerCareerHonorView>,
+    /// Exact per-attribute change against the season snapshot.
+    pub attribute_deltas: AttributeDeltaView,
+    /// Development explanation for managed players.
+    pub development_note: Option<String>,
+    pub monthly_award_count: u32,
+    pub latest_monthly_award: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -785,6 +835,14 @@ pub(crate) fn summary(
         injury_days: injury.map(|injury| injury.days_remaining),
         starter: starters.contains(&player.id),
         attributes: AttributeView::from(player.attributes),
+        attribute_change_total: player
+            .attributes
+            .deltas_from(
+                game.season_attribute_baselines
+                    .get(&player.id)
+                    .unwrap_or(&player.attributes),
+            )
+            .total(),
         squad_tier: player.squad_tier.code().to_string(),
         youth_apps: youth.map_or(0, |line| line.apps),
         youth_starts: youth.map_or(0, |line| line.starts),
@@ -909,6 +967,12 @@ pub fn player_profile(game: &Game, player_id: u32) -> Result<PlayerProfileView, 
             club_name: honor.club_name.clone(),
         })
         .collect();
+    let attribute_deltas = AttributeDeltaView::from(game.attribute_deltas_for_player(player_id));
+    let development_note = game.development_note_for_player(player);
+    let monthly_award_count = game.monthly_award_count_for_player(player_id);
+    let latest_monthly_award = game
+        .latest_monthly_award_for_player(player_id)
+        .map(|awards| format!("Player of the Month · {}", awards.month_label));
     Ok(PlayerProfileView {
         player: summary(game, player, &starters, &fit_baseline),
         archetype: player.archetype.code().to_string(),
@@ -934,6 +998,10 @@ pub fn player_profile(game: &Game, player_id: u32) -> Result<PlayerProfileView, 
         identity_fit: identity_dto::identity_fit_view_with_baseline(game, player, &fit_baseline),
         history,
         honors,
+        attribute_deltas,
+        development_note,
+        monthly_award_count,
+        latest_monthly_award,
     })
 }
 

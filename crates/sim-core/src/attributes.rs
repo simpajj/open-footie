@@ -143,6 +143,119 @@ impl Attributes {
     }
 }
 
+/// Signed change in every visible attribute against a stored snapshot.
+///
+/// Positive means the attribute has improved, negative means it has declined.
+/// Keeping the same field shape as [`Attributes`] lets the profile and squad
+/// screens map deltas without a second lookup table.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttributeDeltas {
+    pub finishing: i8,
+    pub passing: i8,
+    pub dribbling: i8,
+    pub tackling: i8,
+    pub marking: i8,
+    pub crossing: i8,
+    pub goalkeeping: i8,
+    pub decisions: i8,
+    pub vision: i8,
+    pub composure: i8,
+    pub work_rate: i8,
+    pub leadership: i8,
+    pub pace: i8,
+    pub stamina: i8,
+    pub strength: i8,
+}
+
+impl AttributeDeltas {
+    /// Every attribute delta with its display label, in display order.
+    pub fn entries(&self) -> [(&'static str, i8); 15] {
+        [
+            ("Finishing", self.finishing),
+            ("Passing", self.passing),
+            ("Dribbling", self.dribbling),
+            ("Tackling", self.tackling),
+            ("Marking", self.marking),
+            ("Crossing", self.crossing),
+            ("Goalkeeping", self.goalkeeping),
+            ("Decisions", self.decisions),
+            ("Vision", self.vision),
+            ("Composure", self.composure),
+            ("Work rate", self.work_rate),
+            ("Leadership", self.leadership),
+            ("Pace", self.pace),
+            ("Stamina", self.stamina),
+            ("Strength", self.strength),
+        ]
+    }
+
+    pub fn total(&self) -> i16 {
+        self.entries()
+            .into_iter()
+            .map(|(_, delta)| i16::from(delta))
+            .sum()
+    }
+
+    pub fn technical_total(&self) -> i16 {
+        i16::from(self.finishing)
+            + i16::from(self.passing)
+            + i16::from(self.dribbling)
+            + i16::from(self.tackling)
+            + i16::from(self.marking)
+            + i16::from(self.crossing)
+            + i16::from(self.goalkeeping)
+    }
+
+    pub fn mental_total(&self) -> i16 {
+        i16::from(self.decisions)
+            + i16::from(self.vision)
+            + i16::from(self.composure)
+            + i16::from(self.work_rate)
+            + i16::from(self.leadership)
+    }
+
+    pub fn physical_total(&self) -> i16 {
+        i16::from(self.pace) + i16::from(self.stamina) + i16::from(self.strength)
+    }
+
+    /// `1` for a clear gain (2+ points), `-1` for a clear decline, `0` otherwise.
+    pub fn trend(&self) -> i8 {
+        let total = self.total();
+        if total >= 2 {
+            1
+        } else if total <= -2 {
+            -1
+        } else {
+            0
+        }
+    }
+}
+
+impl Attributes {
+    /// Exact signed difference between this snapshot and an earlier baseline.
+    pub fn deltas_from(&self, baseline: &Attributes) -> AttributeDeltas {
+        let delta = |current: u8, before: u8| (i16::from(current) - i16::from(before)) as i8;
+        AttributeDeltas {
+            finishing: delta(self.finishing, baseline.finishing),
+            passing: delta(self.passing, baseline.passing),
+            dribbling: delta(self.dribbling, baseline.dribbling),
+            tackling: delta(self.tackling, baseline.tackling),
+            marking: delta(self.marking, baseline.marking),
+            crossing: delta(self.crossing, baseline.crossing),
+            goalkeeping: delta(self.goalkeeping, baseline.goalkeeping),
+            decisions: delta(self.decisions, baseline.decisions),
+            vision: delta(self.vision, baseline.vision),
+            composure: delta(self.composure, baseline.composure),
+            work_rate: delta(self.work_rate, baseline.work_rate),
+            leadership: delta(self.leadership, baseline.leadership),
+            pace: delta(self.pace, baseline.pace),
+            stamina: delta(self.stamina, baseline.stamina),
+            strength: delta(self.strength, baseline.strength),
+        }
+    }
+}
+
 /// Hidden numbers that drive growth, consistency, and injuries. Visible in the
 /// editor, not in the normal squad table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

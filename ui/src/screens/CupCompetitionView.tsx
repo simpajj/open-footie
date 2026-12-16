@@ -150,7 +150,7 @@ function ContinentalCupView({
                   }
                   const byes = group.standings
                     .filter((row) => !playing.has(row.clubId))
-                    .map((row) => row.clubShort);
+                    .map((row) => ({ id: row.clubId, short: row.clubShort }));
                   return (
                     <div key={matchday}>
                       <div className="flex items-center justify-between px-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-faint">
@@ -169,8 +169,20 @@ function ContinentalCupView({
                         ))}
                       </div>
                       {byes.length > 0 ? (
-                        <p className="px-1.5 pt-0.5 text-[10px] tracking-[0.04em] text-faint">
-                          Bye: {byes.join(" · ")}
+                        <p className="flex flex-wrap items-center gap-x-1 px-1.5 pt-0.5 text-[10px] tracking-[0.04em] text-faint">
+                          <span>Bye:</span>
+                          {byes.map((bye, index) => (
+                            <span key={bye.id} className="inline-flex items-center gap-1">
+                              {index > 0 ? <span>·</span> : null}
+                              <EntityLink
+                                kind="club"
+                                id={bye.id}
+                                label={bye.short}
+                                onNavigate={onNavigate}
+                                className="font-normal text-faint"
+                              />
+                            </span>
+                          ))}
                         </p>
                       ) : null}
                     </div>
@@ -268,9 +280,16 @@ function CupFixtureLine({
         </span>
       ) : null}
       <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
-        <span className={cn("truncate text-right", fixture.homeClubId === userClubId ? "font-medium text-emerald-200" : "text-paper")}>
-          {fixture.homeName}
-        </span>
+        <EntityLink
+          kind="club"
+          id={fixture.homeClubId}
+          label={fixture.homeName}
+          onNavigate={onNavigate}
+          className={cn(
+            "truncate text-right",
+            fixture.homeClubId === userClubId ? "font-medium text-emerald-200" : "text-paper",
+          )}
+        />
         <ClubBadge
           shortName={fixture.homeShort}
           primaryColor={fixture.homePrimaryColor}
@@ -307,9 +326,16 @@ function CupFixtureLine({
           badgeMotif={fixture.awayBadgeMotif}
           size="xs"
         />
-        <span className={cn("truncate", fixture.awayClubId === userClubId ? "font-medium text-emerald-200" : "text-paper")}>
-          {fixture.awayName}
-        </span>
+        <EntityLink
+          kind="club"
+          id={fixture.awayClubId}
+          label={fixture.awayName}
+          onNavigate={onNavigate}
+          className={cn(
+            "truncate",
+            fixture.awayClubId === userClubId ? "font-medium text-emerald-200" : "text-paper",
+          )}
+        />
       </div>
     </div>
   );

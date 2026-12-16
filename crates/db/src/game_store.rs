@@ -118,6 +118,7 @@ impl Database {
         self.sync_game_history_rows(summary.id, game)?;
         self.sync_game_finance_and_cup_rows(summary.id, game)?;
         self.sync_game_club_memory_rows(summary.id, game)?;
+        self.sync_game_monthly_awards_and_baselines(summary.id, game)?;
         Ok(summary)
     }
 
@@ -533,6 +534,96 @@ impl Database {
         Ok(())
     }
 
+    /// Mirror monthly awards and attribute baselines into SQLite.
+    fn sync_game_monthly_awards_and_baselines(
+        &self,
+        save_id: i64,
+        game: &Game,
+    ) -> Result<(), DbError> {
+        let connection = self.connection();
+        for table in ["monthly_awards", "player_attribute_baselines"] {
+            connection.execute(
+                &format!("DELETE FROM {table} WHERE owner_kind = 'save' AND owner_id = ?1"),
+                [save_id],
+            )?;
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO monthly_awards (
+                     owner_kind, owner_id, season_start_year, award_year, award_month,
+                     league_id, league_name, player_id, player_name, player_club_id,
+                     player_club_name, player_detail, manager_club_id, manager_club_name,
+                     manager_detail, runner_up_club_id, runner_up_club_name,
+                     runner_up_detail, shortlist_json
+                 ) VALUES (
+                     'save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+                     ?13, ?14, ?15, ?16, ?17, ?18
+                 )",
+            )?;
+            for awards in &game.monthly_awards {
+                let shortlist_json = serde_json::to_string(&awards.player_shortlist)
+                    .unwrap_or_else(|_| "[]".to_string());
+                let player = awards.player_of_month.as_ref();
+                let manager = awards.manager_of_month.as_ref();
+                let runner_up = awards.manager_runner_up.as_ref();
+                insert.execute(params![
+                    save_id,
+                    i64::from(awards.season_start_year),
+                    i64::from(awards.year),
+                    i64::from(awards.month),
+                    i64::from(awards.league_id),
+                    &awards.league_name,
+                    player.map(|winner| i64::from(winner.player_id)),
+                    player.map(|winner| winner.player_name.as_str()),
+                    player.and_then(|winner| winner.club_id).map(i64::from),
+                    player.map(|winner| winner.club_name.as_str()),
+                    player.map(|winner| winner.detail.as_str()),
+                    manager.map(|winner| i64::from(winner.club_id)),
+                    manager.map(|winner| winner.club_name.as_str()),
+                    manager.map(|winner| winner.detail.as_str()),
+                    runner_up.map(|winner| i64::from(winner.club_id)),
+                    runner_up.map(|winner| winner.club_name.as_str()),
+                    runner_up.map(|winner| winner.detail.as_str()),
+                    shortlist_json
+                ])?;
+            }
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO player_attribute_baselines (
+                     owner_kind, owner_id, player_id, finishing, passing, dribbling,
+                     tackling, marking, crossing, goalkeeping, decisions, vision,
+                     composure, work_rate, leadership, pace, stamina, strength
+                 ) VALUES (
+                     'save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+                     ?13, ?14, ?15, ?16, ?17
+                 )",
+            )?;
+            for (player_id, attributes) in &game.season_attribute_baselines {
+                insert.execute(params![
+                    save_id,
+                    i64::from(*player_id),
+                    i64::from(attributes.finishing),
+                    i64::from(attributes.passing),
+                    i64::from(attributes.dribbling),
+                    i64::from(attributes.tackling),
+                    i64::from(attributes.marking),
+                    i64::from(attributes.crossing),
+                    i64::from(attributes.goalkeeping),
+                    i64::from(attributes.decisions),
+                    i64::from(attributes.vision),
+                    i64::from(attributes.composure),
+                    i64::from(attributes.work_rate),
+                    i64::from(attributes.leadership),
+                    i64::from(attributes.pace),
+                    i64::from(attributes.stamina),
+                    i64::from(attributes.strength)
+                ])?;
+            }
+        }
+        Ok(())
+    }
+
     /// Keep the queryable identity tables in step with the JSON career payload.
     fn sync_game_identity_rows(&self, save_id: i64, game: &Game) -> Result<(), DbError> {
         let connection = self.connection();
@@ -689,6 +780,7 @@ impl Database {
         self.sync_game_history_rows(save_id, &game)?;
         self.sync_game_finance_and_cup_rows(save_id, &game)?;
         self.sync_game_club_memory_rows(save_id, &game)?;
+        self.sync_game_monthly_awards_and_baselines(save_id, &game)?;
         let mut summary = self.save_summary(save_id)?;
         if !summary.editor_enabled {
             game.editor_enabled = false;
@@ -810,6 +902,59 @@ mod tests {
         assert_eq!(loaded.game, game);
         assert_eq!(loaded.summary, saved);
         loaded.game.validate().expect("loaded game valid");
+    }
+
+    #[test]
+    fn saving_mirrors_attribute_baselines_and_legacy_saves_backfill_them() {
+        let game = fresh_game();
+        let mut database = Database::open_in_memory().expect("database");
+        let saved = database.save_game("Baselines", &game).expect("save game");
+        let mirrored: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM player_attribute_baselines
+                 WHERE owner_kind = 'save' AND owner_id = ?1",
+                [saved.id],
+                |row| row.get(0),
+            )
+            .expect("baseline count");
+        assert_eq!(mirrored as usize, game.season_attribute_baselines.len());
+
+        let mut value = serde_json::to_value(&game).expect("serialize game");
+        let object = value.as_object_mut().expect("game object");
+        for key in [
+            "season_attribute_baselines",
+            "monthly_player_stats",
+            "monthly_awards",
+            "deadline_day",
+        ] {
+            object.remove(key);
+        }
+        let legacy_json = serde_json::to_string(&value).expect("legacy json");
+        database
+            .connection()
+            .execute(
+                "UPDATE game_saves SET state_json = ?1 WHERE id = ?2",
+                params![legacy_json, saved.id],
+            )
+            .expect("write legacy payload");
+
+        let loaded = database.load_game(saved.id).expect("load legacy game");
+        assert_eq!(
+            loaded.game.season_attribute_baselines.len(),
+            loaded.game.world.players.len()
+        );
+        loaded.game.validate().expect("backfilled game valid");
+        let reloaded: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM player_attribute_baselines
+                 WHERE owner_kind = 'save' AND owner_id = ?1",
+                [saved.id],
+                |row| row.get(0),
+            )
+            .expect("reloaded baseline count");
+        assert_eq!(reloaded as usize, loaded.game.world.players.len());
     }
 
     #[test]

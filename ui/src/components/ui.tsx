@@ -285,6 +285,15 @@ export function AttributeValue({
   );
 }
 
+export type LinkKind = "player" | "club" | "match" | "staff";
+
+export type LinkEntity = {
+  kind: LinkKind;
+  id: number;
+  label: string;
+  aliases?: string[];
+};
+
 export function EntityLink({
   kind,
   id,
@@ -293,7 +302,7 @@ export function EntityLink({
   className,
   title,
 }: {
-  kind: "player" | "club" | "match";
+  kind: LinkKind;
   id: number;
   label: string;
   onNavigate: Navigate;
@@ -311,6 +320,8 @@ export function EntityLink({
           onNavigate({ kind: "player", playerId: id });
         } else if (kind === "club") {
           onNavigate({ kind: "club", clubId: id });
+        } else if (kind === "staff") {
+          onNavigate({ kind: "staff", staffId: id });
         } else {
           onNavigate({ kind: "match", fixtureId: id });
         }
@@ -319,6 +330,69 @@ export function EntityLink({
       {label}
     </button>
   );
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/// Render prose with clickable mentions for a supplied entity list. Longest
+/// aliases win, so a full club name is preferred over its short code.
+export function LinkifiedText({
+  text,
+  entities,
+  onNavigate,
+  className,
+}: {
+  text: string;
+  entities: LinkEntity[];
+  onNavigate: Navigate;
+  className?: string;
+}) {
+  const candidates = entities
+    .flatMap((entity) =>
+      [entity.label, ...(entity.aliases ?? [])]
+        .filter((alias) => alias.trim().length > 0)
+        .map((alias) => ({ alias, entity })),
+    )
+    .sort((first, second) => second.alias.length - first.alias.length);
+  if (candidates.length === 0) {
+    return <span className={className}>{text}</span>;
+  }
+  const pattern = new RegExp(
+    candidates.map((candidate) => escapeRegExp(candidate.alias)).join("|"),
+    "g",
+  );
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  let match: RegExpExecArray | null = pattern.exec(text);
+  let key = 0;
+  while (match) {
+    if (match.index > cursor) {
+      parts.push(text.slice(cursor, match.index));
+    }
+    const candidate = candidates.find((entry) => entry.alias === match?.[0]);
+    if (candidate) {
+      parts.push(
+        <EntityLink
+          key={`link-${key++}`}
+          kind={candidate.entity.kind}
+          id={candidate.entity.id}
+          label={match[0]}
+          onNavigate={onNavigate}
+          className="font-medium"
+        />,
+      );
+    } else {
+      parts.push(match[0]);
+    }
+    cursor = match.index + match[0].length;
+    match = pattern.exec(text);
+  }
+  if (cursor < text.length) {
+    parts.push(text.slice(cursor));
+  }
+  return <span className={className}>{parts}</span>;
 }
 
 export function Kbd({ children }: { children: ReactNode }) {
