@@ -1328,21 +1328,23 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
 /// Human-readable tactic summary used by the analytics match log.
 pub fn tactic_label(tactics: Tactics) -> String {
     format!(
-        "{} · {} · {} · {}",
+        "{} · {} · {} · {} · {}",
         tactics.formation.code(),
         tactics.mentality.label(),
         tactics.passing.label(),
-        tactics.pressing.label()
+        tactics.pressing.label(),
+        tactics.marking.label()
     )
 }
 
-/// Compact short tactic label, e.g. `Overload / Mixed / High`.
+/// Compact short tactic label, e.g. `Overload / Mixed / High / Man-Marking`.
 pub fn tactic_short_label(tactics: Tactics) -> String {
     format!(
-        "{} / {} / {}",
+        "{} / {} / {} / {}",
         tactics.mentality.label(),
         tactics.passing.label(),
-        tactics.pressing.label()
+        tactics.pressing.label(),
+        tactics.marking.label()
     )
 }
 

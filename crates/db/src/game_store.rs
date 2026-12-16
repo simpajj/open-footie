@@ -664,10 +664,11 @@ impl Database {
                      owner_kind, owner_id, fixture_id, club_id, season_start_year,
                      matchday, alignment_score, possession, pressing, tempo,
                      attacking_risk, tags_json, intent_score, outcome_score,
-                     verdict, verdict_detail, formation, mentality, passing_style, pressing_style
+                     verdict, verdict_detail, formation, mentality, passing_style, pressing_style,
+                     marking_style
                  ) VALUES (
                      'save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
-                     ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19
+                     ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20
                  )",
             )?;
             for (fixture_id, pair) in &game.match_identity_pulses {
@@ -702,7 +703,8 @@ impl Database {
                         pulse.tactics.formation.code(),
                         pulse.tactics.mentality.code(),
                         pulse.tactics.passing.code(),
-                        pulse.tactics.pressing.code()
+                        pulse.tactics.pressing.code(),
+                        pulse.tactics.marking.code()
                     ])?;
                 }
             }
@@ -1389,10 +1391,10 @@ mod tests {
             )
             .expect("pulse count");
         assert!(pulses >= 2, "completed match should store both pulses");
-        let pulse_verdict: (i64, i64, String, String, String) = database
+        let pulse_verdict: (i64, i64, String, String, String, String) = database
             .connection()
             .query_row(
-                "SELECT intent_score, outcome_score, verdict, formation, pressing_style
+                "SELECT intent_score, outcome_score, verdict, formation, pressing_style, marking_style
                  FROM match_identity_pulses
                  WHERE owner_kind = 'save' AND owner_id = ?1
                  LIMIT 1",
@@ -1404,6 +1406,7 @@ mod tests {
                         row.get(2)?,
                         row.get(3)?,
                         row.get(4)?,
+                        row.get(5)?,
                     ))
                 },
             )
@@ -1413,6 +1416,7 @@ mod tests {
         assert!(!pulse_verdict.2.is_empty());
         assert!(!pulse_verdict.3.is_empty());
         assert!(!pulse_verdict.4.is_empty());
+        assert!(!pulse_verdict.5.is_empty());
         let history: i64 = database
             .connection()
             .query_row(

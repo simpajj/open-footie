@@ -61,8 +61,14 @@ pub struct MatchPreviewSideView {
     pub mentality: String,
     pub passing: String,
     pub pressing: String,
+    #[serde(default = "default_marking_code")]
+    pub marking: String,
     pub xi: Vec<MatchPreviewPlayerView>,
     pub bench: Vec<MatchPreviewPlayerView>,
+}
+
+fn default_marking_code() -> String {
+    "mixed".to_string()
 }
 
 /// One contextual stake pill shown on the pre-match header.
@@ -178,6 +184,7 @@ fn preview_side(
         mentality: tactics.mentality,
         passing: tactics.passing,
         pressing: tactics.pressing,
+        marking: tactics.marking,
         xi: preview_xi(game, team),
         bench: preview_bench(game, team),
     }

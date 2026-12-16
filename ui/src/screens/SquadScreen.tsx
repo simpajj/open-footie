@@ -31,6 +31,7 @@ type TacticsChange = {
   mentality: string;
   passing: string;
   pressing: string;
+  marking: string;
   lineup: number[] | null;
 };
 
@@ -303,6 +304,7 @@ export function SquadScreen({
       mentality: tactics.mentality,
       passing: tactics.passing,
       pressing: tactics.pressing,
+      marking: tactics.marking,
       lineup: tactics.starters,
       ...patch,
     });
@@ -566,7 +568,7 @@ export function SquadScreen({
       <div className="grid min-h-0 flex-1 gap-3 xl:grid-cols-[minmax(0,0.84fr)_minmax(0,1.16fr)]">
         <section className="flex min-h-0 flex-col gap-2">
           <div className="panel p-2.5">
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
               <TacticsSelect
                 label="Formation"
                 value={tactics.formation}
@@ -607,6 +609,18 @@ export function SquadScreen({
                 ]}
                 disabled={saving}
                 onChange={(value) => startChange({ pressing: value })}
+              />
+              <TacticsSelect
+                label="Marking"
+                title="Zonal: holds shape vs. Short passing · Mixed: balanced zonal base with key-runner tracking · Man-Marking: disrupts Direct play & runners, higher stamina & card risk"
+                value={tactics.marking}
+                options={[
+                  { value: "zonal", label: "Zonal" },
+                  { value: "mixed", label: "Mixed" },
+                  { value: "man_marking", label: "Man-Marking" },
+                ]}
+                disabled={saving}
+                onChange={(value) => startChange({ marking: value })}
               />
             </div>
             <div className="mt-2 flex items-center justify-between gap-2 border-t border-line pt-2">
@@ -1434,19 +1448,21 @@ function GroupRows({
 
 function TacticsSelect({
   label,
+  title,
   value,
   options,
   disabled,
   onChange,
 }: {
   label: string;
+  title?: string;
   value: string;
   options: Array<{ value: string; label: string }>;
   disabled: boolean;
   onChange: (value: string) => void;
 }) {
   return (
-    <label className="flex min-w-0 flex-col gap-1">
+    <label title={title} className="flex min-w-0 flex-col gap-1">
       <span className="text-[13px] text-faint">{label}</span>
       <select
         value={value}

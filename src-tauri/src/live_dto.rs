@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use sim_core::stats::rate_match;
 use sim_core::{
-    Formation, LiveMatchSetup, MatchEvent, MatchPlayerState, MatchReport, MatchSession, MatchTeam,
-    Mentality, PassingStyle, Position, PositionGroup, Pressing, Tactics, TeamSide,
+    Formation, LiveMatchSetup, Marking, MatchEvent, MatchPlayerState, MatchReport, MatchSession,
+    MatchTeam, Mentality, PassingStyle, Position, PositionGroup, Pressing, Tactics, TeamSide,
 };
 
 use specta::Type;
@@ -124,6 +124,8 @@ pub struct LiveTacticsView {
     pub mentality: String,
     pub passing: String,
     pub pressing: String,
+    #[serde(default = "default_marking_code")]
+    pub marking: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -176,6 +178,8 @@ pub struct LiveTacticsRequest {
     pub mentality: String,
     pub passing: String,
     pub pressing: String,
+    #[serde(default = "default_marking_code")]
+    pub marking: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -541,6 +545,7 @@ pub(crate) fn tactics_view(tactics: Tactics) -> LiveTacticsView {
         mentality: mentality_code(tactics.mentality).to_string(),
         passing: passing_code(tactics.passing).to_string(),
         pressing: pressing_code(tactics.pressing).to_string(),
+        marking: marking_code(tactics.marking).to_string(),
     }
 }
 
@@ -571,7 +576,29 @@ pub fn parse_live_tactics(request: &LiveTacticsRequest) -> Result<Tactics, Strin
         "high" => Pressing::High,
         other => return Err(format!("unsupported pressing style {other}")),
     };
-    Ok(Tactics::new(formation, mentality, passing, pressing))
+    let marking = parse_marking_code(&request.marking)?;
+    Ok(Tactics::new(formation, mentality, passing, pressing).marking(marking))
+}
+
+fn default_marking_code() -> String {
+    "mixed".to_string()
+}
+
+fn parse_marking_code(value: &str) -> Result<Marking, String> {
+    match value {
+        "zonal" => Ok(Marking::Zonal),
+        "mixed" => Ok(Marking::Mixed),
+        "man_marking" | "man-marking" | "manmarking" => Ok(Marking::ManMarking),
+        other => Err(format!("unsupported marking style {other}")),
+    }
+}
+
+fn marking_code(value: Marking) -> &'static str {
+    match value {
+        Marking::Zonal => "zonal",
+        Marking::Mixed => "mixed",
+        Marking::ManMarking => "man_marking",
+    }
 }
 
 fn mentality_code(value: Mentality) -> &'static str {
@@ -615,12 +642,23 @@ mod tests {
             mentality: "attacking".to_string(),
             passing: "direct".to_string(),
             pressing: "high".to_string(),
+            marking: "man_marking".to_string(),
         })
         .expect("tactics parse");
         assert_eq!(tactics.formation.code(), "3-5-2");
         assert_eq!(tactics.mentality, Mentality::Attacking);
         assert_eq!(tactics.passing, PassingStyle::Direct);
         assert_eq!(tactics.pressing, Pressing::High);
+        assert_eq!(tactics.marking, Marking::ManMarking);
+        let fallback = parse_live_tactics(&LiveTacticsRequest {
+            formation: "4-4-2".to_string(),
+            mentality: "balanced".to_string(),
+            passing: "mixed".to_string(),
+            pressing: "normal".to_string(),
+            marking: "mixed".to_string(),
+        })
+        .expect("neutral tactics parse");
+        assert_eq!(fallback.marking, Marking::Mixed);
     }
 
     #[test]

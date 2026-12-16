@@ -145,6 +145,20 @@ fn run() -> Result<(), String> {
         }
     );
     println!(
+        "  marking PPG   Zonal {:.3} / Mixed {:.3} / Man-Marking {:.3} (spread {:.3}, max combo {:.3})",
+        matrix.marking_ppg[0],
+        matrix.marking_ppg[1],
+        matrix.marking_ppg[2],
+        matrix.marking_spread(),
+        matrix.max_marking_combo_ppg
+    );
+    println!(
+        "  HP stamina    Zonal {:.1} / Mixed {:.1} / Man-Marking {:.1}",
+        matrix.high_press_stamina_end[0],
+        matrix.high_press_stamina_end[1],
+        matrix.high_press_stamina_end[2]
+    );
+    println!(
         "  red cards     {:.3} per game ({} total)",
         report.red_cards_per_match(),
         report.red_cards

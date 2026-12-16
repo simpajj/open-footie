@@ -428,7 +428,7 @@ pub fn advance_live_match(
     }
 }
 
-/// Change formation, mentality, passing, or pressing. Instructions apply from
+/// Change formation, mentality, passing, pressing, or marking. Instructions apply from
 /// the next simulated minute, so the match can keep running.
 #[tauri::command]
 pub fn set_live_tactics(
@@ -1537,6 +1537,7 @@ mod tests {
                 mentality: "attacking".to_string(),
                 passing: "direct".to_string(),
                 pressing: "high".to_string(),
+                marking: "zonal".to_string(),
             }),
             lineup: Some(lineup.clone()),
         };
@@ -1546,6 +1547,7 @@ mod tests {
             TeamSide::Away => &adjusted.config.away,
         };
         assert_eq!(adjusted_team.tactics.formation.code(), "3-5-2");
+        assert_eq!(adjusted_team.tactics.marking, sim_core::Marking::Zonal);
         assert_eq!(adjusted_team.starters, lineup);
         assert_eq!(game.user_tactics, saved_tactics);
         assert_eq!(game.user_lineup, saved_lineup);
