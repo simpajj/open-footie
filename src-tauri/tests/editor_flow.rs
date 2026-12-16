@@ -409,6 +409,25 @@ fn force_transfer_removes_the_old_starter_and_survives_the_next_matchday() {
     assert!(user_team.player(player.id).is_none());
     assert_eq!(user_team.starters.len(), 11);
 
-    let report = state.game.advance_day().expect("next matchday simulates");
-    assert_eq!(report.stop, Some(StopReason::UserMatch));
+    let mut reached_match = false;
+    for _ in 0..8 {
+        let report = state.game.advance_day().expect("next matchday simulates");
+        if report.stop == Some(StopReason::TransferOffer) {
+            let offers: Vec<u64> = state
+                .game
+                .active_transfer_offers()
+                .into_iter()
+                .map(|offer| offer.id)
+                .collect();
+            for offer_id in offers {
+                let _ = state.game.respond_to_transfer_offer(offer_id, false);
+            }
+            continue;
+        }
+        if report.stop == Some(StopReason::UserMatch) {
+            reached_match = true;
+            break;
+        }
+    }
+    assert!(reached_match, "the next user matchday should be reached");
 }

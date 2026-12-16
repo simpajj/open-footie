@@ -13,7 +13,8 @@ import {
   type Navigate,
 } from "../components/ui";
 import { cn, formatShortDate } from "../lib/format";
-import type { Fixture, LeagueSummary } from "../lib/models";
+import type { Cups, Fixture, LeagueSummary } from "../lib/models";
+import { CupCompetitionView } from "./CupCompetitionView";
 
 type Scope = "club" | "league";
 type ResultFilter = "all" | "results" | "upcoming";
@@ -32,6 +33,9 @@ export function FixturesScreen({
   onNavigate: Navigate;
 }) {
   const [leagueId, setLeagueId] = useState(userLeagueId);
+  const [cupSelection, setCupSelection] = useState("none");
+  const [cups, setCups] = useState<Cups | null>(null);
+  const [cupsLoading, setCupsLoading] = useState(true);
   const [fixtures, setFixtures] = useState<Fixture[]>(initialFixtures);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,6 +68,23 @@ export function FixturesScreen({
     };
   }, [leagueId, userLeagueId, initialFixtures]);
 
+  useEffect(() => {
+    let cancelled = false;
+    setCupsLoading(true);
+    void commands
+      .getCups()
+      .then((next) => {
+        if (!cancelled) setCups(next);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setCupsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialFixtures]);
+
   const grouped = useMemo(() => {
     const filtered = fixtures.filter((fixture) => {
       if (scope === "club" && fixture.homeClubId !== userClubId && fixture.awayClubId !== userClubId) {
@@ -91,46 +112,112 @@ export function FixturesScreen({
     (fixture) => fixture.homeClubId === userClubId || fixture.awayClubId === userClubId,
   );
   const total = grouped.reduce((sum, entry) => sum + entry[1].length, 0);
+  const isDomesticCupSelection = cupSelection.startsWith("domestic:");
+  const isContinentalCupSelection = cupSelection === "continental";
+  const viewingCup = isDomesticCupSelection || isContinentalCupSelection;
+  const selectedDomesticCup = isDomesticCupSelection
+    ? cups?.domestic.find(
+        (cup) => cup.id === Number(cupSelection.slice("domestic:".length)),
+      ) ?? null
+    : null;
+  const selectedContinentalCup = isContinentalCupSelection ? cups?.continental ?? null : null;
+  const cupSeasonLabel = cups?.seasonLabel ?? "";
+  const headerEyebrow = isContinentalCupSelection
+    ? "CONTINENTAL CUP"
+    : isDomesticCupSelection
+      ? "DOMESTIC CUP"
+      : "Fixtures";
+  const headerTitle = isContinentalCupSelection
+    ? selectedContinentalCup?.name ?? cups?.continental?.name ?? "Continental Cup"
+    : isDomesticCupSelection
+      ? selectedDomesticCup?.name ?? "Domestic Cup"
+      : scope === "club"
+        ? "My club season"
+        : "League matchdays";
+  const headerSubtitle = isContinentalCupSelection
+    ? selectedContinentalCup
+      ? `${cupSeasonLabel} · 16 clubs · 4 groups of 4 · top two advance${
+          selectedContinentalCup.winnerName
+            ? ` · Holder: ${selectedContinentalCup.winnerName}`
+            : ""
+        }`
+      : "Loading cup format"
+    : isDomesticCupSelection
+      ? selectedDomesticCup
+        ? `${cupSeasonLabel} · 40 clubs · Tier 1 + Tier 2 knockout${
+            selectedDomesticCup.winnerName ? ` · Winner: ${selectedDomesticCup.winnerName}` : ""
+          }`
+        : "Loading cup format"
+      : `${league?.name ?? "League"} · ${clubFixtures.length} club fixtures${
+          nextFixture ? ` · next ${formatShortDate(nextFixture.dateIso)}` : " · season complete"
+        }`;
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <SectionLabel>Fixtures</SectionLabel>
+          <SectionLabel>{headerEyebrow}</SectionLabel>
           <h1 className="mt-0.5 text-[22px] font-semibold tracking-[-0.02em] text-paper">
-            {scope === "club" ? "My club season" : "League matchdays"}
+            {headerTitle}
           </h1>
-          <p className="mt-1 text-[13px] tabnum text-muted">
-            {league?.name ?? "League"} · {clubFixtures.length} club fixtures
-            {nextFixture ? ` · next ${formatShortDate(nextFixture.dateIso)}` : " · season complete"}
-          </p>
+          <p className="mt-1 text-[13px] tabnum text-muted">{headerSubtitle}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Segmented
-            options={[
-              { value: "club", label: "My club" },
-              { value: "league", label: "League matchdays" },
-            ]}
-            value={scope}
-            onChange={setScope}
-          />
+          {!viewingCup ? (
+            <Segmented
+              options={[
+                { value: "club", label: "My club" },
+                { value: "league", label: "League matchdays" },
+              ]}
+              value={scope}
+              onChange={setScope}
+            />
+          ) : null}
           <label className="flex items-center gap-2 text-[13px] text-faint">
-            Division
+            Competition
             <select
-              value={leagueId}
-              onChange={(event) => setLeagueId(Number(event.target.value))}
-              className="h-8 rounded-md border border-line bg-ink-900 px-2 text-[13px] text-paper outline-none focus:border-emerald-400/40"
+              value={cupSelection === "none" ? `league:${leagueId}` : cupSelection}
+              onChange={(event) => {
+                const value = event.target.value;
+                if (value.startsWith("league:")) {
+                  setCupSelection("none");
+                  setLeagueId(Number(value.slice("league:".length)));
+                } else {
+                  setCupSelection(value);
+                }
+              }}
+              className="h-8 max-w-[260px] rounded-md border border-line bg-ink-900 px-2 text-[13px] text-paper outline-none focus:border-emerald-400/40"
             >
               {leagues.map((entry) => (
-                <option key={entry.id} value={entry.id}>
+                <option key={entry.id} value={`league:${entry.id}`}>
                   {entry.nation} · {entry.name}
                 </option>
               ))}
+              {(cups?.domestic ?? []).map((cup) => (
+                <option key={`domestic:${cup.id}`} value={`domestic:${cup.id}`}>
+                  {cup.nationName} · {cup.name}
+                </option>
+              ))}
+              {cups?.continental ? (
+                <option value="continental">{cups.continental.name}</option>
+              ) : null}
             </select>
           </label>
         </div>
       </div>
 
+      {cupSelection !== "none" ? (
+        <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+          <CupCompetitionView
+            cups={cups}
+            selection={cupSelection}
+            userClubId={userClubId}
+            loading={cupsLoading}
+            onNavigate={onNavigate}
+          />
+        </div>
+      ) : (
+      <>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Segmented
           options={[
@@ -196,6 +283,8 @@ export function FixturesScreen({
           </table>
         )}
       </Panel>
+      </>
+      )}
     </div>
   );
 }

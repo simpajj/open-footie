@@ -18,8 +18,10 @@ import {
   dirtyFieldClass,
   type Navigate,
 } from "../components/ui";
+import { CupCompetitionView } from "./CupCompetitionView";
 import { cn, ratingClass, sortLabel } from "../lib/format";
 import type {
+  Cups,
   Fixture,
   LeagueClubStatRow,
   LeagueLeaders,
@@ -119,6 +121,9 @@ export function LeagueScreen({
   onLeagueUpdated: () => void;
 }) {
   const [leagueId, setLeagueId] = useState(initialLeagueId ?? userLeagueId);
+  const [cupSelection, setCupSelection] = useState("none");
+  const [cups, setCups] = useState<Cups | null>(null);
+  const [cupsLoading, setCupsLoading] = useState(true);
   const [table, setTable] = useState<LeagueTable | null>(
     leagueId === userLeagueId ? initialTable : null,
   );
@@ -151,8 +156,26 @@ export function LeagueScreen({
   useEffect(() => {
     if (initialLeagueId && initialLeagueId !== leagueId) {
       setLeagueId(initialLeagueId);
+      setCupSelection("none");
     }
   }, [initialLeagueId, leagueId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setCupsLoading(true);
+    void commands
+      .getCups()
+      .then((next) => {
+        if (!cancelled) setCups(next);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setCupsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialTable]);
 
   useEffect(() => {
     if (leagueId === userLeagueId) {
@@ -375,6 +398,45 @@ export function LeagueScreen({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [editorOpen, baseline]);
 
+  const isDomesticCupSelection = cupSelection.startsWith("domestic:");
+  const isContinentalCupSelection = cupSelection === "continental";
+  const selectedDomesticCup = isDomesticCupSelection
+    ? cups?.domestic.find(
+        (cup) => cup.id === Number(cupSelection.slice("domestic:".length)),
+      ) ?? null
+    : null;
+  const selectedContinentalCup = isContinentalCupSelection ? cups?.continental ?? null : null;
+  const cupSeasonLabel = cups?.seasonLabel ?? "";
+  const headerEyebrow = isContinentalCupSelection
+    ? "CONTINENTAL CUP"
+    : isDomesticCupSelection
+      ? "DOMESTIC CUP"
+      : "LEAGUE TABLE";
+  const headerTitle = isContinentalCupSelection
+    ? selectedContinentalCup?.name ?? cups?.continental?.name ?? "Continental Cup"
+    : isDomesticCupSelection
+      ? selectedDomesticCup?.name ?? "Domestic Cup"
+      : table?.leagueName ?? league?.name ?? "Standings";
+  const headerSubtitle = isContinentalCupSelection
+    ? selectedContinentalCup
+      ? `${cupSeasonLabel} · 16 clubs · 4 groups of 4 · top two advance${
+          selectedContinentalCup.winnerName
+            ? ` · Holder: ${selectedContinentalCup.winnerName}`
+            : ""
+        }`
+      : "Loading cup format"
+    : isDomesticCupSelection
+      ? selectedDomesticCup
+        ? `${cupSeasonLabel} · 40 clubs · Tier 1 + Tier 2 knockout${
+            selectedDomesticCup.winnerName ? ` · Winner: ${selectedDomesticCup.winnerName}` : ""
+          }`
+        : "Loading cup format"
+      : table
+        ? `${table.seasonLabel} · ${table.rows.length} clubs${
+            league ? ` · Reputation ${league.reputation}/20` : ""
+          }`
+        : "Loading standings";
+
   const nameDirty = editorName !== baseline.name;
   const reputationDirty = editorReputation !== baseline.reputation;
   const dirty = nameDirty || reputationDirty;
@@ -414,18 +476,15 @@ export function LeagueScreen({
     <div className="flex h-full min-h-0 flex-col gap-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <SectionLabel>League table</SectionLabel>
+          <SectionLabel>{headerEyebrow}</SectionLabel>
           <h1 className="mt-0.5 text-[22px] font-semibold tracking-[-0.02em] text-paper">
-            {table?.leagueName ?? league?.name ?? "Standings"}
+            {headerTitle}
           </h1>
-          <p className="mt-1 text-[13px] text-muted">
-            {table ? `${table.seasonLabel} · ${table.rows.length} clubs` : "Loading standings"}
-            {league ? ` · Reputation ${league.reputation}/20` : ""}
-          </p>
+          <p className="mt-1 text-[13px] text-muted">{headerSubtitle}</p>
         </div>
         <div className="flex items-center gap-2">
           {saved ? <SavedPill /> : null}
-          {editorEnabled && league ? (
+          {cupSelection === "none" && editorEnabled && league ? (
             <PencilButton
               label={editorOpen ? "Close editor" : "Edit league"}
               active={editorOpen}
@@ -441,20 +500,34 @@ export function LeagueScreen({
             />
           ) : null}
           <label className="flex items-center gap-2 text-[13px] text-faint">
-            Division
+            Competition
             <select
-              value={leagueId}
+              value={cupSelection === "none" ? `league:${leagueId}` : cupSelection}
               onChange={(event) => {
-                setLeagueId(Number(event.target.value));
+                const value = event.target.value;
                 setEditorOpen(false);
+                if (value.startsWith("league:")) {
+                  setCupSelection("none");
+                  setLeagueId(Number(value.slice("league:".length)));
+                } else {
+                  setCupSelection(value);
+                }
               }}
-              className="h-8 rounded-md border border-line bg-ink-900 px-2 text-[13px] text-paper outline-none focus:border-emerald-400/40"
+              className="h-8 max-w-[260px] rounded-md border border-line bg-ink-900 px-2 text-[13px] text-paper outline-none focus:border-emerald-400/40"
             >
               {leagues.map((entry) => (
-                <option key={entry.id} value={entry.id}>
+                <option key={entry.id} value={`league:${entry.id}`}>
                   {entry.nation} · {entry.name}
                 </option>
               ))}
+              {(cups?.domestic ?? []).map((cup) => (
+                <option key={`domestic:${cup.id}`} value={`domestic:${cup.id}`}>
+                  {cup.nationName} · {cup.name}
+                </option>
+              ))}
+              {cups?.continental ? (
+                <option value="continental">{cups.continental.name}</option>
+              ) : null}
             </select>
           </label>
         </div>
@@ -462,7 +535,7 @@ export function LeagueScreen({
 
       {error ? <ErrorBlock message={error} /> : null}
 
-      {editorEnabled && league && editorOpen ? (
+      {cupSelection === "none" && editorEnabled && league && editorOpen ? (
         <Panel
           title="League editor"
           bodyClassName="flex flex-col gap-2 p-3"
@@ -507,6 +580,18 @@ export function LeagueScreen({
         </Panel>
       ) : null}
 
+      {cupSelection !== "none" ? (
+        <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+          <CupCompetitionView
+            cups={cups}
+            selection={cupSelection}
+            userClubId={userClubId}
+            loading={cupsLoading}
+            onNavigate={onNavigate}
+          />
+        </div>
+      ) : (
+      <>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Segmented
           options={[
@@ -805,6 +890,8 @@ export function LeagueScreen({
           />
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }

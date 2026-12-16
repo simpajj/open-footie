@@ -229,8 +229,9 @@ export function MatchScreen({
         <div>
           <h1 className="text-[13px] font-semibold tracking-[0.18em] text-paper">Match report</h1>
           <p className="mt-0.5 text-[13px] tabnum text-faint">
-            {report.leagueName} · Matchday {fixture.matchday} · {formatDate(fixture.dateIso)} ·{" "}
-            {report.venue}
+            {report.leagueName} ·{" "}
+            {fixture.isCup ? (fixture.stageLabel ?? "Cup tie") : `Matchday ${fixture.matchday}`} ·{" "}
+            {formatDate(fixture.dateIso)} · {report.venue}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -296,8 +297,42 @@ export function MatchScreen({
               <p className="text-2xl font-semibold tracking-[0.2em] text-faint">VS</p>
             )}
             <p className="text-[12px] tracking-[0.18em] text-faint">
-              {fixture.played ? (homeWin ? "Home win" : awayWin ? "Away win" : "Draw") : "Upcoming"}
+              {fixture.played
+                ? report.shootout
+                  ? "After extra time"
+                  : report.extraTime
+                    ? "After extra time"
+                    : homeWin
+                      ? "Home win"
+                      : awayWin
+                        ? "Away win"
+                        : "Draw"
+                : "Upcoming"}
             </p>
+            {report.shootout ? (
+              <div className="rounded-md border border-amber-400/30 bg-amber-400/10 px-2.5 py-1 text-center">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-amber-300">
+                  Penalties {report.shootout.homePenalties}–{report.shootout.awayPenalties}
+                  {report.shootout.suddenDeath ? " · sudden death" : ""}
+                </p>
+                <div className="mt-1 flex flex-wrap items-center justify-center gap-1">
+                  {report.shootout.kicks.map((kick, index) => (
+                    <span
+                      key={`${kick.side}-${index}`}
+                      title={`${kick.playerName} (${kick.side === "home" ? report.home.clubShort : report.away.clubShort}) ${kick.scored ? "scored" : "missed"}`}
+                      className={cn(
+                        "inline-flex h-4 w-4 items-center justify-center rounded-full border text-[9px] font-bold",
+                        kick.scored
+                          ? "border-mint/50 bg-mint/20 text-mint"
+                          : "border-red-400/50 bg-red-400/10 text-red-300",
+                      )}
+                    >
+                      {kick.scored ? "✓" : "×"}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : null}
           </div>
           <MatchTeamLink
             clubId={report.away.clubId}
@@ -336,7 +371,11 @@ export function MatchScreen({
           <span className="tabnum">{formatDate(fixture.dateIso)}</span>
           <span>{report.venue.toUpperCase()}</span>
           <span>{report.leagueName.toUpperCase()}</span>
-          <span>MATCHDAY {fixture.matchday}</span>
+          <span>
+            {fixture.isCup
+              ? (fixture.stageLabel ?? "Cup tie").toUpperCase()
+              : `MATCHDAY ${fixture.matchday}`}
+          </span>
         </div>
       </Panel>
 

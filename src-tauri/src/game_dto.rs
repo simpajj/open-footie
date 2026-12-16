@@ -240,6 +240,8 @@ pub enum InboxKindView {
     AcademyUpdate,
     StaffNews,
     IdentityReview,
+    SponsorOffer,
+    CupRoundup,
 }
 
 impl From<InboxKind> for InboxKindView {
@@ -259,6 +261,8 @@ impl From<InboxKind> for InboxKindView {
             InboxKind::AcademyUpdate => Self::AcademyUpdate,
             InboxKind::StaffNews => Self::StaffNews,
             InboxKind::IdentityReview => Self::IdentityReview,
+            InboxKind::SponsorOffer => Self::SponsorOffer,
+            InboxKind::CupRoundup => Self::CupRoundup,
         }
     }
 }
@@ -641,6 +645,54 @@ pub struct FinanceLineView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct SponsorOfferView {
+    pub kind: String,
+    pub label: String,
+    pub name: String,
+    pub base_seasonal: i64,
+    pub seasons: u8,
+    pub headline: String,
+    pub detail: String,
+    pub performance_bonus: i64,
+    pub cup_bonus: i64,
+    pub identity_bonus: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SponsorContractView {
+    pub kind: String,
+    pub label: String,
+    pub name: String,
+    pub base_seasonal: i64,
+    pub seasons_remaining: u8,
+    pub has_bonuses: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TicketPolicyImpactView {
+    pub policy: String,
+    pub label: String,
+    pub ticket_price: i64,
+    pub projected_attendance: u32,
+    pub per_home_match_gate: i64,
+    pub projected_season_gate: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SponsorProgressView {
+    pub performance_target_label: String,
+    pub performance_met: bool,
+    pub cup_met: bool,
+    pub identity_alignment: u8,
+    pub identity_u23_percent: u8,
+    pub identity_met: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct ClubFinanceSummaryView {
     pub season_label: String,
     pub weeks_elapsed: u32,
@@ -649,6 +701,21 @@ pub struct ClubFinanceSummaryView {
     pub expenditure: Vec<FinanceLineView>,
     pub total_income: i64,
     pub total_expenditure: i64,
+    pub operating_margin: i64,
     pub net: i64,
     pub annual_wage_bill: i64,
+    pub projected_income: Vec<FinanceLineView>,
+    pub projected_expenditure: Vec<FinanceLineView>,
+    pub projected_total_income: i64,
+    pub projected_total_expenditure: i64,
+    pub projected_net: i64,
+    pub projected_operating_margin: i64,
+    pub ticket_pricing: String,
+    pub ticket_policy_hint: String,
+    pub sponsor_contract: SponsorContractView,
+    pub sponsor_offer_active: bool,
+    pub sponsor_offers: Vec<SponsorOfferView>,
+    pub ledger_backfilled: bool,
+    pub ticket_policy_options: Vec<TicketPolicyImpactView>,
+    pub sponsor_progress: SponsorProgressView,
 }

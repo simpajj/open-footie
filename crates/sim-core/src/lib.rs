@@ -20,7 +20,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub mod analytics;
 pub mod attributes;
 pub mod career;
+pub mod cup;
 pub mod editor;
+pub mod finance;
 pub mod generator;
 pub mod identity;
 pub mod inbox;
@@ -52,6 +54,15 @@ pub use editor::{
     available_squad_numbers, BulkSquadAction, BulkSquadScope, ClubEdit, FacilityEdit,
     ForceTransfer, LeagueEdit, PlayerEdit, StaffEdit,
 };
+pub use finance::{
+    annual_broadcast, annual_commercial_baseline, annual_operations, attendance_for_fixture,
+    backfill_legacy_ledgers, base_ticket_price, build_tier_pnl, club_finance_snapshot,
+    club_star_draw_factor, cup_prize_for_round, effective_sponsor_contract,
+    gate_income_for_fixture, league_position_prize, matchday_cost_per_match, pnl_sanity_issues,
+    sponsor_anchor, ticket_price, ClubFinanceLedger, ClubFinanceSnapshot, FinanceState,
+    SponsorBonusResult, SponsorContract, SponsorDealKind, SponsorOffer, SponsorOffers,
+    TicketPricingPolicy, TierPnlBreakdown,
+};
 pub use generator::{
     generate_world, generate_world_with_free_agents, WorldGenConfig, CLUBS_PER_DIVISION,
     DIVISIONS_PER_NATION, FREE_AGENTS, NATIONS, PLAYERS_PER_CLUB,
@@ -80,8 +91,9 @@ pub use match_engine::{
     season_soak, simulate_match, CardReason, Commentary, EventContext, Formation, FormationLine,
     FormationSlot, InjurySeverity, MatchConfig, MatchError, MatchEvent, MatchPlayer,
     MatchPlayerState, MatchReport, MatchSession, MatchStats, MatchTeam, Mentality, PassingStyle,
-    PositionalGoalShare, Pressing, Score, ScorerTally, SeasonSoakReport, ShotRoleShare, StatTag,
-    TacticalMatrixReport, Tactics, TeamMatchStats, TeamSide, Zone, LENGTH_ZONES, WIDTH_LANES,
+    PositionalGoalShare, Pressing, Score, ScorerTally, SeasonSoakReport, ShootoutKick,
+    ShootoutResult, ShotRoleShare, StatTag, TacticalMatrixReport, Tactics, TeamMatchStats,
+    TeamSide, Zone, LENGTH_ZONES, WIDTH_LANES,
 };
 pub use operations::{
     assistant_morale_bonus, assistant_recovery_bonus, best_scout_for_club, default_club_facilities,
@@ -115,8 +127,9 @@ pub use visual::{
     ClubVisualIdentity, KitPattern,
 };
 pub use world::{
-    Club, ClubColors, ClubId, Color, Fixture, FixtureId, League, LeagueId, MatchResult, Nation,
-    NationId, Player, PlayerId, Stadium, World, WorldError, WorldPack, WORLD_FORMAT_VERSION,
+    Club, ClubColors, ClubId, Color, CupStage, Fixture, FixtureCompetition, FixtureId, League,
+    LeagueId, MatchResult, Nation, NationId, Player, PlayerId, Stadium, World, WorldError,
+    WorldPack, WORLD_FORMAT_VERSION,
 };
 
 use rng::SplitMix64;

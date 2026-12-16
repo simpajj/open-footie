@@ -381,6 +381,33 @@ impl MatchStats {
     }
 }
 
+/// One penalty in a shootout, kept for a compact match-report summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShootoutKick {
+    pub side: TeamSide,
+    pub taker: PlayerId,
+    pub scored: bool,
+}
+
+/// The result of a knockout penalty shootout.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShootoutResult {
+    pub home_penalties: u8,
+    pub away_penalties: u8,
+    pub winner: TeamSide,
+    pub sudden_death: bool,
+    pub kicks: Vec<ShootoutKick>,
+}
+
+impl ShootoutResult {
+    pub fn scoreline(&self) -> String {
+        format!(
+            "{}-{} on penalties",
+            self.home_penalties, self.away_penalties
+        )
+    }
+}
+
 /// A complete or partial match snapshot produced by the engine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MatchReport {
@@ -395,6 +422,10 @@ pub struct MatchReport {
     pub finished: bool,
     pub events: Vec<MatchEvent>,
     pub stats: MatchStats,
+    #[serde(default)]
+    pub extra_time: bool,
+    #[serde(default)]
+    pub shootout: Option<ShootoutResult>,
 }
 
 impl MatchReport {
@@ -407,6 +438,9 @@ impl MatchReport {
     }
 
     pub fn winner(&self) -> Option<TeamSide> {
+        if let Some(shootout) = &self.shootout {
+            return Some(shootout.winner);
+        }
         if self.home_goals > self.away_goals {
             Some(TeamSide::Home)
         } else if self.away_goals > self.home_goals {
@@ -456,6 +490,8 @@ mod tests {
             finished: true,
             events: Vec::new(),
             stats: MatchStats::default(),
+            extra_time: false,
+            shootout: None,
         };
         assert_eq!(report.score(), (3, 1));
         assert_eq!(report.winner(), Some(TeamSide::Home));

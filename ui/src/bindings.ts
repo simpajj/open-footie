@@ -66,6 +66,8 @@ export const commands = {
 	getInbox: (limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<InboxItemView_Serialize[]>("get_inbox", { limit }, options),
 	/** The current table for any loaded league. */
 	getLeagueTable: (leagueId: number, options?: InvokeOptions) => __TAURI_INVOKE<LeagueTableView_Serialize>("get_league_table", { leagueId }, options),
+	/** Domestic cup brackets, continental groups, and knockout tree. */
+	getCups: (options?: InvokeOptions) => __TAURI_INVOKE<CupsView_Serialize>("get_cups", undefined, options),
 	/** The user's squad with condition, morale, form, ratings, and values. */
 	getSquad: (options?: InvokeOptions) => __TAURI_INVOKE<SquadView_Serialize>("get_squad", undefined, options),
 	/** Full profile for one player, including attributes, contract, and injury. */
@@ -138,6 +140,10 @@ export const commands = {
 	getLeagueClubStats: (leagueId: number, options?: InvokeOptions) => __TAURI_INVOKE<LeagueClubStatRowView[]>("get_league_club_stats", { leagueId }, options),
 	/** Season-to-date cash-flow estimate for the club finances screen. */
 	getClubFinanceSummary: (clubId: number, options?: InvokeOptions) => __TAURI_INVOKE<ClubFinanceSummaryView>("get_club_finance_summary", { clubId }, options),
+	/** Choose one of the pending main sponsor offers. */
+	chooseSponsorDeal: (kind: string, options?: InvokeOptions) => __TAURI_INVOKE<ClubFinanceSummaryView>("choose_sponsor_deal", { kind }, options),
+	/** Change the managed club's ticket pricing policy. */
+	setTicketPricing: (policy: string, options?: InvokeOptions) => __TAURI_INVOKE<ClubFinanceSummaryView>("set_ticket_pricing", { policy }, options),
 	/** Club facilities, backroom staff, and the available staff market. */
 	getClubOperations: (clubId: number, options?: InvokeOptions) => __TAURI_INVOKE<ClubOperationsView_Serialize>("get_club_operations", { clubId }, options),
 	/** Free agents and poachable staff, optionally filtered by role or name. */
@@ -463,8 +469,23 @@ export type ClubFinanceSummaryView = {
 	expenditure: FinanceLineView[],
 	totalIncome: number,
 	totalExpenditure: number,
+	operatingMargin: number,
 	net: number,
 	annualWageBill: number,
+	projectedIncome: FinanceLineView[],
+	projectedExpenditure: FinanceLineView[],
+	projectedTotalIncome: number,
+	projectedTotalExpenditure: number,
+	projectedNet: number,
+	projectedOperatingMargin: number,
+	ticketPricing: string,
+	ticketPolicyHint: string,
+	sponsorContract: SponsorContractView,
+	sponsorOfferActive: boolean,
+	sponsorOffers: SponsorOfferView[],
+	ledgerBackfilled: boolean,
+	ticketPolicyOptions: TicketPolicyImpactView[],
+	sponsorProgress: SponsorProgressView,
 };
 
 export type ClubIdentityHistoryView = ClubIdentityHistoryView_Serialize | ClubIdentityHistoryView_Deserialize;
@@ -834,6 +855,46 @@ export type ClubVisualView_Serialize = {
 	badgeText: string | null,
 };
 
+export type ContinentalCupView = ContinentalCupView_Serialize | ContinentalCupView_Deserialize;
+
+export type ContinentalCupView_Deserialize = {
+	id: number,
+	name: string,
+	winnerClubId?: number | null,
+	winnerName?: string | null,
+	runnerUpClubId?: number | null,
+	runnerUpName?: string | null,
+	groups: ContinentalGroupView_Deserialize[],
+	knockout: CupRoundView_Deserialize[],
+};
+
+export type ContinentalCupView_Serialize = {
+	id: number,
+	name: string,
+	winnerClubId: number | null,
+	winnerName: string | null,
+	runnerUpClubId: number | null,
+	runnerUpName: string | null,
+	groups: ContinentalGroupView_Serialize[],
+	knockout: CupRoundView_Serialize[],
+};
+
+export type ContinentalGroupView = ContinentalGroupView_Serialize | ContinentalGroupView_Deserialize;
+
+export type ContinentalGroupView_Deserialize = {
+	name: string,
+	clubIds: number[],
+	standings: GroupStandingView[],
+	fixtures: FixtureView_Deserialize[],
+};
+
+export type ContinentalGroupView_Serialize = {
+	name: string,
+	clubIds: number[],
+	standings: GroupStandingView[],
+	fixtures: FixtureView_Serialize[],
+};
+
 export type ContractHorizonGroupView = {
 	year: number,
 	total: number,
@@ -864,6 +925,40 @@ export type ContractView_Serialize = {
 	expires: string,
 	expiresIso: string,
 	squadNumber: number | null,
+};
+
+export type CupRoundView = CupRoundView_Serialize | CupRoundView_Deserialize;
+
+export type CupRoundView_Deserialize = {
+	stage: string,
+	label: string,
+	dateIso: string,
+	drawn: boolean,
+	completed: boolean,
+	fixtures: FixtureView_Deserialize[],
+};
+
+export type CupRoundView_Serialize = {
+	stage: string,
+	label: string,
+	dateIso: string,
+	drawn: boolean,
+	completed: boolean,
+	fixtures: FixtureView_Serialize[],
+};
+
+export type CupsView = CupsView_Serialize | CupsView_Deserialize;
+
+export type CupsView_Deserialize = {
+	seasonLabel: string,
+	domestic: DomesticCupView_Deserialize[],
+	continental?: ContinentalCupView_Deserialize | null,
+};
+
+export type CupsView_Serialize = {
+	seasonLabel: string,
+	domestic: DomesticCupView_Serialize[],
+	continental: ContinentalCupView_Serialize | null,
 };
 
 /**  Persistence health, including the schema version applied on open. */
@@ -931,6 +1026,32 @@ export type DepthChartSlotView_Serialize = {
 	first: DepthChartCandidateView_Serialize | null,
 	second: DepthChartCandidateView_Serialize | null,
 	third: DepthChartCandidateView_Serialize | null,
+};
+
+export type DomesticCupView = DomesticCupView_Serialize | DomesticCupView_Deserialize;
+
+export type DomesticCupView_Deserialize = {
+	id: number,
+	nationId: number,
+	nationName: string,
+	name: string,
+	winnerClubId?: number | null,
+	winnerName?: string | null,
+	runnerUpClubId?: number | null,
+	runnerUpName?: string | null,
+	rounds: CupRoundView_Deserialize[],
+};
+
+export type DomesticCupView_Serialize = {
+	id: number,
+	nationId: number,
+	nationName: string,
+	name: string,
+	winnerClubId: number | null,
+	winnerName: string | null,
+	runnerUpClubId: number | null,
+	runnerUpName: string | null,
+	rounds: CupRoundView_Serialize[],
 };
 
 /**  The live career's current state. */
@@ -1101,6 +1222,15 @@ export type FixtureView_Deserialize = {
 	awayGoals?: number | null,
 	played: boolean,
 	isUserFixture: boolean,
+	/**  `league`, `domestic_cup`, or `continental_cup`. */
+	competition: string,
+	competitionName: string,
+	isCup: boolean,
+	cupId?: number | null,
+	stage?: string | null,
+	stageLabel?: string | null,
+	homePenalties?: number | null,
+	awayPenalties?: number | null,
 };
 
 export type FixtureView_Serialize = {
@@ -1142,6 +1272,15 @@ export type FixtureView_Serialize = {
 	awayGoals: number | null,
 	played: boolean,
 	isUserFixture: boolean,
+	/**  `league`, `domestic_cup`, or `continental_cup`. */
+	competition: string,
+	competitionName: string,
+	isCup: boolean,
+	cupId: number | null,
+	stage: string | null,
+	stageLabel: string | null,
+	homePenalties: number | null,
+	awayPenalties: number | null,
 };
 
 export type ForceTransferRequest = ForceTransferRequest_Serialize | ForceTransferRequest_Deserialize;
@@ -1206,6 +1345,20 @@ export type GameView_Serialize = {
 	goalsPerMatch: number | null,
 	userPosition: number | null,
 	unreadInbox: number,
+};
+
+export type GroupStandingView = {
+	clubId: number,
+	clubName: string,
+	clubShort: string,
+	played: number,
+	won: number,
+	drawn: number,
+	lost: number,
+	goalsFor: number,
+	goalsAgainst: number,
+	goalDifference: number,
+	points: number,
 };
 
 export type HireStaffRequest = {
@@ -1360,7 +1513,7 @@ export type InboxItemView_Serialize = {
 	read: boolean,
 };
 
-export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "transfer_news" | "scouting_report" | "season_review" | "season_awards" | "facility_update" | "academy_update" | "staff_news" | "identity_review";
+export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "transfer_news" | "scouting_report" | "season_review" | "season_awards" | "facility_update" | "academy_update" | "staff_news" | "identity_review" | "sponsor_offer" | "cup_roundup";
 
 export type InjuryView = {
 	severity: string,
@@ -1609,6 +1762,10 @@ export type LiveMatchView_Deserialize = {
 	dateIso: string,
 	venue: string,
 	minute: number,
+	maxMinute: number,
+	extraTime: boolean,
+	shootoutHome?: number | null,
+	shootoutAway?: number | null,
 	finished: boolean,
 	paused: boolean,
 	committed: boolean,
@@ -1630,6 +1787,10 @@ export type LiveMatchView_Serialize = {
 	dateIso: string,
 	venue: string,
 	minute: number,
+	maxMinute: number,
+	extraTime: boolean,
+	shootoutHome: number | null,
+	shootoutAway: number | null,
 	finished: boolean,
 	paused: boolean,
 	committed: boolean,
@@ -1931,6 +2092,8 @@ export type MatchReportView_Deserialize = {
 	homeIdentityPulse?: MatchIdentityPulseView | null,
 	/**  Single-match identity pulse for the away side, when measured. */
 	awayIdentityPulse?: MatchIdentityPulseView | null,
+	extraTime: boolean,
+	shootout?: ShootoutView | null,
 };
 
 export type MatchReportView_Serialize = {
@@ -1954,6 +2117,8 @@ export type MatchReportView_Serialize = {
 	homeIdentityPulse: MatchIdentityPulseView | null,
 	/**  Single-match identity pulse for the away side, when measured. */
 	awayIdentityPulse: MatchIdentityPulseView | null,
+	extraTime: boolean,
+	shootout: ShootoutView | null,
 };
 
 export type MatchSideView = MatchSideView_Serialize | MatchSideView_Deserialize;
@@ -2597,6 +2762,20 @@ export type SetMoraleRequest = {
 	morale: number,
 };
 
+export type ShootoutKickView = {
+	side: string,
+	playerName: string,
+	scored: boolean,
+};
+
+export type ShootoutView = {
+	homePenalties: number,
+	awayPenalties: number,
+	winner: string,
+	suddenDeath: boolean,
+	kicks: ShootoutKickView[],
+};
+
 /**  One day of background simulation, streamed to the Processing overlay. */
 export type SimProgressView = {
 	/**  ISO date the worker has just reached. */
@@ -2610,6 +2789,37 @@ export type SimProgressView = {
 	stage: string,
 	/**  Cumulative matches simulated during this Continue action. */
 	matchesSimulated: number,
+};
+
+export type SponsorContractView = {
+	kind: string,
+	label: string,
+	name: string,
+	baseSeasonal: number,
+	seasonsRemaining: number,
+	hasBonuses: boolean,
+};
+
+export type SponsorOfferView = {
+	kind: string,
+	label: string,
+	name: string,
+	baseSeasonal: number,
+	seasons: number,
+	headline: string,
+	detail: string,
+	performanceBonus: number,
+	cupBonus: number,
+	identityBonus: number,
+};
+
+export type SponsorProgressView = {
+	performanceTargetLabel: string,
+	performanceMet: boolean,
+	cupMet: boolean,
+	identityAlignment: number,
+	identityU23Percent: number,
+	identityMet: boolean,
 };
 
 export type SquadAgeProfileView = {
@@ -2844,6 +3054,15 @@ export type TacticsView_Serialize = {
 	starters: number[],
 	slots: TacticsSlotView_Serialize[],
 	bench: number[],
+};
+
+export type TicketPolicyImpactView = {
+	policy: string,
+	label: string,
+	ticketPrice: number,
+	projectedAttendance: number,
+	perHomeMatchGate: number,
+	projectedSeasonGate: number,
 };
 
 export type TopScorerView = {
