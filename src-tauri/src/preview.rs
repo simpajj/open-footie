@@ -65,6 +65,15 @@ pub struct MatchPreviewSideView {
     pub bench: Vec<MatchPreviewPlayerView>,
 }
 
+/// One contextual stake pill shown on the pre-match header.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchStakeView {
+    pub kind: String,
+    pub label: String,
+    pub note: String,
+}
+
 /// Everything the pre-match screen needs without creating a live session.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -76,6 +85,12 @@ pub struct MatchPreviewView {
     pub venue: String,
     /// `home` or `away` for the manager's club.
     pub user_side: String,
+    /// `derby` or `rivalry` when the two clubs are seeded rivals.
+    #[serde(default)]
+    pub rivalry_kind: Option<String>,
+    /// Contextual stakes in priority order; the UI shows at most two pills.
+    #[serde(default)]
+    pub stakes: Vec<MatchStakeView>,
     pub home: MatchPreviewSideView,
     pub away: MatchPreviewSideView,
 }
@@ -196,6 +211,22 @@ pub fn match_preview(game: &Game, fixture_id: u32) -> Result<MatchPreviewView, S
         &setup.away_primary,
         &setup.away_secondary,
     );
+    let stakes = game
+        .world
+        .fixtures
+        .iter()
+        .find(|fixture| fixture.id == fixture_id)
+        .map(|fixture| {
+            sim_core::club_memory::match_stakes(game, fixture)
+                .into_iter()
+                .map(|stake| MatchStakeView {
+                    kind: stake.kind.code().to_string(),
+                    label: stake.label,
+                    note: stake.note,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     Ok(MatchPreviewView {
         fixture_id: setup.fixture_id,
         league_name,
@@ -207,6 +238,8 @@ pub fn match_preview(game: &Game, fixture_id: u32) -> Result<MatchPreviewView, S
             TeamSide::Away => "away",
         }
         .to_string(),
+        rivalry_kind: setup.rivalry_kind.map(|kind| kind.code().to_string()),
+        stakes,
         home,
         away,
     })

@@ -288,6 +288,39 @@ impl Fixture {
     }
 }
 
+/// Whether a seeded rivalry is a full local derby or a broader rivalry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RivalryKind {
+    Derby,
+    Rivalry,
+}
+
+impl RivalryKind {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Derby => "derby",
+            Self::Rivalry => "rivalry",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Derby => "Derby",
+            Self::Rivalry => "Rivalry",
+        }
+    }
+}
+
+/// One symmetric rivalry edge between two clubs in the same nation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClubRivalry {
+    pub club_a: ClubId,
+    pub club_b: ClubId,
+    pub kind: RivalryKind,
+}
+
 /// The complete initial football universe for one season.
 ///
 /// Everything references plain numeric ids. Keeping the graph flat makes JSON
@@ -310,6 +343,10 @@ pub struct World {
     /// Training ground, youth academy, and construction state per club.
     #[serde(default)]
     pub facilities: Vec<ClubFacilities>,
+    /// Deterministic same-nation rivalries. Empty on legacy saves/packs and
+    /// backfilled by `seed_world_support`.
+    #[serde(default)]
+    pub rivalries: Vec<ClubRivalry>,
 }
 
 /// Versioned JSON envelope. The envelope exists so a future v2 can migrate old
@@ -383,6 +420,42 @@ impl World {
 
     pub fn player(&self, id: PlayerId) -> Option<&Player> {
         self.players.iter().find(|player| player.id == id)
+    }
+
+    /// The rivalry edge between two clubs, if one is seeded.
+    pub fn rivalry_between(&self, first: ClubId, second: ClubId) -> Option<&ClubRivalry> {
+        let (club_a, club_b) = if first < second {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        self.rivalries
+            .iter()
+            .find(|rivalry| rivalry.club_a == club_a && rivalry.club_b == club_b)
+    }
+
+    /// All rivalry edges involving one club.
+    pub fn rivalries_of<'a>(&'a self, club_id: ClubId) -> impl Iterator<Item = &'a ClubRivalry> {
+        self.rivalries
+            .iter()
+            .filter(move |rivalry| rivalry.club_a == club_id || rivalry.club_b == club_id)
+    }
+
+    /// The other club and rivalry kind for every seeded rivalry of a club.
+    pub fn rivals_of(&self, club_id: ClubId) -> Vec<(ClubId, RivalryKind)> {
+        let mut rivals: Vec<(ClubId, RivalryKind)> = self
+            .rivalries_of(club_id)
+            .map(|rivalry| {
+                let other = if rivalry.club_a == club_id {
+                    rivalry.club_b
+                } else {
+                    rivalry.club_a
+                };
+                (other, rivalry.kind)
+            })
+            .collect();
+        rivals.sort_by_key(|(other, kind)| (*other, *kind));
+        rivals
     }
 
     pub fn clubs_in_league<'a>(
@@ -868,6 +941,45 @@ impl World {
                 return Err(WorldError::Invalid(format!(
                     "fixture {} has matchday 0",
                     fixture.id
+                )));
+            }
+        }
+
+        let mut rivalry_pairs = HashSet::new();
+        for rivalry in &self.rivalries {
+            let first = clubs.get(&rivalry.club_a).ok_or_else(|| {
+                WorldError::Invalid(format!(
+                    "rivalry references missing club {}",
+                    rivalry.club_a
+                ))
+            })?;
+            let second = clubs.get(&rivalry.club_b).ok_or_else(|| {
+                WorldError::Invalid(format!(
+                    "rivalry references missing club {}",
+                    rivalry.club_b
+                ))
+            })?;
+            if rivalry.club_a == rivalry.club_b {
+                return Err(WorldError::Invalid(format!(
+                    "club {} is listed as its own rival",
+                    rivalry.club_a
+                )));
+            }
+            if first.nation_id != second.nation_id {
+                return Err(WorldError::Invalid(format!(
+                    "rivalry between clubs {} and {} crosses nations",
+                    rivalry.club_a, rivalry.club_b
+                )));
+            }
+            let pair = if rivalry.club_a < rivalry.club_b {
+                (rivalry.club_a, rivalry.club_b)
+            } else {
+                (rivalry.club_b, rivalry.club_a)
+            };
+            if !rivalry_pairs.insert(pair) {
+                return Err(WorldError::Invalid(format!(
+                    "duplicate rivalry between clubs {} and {}",
+                    pair.0, pair.1
                 )));
             }
         }

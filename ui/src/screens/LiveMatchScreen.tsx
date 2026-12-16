@@ -4,6 +4,7 @@ import { BallIcon } from "../components/icons";
 import { commands } from "../bindings";
 import { ClubBadge } from "../components/ClubBadge";
 import {
+  Badge,
   ConditionBar,
   ErrorBlock,
   LoadingBlock,
@@ -449,6 +450,8 @@ export function LiveMatchScreen({
 
       <LiveCommentaryBanner live={live} goalFlash={goalFlash} />
 
+      <LiveMilestoneStrip live={live} />
+
       <PitchZoneStrip live={live} />
 
       <div className="grid min-h-0 gap-2 xl:flex-1 xl:grid-cols-[minmax(0,1.95fr)_minmax(300px,1fr)]">
@@ -540,6 +543,20 @@ export function LiveMatchScreen({
   );
 }
 
+function LiveMilestoneStrip({ live }: { live: LiveMatch }) {
+  const notes = live.milestoneNotes ?? [];
+  const latest = notes[notes.length - 1];
+  if (!latest) return null;
+  return (
+    <div className="flex shrink-0 items-center gap-2 rounded-md border border-gold/35 bg-gold/[0.08] px-3 py-1.5 text-[13px]">
+      <span className="inline-flex h-[20px] shrink-0 items-center rounded border border-gold/40 bg-gold/15 px-1.5 text-[11px] font-semibold tracking-[0.08em] text-gold">
+        MILESTONE · {latest.minute}&apos;
+      </span>
+      <span className="min-w-0 truncate text-paper">{latest.text}</span>
+    </div>
+  );
+}
+
 function Scoreboard({ live, goalFlash }: { live: LiveMatch; goalFlash: GoalFlash | null }) {
   const active = !live.finished && !live.committed;
   const homePossession = live.ball.possession === "home";
@@ -569,6 +586,14 @@ function Scoreboard({ live, goalFlash }: { live: LiveMatch; goalFlash: GoalFlash
       {live.home.score + live.away.score > 0 ? <GoalScorers live={live} /> : null}
       <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 border-t border-line-soft px-3 py-1.5 text-[12px] tracking-[0.1em] text-faint">
         <span className="text-muted">{live.home.shortName} v {live.away.shortName}</span>
+        {live.rivalryKind ? (
+          <Badge
+            tone={live.rivalryKind === "derby" ? "amber" : "orange"}
+            className="h-[18px] px-1.5 text-[11px] uppercase tracking-[0.06em]"
+          >
+            {live.rivalryKind === "derby" ? "Derby" : "Rivalry"}
+          </Badge>
+        ) : null}
         <span>{live.leagueName.toUpperCase()}</span>
         <span>MATCHDAY {live.matchday}</span>
         <span className="tabnum">{formatDate(live.dateIso)}</span>
@@ -783,7 +808,9 @@ function LiveCommentaryBanner({
   const activeTeam = goalFlash?.team ?? possessionTeam;
   const textColor = readableText(activeTeam.primaryColor);
   const latest = live.events[live.events.length - 1];
-  const line = latest ? commentaryFor(latest, live.home, live.away) : null;
+  const line = latest
+    ? commentaryFor(latest, live.home, live.away, live.rivalryKind)
+    : null;
 
   return (
     <section
@@ -1132,7 +1159,7 @@ function EventsFeed({ live, feed }: { live: LiveMatch; feed: LiveEvent[] }) {
   return (
     <div className="flex flex-col">
       {feed.map((event) => {
-        const line = commentaryFor(event, live.home, live.away);
+        const line = commentaryFor(event, live.home, live.away, live.rivalryKind);
         return (
           <div
             key={event.id}

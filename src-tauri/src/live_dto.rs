@@ -128,12 +128,28 @@ pub struct LiveTacticsView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct LiveMilestoneNoteView {
+    pub minute: u8,
+    pub player_id: u32,
+    pub player_name: String,
+    pub label: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct LiveMatchView {
     pub fixture_id: u32,
     pub league_name: String,
     pub matchday: u16,
     pub date_iso: String,
     pub venue: String,
+    /// `derby` or `rivalry` when the two clubs are seeded rivals.
+    #[serde(default)]
+    pub rivalry_kind: Option<String>,
+    /// Managed-club goal milestones and hat-tricks reached during this match.
+    #[serde(default)]
+    pub milestone_notes: Vec<LiveMilestoneNoteView>,
     pub minute: u8,
     pub max_minute: u8,
     pub extra_time: bool,
@@ -203,6 +219,26 @@ fn live_match_view_from_report(
     let away_states = session.player_states(TeamSide::Away);
     let names = player_names(&setup.config.home, &setup.config.away);
     let user_side = setup.user_side;
+    let milestone_notes = sim_core::goal_milestone_notes(
+        &report.events,
+        user_side,
+        &setup.user_goal_totals,
+        |player_id| {
+            names
+                .get(&player_id)
+                .cloned()
+                .unwrap_or_else(|| format!("Player {player_id}"))
+        },
+    )
+    .into_iter()
+    .map(|note| LiveMilestoneNoteView {
+        minute: note.minute,
+        player_id: note.player_id,
+        player_name: note.player_name,
+        label: note.label,
+        text: note.text,
+    })
+    .collect();
 
     LiveMatchView {
         fixture_id: setup.fixture_id,
@@ -210,6 +246,8 @@ fn live_match_view_from_report(
         matchday: setup.matchday,
         date_iso: setup.date.to_iso(),
         venue: setup.venue_name.clone(),
+        rivalry_kind: setup.rivalry_kind.map(|kind| kind.code().to_string()),
+        milestone_notes,
         minute: report.minute,
         max_minute: session.max_minute(),
         extra_time: report.extra_time,
@@ -630,6 +668,8 @@ mod tests {
             ),
             user_side: TeamSide::Home,
             config: MatchConfig::new(42, home, away),
+            rivalry_kind: None,
+            user_goal_totals: std::collections::BTreeMap::new(),
         };
         let view = live_match_view(&setup, &session, false, true);
         assert_eq!(view.home.name, "Ashford");

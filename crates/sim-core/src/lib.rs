@@ -20,6 +20,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub mod analytics;
 pub mod attributes;
 pub mod career;
+pub mod club_memory;
 pub mod cup;
 pub mod editor;
 pub mod finance;
@@ -49,6 +50,13 @@ pub use career::{
     PlayerKnowledge, ScoutAssignment, SeasonSummary, StopReason, TransferNegotiation,
     TransferNegotiationStatus, TransferOffer, TransferTerms, CAREER_FORMAT_VERSION,
     MAX_DAYS_PER_CONTINUE,
+};
+pub use club_memory::{
+    detect_player_milestones, ensure_world_rivalries, goal_milestone_notes, match_stakes,
+    ClubAppearanceRecord, ClubLeagueFinishRecord, ClubMatchRecord, ClubRecordChange,
+    ClubRecordChangeKind, ClubRecords, ClubScorerRecord, ClubSeasonGoalRecord, ClubTransferRecord,
+    ClubTrophyCount, LiveGoalMilestone, MatchStake, MatchStakeKind, PlayerClubTotal,
+    PlayerMilestone, PlayerMilestoneKind,
 };
 pub use editor::{
     available_squad_numbers, BulkSquadAction, BulkSquadScope, ClubEdit, FacilityEdit,
@@ -127,9 +135,9 @@ pub use visual::{
     ClubVisualIdentity, KitPattern,
 };
 pub use world::{
-    Club, ClubColors, ClubId, Color, CupStage, Fixture, FixtureCompetition, FixtureId, League,
-    LeagueId, MatchResult, Nation, NationId, Player, PlayerId, Stadium, World, WorldError,
-    WorldPack, WORLD_FORMAT_VERSION,
+    Club, ClubColors, ClubId, ClubRivalry, Color, CupStage, Fixture, FixtureCompetition, FixtureId,
+    League, LeagueId, MatchResult, Nation, NationId, Player, PlayerId, RivalryKind, Stadium, World,
+    WorldError, WorldPack, WORLD_FORMAT_VERSION,
 };
 
 use rng::SplitMix64;

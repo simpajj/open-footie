@@ -242,6 +242,9 @@ pub enum InboxKindView {
     IdentityReview,
     SponsorOffer,
     CupRoundup,
+    ClubRecord,
+    MatchMilestones,
+    MatchdayPreview,
 }
 
 impl From<InboxKind> for InboxKindView {
@@ -263,6 +266,9 @@ impl From<InboxKind> for InboxKindView {
             InboxKind::IdentityReview => Self::IdentityReview,
             InboxKind::SponsorOffer => Self::SponsorOffer,
             InboxKind::CupRoundup => Self::CupRoundup,
+            InboxKind::ClubRecord => Self::ClubRecord,
+            InboxKind::MatchMilestones => Self::MatchMilestones,
+            InboxKind::MatchdayPreview => Self::MatchdayPreview,
         }
     }
 }
