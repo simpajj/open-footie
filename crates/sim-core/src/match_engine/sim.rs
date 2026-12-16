@@ -13,8 +13,8 @@ use crate::rng::SplitMix64;
 use crate::{ClubId, PlayerId};
 
 use super::event::{
-    CardReason, EventContext, InjurySeverity, MatchEvent, MatchReport, MatchStats, Score, StatTag,
-    TeamMatchStats, TeamSide,
+    CardReason, EventContext, InjurySeverity, MatchEvent, MatchReport, MatchStats, Score,
+    ShootoutKick, ShootoutResult, StatTag, TeamMatchStats, TeamSide,
 };
 use super::tactics::{Mentality, PassingStyle, Tactics};
 use super::team::{MatchPlayer, MatchTeam};
@@ -22,6 +22,7 @@ use super::zone::Zone;
 use super::MatchError;
 
 const MATCH_MINUTES: u8 = 90;
+const EXTRA_TIME_END: u8 = 120;
 const SECOND_HALF: u8 = 46;
 const SUBSTITUTIONS_ALLOWED: u8 = 5;
 
@@ -31,11 +32,23 @@ pub struct MatchConfig {
     pub seed: u64,
     pub home: MatchTeam,
     pub away: MatchTeam,
+    /// Knockout ties play extra time and penalties instead of finishing level.
+    pub knockout: bool,
 }
 
 impl MatchConfig {
     pub fn new(seed: u64, home: MatchTeam, away: MatchTeam) -> Self {
-        Self { seed, home, away }
+        Self {
+            seed,
+            home,
+            away,
+            knockout: false,
+        }
+    }
+
+    pub fn with_knockout(mut self, knockout: bool) -> Self {
+        self.knockout = knockout;
+        self
     }
 }
 
@@ -102,6 +115,9 @@ impl MatchSession {
             carrier: None,
             score: (0, 0),
             finished: false,
+            knockout: config.knockout,
+            extra_time: false,
+            shootout: None,
             highlight_open: false,
             assist_candidate: None,
             direct_focus: None,
@@ -129,6 +145,18 @@ impl MatchSession {
 
     pub fn is_finished(&self) -> bool {
         self.core.finished
+    }
+
+    pub fn max_minute(&self) -> u8 {
+        if self.core.knockout {
+            EXTRA_TIME_END
+        } else {
+            MATCH_MINUTES
+        }
+    }
+
+    pub fn is_knockout(&self) -> bool {
+        self.core.knockout
     }
 
     pub fn is_paused(&self) -> bool {
@@ -195,7 +223,12 @@ impl MatchSession {
         if self.paused {
             return Err(MatchError::Paused);
         }
-        let target = target_minute.min(MATCH_MINUTES);
+        let max_minute = if self.core.knockout {
+            EXTRA_TIME_END
+        } else {
+            MATCH_MINUTES
+        };
+        let target = target_minute.min(max_minute);
         let start = self.core.events.len();
         while self.core.minute < target && !self.core.finished {
             self.core.step_minute();
@@ -294,6 +327,9 @@ struct MatchCore {
     carrier: Option<PlayerId>,
     score: Score,
     finished: bool,
+    knockout: bool,
+    extra_time: bool,
+    shootout: Option<ShootoutResult>,
     highlight_open: bool,
     assist_candidate: Option<(TeamSide, PlayerId)>,
     direct_focus: Option<TeamSide>,
@@ -339,14 +375,134 @@ impl MatchCore {
             self.resolve_possession();
         }
 
-        if self.minute >= MATCH_MINUTES {
-            self.finished = true;
-            self.highlight_open = false;
-            self.emit(MatchEvent::FullTime {
-                ctx: EventContext::new(self.minute, self.ball_zone, None),
-                home_goals: self.score.0,
-                away_goals: self.score.1,
+        if self.minute >= MATCH_MINUTES && !self.finished {
+            let tied = self.score.0 == self.score.1;
+            if self.knockout && tied && self.minute < EXTRA_TIME_END {
+                if !self.extra_time {
+                    self.extra_time = true;
+                    self.possession = TeamSide::Home;
+                    self.ball_zone = Zone::KICKOFF;
+                    self.carrier = None;
+                    self.highlight_open = false;
+                    self.assist_candidate = None;
+                    self.direct_focus = None;
+                    self.counter_side = None;
+                }
+            } else {
+                if self.knockout && tied {
+                    self.shootout = Some(self.simulate_shootout());
+                }
+                self.finished = true;
+                self.highlight_open = false;
+                self.emit(MatchEvent::FullTime {
+                    ctx: EventContext::new(self.minute, self.ball_zone, None),
+                    home_goals: self.score.0,
+                    away_goals: self.score.1,
+                });
+            }
+        }
+    }
+
+    fn simulate_shootout(&mut self) -> ShootoutResult {
+        let home_takers = penalty_takers(&self.home);
+        let away_takers = penalty_takers(&self.away);
+        let home_keeper = penalty_keeper(&self.home);
+        let away_keeper = penalty_keeper(&self.away);
+        let home_keeper_skill = keeper_penalty_skill(&self.home, home_keeper);
+        let away_keeper_skill = keeper_penalty_skill(&self.away, away_keeper);
+        let mut home_score = 0u8;
+        let mut away_score = 0u8;
+        let mut kicks = Vec::new();
+        let mut home_index = 0usize;
+        let mut away_index = 0usize;
+        let scored_taker = |rng: &mut SplitMix64,
+                            taker: PlayerId,
+                            team: &TeamRuntime,
+                            keeper_skill: f32|
+         -> bool {
+            let taker_skill = team
+                .players
+                .iter()
+                .find(|player| player.id == taker)
+                .map_or(0.55, |player| {
+                    (f32::from(player.attributes.finishing)
+                        + f32::from(player.attributes.composure))
+                        / 40.0
+                });
+            let chance = (0.74 + 0.20 * taker_skill - 0.16 * keeper_skill).clamp(0.45, 0.93);
+            rng.chance_f32(chance)
+        };
+        for round in 0..5u8 {
+            let home_taker = home_takers[home_index % home_takers.len()];
+            home_index += 1;
+            let scored = scored_taker(&mut self.rng, home_taker, &self.home, away_keeper_skill);
+            if scored {
+                home_score = home_score.saturating_add(1);
+            }
+            kicks.push(ShootoutKick {
+                side: TeamSide::Home,
+                taker: home_taker,
+                scored,
             });
+            let home_remaining = 4 - round;
+            if away_score > home_score.saturating_add(home_remaining) {
+                break;
+            }
+            let away_taker = away_takers[away_index % away_takers.len()];
+            away_index += 1;
+            let scored = scored_taker(&mut self.rng, away_taker, &self.away, home_keeper_skill);
+            if scored {
+                away_score = away_score.saturating_add(1);
+            }
+            kicks.push(ShootoutKick {
+                side: TeamSide::Away,
+                taker: away_taker,
+                scored,
+            });
+            let away_remaining = 4 - round;
+            if home_score > away_score.saturating_add(away_remaining) {
+                break;
+            }
+        }
+        let mut sudden_death = false;
+        while home_score == away_score {
+            sudden_death = true;
+            let home_taker = home_takers[home_index % home_takers.len()];
+            home_index += 1;
+            let home_scored =
+                scored_taker(&mut self.rng, home_taker, &self.home, away_keeper_skill);
+            if home_scored {
+                home_score = home_score.saturating_add(1);
+            }
+            kicks.push(ShootoutKick {
+                side: TeamSide::Home,
+                taker: home_taker,
+                scored: home_scored,
+            });
+            let away_taker = away_takers[away_index % away_takers.len()];
+            away_index += 1;
+            let away_scored =
+                scored_taker(&mut self.rng, away_taker, &self.away, home_keeper_skill);
+            if away_scored {
+                away_score = away_score.saturating_add(1);
+            }
+            kicks.push(ShootoutKick {
+                side: TeamSide::Away,
+                taker: away_taker,
+                scored: away_scored,
+            });
+        }
+        let winner = if home_score > away_score {
+            TeamSide::Home
+        } else {
+            TeamSide::Away
+        };
+        ShootoutResult {
+            home_penalties: home_score,
+            away_penalties: away_score,
+            winner,
+            sudden_death,
+            kicks,
         }
     }
 
@@ -911,6 +1067,8 @@ impl MatchCore {
             finished: self.finished,
             events: self.events.clone(),
             stats: self.snapshot_stats(),
+            extra_time: self.extra_time,
+            shootout: self.shootout.clone(),
         }
     }
 
@@ -938,8 +1096,59 @@ impl MatchCore {
             finished: self.finished,
             events: self.events,
             stats,
+            extra_time: self.extra_time,
+            shootout: self.shootout,
         }
     }
+}
+
+fn penalty_takers(team: &TeamRuntime) -> Vec<PlayerId> {
+    let mut available: Vec<(usize, PlayerId, u8)> = team
+        .players
+        .iter()
+        .enumerate()
+        .filter(|(_, player)| !player.sent_off)
+        .map(|(index, player)| {
+            (
+                index,
+                player.id,
+                player
+                    .attributes
+                    .finishing
+                    .saturating_add(player.attributes.composure),
+            )
+        })
+        .collect();
+    available.sort_by(|first, second| second.2.cmp(&first.2).then_with(|| first.1.cmp(&second.1)));
+    let mut takers: Vec<PlayerId> = available.into_iter().take(5).map(|entry| entry.1).collect();
+    if takers.is_empty() {
+        if let Some(player) = team.players.first() {
+            takers.push(player.id);
+        }
+    }
+    takers
+}
+
+fn penalty_keeper(team: &TeamRuntime) -> PlayerId {
+    team.players
+        .iter()
+        .filter(|player| !player.sent_off)
+        .max_by_key(|player| {
+            (
+                player.position == Position::Goalkeeper,
+                player.attributes.goalkeeping,
+            )
+        })
+        .map_or(0, |player| player.id)
+}
+
+fn keeper_penalty_skill(team: &TeamRuntime, keeper_id: PlayerId) -> f32 {
+    team.players
+        .iter()
+        .find(|player| player.id == keeper_id)
+        .map_or(0.5, |player| {
+            f32::from(player.attributes.goalkeeping) / 20.0
+        })
 }
 
 fn zone_for_team(side: TeamSide, progress: u8, team_lane: u8) -> Zone {
@@ -2632,5 +2841,43 @@ mod tests {
             assert_eq!(report.minute, 90);
             assert!(report.finished);
         }
+    }
+    #[test]
+    fn knockout_ties_go_to_extra_time_and_penalties_deterministically() {
+        let tactics = Tactics::default();
+        let home = MatchTeam::uniform(1, "Ashford", 12, tactics);
+        let away = MatchTeam::uniform(2, "Bramley", 12, tactics);
+        let mut found = None;
+        for seed in 1..400u64 {
+            let config = MatchConfig::new(seed, home.clone(), away.clone()).with_knockout(true);
+            let report = simulate_match(config).expect("knockout match");
+            if report.shootout.is_some() {
+                found = Some((seed, report));
+                break;
+            }
+        }
+        let (seed, report) = found.expect("identical teams should produce a tied knockout tie");
+        assert!(report.extra_time, "tie should play extra time");
+        assert!(report.finished);
+        assert_eq!(report.minute, 120);
+        let shootout = report.shootout.as_ref().expect("shootout");
+        assert_ne!(shootout.home_penalties, shootout.away_penalties);
+        assert_eq!(report.winner(), Some(shootout.winner));
+        assert!(!shootout.kicks.is_empty());
+        assert!(shootout.kicks.iter().any(|kick| kick.scored));
+        let replay =
+            simulate_match(MatchConfig::new(seed, home, away).with_knockout(true)).expect("replay");
+        assert_eq!(replay.shootout, report.shootout);
+
+        // The same seed without a knockout flag finishes level at 90.
+        let league = simulate_match(MatchConfig::new(
+            seed,
+            MatchTeam::uniform(1, "Ashford", 12, tactics),
+            MatchTeam::uniform(2, "Bramley", 12, tactics),
+        ))
+        .expect("league match");
+        assert_eq!(league.minute, 90);
+        assert!(league.shootout.is_none());
+        assert!(!league.extra_time);
     }
 }

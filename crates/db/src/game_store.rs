@@ -116,6 +116,7 @@ impl Database {
         let summary = self.save_summary_by_name(name)?;
         self.sync_game_identity_rows(summary.id, game)?;
         self.sync_game_history_rows(summary.id, game)?;
+        self.sync_game_finance_and_cup_rows(summary.id, game)?;
         Ok(summary)
     }
 
@@ -243,6 +244,146 @@ impl Database {
                     i64::from(stats.red_cards),
                     i64::from(stats.identity_alignment_sum),
                     i64::from(stats.identity_matches)
+                ])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Mirror current-season finance ledgers and cup structures into SQLite.
+    fn sync_game_finance_and_cup_rows(&self, save_id: i64, game: &Game) -> Result<(), DbError> {
+        let connection = self.connection();
+        for table in [
+            "club_finance_ledgers",
+            "cup_competitions",
+            "cup_rounds",
+            "cup_groups",
+        ] {
+            connection.execute(
+                &format!("DELETE FROM {table} WHERE owner_kind = 'save' AND owner_id = ?1"),
+                [save_id],
+            )?;
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO club_finance_ledgers (
+                     owner_kind, owner_id, club_id, season_start_year,
+                     matchday, commercial, broadcast, prize_money, cup_gates,
+                     transfer_income, player_wages, staff_wages, facility_upkeep,
+                     matchday_costs, operations, board_dividends, transfer_spend,
+                     facility_investment
+                 ) VALUES (
+                     'save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+                     ?13, ?14, ?15, ?16, ?17
+                 )",
+            )?;
+            for (club_id, ledger) in &game.finance.ledgers {
+                insert.execute(params![
+                    save_id,
+                    i64::from(*club_id),
+                    i64::from(ledger.season_start_year),
+                    ledger.matchday,
+                    ledger.commercial,
+                    ledger.broadcast,
+                    ledger.prize_money,
+                    ledger.cup_gates,
+                    ledger.transfer_income,
+                    ledger.player_wages,
+                    ledger.staff_wages,
+                    ledger.facility_upkeep,
+                    ledger.matchday_costs,
+                    ledger.operations,
+                    ledger.board_dividends,
+                    ledger.transfer_spend,
+                    ledger.facility_investment
+                ])?;
+            }
+        }
+        let mut competition_insert = connection.prepare(
+            "INSERT INTO cup_competitions (
+                 owner_kind, owner_id, season_start_year, cup_id, kind, name,
+                 nation_id, winner_club_id, runner_up_club_id
+             ) VALUES ('save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        )?;
+        let mut round_insert = connection.prepare(
+            "INSERT INTO cup_rounds (
+                 owner_kind, owner_id, season_start_year, cup_id, round_index,
+                 stage, date_iso, drawn, completed, fixture_ids_json
+             ) VALUES ('save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        )?;
+        let mut group_insert = connection.prepare(
+            "INSERT INTO cup_groups (
+                 owner_kind, owner_id, season_start_year, cup_id, group_index,
+                 name, club_ids_json, fixture_ids_json
+             ) VALUES ('save', ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )?;
+        let season = i64::from(game.cups.season_start_year);
+        for cup in &game.cups.domestic {
+            competition_insert.execute(params![
+                save_id,
+                season,
+                i64::from(cup.id),
+                "domestic",
+                &cup.name,
+                i64::from(cup.nation_id),
+                cup.winner.map(i64::from),
+                cup.runner_up.map(i64::from)
+            ])?;
+            for (index, round) in cup.rounds.iter().enumerate() {
+                let fixtures_json =
+                    serde_json::to_string(&round.fixture_ids).unwrap_or_else(|_| "[]".to_string());
+                round_insert.execute(params![
+                    save_id,
+                    season,
+                    i64::from(cup.id),
+                    index as i64,
+                    format!("{:?}", round.stage).to_ascii_lowercase(),
+                    round.date.to_iso(),
+                    i64::from(round.drawn),
+                    i64::from(round.completed),
+                    fixtures_json
+                ])?;
+            }
+        }
+        if let Some(cup) = &game.cups.continental {
+            competition_insert.execute(params![
+                save_id,
+                season,
+                i64::from(cup.id),
+                "continental",
+                &cup.name,
+                Option::<i64>::None,
+                cup.winner.map(i64::from),
+                cup.runner_up.map(i64::from)
+            ])?;
+            for (group_index, group) in cup.groups.iter().enumerate() {
+                let clubs_json =
+                    serde_json::to_string(&group.club_ids).unwrap_or_else(|_| "[]".to_string());
+                let fixtures_json =
+                    serde_json::to_string(&group.fixture_ids).unwrap_or_else(|_| "[]".to_string());
+                group_insert.execute(params![
+                    save_id,
+                    season,
+                    i64::from(cup.id),
+                    group_index as i64,
+                    &group.name,
+                    clubs_json,
+                    fixtures_json
+                ])?;
+            }
+            for (index, round) in cup.knockout.iter().enumerate() {
+                let fixtures_json =
+                    serde_json::to_string(&round.fixture_ids).unwrap_or_else(|_| "[]".to_string());
+                round_insert.execute(params![
+                    save_id,
+                    season,
+                    i64::from(cup.id),
+                    index as i64,
+                    format!("{:?}", round.stage).to_ascii_lowercase(),
+                    round.date.to_iso(),
+                    i64::from(round.drawn),
+                    i64::from(round.completed),
+                    fixtures_json
                 ])?;
             }
         }
@@ -403,6 +544,7 @@ impl Database {
         // upgrading a legacy payload with deterministic defaults.
         self.sync_game_identity_rows(save_id, &game)?;
         self.sync_game_history_rows(save_id, &game)?;
+        self.sync_game_finance_and_cup_rows(save_id, &game)?;
         let mut summary = self.save_summary(save_id)?;
         if !summary.editor_enabled {
             game.editor_enabled = false;
@@ -1087,5 +1229,88 @@ mod tests {
         ));
         let saved = database.save_game("  Season One  ", &game).expect("save");
         assert_eq!(saved.name, "Season One");
+    }
+    #[test]
+    fn a_save_without_finance_or_cups_fields_loads_with_seeded_defaults() {
+        let game = fresh_game();
+        let mut value = serde_json::to_value(&game).expect("serialize game");
+        let object = value.as_object_mut().expect("game object");
+        object.remove("finance");
+        object.remove("cups");
+        if let Some(fixtures) = value
+            .get_mut("world")
+            .and_then(|world| world.get_mut("fixtures"))
+            .and_then(|fixtures| fixtures.as_array_mut())
+        {
+            // Pre-cup saves contain only league fixtures; drop the new cup
+            // fixtures and strip the added fixture metadata.
+            fixtures
+                .retain(|fixture| fixture.get("league_id").and_then(|id| id.as_u64()) != Some(0));
+            for fixture in fixtures {
+                if let Some(fixture) = fixture.as_object_mut() {
+                    fixture.remove("competition");
+                    fixture.remove("cup_id");
+                    fixture.remove("stage");
+                }
+            }
+        }
+        let legacy_json = serde_json::to_string(&value).expect("legacy json");
+        let database = Database::open_in_memory().expect("database");
+        database
+            .connection()
+            .execute(
+                "INSERT INTO game_saves (
+                     name, manager_name, club_id, club_name, season_label, game_date,
+                     format_version, is_auto, editor_enabled, state_json
+                 ) VALUES ('Legacy finance', 'Old Manager', 1, 'Old Club', '2025/26',
+                           '2025-07-01', 1, 0, 1, ?1)",
+                [&legacy_json],
+            )
+            .expect("insert legacy save");
+        let loaded = database.load_game(1).expect("legacy save loads");
+        assert!(!loaded.game.cups.domestic.is_empty());
+        assert!(loaded.game.cups.continental.is_some());
+        assert!(!loaded.game.finance.ledgers.is_empty());
+        assert!(!loaded.game.finance.sponsor_contracts.is_empty());
+        loaded.game.validate().expect("seeded legacy game is valid");
+        let ledgers: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM club_finance_ledgers
+                 WHERE owner_kind = 'save' AND owner_id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .expect("ledger count");
+        assert!(ledgers > 0);
+        let cups: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM cup_competitions
+                 WHERE owner_kind = 'save' AND owner_id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .expect("cup count");
+        assert!(cups >= 4);
+    }
+    #[test]
+    fn an_in_progress_twelve_club_continental_cup_survives_a_save_round_trip() {
+        let mut game = fresh_game();
+        if let Some(cup) = game.cups.continental.as_mut() {
+            cup.entrants.truncate(12);
+        }
+        game.date = sim_core::GameDate::new(2025, 9, 20).expect("date");
+        let mut database = Database::open_in_memory().expect("database");
+        let saved = database.save_game("Legacy cup", &game).expect("save");
+        let loaded = database.load_game(saved.id).expect("load");
+        let cup = loaded
+            .game
+            .cups
+            .continental
+            .as_ref()
+            .expect("continental cup");
+        assert_eq!(cup.entrants.len(), 12);
+        loaded.game.validate().expect("legacy cup save is valid");
     }
 }

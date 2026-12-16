@@ -22,8 +22,8 @@ mod zone;
 
 pub use commentary::Commentary;
 pub use event::{
-    CardReason, EventContext, InjurySeverity, MatchEvent, MatchReport, MatchStats, Score, StatTag,
-    TeamMatchStats, TeamSide,
+    CardReason, EventContext, InjurySeverity, MatchEvent, MatchReport, MatchStats, Score,
+    ShootoutKick, ShootoutResult, StatTag, TeamMatchStats, TeamSide,
 };
 pub use sim::{simulate_match, MatchConfig, MatchPlayerState, MatchSession};
 pub use soak::{

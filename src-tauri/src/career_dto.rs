@@ -338,6 +338,15 @@ pub struct FixtureView {
     pub away_goals: Option<u8>,
     pub played: bool,
     pub is_user_fixture: bool,
+    /// `league`, `domestic_cup`, or `continental_cup`.
+    pub competition: String,
+    pub competition_name: String,
+    pub is_cup: bool,
+    pub cup_id: Option<u32>,
+    pub stage: Option<String>,
+    pub stage_label: Option<String>,
+    pub home_penalties: Option<u8>,
+    pub away_penalties: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -429,6 +438,97 @@ pub struct MatchReportView {
     pub home_identity_pulse: Option<MatchIdentityPulseView>,
     /// Single-match identity pulse for the away side, when measured.
     pub away_identity_pulse: Option<MatchIdentityPulseView>,
+    pub extra_time: bool,
+    pub shootout: Option<ShootoutView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ShootoutKickView {
+    pub side: String,
+    pub player_name: String,
+    pub scored: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ShootoutView {
+    pub home_penalties: u8,
+    pub away_penalties: u8,
+    pub winner: String,
+    pub sudden_death: bool,
+    pub kicks: Vec<ShootoutKickView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CupRoundView {
+    pub stage: String,
+    pub label: String,
+    pub date_iso: String,
+    pub drawn: bool,
+    pub completed: bool,
+    pub fixtures: Vec<FixtureView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DomesticCupView {
+    pub id: u32,
+    pub nation_id: u32,
+    pub nation_name: String,
+    pub name: String,
+    pub winner_club_id: Option<u32>,
+    pub winner_name: Option<String>,
+    pub runner_up_club_id: Option<u32>,
+    pub runner_up_name: Option<String>,
+    pub rounds: Vec<CupRoundView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupStandingView {
+    pub club_id: u32,
+    pub club_name: String,
+    pub club_short: String,
+    pub played: u16,
+    pub won: u16,
+    pub drawn: u16,
+    pub lost: u16,
+    pub goals_for: u16,
+    pub goals_against: u16,
+    pub goal_difference: i16,
+    pub points: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ContinentalGroupView {
+    pub name: String,
+    pub club_ids: Vec<u32>,
+    pub standings: Vec<GroupStandingView>,
+    pub fixtures: Vec<FixtureView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ContinentalCupView {
+    pub id: u32,
+    pub name: String,
+    pub winner_club_id: Option<u32>,
+    pub winner_name: Option<String>,
+    pub runner_up_club_id: Option<u32>,
+    pub runner_up_name: Option<String>,
+    pub groups: Vec<ContinentalGroupView>,
+    pub knockout: Vec<CupRoundView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CupsView {
+    pub season_label: String,
+    pub domestic: Vec<DomesticCupView>,
+    pub continental: Option<ContinentalCupView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -912,10 +1012,38 @@ fn fixture_view(game: &Game, fixture: &Fixture, league: Option<&League>) -> Fixt
     let home_visual = visual_or_fallback(home, fixture.home_club_id);
     let away_visual = visual_or_fallback(away, fixture.away_club_id);
     let score: Option<MatchResult> = fixture.result;
+    let (competition_name, stage_label) = if fixture.is_cup() {
+        let (name, stage) = game.cup_descriptor(fixture);
+        (name, Some(stage))
+    } else {
+        (
+            league.map_or_else(|| "League".to_string(), |league| league.name.clone()),
+            None,
+        )
+    };
+    let shootout = game
+        .match_details
+        .get(&fixture.id)
+        .and_then(|detail| detail.shootout.as_ref());
     FixtureView {
         id: fixture.id,
         league_id: fixture.league_id,
-        league_name: league.map_or_else(|| "League".to_string(), |league| league.name.clone()),
+        league_name: competition_name.clone(),
+        competition: match fixture.competition {
+            sim_core::FixtureCompetition::League => "league",
+            sim_core::FixtureCompetition::DomesticCup => "domestic_cup",
+            sim_core::FixtureCompetition::ContinentalCup => "continental_cup",
+        }
+        .to_string(),
+        competition_name,
+        is_cup: fixture.is_cup(),
+        cup_id: fixture.cup_id,
+        stage: fixture
+            .stage
+            .map(|stage| format!("{:?}", stage).to_ascii_lowercase()),
+        stage_label,
+        home_penalties: shootout.map(|result| result.home_penalties),
+        away_penalties: shootout.map(|result| result.away_penalties),
         matchday: fixture.matchday,
         date: fixture.date.to_string(),
         date_iso: fixture.date.to_iso(),
@@ -1050,7 +1178,14 @@ pub fn match_report(game: &Game, fixture_id: u32) -> Result<MatchReportView, Str
         .find(|fixture| fixture.id == fixture_id)
         .ok_or_else(|| format!("fixture {fixture_id} does not exist"))?;
     let league = game.world.league(fixture.league_id);
-    let league_name = league.map_or("League", |league| league.name.as_str());
+    let competition_name = if fixture.is_cup() {
+        game.cup_descriptor(fixture).0
+    } else {
+        league
+            .map_or("League", |league| league.name.as_str())
+            .to_string()
+    };
+    let league_name = competition_name.as_str();
     let venue = game.world.club(fixture.home_club_id).map_or_else(
         || "Home ground".to_string(),
         |club| club.stadium.name.clone(),
@@ -1063,8 +1198,14 @@ pub fn match_report(game: &Game, fixture_id: u32) -> Result<MatchReportView, Str
         .and_then(|table| table.position_of(fixture.away_club_id));
 
     let form_through = fixture.date;
-    let home_form = form_for(game, fixture.home_club_id, fixture.league_id, form_through);
-    let away_form = form_for(game, fixture.away_club_id, fixture.league_id, form_through);
+    let (home_form, away_form) = if fixture.is_cup() {
+        (Vec::new(), Vec::new())
+    } else {
+        (
+            form_for(game, fixture.home_club_id, fixture.league_id, form_through),
+            form_for(game, fixture.away_club_id, fixture.league_id, form_through),
+        )
+    };
 
     let mut meetings: Vec<FixtureView> = game
         .world
@@ -1072,6 +1213,8 @@ pub fn match_report(game: &Game, fixture_id: u32) -> Result<MatchReportView, Str
         .iter()
         .filter(|other| {
             other.id != fixture.id
+                && other.competition == fixture.competition
+                && other.cup_id == fixture.cup_id
                 && other.league_id == fixture.league_id
                 && ((other.home_club_id == fixture.home_club_id
                     && other.away_club_id == fixture.away_club_id)
@@ -1199,6 +1342,35 @@ pub fn match_report(game: &Game, fixture_id: u32) -> Result<MatchReportView, Str
         events,
         home_identity_pulse,
         away_identity_pulse,
+        extra_time: detail.is_some_and(|detail| detail.extra_time),
+        shootout: detail
+            .and_then(|detail| detail.shootout.as_ref())
+            .map(|shootout| ShootoutView {
+                home_penalties: shootout.home_penalties,
+                away_penalties: shootout.away_penalties,
+                winner: match shootout.winner {
+                    sim_core::TeamSide::Home => "home",
+                    sim_core::TeamSide::Away => "away",
+                }
+                .to_string(),
+                sudden_death: shootout.sudden_death,
+                kicks: shootout
+                    .kicks
+                    .iter()
+                    .map(|kick| ShootoutKickView {
+                        side: match kick.side {
+                            sim_core::TeamSide::Home => "home",
+                            sim_core::TeamSide::Away => "away",
+                        }
+                        .to_string(),
+                        player_name: game
+                            .world
+                            .player(kick.taker)
+                            .map_or_else(|| "Player".to_string(), |player| player.name.clone()),
+                        scored: kick.scored,
+                    })
+                    .collect(),
+            }),
     })
 }
 
@@ -1269,6 +1441,128 @@ pub fn club_view(game: &Game, club_id: u32) -> Result<ClubView, String> {
         identity: identity_dto::club_identity_summary(game, club_id),
         players,
     })
+}
+
+fn cup_round_view(game: &Game, round: &sim_core::cup::CupRound) -> CupRoundView {
+    let fixtures = round
+        .fixture_ids
+        .iter()
+        .filter_map(|fixture_id| {
+            game.world
+                .fixtures
+                .iter()
+                .find(|fixture| fixture.id == *fixture_id)
+                .map(|fixture| fixture_view(game, fixture, None))
+        })
+        .collect();
+    CupRoundView {
+        stage: format!("{:?}", round.stage).to_ascii_lowercase(),
+        label: round.label(),
+        date_iso: round.date.to_iso(),
+        drawn: round.drawn,
+        completed: round.completed,
+        fixtures,
+    }
+}
+
+fn club_label(game: &Game, club_id: Option<u32>) -> Option<String> {
+    club_id.and_then(|club_id| game.world.club(club_id).map(|club| club.name.clone()))
+}
+
+/// Domestic cup brackets, continental groups, and knockout tree for the UI.
+pub fn cups_view(game: &Game) -> CupsView {
+    let domestic = game
+        .cups
+        .domestic
+        .iter()
+        .map(|cup| DomesticCupView {
+            id: cup.id,
+            nation_id: cup.nation_id,
+            nation_name: game
+                .world
+                .nation(cup.nation_id)
+                .map_or_else(|| "Nation".to_string(), |nation| nation.name.clone()),
+            name: cup.name.clone(),
+            winner_club_id: cup.winner,
+            winner_name: club_label(game, cup.winner),
+            runner_up_club_id: cup.runner_up,
+            runner_up_name: club_label(game, cup.runner_up),
+            rounds: cup
+                .rounds
+                .iter()
+                .map(|round| cup_round_view(game, round))
+                .collect(),
+        })
+        .collect();
+    let continental = game.cups.continental.as_ref().map(|cup| {
+        let groups = cup
+            .groups
+            .iter()
+            .map(|group| ContinentalGroupView {
+                name: group.name.clone(),
+                club_ids: group.club_ids.clone(),
+                standings: sim_core::cup::continental_group_table(game, cup, group)
+                    .into_iter()
+                    .map(|row| GroupStandingView {
+                        club_id: row.club_id,
+                        club_name: row.club_name,
+                        club_short: game
+                            .world
+                            .club(row.club_id)
+                            .map_or_else(|| "CLB".to_string(), |club| club.short_name.clone()),
+                        played: row.played,
+                        won: row.won,
+                        drawn: row.drawn,
+                        lost: row.lost,
+                        goals_for: row.goals_for,
+                        goals_against: row.goals_against,
+                        goal_difference: row.goal_difference,
+                        points: row.points,
+                    })
+                    .collect(),
+                fixtures: {
+                    let mut fixtures: Vec<FixtureView> = group
+                        .fixture_ids
+                        .iter()
+                        .filter_map(|fixture_id| {
+                            game.world
+                                .fixtures
+                                .iter()
+                                .find(|fixture| fixture.id == *fixture_id)
+                                .map(|fixture| fixture_view(game, fixture, None))
+                        })
+                        .collect();
+                    fixtures.sort_by(|first, second| {
+                        first
+                            .date_iso
+                            .cmp(&second.date_iso)
+                            .then_with(|| first.matchday.cmp(&second.matchday))
+                            .then_with(|| first.id.cmp(&second.id))
+                    });
+                    fixtures
+                },
+            })
+            .collect();
+        ContinentalCupView {
+            id: cup.id,
+            name: cup.name.clone(),
+            winner_club_id: cup.winner,
+            winner_name: club_label(game, cup.winner),
+            runner_up_club_id: cup.runner_up,
+            runner_up_name: club_label(game, cup.runner_up),
+            groups,
+            knockout: cup
+                .knockout
+                .iter()
+                .map(|round| cup_round_view(game, round))
+                .collect(),
+        }
+    });
+    CupsView {
+        season_label: game.season_label(),
+        domestic,
+        continental,
+    }
 }
 
 /// The league table is already a DTO in `game_dto`; this helper just keeps the

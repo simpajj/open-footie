@@ -7,6 +7,10 @@ import type {
   BadgeShapeView,
   ClubAnalyticsView_Serialize,
   ClubFinanceSummaryView,
+  ContinentalCupView_Serialize,
+  CupRoundView_Serialize,
+  CupsView_Serialize,
+  DomesticCupView_Serialize,
   ContractHorizonGroupView,
   DepthChartCandidateView,
   DepthChartSlotView_Serialize,
@@ -54,6 +58,7 @@ import type {
   RecruitmentPriorityView,
   SaveSummaryView,
   ScoutFocusView_Serialize,
+  ShootoutView,
   ScoutingLeagueView,
   ScoutingNationView,
   ScoutingReportView_Serialize,
@@ -139,6 +144,11 @@ export type LeagueClubStatRow = LeagueClubStatRowView;
 export type PlayerCareerSeason = PlayerCareerSeasonView_Serialize;
 export type PlayerCareerHonor = PlayerCareerHonorView;
 export type ClubFinanceSummary = ClubFinanceSummaryView;
+export type Cups = CupsView_Serialize;
+export type DomesticCup = DomesticCupView_Serialize;
+export type ContinentalCup = ContinentalCupView_Serialize;
+export type CupRound = CupRoundView_Serialize;
+export type Shootout = ShootoutView;
 export type ClubOperations = ClubOperationsView_Serialize;
 export type FacilityCard = FacilityCardView_Serialize;
 export type StaffMember = StaffView_Serialize;
