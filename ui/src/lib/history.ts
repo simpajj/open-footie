@@ -3,13 +3,13 @@ import { useCallback, useMemo, useState } from "react";
 export type Route =
   | { kind: "title" }
   | { kind: "inbox" }
-  | { kind: "squad"; view?: "first" | "academy" }
-  | { kind: "tactics"; view?: "first" | "academy" }
+  | { kind: "squad"; view?: "first" | "depth" | "academy" }
+  | { kind: "tactics"; view?: "first" | "depth" | "academy" }
   | { kind: "league"; leagueId?: number; view?: "standings" | "player_stats" | "club_stats" }
   | { kind: "fixtures"; scope?: "club" | "league"; filter?: "all" | "results" | "upcoming" }
   | { kind: "search"; tab?: "search" | "shortlist" | "centre" | "scouting"; position?: string; fitsIdentity?: boolean }
   | { kind: "finances" }
-  | { kind: "club_ops"; tab?: "profile" | "identity" | "analytics" | "facilities" | "staff" | "finances"; analyticsTab?: "depth" | "audit" | "contracts" }
+  | { kind: "club_ops"; tab?: "profile" | "identity" | "analytics" | "facilities" | "staff" | "finances"; analyticsTab?: "audit" | "contracts" }
   | { kind: "player"; playerId: number; profileTab?: "overview" | "history" }
   | { kind: "club"; clubId: number }
   | { kind: "staff"; staffId: number }
@@ -62,7 +62,7 @@ export function routeKey(route: Route): string {
       return [
         "club_ops",
         route.tab ?? "profile",
-        route.analyticsTab ?? "depth",
+        route.analyticsTab ?? "audit",
       ].join(":");
     case "player":
       return `player:${route.playerId}:${route.profileTab ?? "overview"}`;

@@ -666,13 +666,17 @@ impl Database {
                         ))
                     })?;
 
+                let age = u8_column(row, 5)?;
                 players.push(Player {
                     id,
                     club_id: optional_u32_column(row, 1)?,
                     nation_id: u32_column(row, 2)?,
                     name: row.get(3)?,
-                    age: u8_column(row, 5)?,
+                    age,
                     position,
+                    secondary_positions: sim_core::seeded_secondary_positions(position, age),
+                    retraining_position: None,
+                    retraining_progress: 0,
                     squad_number: optional_u8_column(row, 6)?,
                     attributes: sim_core::Attributes {
                         finishing: u8_column(row, 7)?,

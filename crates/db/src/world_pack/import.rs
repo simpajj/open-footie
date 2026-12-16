@@ -504,6 +504,9 @@ fn build_player(
         name: player.name.clone(),
         age,
         position,
+        secondary_positions: sim_core::seeded_secondary_positions(position, age),
+        retraining_position: None,
+        retraining_progress: 0,
         squad_number: player
             .squad_number
             .map(|value| checked_u8(value, "squad number"))

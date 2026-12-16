@@ -114,9 +114,9 @@ export function ClubOperationsScreen({
   loading: boolean;
   editorEnabled: boolean;
   initialTab?: Tab;
-  initialAnalyticsTab?: "depth" | "audit" | "contracts";
+  initialAnalyticsTab?: "audit" | "contracts";
   onTabChange?: (tab: Tab) => void;
-  onAnalyticsTabChange?: (tab: "depth" | "audit" | "contracts") => void;
+  onAnalyticsTabChange?: (tab: "audit" | "contracts") => void;
   onNavigate: Navigate;
   onClubUpdated: () => void;
 }) {

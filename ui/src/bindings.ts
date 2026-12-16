@@ -108,6 +108,8 @@ export const commands = {
 	toggleStarter: (playerId: number, options?: InvokeOptions) => __TAURI_INVOKE<TacticsView_Serialize>("toggle_starter", { playerId }, options),
 	/** Restore engine auto-selection for the starting XI. */
 	autoPickLineup: (options?: InvokeOptions) => __TAURI_INVOKE<TacticsView_Serialize>("auto_pick_lineup", undefined, options),
+	/** Set or clear one managed-club player's positional retraining target. */
+	setPlayerRetraining: (playerId: number, targetPosition: PositionView | null, options?: InvokeOptions) => __TAURI_INVOKE<PlayerProfileView_Serialize>("set_player_retraining", { playerId, targetPosition }, options),
 	/** Every loaded league, for the table and fixture switchers. */
 	getLeagues: (options?: InvokeOptions) => __TAURI_INVOKE<LeagueSummaryView[]>("get_leagues", undefined, options),
 	/** Current-season fixtures for one league. */
@@ -1203,6 +1205,8 @@ export type DepthChartCandidateView_Deserialize = {
 	isNatural: boolean,
 	isSecondary: boolean,
 	outOfPosition: boolean,
+	retrainingPosition?: string | null,
+	retrainingProgress: number,
 	starterElsewhere?: string | null,
 };
 
@@ -1220,6 +1224,8 @@ export type DepthChartCandidateView_Serialize = {
 	isNatural: boolean,
 	isSecondary: boolean,
 	outOfPosition: boolean,
+	retrainingPosition: string | null,
+	retrainingProgress: number,
 	starterElsewhere: string | null,
 };
 
@@ -1736,7 +1742,7 @@ export type InboxItemView_Serialize = {
 	read: boolean,
 };
 
-export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "transfer_news" | "scouting_report" | "season_review" | "season_awards" | "monthly_awards" | "facility_update" | "academy_update" | "staff_news" | "identity_review" | "sponsor_offer" | "cup_roundup" | "club_record" | "match_milestones" | "matchday_preview";
+export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "transfer_news" | "scouting_report" | "season_review" | "season_awards" | "monthly_awards" | "facility_update" | "academy_update" | "staff_news" | "identity_review" | "sponsor_offer" | "cup_roundup" | "club_record" | "match_milestones" | "matchday_preview" | "player_development";
 
 export type InjuryView = {
 	severity: string,
@@ -2739,6 +2745,7 @@ export type PlayerProfileView_Deserialize = {
 	developmentNote?: string | null,
 	monthlyAwardCount: number,
 	latestMonthlyAward?: string | null,
+	retraining: PlayerRetrainingView_Deserialize,
 };
 
 export type PlayerProfileView_Serialize = {
@@ -2759,6 +2766,34 @@ export type PlayerProfileView_Serialize = {
 	developmentNote: string | null,
 	monthlyAwardCount: number,
 	latestMonthlyAward: string | null,
+	retraining: PlayerRetrainingView_Serialize,
+};
+
+export type PlayerRetrainingOptionView = {
+	position: string,
+	positionLabel: string,
+	tier: string,
+	tierLabel: string,
+	multiplier: number | null,
+	estimatedWeeks: number,
+};
+
+export type PlayerRetrainingView = PlayerRetrainingView_Serialize | PlayerRetrainingView_Deserialize;
+
+export type PlayerRetrainingView_Deserialize = {
+	targetPosition?: string | null,
+	targetPositionLabel?: string | null,
+	progress: number,
+	estimatedWeeksRemaining?: number | null,
+	options: PlayerRetrainingOptionView[],
+};
+
+export type PlayerRetrainingView_Serialize = {
+	targetPosition: string | null,
+	targetPositionLabel: string | null,
+	progress: number,
+	estimatedWeeksRemaining: number | null,
+	options: PlayerRetrainingOptionView[],
 };
 
 /**  Full Player Search filter payload shared with the Tauri command. */
@@ -2821,8 +2856,14 @@ export type PlayerSummaryView_Deserialize = {
 	nation: string,
 	nationId: number,
 	position: string,
+	naturalPosition: string,
 	positionLabel: string,
 	positionGroup: string,
+	secondaryPositions: string[],
+	/**  Shared familiarity lookup for every position, so the UI never re-implements rules. */
+	familiarityProfile: PositionFamiliarityView[],
+	retrainingPosition?: string | null,
+	retrainingProgress: number,
 	age: number,
 	squadNumber?: number | null,
 	morale: number,
@@ -2884,8 +2925,14 @@ export type PlayerSummaryView_Serialize = {
 	nation: string,
 	nationId: number,
 	position: string,
+	naturalPosition: string,
 	positionLabel: string,
 	positionGroup: string,
+	secondaryPositions: string[],
+	/**  Shared familiarity lookup for every position, so the UI never re-implements rules. */
+	familiarityProfile: PositionFamiliarityView[],
+	retrainingPosition: string | null,
+	retrainingProgress: number,
 	age: number,
 	squadNumber: number | null,
 	morale: number,
@@ -2937,6 +2984,15 @@ export type PlayerSummaryView_Serialize = {
 	/**  Contract expiry bucket relative to the current game date. */
 	contractExpiry: ContractExpiryStatusView,
 };
+
+export type PositionFamiliarityView = {
+	slot: string,
+	tier: string,
+	tierLabel: string,
+	multiplier: number | null,
+};
+
+export type PositionView = "GK" | "DC" | "DL" | "DR" | "DM" | "MC" | "AM" | "AML" | "AMR" | "ST";
 
 export type RecruitmentPriorityView = {
 	group: string,
@@ -3417,6 +3473,13 @@ export type TacticsSlotView_Deserialize = {
 	/**  `0` left, `1` centre, `2` right. */
 	lane: number,
 	playerId?: number | null,
+	/**  Natural position of the assigned player, if any. */
+	playerPosition?: string | null,
+	secondaryPositions: string[],
+	/**  Shared familiarity tier/multiplier for this player in this slot. */
+	familiarityTier?: string | null,
+	familiarityTierLabel?: string | null,
+	familiarityMultiplier?: number | null,
 };
 
 export type TacticsSlotView_Serialize = {
@@ -3429,6 +3492,13 @@ export type TacticsSlotView_Serialize = {
 	/**  `0` left, `1` centre, `2` right. */
 	lane: number,
 	playerId: number | null,
+	/**  Natural position of the assigned player, if any. */
+	playerPosition: string | null,
+	secondaryPositions: string[],
+	/**  Shared familiarity tier/multiplier for this player in this slot. */
+	familiarityTier: string | null,
+	familiarityTierLabel: string | null,
+	familiarityMultiplier: number | null,
 };
 
 export type TacticsView = TacticsView_Serialize | TacticsView_Deserialize;
@@ -3441,6 +3511,9 @@ export type TacticsView_Deserialize = {
 	starters: number[],
 	slots: TacticsSlotView_Deserialize[],
 	bench: number[],
+	identityPresetLabel: string,
+	tacticalFitScore: number,
+	tacticalFitLabel: string,
 };
 
 export type TacticsView_Serialize = {
@@ -3451,6 +3524,9 @@ export type TacticsView_Serialize = {
 	starters: number[],
 	slots: TacticsSlotView_Serialize[],
 	bench: number[],
+	identityPresetLabel: string,
+	tacticalFitScore: number,
+	tacticalFitLabel: string,
 };
 
 export type TicketPolicyImpactView = {
