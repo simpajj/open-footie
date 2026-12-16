@@ -80,6 +80,10 @@ export const commands = {
 	submitTransferBid: (request: TransferBidRequest, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("submit_transfer_bid", { request }, options),
 	/** Accept the single counter-offer attached to a negotiation. */
 	acceptTransferCounter: (negotiationId: number, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("accept_transfer_counter", { negotiationId }, options),
+	/** Advance transfer deadline day to the next countdown beat. */
+	advanceDeadlineBeat: (options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("advance_deadline_beat", undefined, options),
+	/** Skip the remaining deadline-day beats and close the transfer window. */
+	skipTransferDeadline: (options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("skip_transfer_deadline", undefined, options),
 	/** Accept or reject an incoming AI bid for one of the user's players. */
 	respondTransferOffer: (request: TransferOfferResponse, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("respond_transfer_offer", { request }, options),
 	/** Transfer-list or unlist one of the user's players. */
@@ -133,7 +137,7 @@ export const commands = {
 	/** Player, club, and league name search for the global command palette. */
 	searchWorld: (query: string, limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<WorldSearchResultView[]>("search_world", { query, limit }, options),
 	/** Top scorers, assisters, and rated players for one division. */
-	getLeagueLeaders: (leagueId: number, options?: InvokeOptions) => __TAURI_INVOKE<LeagueLeadersView>("get_league_leaders", { leagueId }, options),
+	getLeagueLeaders: (leagueId: number, options?: InvokeOptions) => __TAURI_INVOKE<LeagueLeadersView_Serialize>("get_league_leaders", { leagueId }, options),
 	/** Complete player stat table for one division. */
 	getLeaguePlayerStats: (leagueId: number, options?: InvokeOptions) => __TAURI_INVOKE<LeaguePlayerStatRowView[]>("get_league_player_stats", { leagueId }, options),
 	/** Accumulated club match stats for one division. */
@@ -146,6 +150,8 @@ export const commands = {
 	setTicketPricing: (policy: string, options?: InvokeOptions) => __TAURI_INVOKE<ClubFinanceSummaryView>("set_ticket_pricing", { policy }, options),
 	/** Club facilities, backroom staff, and the available staff market. */
 	getClubOperations: (clubId: number, options?: InvokeOptions) => __TAURI_INVOKE<ClubOperationsView_Serialize>("get_club_operations", { clubId }, options),
+	/** One staff member's profile by id. */
+	getStaff: (staffId: number, options?: InvokeOptions) => __TAURI_INVOKE<StaffView_Serialize>("get_staff", { staffId }, options),
 	/** Free agents and poachable staff, optionally filtered by role or name. */
 	getAvailableStaff: (role: StaffRoleView | null, query: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StaffView_Serialize[]>("get_available_staff", { role, query }, options),
 	/** Hire or replace a staff member. Poaching pays a small compensation fee. */
@@ -326,6 +332,24 @@ export type AppStatus_Serialize = {
 	message: string,
 	engine: EngineStatus_Serialize,
 	database: DatabaseStatus,
+};
+
+export type AttributeDeltaView = {
+	finishing: number,
+	passing: number,
+	dribbling: number,
+	tackling: number,
+	marking: number,
+	crossing: number,
+	goalkeeping: number,
+	decisions: number,
+	vision: number,
+	composure: number,
+	workRate: number,
+	leadership: number,
+	pace: number,
+	stamina: number,
+	strength: number,
 };
 
 export type AttributeView = {
@@ -1095,6 +1119,66 @@ export type DatabaseStatus = {
 	upToDate: boolean,
 };
 
+export type DeadlineDayView = DeadlineDayView_Serialize | DeadlineDayView_Deserialize;
+
+export type DeadlineDayView_Deserialize = {
+	dateIso: string,
+	beat: number,
+	timeLabel: string,
+	statusLabel: string,
+	active: boolean,
+	closed: boolean,
+	incomingOffers: number,
+	feed: DeadlineFeedEntryView_Deserialize[],
+};
+
+export type DeadlineDayView_Serialize = {
+	dateIso: string,
+	beat: number,
+	timeLabel: string,
+	statusLabel: string,
+	active: boolean,
+	closed: boolean,
+	incomingOffers: number,
+	feed: DeadlineFeedEntryView_Serialize[],
+};
+
+export type DeadlineFeedEntryView = DeadlineFeedEntryView_Serialize | DeadlineFeedEntryView_Deserialize;
+
+export type DeadlineFeedEntryView_Deserialize = {
+	beat: number,
+	timeLabel: string,
+	kind: string,
+	headline: string,
+	detail: string,
+	playerId?: number | null,
+	playerName?: string | null,
+	fromClubId?: number | null,
+	fromClubName?: string | null,
+	toClubId?: number | null,
+	toClubName?: string | null,
+	fee: number,
+	value?: number | null,
+	discountPercent?: number | null,
+};
+
+export type DeadlineFeedEntryView_Serialize = {
+	beat: number,
+	timeLabel: string,
+	kind: string,
+	headline: string,
+	detail: string,
+	playerId: number | null,
+	playerName: string | null,
+	fromClubId: number | null,
+	fromClubName: string | null,
+	toClubId: number | null,
+	toClubName: string | null,
+	fee: number,
+	value: number | null,
+	discountPercent: number | null,
+};
+
 export type DepthChartCandidateView = DepthChartCandidateView_Serialize | DepthChartCandidateView_Deserialize;
 
 export type DepthChartCandidateView_Deserialize = {
@@ -1230,7 +1314,7 @@ export type EngineStatus_Serialize = {
 	unreadInbox: number,
 };
 
-export type EntityKindView = "player" | "club" | "match";
+export type EntityKindView = "player" | "club" | "match" | "staff";
 
 export type ExportCurrentWorldPackRequest = {
 	/**  Directory that receives the five JSON files. */
@@ -1642,7 +1726,7 @@ export type InboxItemView_Serialize = {
 	read: boolean,
 };
 
-export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "transfer_news" | "scouting_report" | "season_review" | "season_awards" | "facility_update" | "academy_update" | "staff_news" | "identity_review" | "sponsor_offer" | "cup_roundup" | "club_record" | "match_milestones" | "matchday_preview";
+export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "transfer_news" | "scouting_report" | "season_review" | "season_awards" | "monthly_awards" | "facility_update" | "academy_update" | "staff_news" | "identity_review" | "sponsor_offer" | "cup_roundup" | "club_record" | "match_milestones" | "matchday_preview";
 
 export type InjuryView = {
 	severity: string,
@@ -1714,13 +1798,26 @@ export type LeagueLeaderView = {
 	secondary: string,
 };
 
-export type LeagueLeadersView = {
+export type LeagueLeadersView = LeagueLeadersView_Serialize | LeagueLeadersView_Deserialize;
+
+export type LeagueLeadersView_Deserialize = {
 	leagueId: number,
 	leagueName: string,
 	seasonLabel: string,
 	topScorers: LeagueLeaderView[],
 	topAssists: LeagueLeaderView[],
 	topRated: LeagueLeaderView[],
+	monthlyAward?: MonthlyAwardsView_Deserialize | null,
+};
+
+export type LeagueLeadersView_Serialize = {
+	leagueId: number,
+	leagueName: string,
+	seasonLabel: string,
+	topScorers: LeagueLeaderView[],
+	topAssists: LeagueLeaderView[],
+	topRated: LeagueLeaderView[],
+	monthlyAward: MonthlyAwardsView_Serialize | null,
 };
 
 export type LeaguePlayerStatRowView = {
@@ -2353,6 +2450,54 @@ export type MatchTeamStatsView = {
 	redCards: number,
 };
 
+export type MonthlyAwardsView = MonthlyAwardsView_Serialize | MonthlyAwardsView_Deserialize;
+
+export type MonthlyAwardsView_Deserialize = {
+	monthLabel: string,
+	year: number,
+	month: number,
+	playerOfMonth?: MonthlyPlayerAwardView_Deserialize | null,
+	playerShortlist: MonthlyPlayerAwardView_Deserialize[],
+	managerOfMonth?: MonthlyManagerAwardView | null,
+	managerRunnerUp?: MonthlyManagerAwardView | null,
+};
+
+export type MonthlyAwardsView_Serialize = {
+	monthLabel: string,
+	year: number,
+	month: number,
+	playerOfMonth: MonthlyPlayerAwardView_Serialize | null,
+	playerShortlist: MonthlyPlayerAwardView_Serialize[],
+	managerOfMonth: MonthlyManagerAwardView | null,
+	managerRunnerUp: MonthlyManagerAwardView | null,
+};
+
+export type MonthlyManagerAwardView = {
+	clubId: number,
+	clubName: string,
+	detail: string,
+};
+
+export type MonthlyPlayerAwardView = MonthlyPlayerAwardView_Serialize | MonthlyPlayerAwardView_Deserialize;
+
+export type MonthlyPlayerAwardView_Deserialize = {
+	playerId: number,
+	playerName: string,
+	clubId?: number | null,
+	clubName: string,
+	detail: string,
+	goals: number,
+};
+
+export type MonthlyPlayerAwardView_Serialize = {
+	playerId: number,
+	playerName: string,
+	clubId: number | null,
+	clubName: string,
+	detail: string,
+	goals: number,
+};
+
 export type NationOptionView = {
 	id: number,
 	name: string,
@@ -2578,6 +2723,12 @@ export type PlayerProfileView_Deserialize = {
 	identityFit: IdentityFitView,
 	history: PlayerCareerSeasonView_Deserialize[],
 	honors: PlayerCareerHonorView[],
+	/**  Exact per-attribute change against the season snapshot. */
+	attributeDeltas: AttributeDeltaView,
+	/**  Development explanation for managed players. */
+	developmentNote?: string | null,
+	monthlyAwardCount: number,
+	latestMonthlyAward?: string | null,
 };
 
 export type PlayerProfileView_Serialize = {
@@ -2592,6 +2743,12 @@ export type PlayerProfileView_Serialize = {
 	identityFit: IdentityFitView,
 	history: PlayerCareerSeasonView_Serialize[],
 	honors: PlayerCareerHonorView[],
+	/**  Exact per-attribute change against the season snapshot. */
+	attributeDeltas: AttributeDeltaView,
+	/**  Development explanation for managed players. */
+	developmentNote: string | null,
+	monthlyAwardCount: number,
+	latestMonthlyAward: string | null,
 };
 
 export type PlayerSummaryView = PlayerSummaryView_Serialize | PlayerSummaryView_Deserialize;
@@ -2638,6 +2795,8 @@ export type PlayerSummaryView_Deserialize = {
 	injuryDays?: number | null,
 	starter: boolean,
 	attributes: AttributeView,
+	/**  Sum of all visible attribute changes since the stored snapshot. */
+	attributeChangeTotal: number,
 	/**  `senior` or `academy`. */
 	squadTier: string,
 	youthApps: number,
@@ -2692,6 +2851,8 @@ export type PlayerSummaryView_Serialize = {
 	injuryDays: number | null,
 	starter: boolean,
 	attributes: AttributeView,
+	/**  Sum of all visible attribute changes since the stored snapshot. */
+	attributeChangeTotal: number,
 	/**  `senior` or `academy`. */
 	squadTier: string,
 	youthApps: number,
@@ -3141,7 +3302,7 @@ export type StartLiveMatchRequest_Serialize = {
 	lineup: number[] | null,
 };
 
-export type StopReasonView = "user_match" | "injury_to_starter" | "transfer_offer" | "month_end" | "season_end";
+export type StopReasonView = "user_match" | "injury_to_starter" | "transfer_offer" | "transfer_deadline" | "month_end" | "season_end";
 
 export type TacticalAxesView = {
 	possession: number,
@@ -3264,6 +3425,7 @@ export type TransferMarketView_Deserialize = {
 	scoutingReports: ScoutingReportView_Deserialize[],
 	scoutingNations: ScoutingNationView[],
 	scoutingLeagues: ScoutingLeagueView[],
+	deadline?: DeadlineDayView_Deserialize | null,
 };
 
 export type TransferMarketView_Serialize = {
@@ -3283,6 +3445,7 @@ export type TransferMarketView_Serialize = {
 	scoutingReports: ScoutingReportView_Serialize[],
 	scoutingNations: ScoutingNationView[],
 	scoutingLeagues: ScoutingLeagueView[],
+	deadline: DeadlineDayView_Serialize | null,
 };
 
 export type TransferNegotiationView = TransferNegotiationView_Serialize | TransferNegotiationView_Deserialize;

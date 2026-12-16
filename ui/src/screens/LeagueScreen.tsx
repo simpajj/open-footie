@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 
 import { commands } from "../bindings";
 import { ClubBadge } from "../components/ClubBadge";
@@ -417,19 +418,53 @@ export function LeagueScreen({
     : isDomesticCupSelection
       ? selectedDomesticCup?.name ?? "Domestic Cup"
       : table?.leagueName ?? league?.name ?? "Standings";
-  const headerSubtitle = isContinentalCupSelection
+  const headerSubtitle: ReactNode = isContinentalCupSelection
     ? selectedContinentalCup
-      ? `${cupSeasonLabel} · 16 clubs · 4 groups of 4 · top two advance${
-          selectedContinentalCup.winnerName
-            ? ` · Holder: ${selectedContinentalCup.winnerName}`
-            : ""
-        }`
+      ? (
+          <>
+            {cupSeasonLabel} · 16 clubs · 4 groups of 4 · top two advance
+            {selectedContinentalCup.winnerName ? (
+              <>
+                {" "}· Holder:{" "}
+                {selectedContinentalCup.winnerClubId ? (
+                  <EntityLink
+                    kind="club"
+                    id={selectedContinentalCup.winnerClubId}
+                    label={selectedContinentalCup.winnerName}
+                    onNavigate={onNavigate}
+                    className="font-normal text-muted"
+                  />
+                ) : (
+                  selectedContinentalCup.winnerName
+                )}
+              </>
+            ) : null}
+          </>
+        )
       : "Loading cup format"
     : isDomesticCupSelection
       ? selectedDomesticCup
-        ? `${cupSeasonLabel} · 40 clubs · Tier 1 + Tier 2 knockout${
-            selectedDomesticCup.winnerName ? ` · Winner: ${selectedDomesticCup.winnerName}` : ""
-          }`
+        ? (
+            <>
+              {cupSeasonLabel} · 40 clubs · Tier 1 + Tier 2 knockout
+              {selectedDomesticCup.winnerName ? (
+                <>
+                  {" "}· Winner:{" "}
+                  {selectedDomesticCup.winnerClubId ? (
+                    <EntityLink
+                      kind="club"
+                      id={selectedDomesticCup.winnerClubId}
+                      label={selectedDomesticCup.winnerName}
+                      onNavigate={onNavigate}
+                      className="font-normal text-muted"
+                    />
+                  ) : (
+                    selectedDomesticCup.winnerName
+                  )}
+                </>
+              ) : null}
+            </>
+          )
         : "Loading cup format"
       : table
         ? `${table.seasonLabel} · ${table.rows.length} clubs${
@@ -861,6 +896,13 @@ export function LeagueScreen({
             </div>
           </Panel>
 
+          <MonthlyAwardPanel
+            award={leaders?.monthlyAward ?? null}
+            loading={leaders === null}
+            error={leadersError}
+            onNavigate={onNavigate}
+          />
+
           <LeaderPanel
             title="Top scorers"
             metric="Goals"
@@ -893,6 +935,127 @@ export function LeagueScreen({
       </>
       )}
     </div>
+  );
+}
+
+function MonthlyAwardPanel({
+  award,
+  loading,
+  error,
+  onNavigate,
+}: {
+  award: NonNullable<LeagueLeaders["monthlyAward"]> | null;
+  loading: boolean;
+  error: string | null;
+  onNavigate: Navigate;
+}) {
+  if (!award) {
+    return null;
+  }
+  return (
+    <Panel
+      title="Monthly awards"
+      right={<span className="text-[12px] tabnum text-faint">{award.monthLabel}</span>}
+      bodyClassName="p-2.5"
+      className="shrink-0"
+    >
+      {error ? (
+        <p className="px-1 py-1 text-[13px] text-red-300">{error}</p>
+      ) : loading ? (
+        <p className="px-1 py-1 text-[13px] text-faint">Loading awards…</p>
+      ) : (
+        <div className="flex flex-col gap-2 text-[13px]">
+          {award.playerOfMonth ? (
+            <div>
+              <p className="text-[12px] uppercase tracking-[0.12em] text-faint">
+                Player of the Month
+              </p>
+              <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5">
+                <EntityLink
+                  kind="player"
+                  id={award.playerOfMonth.playerId}
+                  label={award.playerOfMonth.playerName}
+                  onNavigate={onNavigate}
+                  className="text-paper"
+                />
+                <span className="text-faint">·</span>
+                {award.playerOfMonth.clubId ? (
+                  <EntityLink
+                    kind="club"
+                    id={award.playerOfMonth.clubId}
+                    label={award.playerOfMonth.clubName}
+                    onNavigate={onNavigate}
+                    className="text-muted"
+                  />
+                ) : (
+                  <span className="text-muted">{award.playerOfMonth.clubName}</span>
+                )}
+              </div>
+              <p className="mt-0.5 text-[12px] text-emerald-300/90">
+                {award.playerOfMonth.detail}
+              </p>
+              {award.playerShortlist.length > 1 ? (
+                <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-faint">
+                  <span>Shortlist:</span>
+                  {award.playerShortlist.slice(1).map((player) => (
+                    <span key={player.playerId} className="inline-flex items-center gap-1">
+                      <EntityLink
+                        kind="player"
+                        id={player.playerId}
+                        label={player.playerName}
+                        onNavigate={onNavigate}
+                      />
+                      {player.clubId ? (
+                        <EntityLink
+                          kind="club"
+                          id={player.clubId}
+                          label={`(${player.clubName})`}
+                          onNavigate={onNavigate}
+                          className="text-faint"
+                        />
+                      ) : (
+                        <span>({player.clubName})</span>
+                      )}
+                    </span>
+                  ))}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          {award.managerOfMonth ? (
+            <div className="border-t border-line pt-1.5">
+              <p className="text-[12px] uppercase tracking-[0.12em] text-faint">
+                Manager of the Month
+              </p>
+              <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5">
+                <EntityLink
+                  kind="club"
+                  id={award.managerOfMonth.clubId}
+                  label={award.managerOfMonth.clubName}
+                  onNavigate={onNavigate}
+                  className="text-paper"
+                />
+                {award.managerRunnerUp ? (
+                  <span className="inline-flex items-center gap-1 text-[12px] text-faint">
+                    · Runner-up:{" "}
+                    <EntityLink
+                      kind="club"
+                      id={award.managerRunnerUp.clubId}
+                      label={award.managerRunnerUp.clubName}
+                      onNavigate={onNavigate}
+                      className="text-faint"
+                    />
+                  </span>
+                ) : null}
+              </div>
+              <p className="mt-0.5 text-[12px] text-amber-300/90">
+                {award.managerOfMonth.detail}
+              </p>
+            </div>
+          ) : null}
+        </div>
+      )}
+    </Panel>
   );
 }
 
@@ -957,7 +1120,14 @@ function LeaderPanel({
                     className="block truncate text-[13px] text-paper"
                   />
                   <p className="truncate text-[12px] text-faint">
-                    {leader.clubName} · {leader.secondary}
+                    <EntityLink
+                      kind="club"
+                      id={leader.clubId}
+                      label={leader.clubName}
+                      onNavigate={onNavigate}
+                      className="font-normal text-faint"
+                    />{" "}
+                    · {leader.secondary}
                   </p>
                 </div>
                 <span className="text-[12px] font-semibold tabnum text-emerald-300">

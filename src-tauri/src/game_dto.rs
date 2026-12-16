@@ -159,6 +159,7 @@ pub enum StopReasonView {
     UserMatch,
     InjuryToStarter,
     TransferOffer,
+    TransferDeadline,
     MonthEnd,
     SeasonEnd,
 }
@@ -169,6 +170,7 @@ impl From<StopReason> for StopReasonView {
             StopReason::UserMatch => Self::UserMatch,
             StopReason::InjuryToStarter => Self::InjuryToStarter,
             StopReason::TransferOffer => Self::TransferOffer,
+            StopReason::TransferDeadline => Self::TransferDeadline,
             StopReason::MonthEnd => Self::MonthEnd,
             StopReason::SeasonEnd => Self::SeasonEnd,
         }
@@ -236,6 +238,7 @@ pub enum InboxKindView {
     ScoutingReport,
     SeasonReview,
     SeasonAwards,
+    MonthlyAwards,
     FacilityUpdate,
     AcademyUpdate,
     StaffNews,
@@ -260,6 +263,7 @@ impl From<InboxKind> for InboxKindView {
             InboxKind::ScoutingReport => Self::ScoutingReport,
             InboxKind::SeasonReview => Self::SeasonReview,
             InboxKind::SeasonAwards => Self::SeasonAwards,
+            InboxKind::MonthlyAwards => Self::MonthlyAwards,
             InboxKind::FacilityUpdate => Self::FacilityUpdate,
             InboxKind::AcademyUpdate => Self::AcademyUpdate,
             InboxKind::StaffNews => Self::StaffNews,
@@ -279,6 +283,7 @@ pub enum EntityKindView {
     Player,
     Club,
     Match,
+    Staff,
 }
 
 impl From<EntityKind> for EntityKindView {
@@ -287,6 +292,7 @@ impl From<EntityKind> for EntityKindView {
             EntityKind::Player => Self::Player,
             EntityKind::Club => Self::Club,
             EntityKind::Match => Self::Match,
+            EntityKind::Staff => Self::Staff,
         }
     }
 }
@@ -631,6 +637,79 @@ pub struct LeagueLeaderView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct MonthlyPlayerAwardView {
+    pub player_id: u32,
+    pub player_name: String,
+    pub club_id: Option<u32>,
+    pub club_name: String,
+    pub detail: String,
+    pub goals: u16,
+}
+
+impl From<sim_core::MonthlyPlayerAward> for MonthlyPlayerAwardView {
+    fn from(award: sim_core::MonthlyPlayerAward) -> Self {
+        Self {
+            player_id: award.player_id,
+            player_name: award.player_name,
+            club_id: award.club_id,
+            club_name: award.club_name,
+            detail: award.detail,
+            goals: award.goals,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MonthlyManagerAwardView {
+    pub club_id: u32,
+    pub club_name: String,
+    pub detail: String,
+}
+
+impl From<sim_core::MonthlyManagerAward> for MonthlyManagerAwardView {
+    fn from(award: sim_core::MonthlyManagerAward) -> Self {
+        Self {
+            club_id: award.club_id,
+            club_name: award.club_name,
+            detail: award.detail,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MonthlyAwardsView {
+    pub month_label: String,
+    pub year: u16,
+    pub month: u8,
+    pub player_of_month: Option<MonthlyPlayerAwardView>,
+    pub player_shortlist: Vec<MonthlyPlayerAwardView>,
+    pub manager_of_month: Option<MonthlyManagerAwardView>,
+    pub manager_runner_up: Option<MonthlyManagerAwardView>,
+}
+
+impl From<&sim_core::MonthlyAwards> for MonthlyAwardsView {
+    fn from(awards: &sim_core::MonthlyAwards) -> Self {
+        Self {
+            month_label: awards.month_label.clone(),
+            year: awards.year,
+            month: awards.month,
+            player_of_month: awards.player_of_month.clone().map(Into::into),
+            player_shortlist: awards
+                .player_shortlist
+                .iter()
+                .cloned()
+                .map(Into::into)
+                .collect(),
+            manager_of_month: awards.manager_of_month.clone().map(Into::into),
+            manager_runner_up: awards.manager_runner_up.clone().map(Into::into),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct LeagueLeadersView {
     pub league_id: u32,
     pub league_name: String,
@@ -638,6 +717,7 @@ pub struct LeagueLeadersView {
     pub top_scorers: Vec<LeagueLeaderView>,
     pub top_assists: Vec<LeagueLeaderView>,
     pub top_rated: Vec<LeagueLeaderView>,
+    pub monthly_award: Option<MonthlyAwardsView>,
 }
 
 /// One line of the season-to-date cash-flow estimate.

@@ -14,6 +14,10 @@ use crate::{ClubId, FixtureId, GameDate, PlayerId};
 /// Inbox growth is capped so a five-season career cannot quietly balloon a save.
 pub const MAX_INBOX_ITEMS: usize = 250;
 
+/// Most linked entities one story can carry. Long enough to link every club or
+/// player named in a round-up, still bounded.
+pub const MAX_INBOX_ENTITIES: usize = 16;
+
 /// The kind of story. The UI can use this for an icon or a filter chip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -28,6 +32,7 @@ pub enum InboxKind {
     ScoutingReport,
     SeasonReview,
     SeasonAwards,
+    MonthlyAwards,
     FacilityUpdate,
     AcademyUpdate,
     StaffNews,
@@ -46,6 +51,7 @@ pub enum EntityKind {
     Player,
     Club,
     Match,
+    Staff,
 }
 
 /// A clickable entity reference. The label is display sugar; the id is the
@@ -77,6 +83,14 @@ impl InboxEntity {
     pub fn match_item(id: FixtureId, label: impl Into<String>) -> Self {
         Self {
             kind: EntityKind::Match,
+            id,
+            label: label.into(),
+        }
+    }
+
+    pub fn staff(id: u32, label: impl Into<String>) -> Self {
+        Self {
+            kind: EntityKind::Staff,
             id,
             label: label.into(),
         }
@@ -214,7 +228,7 @@ impl InboxItem {
         if self.body.iter().any(|line| line.trim().is_empty()) {
             return Err(format!("inbox item {} has an empty body line", self.id));
         }
-        if self.entities.len() > 6 {
+        if self.entities.len() > MAX_INBOX_ENTITIES {
             return Err(format!(
                 "inbox item {} carries {} entities; keep it scannable",
                 self.id,

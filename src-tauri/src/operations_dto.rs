@@ -313,6 +313,16 @@ fn staff_view(game: &Game, member: &sim_core::Staff) -> StaffView {
     }
 }
 
+/// Look up one staff member by id for the staff profile screen.
+pub fn staff_profile(game: &Game, staff_id: u32) -> Result<StaffView, String> {
+    game.world
+        .staff
+        .iter()
+        .find(|member| member.id == staff_id)
+        .map(|member| staff_view(game, member))
+        .ok_or_else(|| format!("staff member {staff_id} does not exist"))
+}
+
 fn available_staff(game: &Game, club_id: ClubId) -> Vec<StaffView> {
     let mut staff: Vec<StaffView> = game
         .world

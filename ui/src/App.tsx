@@ -50,6 +50,7 @@ import { PlayerScreen } from "./screens/PlayerScreen";
 import { PreMatchScreen } from "./screens/PreMatchScreen";
 import { SearchScreen } from "./screens/SearchScreen";
 import { SquadScreen } from "./screens/SquadScreen";
+import { StaffScreen } from "./screens/StaffScreen";
 import { TitleScreen } from "./screens/TitleScreen";
 
 const TAURI_AVAILABLE =
@@ -59,6 +60,7 @@ const STOP_LABELS: Record<NonNullable<AdvanceReport["stop"]>, string> = {
   user_match: "Matchday",
   injury_to_starter: "Injury",
   transfer_offer: "Transfer offer",
+  transfer_deadline: "Deadline day",
   month_end: "Board review",
   season_end: "Season complete",
 };
@@ -350,6 +352,28 @@ export default function App() {
     });
   }, [advancing, stopRequested]);
 
+  const advanceDeadlineBeat = useCallback(async () => {
+    try {
+      const next = await commands.advanceDeadlineBeat();
+      setMarket(next);
+      setError(null);
+      await refreshGame();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, [refreshGame]);
+
+  const skipDeadlineDay = useCallback(async () => {
+    try {
+      const next = await commands.skipTransferDeadline();
+      setMarket(next);
+      setError(null);
+      await refreshGame();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, [refreshGame]);
+
   const unread = inbox.filter((item) => !item.read).length;
   const engine = status?.engine;
   const editorEnabled = engine?.editorEnabled ?? false;
@@ -379,6 +403,8 @@ export default function App() {
       (market.offers.length > 0 ||
         market.negotiations.some((negotiation) => negotiation.status === "countered")),
   );
+  const deadline = market?.deadline ?? null;
+  const deadlineActive = Boolean(deadline && !deadline.closed);
 
   const returnToMatch = Boolean(activeMatch && !inLiveMatch);
   const activeMatchLabel =
@@ -395,11 +421,13 @@ export default function App() {
           ? "Action required"
           : pendingFixture
             ? "Matchday · Kick Off"
-            : nextFixture && engine
-              ? `Continue · Next: ${nextFixture.homeClubId === engine.clubId ? nextFixture.awayName : nextFixture.homeName} (${
-                  nextFixture.homeClubId === engine.clubId ? "H" : "A"
-                }) in ${daysBetween(engine.dateIso, nextFixture.dateIso)}d`
-              : "Continue";
+            : deadlineActive
+              ? `Deadline Day · ${deadline?.timeLabel ?? "09:00"}`
+              : nextFixture && engine
+                ? `Continue · Next: ${nextFixture.homeClubId === engine.clubId ? nextFixture.awayName : nextFixture.homeName} (${
+                    nextFixture.homeClubId === engine.clubId ? "H" : "A"
+                  }) in ${daysBetween(engine.dateIso, nextFixture.dateIso)}d`
+                : "Continue";
 
   const onContinue = () => {
     if (inLiveMatch) return;
@@ -414,6 +442,10 @@ export default function App() {
     }
     if (pendingFixture) {
       push({ kind: "pre_match", fixtureId: pendingFixture.id });
+      return;
+    }
+    if (deadlineActive) {
+      push({ kind: "search", tab: "centre" });
       return;
     }
     void advance();
@@ -577,7 +609,7 @@ export default function App() {
       ? "squad"
       : route.kind === "match" || route.kind === "live" || route.kind === "pre_match"
         ? "fixtures"
-        : route.kind === "finances"
+        : route.kind === "finances" || route.kind === "staff"
           ? "club_ops"
           : route.kind;
 
@@ -817,6 +849,8 @@ export default function App() {
             }}
           />
         );
+      case "staff":
+        return <StaffScreen staffId={route.staffId} onNavigate={push} />;
       case "match":
         return <MatchScreen fixtureId={route.fixtureId} onNavigate={push} />;
       case "pre_match":
@@ -945,6 +979,22 @@ export default function App() {
         </div>
 
         <div className="ml-auto flex shrink-0 items-center gap-2">
+          {deadline ? (
+            <button
+              type="button"
+              onClick={() => push({ kind: "search", tab: "centre" })}
+              title="Open Transfer Deadline Day"
+              className={cn(
+                "hidden h-8 items-center gap-1.5 rounded-md border px-2.5 text-[12px] font-semibold sm:inline-flex",
+                deadline.closed
+                  ? "border-line bg-ink-850 text-muted"
+                  : "border-amber-400/45 bg-amber-400/10 text-amber-300 hover:bg-amber-400/20",
+              )}
+            >
+              <span className="tabnum">{deadline.timeLabel}</span>
+              <span>{deadline.closed ? "Window closed" : "Deadline Day"}</span>
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
@@ -992,6 +1042,64 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {deadline ? (
+        <div
+          className={cn(
+            "flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2 text-[13px]",
+            deadline.closed
+              ? "border-line bg-ink-900/60"
+              : "border-amber-400/25 bg-amber-400/[0.06]",
+          )}
+        >
+          <span
+            className={cn(
+              "inline-flex h-[22px] items-center rounded border px-2 text-[12px] font-semibold",
+              deadline.closed
+                ? "border-line bg-ink-800 text-muted"
+                : "border-amber-400/40 bg-amber-400/12 text-amber-300",
+            )}
+          >
+            Transfer Deadline Day
+          </span>
+          <span className="tabnum text-paper">{deadline.timeLabel}</span>
+          <span className={deadline.closed ? "text-muted" : "text-amber-300"}>
+            {deadline.statusLabel}
+          </span>
+          <span className="text-faint">
+            {deadline.feed.length} update{deadline.feed.length === 1 ? "" : "s"}
+          </span>
+          {deadline.incomingOffers > 0 ? (
+            <span className="text-amber-300">{deadline.incomingOffers} bid{deadline.incomingOffers === 1 ? "" : "s"} waiting</span>
+          ) : null}
+          {!deadline.closed ? (
+            <div className="ml-auto flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void advanceDeadlineBeat()}
+                className="h-7 rounded border border-amber-400/40 bg-amber-400/10 px-2 text-[13px] font-medium text-amber-300 hover:bg-amber-400/20"
+              >
+                Advance to Next Beat
+              </button>
+              <button
+                type="button"
+                onClick={() => void skipDeadlineDay()}
+                className="h-7 rounded border border-line bg-ink-850 px-2 text-[13px] text-muted hover:bg-ink-800 hover:text-paper"
+              >
+                Skip Deadline Day
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => push({ kind: "search", tab: "centre" })}
+              className="ml-auto text-[13px] text-emerald-300 hover:text-emerald-200"
+            >
+              Open Transfer Centre
+            </button>
+          )}
+        </div>
+      ) : null}
 
       {lastReport ? (
         <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line bg-ink-900/60 px-4 py-2 text-[13px]">

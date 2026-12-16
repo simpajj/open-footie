@@ -43,7 +43,9 @@ pub use analytics::{
     IdentityMatchLogEntry, PlayerIdentityAudit, RecruitmentPriority, SquadAgeProfile,
     UnitAttributeExpectation, UnitReadiness, WageEfficiencyPlayer, WageEfficiencySummary,
 };
-pub use attributes::{Attributes, HiddenAttributes, PlayerArchetype, Position, PositionGroup};
+pub use attributes::{
+    AttributeDeltas, Attributes, HiddenAttributes, PlayerArchetype, Position, PositionGroup,
+};
 pub use career::{
     AdvanceReport, CareerError, DayReport, Game, InjuryStatus, LiveMatchSetup, MatchDetail,
     MatchIdentityPulsePair, MatchKeyEventRecord, MatchSummary, MatchTeamDetail, NewGameConfig,
@@ -88,12 +90,13 @@ pub use identity::{
 };
 pub use inbox::{
     format_scorer_summary, group_goal_scorers, EntityKind, GroupedGoalScorer, InboxEntity,
-    InboxItem, InboxKind, MAX_INBOX_ITEMS,
+    InboxItem, InboxKind, MAX_INBOX_ENTITIES, MAX_INBOX_ITEMS,
 };
 pub use market::{
-    club_tier, contract_demand, in_transfer_window, percentile_f64, percentile_i64, player_value,
-    AwardWinner, DealLine, SeasonAwards, SeasonEconomyReport, SquadRole, SquadShape, TierBalance,
-    TransferKind, TransferRecord,
+    club_tier, contract_demand, deadline_time_label, in_transfer_window, percentile_f64,
+    percentile_i64, player_value, transfer_deadline_day, AwardWinner, DeadlineDayState,
+    DeadlineFeedEntry, DeadlineFeedKind, DealLine, SeasonAwards, SeasonEconomyReport, SquadRole,
+    SquadShape, TierBalance, TransferKind, TransferRecord, DEADLINE_BEATS, DEADLINE_CLOSED_BEAT,
 };
 pub use match_engine::{
     season_soak, simulate_match, CardReason, Commentary, EventContext, Formation, FormationLine,
@@ -126,8 +129,9 @@ pub use scouting::{
 };
 pub use stats::{
     league_club_stats, league_player_stats, match_attendance, ClubSeasonStats, LeagueClubStatLine,
-    LeaguePlayerStatLine, LeagueTable, LeagueTableRow, PlayerCareerHonor, PlayerCareerSeason,
-    PlayerMatchRating, PlayerSeasonStats, TopScorer,
+    LeaguePlayerStatLine, LeagueTable, LeagueTableRow, MonthlyAwards, MonthlyManagerAward,
+    MonthlyPlayerAward, PlayerCareerHonor, PlayerCareerSeason, PlayerMatchRating,
+    PlayerSeasonStats, TopScorer,
 };
 pub use visual::{
     contrast_ratio, derive_club_visual_identity, derive_club_visual_identity_with_name,

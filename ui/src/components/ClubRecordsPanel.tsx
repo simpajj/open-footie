@@ -134,12 +134,31 @@ export function ClubRecordsPanel({
       >
         {records.recordTransferPaid ? (
           <>
-            <span>{records.recordTransferPaid.playerName}</span>
+            {records.recordTransferPaid.playerId ? (
+              <EntityLink
+                kind="player"
+                id={records.recordTransferPaid.playerId}
+                label={records.recordTransferPaid.playerName}
+                onNavigate={onNavigate}
+              />
+            ) : (
+              <span>{records.recordTransferPaid.playerName}</span>
+            )}
             <span className="ml-1.5 tabnum text-gold">
               {formatMoney(records.recordTransferPaid.fee)}
             </span>
             <span className="ml-1.5 text-[12px] text-faint">
-              from {records.recordTransferPaid.counterpartyClubName}
+              from{" "}
+              {records.recordTransferPaid.counterpartyClubId ? (
+                <EntityLink
+                  kind="club"
+                  id={records.recordTransferPaid.counterpartyClubId}
+                  label={records.recordTransferPaid.counterpartyClubName}
+                  onNavigate={onNavigate}
+                />
+              ) : (
+                records.recordTransferPaid.counterpartyClubName
+              )}
             </span>
           </>
         ) : (
@@ -153,12 +172,31 @@ export function ClubRecordsPanel({
       >
         {records.recordTransferReceived ? (
           <>
-            <span>{records.recordTransferReceived.playerName}</span>
+            {records.recordTransferReceived.playerId ? (
+              <EntityLink
+                kind="player"
+                id={records.recordTransferReceived.playerId}
+                label={records.recordTransferReceived.playerName}
+                onNavigate={onNavigate}
+              />
+            ) : (
+              <span>{records.recordTransferReceived.playerName}</span>
+            )}
             <span className="ml-1.5 tabnum text-gold">
               {formatMoney(records.recordTransferReceived.fee)}
             </span>
             <span className="ml-1.5 text-[12px] text-faint">
-              to {records.recordTransferReceived.counterpartyClubName}
+              to{" "}
+              {records.recordTransferReceived.counterpartyClubId ? (
+                <EntityLink
+                  kind="club"
+                  id={records.recordTransferReceived.counterpartyClubId}
+                  label={records.recordTransferReceived.counterpartyClubName}
+                  onNavigate={onNavigate}
+                />
+              ) : (
+                records.recordTransferReceived.counterpartyClubName
+              )}
             </span>
           </>
         ) : (
@@ -192,7 +230,13 @@ export function ClubRecordsPanel({
           <>
             <span className="tabnum text-mint">{records.biggestWin.scoreline}</span>
             <span className="ml-1.5 text-[12px] text-muted">
-              v {records.biggestWin.opponentName}
+              v{" "}
+              <EntityLink
+                kind="club"
+                id={records.biggestWin.opponentClubId}
+                label={records.biggestWin.opponentName}
+                onNavigate={onNavigate}
+              />
             </span>
           </>
         ) : (
@@ -212,7 +256,13 @@ export function ClubRecordsPanel({
           <>
             <span className="tabnum text-red-300">{records.heaviestDefeat.scoreline}</span>
             <span className="ml-1.5 text-[12px] text-muted">
-              v {records.heaviestDefeat.opponentName}
+              v{" "}
+              <EntityLink
+                kind="club"
+                id={records.heaviestDefeat.opponentClubId}
+                label={records.heaviestDefeat.opponentName}
+                onNavigate={onNavigate}
+              />
             </span>
           </>
         ) : (
