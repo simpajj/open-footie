@@ -190,6 +190,92 @@ impl IdentityPreset {
     }
 }
 
+/// Deterministic matchday instructions for an AI club from its identity.
+///
+/// The preset (or custom axes) owns passing and pressing. A small mentality
+/// nudge for a heavy favourite or underdog changes the tempo of the approach
+/// without erasing the club's style. `reputation_edge` is the club's reputation
+/// minus its opponent's; a value of zero leaves the core mentality untouched.
+pub fn ai_tactics_for_identity(
+    identity: &ClubIdentity,
+    formation: Formation,
+    reputation_edge: i8,
+) -> Tactics {
+    let (mentality, passing, pressing) = match identity.preset {
+        IdentityPreset::FullPitchDomination => {
+            (Mentality::Attacking, PassingStyle::Short, Pressing::High)
+        }
+        IdentityPreset::VerticalGegenpress => {
+            (Mentality::Attacking, PassingStyle::Direct, Pressing::High)
+        }
+        IdentityPreset::ControlledPossession => {
+            (Mentality::Balanced, PassingStyle::Short, Pressing::Normal)
+        }
+        IdentityPreset::AbsorbAndAmbush => {
+            (Mentality::Defensive, PassingStyle::Direct, Pressing::Low)
+        }
+        IdentityPreset::RelentlessAttack => {
+            (Mentality::Attacking, PassingStyle::Mixed, Pressing::High)
+        }
+        IdentityPreset::PragmaticGrind => {
+            (Mentality::Balanced, PassingStyle::Mixed, Pressing::Normal)
+        }
+        IdentityPreset::Custom => custom_identity_matchday(identity.axes),
+    };
+    let mentality = if reputation_edge >= 5 {
+        shift_mentality(mentality, 1)
+    } else if reputation_edge <= -5 {
+        shift_mentality(mentality, -1)
+    } else {
+        mentality
+    };
+    Tactics::new(formation, mentality, passing, pressing)
+}
+
+fn custom_identity_matchday(axes: TacticalAxes) -> (Mentality, PassingStyle, Pressing) {
+    let passing = if axes.possession >= 62 {
+        PassingStyle::Short
+    } else if axes.possession <= 42 || axes.tempo >= 70 {
+        PassingStyle::Direct
+    } else {
+        PassingStyle::Mixed
+    };
+    let pressing = if axes.pressing >= 65 {
+        Pressing::High
+    } else if axes.pressing <= 38 {
+        Pressing::Low
+    } else {
+        Pressing::Normal
+    };
+    let mentality = if axes.attacking_risk >= 78 || (axes.attacking_risk >= 58 && axes.tempo >= 68)
+    {
+        Mentality::Overload
+    } else if axes.attacking_risk >= 55 || (axes.attacking_risk >= 48 && axes.tempo >= 65) {
+        Mentality::Attacking
+    } else if axes.attacking_risk <= 35 {
+        Mentality::Defensive
+    } else {
+        Mentality::Balanced
+    };
+    (mentality, passing, pressing)
+}
+
+fn shift_mentality(mentality: Mentality, step: i8) -> Mentality {
+    let index = match mentality {
+        Mentality::Defensive => 0,
+        Mentality::Balanced => 1,
+        Mentality::Attacking => 2,
+        Mentality::Overload => 3,
+    };
+    let shifted = (index + step).clamp(0, 3);
+    match shifted {
+        0 => Mentality::Defensive,
+        1 => Mentality::Balanced,
+        2 => Mentality::Attacking,
+        _ => Mentality::Overload,
+    }
+}
+
 /// The four tactical axes on a 0–100 scale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TacticalAxes {
@@ -2366,6 +2452,87 @@ mod tests {
             age_sum / team.starters.len() as f32
         };
         (average_age, u23_minutes, total_minutes)
+    }
+
+    #[test]
+    fn ai_matchday_tactics_follow_identity_and_context() {
+        let formation = Formation::FourThreeThree;
+        let expected = [
+            (
+                IdentityPreset::FullPitchDomination,
+                Mentality::Attacking,
+                PassingStyle::Short,
+                Pressing::High,
+            ),
+            (
+                IdentityPreset::VerticalGegenpress,
+                Mentality::Attacking,
+                PassingStyle::Direct,
+                Pressing::High,
+            ),
+            (
+                IdentityPreset::ControlledPossession,
+                Mentality::Balanced,
+                PassingStyle::Short,
+                Pressing::Normal,
+            ),
+            (
+                IdentityPreset::AbsorbAndAmbush,
+                Mentality::Defensive,
+                PassingStyle::Direct,
+                Pressing::Low,
+            ),
+            (
+                IdentityPreset::RelentlessAttack,
+                Mentality::Attacking,
+                PassingStyle::Mixed,
+                Pressing::High,
+            ),
+            (
+                IdentityPreset::PragmaticGrind,
+                Mentality::Balanced,
+                PassingStyle::Mixed,
+                Pressing::Normal,
+            ),
+        ];
+        for (preset, mentality, passing, pressing) in expected {
+            let identity = ClubIdentity::from_preset(preset, SquadEthos::BalancedCore);
+            let tactics = ai_tactics_for_identity(&identity, formation, 0);
+            assert_eq!(tactics.formation, formation);
+            assert_eq!(tactics.mentality, mentality, "{}", preset.label());
+            assert_eq!(tactics.passing, passing, "{}", preset.label());
+            assert_eq!(tactics.pressing, pressing, "{}", preset.label());
+        }
+
+        let controlled = ClubIdentity::from_preset(
+            IdentityPreset::ControlledPossession,
+            SquadEthos::BalancedCore,
+        );
+        let favourite = ai_tactics_for_identity(&controlled, formation, 5);
+        assert_eq!(favourite.mentality, Mentality::Attacking);
+        assert_eq!(favourite.passing, PassingStyle::Short);
+        assert_eq!(favourite.pressing, Pressing::Normal);
+        let underdog = ai_tactics_for_identity(&controlled, formation, -5);
+        assert_eq!(underdog.mentality, Mentality::Defensive);
+        assert_eq!(underdog.passing, PassingStyle::Short);
+        assert_eq!(underdog.pressing, Pressing::Normal);
+        // Clamped at the ends of the mentality ladder.
+        let maxed = ai_tactics_for_identity(
+            &ClubIdentity::from_preset(IdentityPreset::RelentlessAttack, SquadEthos::BalancedCore),
+            formation,
+            9,
+        );
+        assert_eq!(maxed.mentality, Mentality::Overload);
+
+        let custom = ClubIdentity::new(
+            IdentityPreset::Custom,
+            TacticalAxes::new(80, 80, 70, 80),
+            SquadEthos::BalancedCore,
+        );
+        let custom_tactics = ai_tactics_for_identity(&custom, formation, 0);
+        assert_eq!(custom_tactics.mentality, Mentality::Overload);
+        assert_eq!(custom_tactics.passing, PassingStyle::Short);
+        assert_eq!(custom_tactics.pressing, Pressing::High);
     }
 
     #[test]
