@@ -86,13 +86,39 @@ impl ShotRoleShare {
     }
 }
 
-/// Controlled tactics duel used by the CLI to show that counterplay works.
-#[derive(Debug, Clone, PartialEq)]
+/// One archetype's record in the equal-rated tactical round robin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchetypeTally {
+    pub label: &'static str,
+    pub points: u32,
+    pub matches: u32,
+}
+
+impl ArchetypeTally {
+    pub fn ppg(&self) -> f64 {
+        if self.matches == 0 {
+            0.0
+        } else {
+            f64::from(self.points) / f64::from(self.matches)
+        }
+    }
+}
+
+/// Controlled tactics audits used by the CLI and soak tests.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct TacticalMatrixReport {
     pub matches: usize,
     pub defensive_direct_wins: usize,
     pub draws: usize,
     pub overload_high_press_wins: usize,
+    /// Equal-rated round robin across the compact tactic archetypes.
+    pub archetypes: Vec<ArchetypeTally>,
+    /// Marginal PPG for Short / Mixed / Direct on equal-rated squads.
+    pub passing_ppg: [f64; 3],
+    /// Marginal PPG for Low / Normal / High pressing on equal-rated squads.
+    pub pressing_ppg: [f64; 3],
+    /// Marginal PPG for each formation on equal-rated squads.
+    pub formation_ppg: [f64; 4],
 }
 
 impl TacticalMatrixReport {
@@ -108,12 +134,56 @@ impl TacticalMatrixReport {
         percentage(self.overload_high_press_wins, self.matches)
     }
 
-    /// Both styles should be live options. A 10-point win-share gap is the
-    /// line between "has counterplay" and "one style is simply better".
+    pub fn max_archetype_ppg(&self) -> f64 {
+        self.archetypes
+            .iter()
+            .map(ArchetypeTally::ppg)
+            .fold(0.0, f64::max)
+    }
+
+    pub fn min_archetype_ppg(&self) -> f64 {
+        self.archetypes
+            .iter()
+            .map(ArchetypeTally::ppg)
+            .fold(f64::MAX, f64::min)
+    }
+
+    pub fn passing_spread(&self) -> f64 {
+        spread(&self.passing_ppg)
+    }
+
+    pub fn pressing_spread(&self) -> f64 {
+        spread(&self.pressing_ppg)
+    }
+
+    pub fn formation_spread(&self) -> f64 {
+        spread(&self.formation_ppg)
+    }
+
+    /// Counterplay works when deep direct sides are competitive with aggressive
+    /// high pressing, no archetype runs away with the round robin, and the
+    /// individual instruction axes do not carry a flat engine bonus.
     pub fn is_competitive(&self) -> bool {
         let direct = self.defensive_direct_percent();
         let overload = self.overload_high_press_percent();
-        (direct - overload).abs() <= 10.0 && direct >= 25.0 && overload >= 25.0
+        direct >= 25.0
+            && overload >= 25.0
+            && direct >= overload - 3.0
+            && direct <= overload + 12.0
+            && self.max_archetype_ppg() <= 1.52
+            && self.passing_spread() <= 0.06
+            && self.pressing_spread() <= 0.06
+            && self.formation_spread() <= 0.06
+    }
+}
+
+fn spread(values: &[f64]) -> f64 {
+    let max = values.iter().copied().fold(f64::MIN, f64::max);
+    let min = values.iter().copied().fold(f64::MAX, f64::min);
+    if values.is_empty() {
+        0.0
+    } else {
+        max - min
     }
 }
 
@@ -273,12 +343,7 @@ pub fn season_soak(
         bottom_points: 0,
         positional_goals: PositionalGoalShare::default(),
         shot_roles: ShotRoleShare::default(),
-        tactical_matrix: TacticalMatrixReport {
-            matches: 0,
-            defensive_direct_wins: 0,
-            draws: 0,
-            overload_high_press_wins: 0,
-        },
+        tactical_matrix: TacticalMatrixReport::default(),
         top_scorers: Vec::new(),
         elapsed,
     };
@@ -463,9 +528,7 @@ fn tactical_matrix_check(season_seed: u64) -> Result<TacticalMatrixReport, Match
 
     let mut report = TacticalMatrixReport {
         matches: MATCHES,
-        defensive_direct_wins: 0,
-        draws: 0,
-        overload_high_press_wins: 0,
+        ..TacticalMatrixReport::default()
     };
     for outcome in outcomes {
         match outcome {
@@ -474,7 +537,233 @@ fn tactical_matrix_check(season_seed: u64) -> Result<TacticalMatrixReport, Match
             MatrixResult::Overload => report.overload_high_press_wins += 1,
         }
     }
+
+    report.archetypes = archetype_round_robin(season_seed)?;
+    let (passing_ppg, pressing_ppg, formation_ppg) = factorial_marginals(season_seed)?;
+    report.passing_ppg = passing_ppg;
+    report.pressing_ppg = pressing_ppg;
+    report.formation_ppg = formation_ppg;
     Ok(report)
+}
+
+fn archetype_round_robin(season_seed: u64) -> Result<Vec<ArchetypeTally>, MatchError> {
+    // Compact equal-rated archetype deck. It spans the requested styles plus
+    // the balanced baseline, so one dominant instruction combination shows up
+    // immediately as an outsized PPG.
+    let archetypes: [(&'static str, Tactics); 6] = [
+        (
+            "Direct+High (Attacking)",
+            Tactics::new(
+                Formation::FourFourTwo,
+                Mentality::Attacking,
+                PassingStyle::Direct,
+                Pressing::High,
+            ),
+        ),
+        (
+            "Direct+High (Overload)",
+            Tactics::new(
+                Formation::FourFourTwo,
+                Mentality::Overload,
+                PassingStyle::Direct,
+                Pressing::High,
+            ),
+        ),
+        (
+            "Short+High (Full-Pitch)",
+            Tactics::new(
+                Formation::FourFourTwo,
+                Mentality::Attacking,
+                PassingStyle::Short,
+                Pressing::High,
+            ),
+        ),
+        (
+            "Short+Normal (Control)",
+            Tactics::new(
+                Formation::FourFourTwo,
+                Mentality::Balanced,
+                PassingStyle::Short,
+                Pressing::Normal,
+            ),
+        ),
+        (
+            "Direct+Low (Absorb)",
+            Tactics::new(
+                Formation::FourFourTwo,
+                Mentality::Defensive,
+                PassingStyle::Direct,
+                Pressing::Low,
+            ),
+        ),
+        (
+            "Mixed+Normal (Balanced)",
+            Tactics::new(
+                Formation::FourFourTwo,
+                Mentality::Balanced,
+                PassingStyle::Mixed,
+                Pressing::Normal,
+            ),
+        ),
+    ];
+    const PAIR_MATCHES: usize = 80;
+    let mut matches = Vec::new();
+    let mut match_index = 0usize;
+    for i in 0..archetypes.len() {
+        for j in 0..archetypes.len() {
+            if i == j {
+                continue;
+            }
+            for _ in 0..PAIR_MATCHES {
+                matches.push((i, j, match_index));
+                match_index += 1;
+            }
+        }
+    }
+    let results: Vec<(usize, usize, u8, u8)> = matches
+        .into_par_iter()
+        .map(|(i, j, match_index)| {
+            let home = MatchTeam::uniform(1, "Home", 14, archetypes[i].1);
+            let away = MatchTeam::uniform(2, "Away", 14, archetypes[j].1);
+            let report = simulate_match(MatchConfig::new(
+                fixture_seed(season_seed ^ 0xA7C0_0000, match_index as FixtureId + 1),
+                home,
+                away,
+            ))?;
+            let (home_points, away_points) = match report.winner() {
+                Some(TeamSide::Home) => (3u8, 0u8),
+                Some(TeamSide::Away) => (0u8, 3u8),
+                None => (1u8, 1u8),
+            };
+            Ok((i, j, home_points, away_points))
+        })
+        .collect::<Result<Vec<_>, MatchError>>()?;
+    let mut points = vec![0u32; archetypes.len()];
+    let mut played = vec![0u32; archetypes.len()];
+    for (i, j, pi, pj) in results {
+        points[i] += u32::from(pi);
+        points[j] += u32::from(pj);
+        played[i] += 1;
+        played[j] += 1;
+    }
+    Ok(archetypes
+        .iter()
+        .enumerate()
+        .map(|(index, (label, _))| ArchetypeTally {
+            label,
+            points: points[index],
+            matches: played[index],
+        })
+        .collect())
+}
+
+fn factorial_marginals(season_seed: u64) -> Result<([f64; 3], [f64; 3], [f64; 4]), MatchError> {
+    // Full 144-combination factorial round robin on equal-rated squads, one
+    // home and one away fixture per pairing. This catches flat bonuses on any
+    // individual instruction axis rather than only one mental baseline.
+    const PASSING: [PassingStyle; 3] = [
+        PassingStyle::Short,
+        PassingStyle::Mixed,
+        PassingStyle::Direct,
+    ];
+    const PRESSING: [Pressing; 3] = [Pressing::Low, Pressing::Normal, Pressing::High];
+    let mut combos = Vec::with_capacity(144);
+    for formation in Formation::ALL {
+        for mentality in Mentality::ALL {
+            for passing in PASSING {
+                for pressing in PRESSING {
+                    combos.push(Tactics::new(formation, mentality, passing, pressing));
+                }
+            }
+        }
+    }
+    let mut fixtures = Vec::with_capacity(combos.len() * (combos.len() - 1) * 2);
+    let mut match_index = 0usize;
+    for i in 0..combos.len() {
+        for j in (i + 1)..combos.len() {
+            for k in 0..2usize {
+                fixtures.push((i, j, k, match_index));
+                match_index += 1;
+            }
+        }
+    }
+    let results: Vec<(usize, usize, u8, u8)> = fixtures
+        .into_par_iter()
+        .map(|(i, j, k, match_index)| {
+            let i_at_home = k == 0;
+            let (home_tactics, away_tactics, home_index, away_index) = if i_at_home {
+                (combos[i], combos[j], i, j)
+            } else {
+                (combos[j], combos[i], j, i)
+            };
+            let report = simulate_match(MatchConfig::new(
+                fixture_seed(season_seed ^ 0xFAC7_0000, match_index as FixtureId + 1),
+                MatchTeam::uniform(1, "Home", 14, home_tactics),
+                MatchTeam::uniform(2, "Away", 14, away_tactics),
+            ))?;
+            let (home_points, away_points) = match report.winner() {
+                Some(TeamSide::Home) => (3u8, 0u8),
+                Some(TeamSide::Away) => (0u8, 3u8),
+                None => (1u8, 1u8),
+            };
+            Ok((home_index, away_index, home_points, away_points))
+        })
+        .collect::<Result<Vec<_>, MatchError>>()?;
+    let mut points = vec![0u32; combos.len()];
+    let mut played = vec![0u32; combos.len()];
+    for (home, away, home_points, away_points) in results {
+        points[home] += u32::from(home_points);
+        points[away] += u32::from(away_points);
+        played[home] += 1;
+        played[away] += 1;
+    }
+    let mut passing_points = [0u32; 3];
+    let mut passing_matches = [0u32; 3];
+    let mut pressing_points = [0u32; 3];
+    let mut pressing_matches = [0u32; 3];
+    let mut formation_points = [0u32; 4];
+    let mut formation_matches = [0u32; 4];
+    for (index, tactics) in combos.iter().enumerate() {
+        let passing_index = PASSING
+            .iter()
+            .position(|candidate| *candidate == tactics.passing)
+            .unwrap_or(0);
+        let pressing_index = PRESSING
+            .iter()
+            .position(|candidate| *candidate == tactics.pressing)
+            .unwrap_or(0);
+        let formation_index = Formation::ALL
+            .iter()
+            .position(|candidate| *candidate == tactics.formation)
+            .unwrap_or(0);
+        passing_points[passing_index] += points[index];
+        passing_matches[passing_index] += played[index];
+        pressing_points[pressing_index] += points[index];
+        pressing_matches[pressing_index] += played[index];
+        formation_points[formation_index] += points[index];
+        formation_matches[formation_index] += played[index];
+    }
+    let average = |points: &[u32], matches: &[u32]| -> Vec<f64> {
+        points
+            .iter()
+            .zip(matches.iter())
+            .map(|(points, matches)| {
+                if *matches == 0 {
+                    0.0
+                } else {
+                    f64::from(*points) / f64::from(*matches)
+                }
+            })
+            .collect()
+    };
+    let passing = average(&passing_points, &passing_matches);
+    let pressing = average(&pressing_points, &pressing_matches);
+    let formation = average(&formation_points, &formation_matches);
+    Ok((
+        [passing[0], passing[1], passing[2]],
+        [pressing[0], pressing[1], pressing[2]],
+        [formation[0], formation[1], formation[2], formation[3]],
+    ))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -581,11 +870,60 @@ mod tests {
             "defender goal share drifted to {:.1}%",
             report.positional_goals.defender_percent()
         );
+        let matrix = &report.tactical_matrix;
         assert!(
-            report.tactical_matrix.is_competitive(),
+            matrix.archetypes.len() >= 5,
+            "expected a compact archetype round robin, found {} archetypes",
+            matrix.archetypes.len()
+        );
+        assert!(
+            matrix.max_archetype_ppg() <= 1.52,
+            "one archetype dominates the equal-rated round robin: {:.3} PPG ({})",
+            matrix.max_archetype_ppg(),
+            matrix
+                .archetypes
+                .iter()
+                .max_by(|a, b| a
+                    .ppg()
+                    .partial_cmp(&b.ppg())
+                    .unwrap_or(std::cmp::Ordering::Equal))
+                .map_or("none", |tally| tally.label)
+        );
+        assert!(
+            matrix.defensive_direct_percent() >= 25.0
+                && matrix.overload_high_press_percent() >= 25.0
+                && matrix.defensive_direct_percent() >= matrix.overload_high_press_percent() - 3.0,
             "Defensive+Direct vs Overload+High Press is one-sided: {:.1}% / {:.1}%",
-            report.tactical_matrix.defensive_direct_percent(),
-            report.tactical_matrix.overload_high_press_percent()
+            matrix.defensive_direct_percent(),
+            matrix.overload_high_press_percent()
+        );
+        assert!(
+            matrix.passing_spread() <= 0.06,
+            "passing marginal spread is too wide: {:.3} PPG {:?}",
+            matrix.passing_spread(),
+            matrix.passing_ppg
+        );
+        assert!(
+            matrix.pressing_spread() <= 0.06,
+            "pressing marginal spread is too wide: {:.3} PPG {:?}",
+            matrix.pressing_spread(),
+            matrix.pressing_ppg
+        );
+        assert!(
+            matrix.formation_spread() <= 0.06,
+            "formation marginal spread is too wide: {:.3} PPG {:?}",
+            matrix.formation_spread(),
+            matrix.formation_ppg
+        );
+        assert!(
+            matrix.is_competitive(),
+            "tactical matrix failed balancing gates: head-to-head {:.1}% / {:.1}%, max archetype {:.3}, spreads p {:.3} / pr {:.3} / f {:.3}",
+            matrix.defensive_direct_percent(),
+            matrix.overload_high_press_percent(),
+            matrix.max_archetype_ppg(),
+            matrix.passing_spread(),
+            matrix.pressing_spread(),
+            matrix.formation_spread()
         );
         assert!(
             report.red_cards_per_match() < 0.2,

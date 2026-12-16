@@ -21,11 +21,11 @@ use crate::club_memory::{
     PlayerClubTotal, PlayerMilestone, PlayerMilestoneKind,
 };
 use crate::identity::{
-    build_match_identity_pulse, default_formation_for_club, evaluate_identity_fit_with_baseline,
-    legacy_ai_axes, legacy_ai_identity_fit_tier, legacy_measure_match_axes, season_style_profile,
-    ActualStyleProfile, ClubIdentity, ClubIdentityHistoryEntry, IdentityFit, IdentityFitBaseline,
-    IdentityFitTier, IdentityPreset, MatchIdentityPulse, SeasonStyleAccumulator, SquadEthos,
-    TacticalAxes,
+    ai_tactics_for_identity, build_match_identity_pulse, default_formation_for_club,
+    evaluate_identity_fit_with_baseline, legacy_ai_axes, legacy_ai_identity_fit_tier,
+    legacy_measure_match_axes, season_style_profile, ActualStyleProfile, ClubIdentity,
+    ClubIdentityHistoryEntry, IdentityFit, IdentityFitBaseline, IdentityFitTier, IdentityPreset,
+    MatchIdentityPulse, SeasonStyleAccumulator, SquadEthos, TacticalAxes,
 };
 use crate::inbox::{
     format_scorer_summary, group_goal_scorers, InboxEntity, InboxItem, InboxKind,
@@ -2981,8 +2981,10 @@ impl Game {
             )));
         };
 
-        let home_team = self.build_team(fixture.home_club_id)?;
-        let away_team = self.build_team(fixture.away_club_id)?;
+        let home_team =
+            self.build_team_against(fixture.home_club_id, Some(fixture.away_club_id))?;
+        let away_team =
+            self.build_team_against(fixture.away_club_id, Some(fixture.home_club_id))?;
         let home_club = self.world.club(fixture.home_club_id);
         let away_club = self.world.club(fixture.away_club_id);
         let league_name = if fixture.is_cup() {
@@ -3436,8 +3438,10 @@ impl Game {
             )));
         }
 
-        let home_team = self.build_team(fixture.home_club_id)?;
-        let away_team = self.build_team(fixture.away_club_id)?;
+        let home_team =
+            self.build_team_against(fixture.home_club_id, Some(fixture.away_club_id))?;
+        let away_team =
+            self.build_team_against(fixture.away_club_id, Some(fixture.home_club_id))?;
         let seed = match_seed(self.seed, fixture.id, fixture.season_start_year);
         let report = simulate_match(
             MatchConfig::new(seed, home_team.clone(), away_team.clone())
@@ -3567,7 +3571,15 @@ impl Game {
     }
 
     fn build_team(&self, club_id: ClubId) -> Result<MatchTeam, CareerError> {
-        let formation = self.tactics_for_club(club_id);
+        self.build_team_against(club_id, None)
+    }
+
+    fn build_team_against(
+        &self,
+        club_id: ClubId,
+        opponent_id: Option<ClubId>,
+    ) -> Result<MatchTeam, CareerError> {
+        let formation = self.tactics_for_club(club_id, opponent_id);
         let unavailable: HashSet<PlayerId> = self
             .injuries
             .values()
@@ -3878,12 +3890,21 @@ impl Game {
         }
     }
 
-    fn tactics_for_club(&self, club_id: ClubId) -> Tactics {
+    fn tactics_for_club(&self, club_id: ClubId, opponent_id: Option<ClubId>) -> Tactics {
         if club_id == self.user_club_id {
             return self.user_tactics;
         }
         let formation = default_formation_for_club(club_id);
-        Tactics::with_formation(formation)
+        let identity = self.club_identity(club_id);
+        let reputation_edge = opponent_id.map_or(0, |opponent_id| {
+            let own = self.world.club(club_id).map_or(0, |club| club.reputation);
+            let opponent = self
+                .world
+                .club(opponent_id)
+                .map_or(0, |club| club.reputation);
+            i16::from(own).saturating_sub(i16::from(opponent)) as i8
+        });
+        ai_tactics_for_identity(&identity, formation, reputation_edge)
     }
 
     fn match_detail_from_report(&self, report: &MatchReport) -> MatchDetail {
@@ -10497,6 +10518,42 @@ mod tests {
         let setup = game.live_match_setup(fixture_id).expect("live match setup");
         assert!(setup.user_side == TeamSide::Home || setup.user_side == TeamSide::Away);
         assert_eq!(setup.fixture_id, fixture_id);
+    }
+
+    #[test]
+    fn ai_matchday_tactics_use_seeded_identity_and_opponent_context() {
+        let game = game();
+        let ai_clubs: Vec<ClubId> = game
+            .world
+            .clubs
+            .iter()
+            .filter(|club| club.id != game.user_club_id)
+            .map(|club| club.id)
+            .collect();
+        let home_id = ai_clubs[0];
+        let away_id = ai_clubs
+            .iter()
+            .copied()
+            .find(|club_id| *club_id != home_id && *club_id != game.user_club_id)
+            .expect("a second AI club");
+        let tactics = game.tactics_for_club(home_id, Some(away_id));
+        assert_eq!(tactics, game.tactics_for_club(home_id, Some(away_id)));
+        let identity = game.club_identity(home_id);
+        let own_reputation = game.world.club(home_id).expect("club").reputation;
+        let opponent_reputation = game.world.club(away_id).expect("club").reputation;
+        let edge = i16::from(own_reputation).saturating_sub(i16::from(opponent_reputation)) as i8;
+        assert_eq!(
+            tactics,
+            ai_tactics_for_identity(&identity, default_formation_for_club(home_id), edge)
+        );
+        let team = game
+            .build_team_against(home_id, Some(away_id))
+            .expect("AI team sheet");
+        assert_eq!(team.tactics, tactics);
+        assert!(ai_clubs.iter().any(|club_id| {
+            let club_tactics = game.tactics_for_club(*club_id, None);
+            club_tactics != Tactics::with_formation(club_tactics.formation)
+        }));
     }
 
     #[test]

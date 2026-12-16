@@ -942,14 +942,20 @@ impl MatchCore {
         let opponent = self.team(other);
         let style = team.tactics.passing;
         let mentality = team.tactics.mentality;
-        let block = opponent.tactics.pressing.chance_quality();
+        let block =
+            opponent.tactics.pressing.chance_quality() * opponent.tactics.high_press_exposure();
+        let short_buildup = if style == PassingStyle::Short && progress == 4 {
+            1.01
+        } else {
+            1.0
+        };
         (base
             * ratio
             * mentality.shot_bias()
             * style.shot_bias()
             * block
-            * if style.is_direct() { 1.05 } else { 1.0 }
-            * if counter_active { 1.15 } else { 1.0 })
+            * short_buildup
+            * if counter_active { 1.12 } else { 1.0 })
         .clamp(0.0, 0.90)
     }
 
@@ -1363,12 +1369,12 @@ fn plan_pass_progress(
     let (forward, backward) = match style {
         PassingStyle::Short => (0.34, 0.20),
         PassingStyle::Mixed => (0.48, 0.15),
-        PassingStyle::Direct => (0.62, 0.11),
+        PassingStyle::Direct => (0.62, 0.12),
     };
     let forward = (forward * mentality.progression_bias()).min(0.90);
     let roll = rng.next_f32();
     if roll < forward {
-        let extra = style.is_direct() && rng.chance_f32(0.22);
+        let extra = style.is_direct() && rng.chance_f32(0.19);
         (progress + if extra { 2 } else { 1 }).min(4)
     } else if roll < forward + backward && progress > 0 {
         progress - 1
@@ -1462,7 +1468,6 @@ fn resolve_pass(
     let opponent_defence = opponent.ratings.defence;
     let own_stamina = team.fatigue_factor();
     let midfield_edge = team.ratings.midfield - opponent.ratings.midfield;
-    let extra_midfielder = f32::from(team.tactics.formation.midfielders()) - 4.0;
 
     let mut completion = 0.855
         + (passer_passing - 0.5) * 0.11
@@ -1473,10 +1478,17 @@ fn resolve_pass(
         + style.completion_bonus()
         + mentality.completion_bias()
         + midfield_edge * 0.06
-        + extra_midfielder * 0.015
         + (own_stamina - 0.80) * 0.08;
     if style.is_direct() && target_is_forward {
-        completion += 0.020 + 0.030 * target_strength;
+        completion += 0.020 + 0.025 * target_strength;
+    }
+    if style.is_direct() {
+        let jump = new_progress.saturating_sub(progress);
+        if jump >= 2 {
+            completion -= 0.065;
+        } else if progress == 3 && new_progress == 4 {
+            completion -= 0.005;
+        }
     }
     if opponent.tactics.is_high_press_aggression() && progress >= 2 {
         completion -= 0.040 + 0.020 * f32::from(progress - 2);
@@ -1764,21 +1776,31 @@ fn resolve_shot(
         1 => 0.0064,
         _ => 0.003,
     };
-    let quality = 0.68 + 0.34 * finishing + 0.06 * composure;
+    let quality = 0.665 + 0.34 * finishing + 0.06 * composure;
     let keeper_factor = 1.02 - 0.18 * keeper_skill;
     let opponent_defence = opponent.ratings.defence * (0.55 + 0.45 * opponent.fatigue_factor());
     let defence_factor = 1.02 - 0.11 * opponent_defence;
     let stamina_factor = 0.55 + 0.45 * shooter.effectiveness();
-    let block_factor = opponent.tactics.pressing.chance_quality();
+    let block_factor =
+        opponent.tactics.pressing.chance_quality() * opponent.tactics.high_press_exposure();
     let exposure = opponent.tactics.mentality.exposure();
     let home_factor = if side == TeamSide::Home { 1.14 } else { 1.0 };
     let day_factor = (own_day / opponent_day).clamp(0.75, 1.35);
-    let direct_bonus =
-        if team.tactics.passing.is_direct() && shooter.position.group() == PositionGroup::Attack {
-            1.0 + 0.10 * (strength - 0.5).max(0.0) + 0.10 * (pace - 0.5).max(0.0)
+    let direct_counter_bonus = if team.tactics.passing.is_direct() && counter_active {
+        if shooter.position.group() == PositionGroup::Attack {
+            1.04 + 0.16 * (strength - 0.5).max(0.0) + 0.16 * (pace - 0.5).max(0.0)
         } else {
-            1.0
-        };
+            1.02
+        }
+    } else {
+        1.0
+    };
+    let short_buildup_bonus = if team.tactics.passing == PassingStyle::Short && progress >= 4 {
+        1.06 + 0.04 * composure
+    } else {
+        1.0
+    };
+    let scoring_tempo = team.tactics.scoring_tempo() * opponent.tactics.scoring_tempo();
     let lone_striker = shot_role(shooter.position) == Some(ShotRole::Striker)
         && team
             .lineup
@@ -1795,10 +1817,11 @@ fn resolve_shot(
         * exposure
         * home_factor
         * day_factor
-        * team.tactics.formation.attack_factor()
-        * if counter_active { 1.05 } else { 1.0 }
-        * if lone_striker { 0.90 } else { 1.0 }
-        * direct_bonus)
+        * if counter_active { 1.07 } else { 1.0 }
+        * if lone_striker { 0.96 } else { 1.0 }
+        * direct_counter_bonus
+        * short_buildup_bonus
+        * scoring_tempo)
         .clamp(0.003, 0.80);
 
     let mut tags = Vec::new();
@@ -1941,7 +1964,7 @@ fn choose_shot_role(
     // centre-forwards sharing the role. Spread his share to the creators.
     if striker_count <= 1 {
         let original = probabilities[0];
-        probabilities[0] = original * 0.58;
+        probabilities[0] = original * 0.62;
         let released = original - probabilities[0];
         probabilities[1] += released * 0.55;
         probabilities[2] += released * 0.30;
@@ -2205,11 +2228,12 @@ impl TeamRuntime {
                 continue;
             }
             let work_rate = 0.55 + f32::from(player.attributes.work_rate) / 20.0 * 0.90;
-            let stamina_attr = 0.75 + f32::from(player.attributes.stamina) / 20.0 * 0.50;
+            let stamina_resistance = 1.25 - f32::from(player.attributes.stamina) / 20.0 * 0.50;
             let jitter = rng.next_f32() * 0.05 - 0.025;
             let possession_cost = if in_possession { 0.0 } else { 0.015 };
-            let drain =
-                0.26 * pressing * work_rate * mentality * stamina_attr + possession_cost + jitter;
+            let drain = 0.26 * pressing * work_rate * mentality * stamina_resistance
+                + possession_cost
+                + jitter;
             player.stamina = (player.stamina - drain.max(0.0)).max(0.0);
         }
     }
@@ -2833,6 +2857,34 @@ mod tests {
         assert!(
             low_average - high_average > 20.0,
             "high press should cost far more stamina: high {high_average:.1}, low {low_average:.1}"
+        );
+    }
+
+    #[test]
+    fn average_stamina_high_press_crosses_sub_fifty_five_in_final_quarter() {
+        let high = Tactics {
+            pressing: Pressing::High,
+            ..Tactics::default()
+        };
+        let home = team(10, high, 1);
+        let away = team(10, Tactics::default(), 2);
+        let mut session = MatchSession::new(MatchConfig::new(4242, home, away)).expect("session");
+        let mut crossing = None;
+        for minute in 1..=90u8 {
+            session.advance_to(minute).expect("advance");
+            let states = session.player_states(TeamSide::Home);
+            let on_pitch: Vec<_> = states.iter().filter(|state| state.on_pitch).collect();
+            let average = on_pitch.iter().map(|state| state.stamina).sum::<f32>()
+                / on_pitch.len().max(1) as f32;
+            if average < 55.0 {
+                crossing = Some((minute, average));
+                break;
+            }
+        }
+        let (minute, stamina) = crossing.expect("high press should eventually hit the cliff");
+        assert!(
+            (60..=75).contains(&minute),
+            "average-stamina high press crossed 55% at minute {minute} ({stamina:.1}%)"
         );
     }
 
