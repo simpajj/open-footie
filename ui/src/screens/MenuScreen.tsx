@@ -12,7 +12,7 @@ import {
   type Navigate,
 } from "../components/ui";
 import { formatDate } from "../lib/format";
-import type { AppStatus, SaveSummary } from "../lib/models";
+import type { AppStatus, DeleteSaveResult, SaveSummary } from "../lib/models";
 
 export function MenuScreen({
   status,
@@ -20,14 +20,17 @@ export function MenuScreen({
   onNavigate,
   onRefresh,
   onCareerLoaded,
+  onDeleteSave,
 }: {
   status: AppStatus;
   editorEnabled: boolean;
   onNavigate: Navigate;
   onRefresh: () => Promise<void>;
   onCareerLoaded: () => void;
+  onDeleteSave: (saveId: number) => Promise<DeleteSaveResult>;
 }) {
   const [saves, setSaves] = useState<SaveSummary[] | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [saveName, setSaveName] = useState("My career");
   const [exportDir, setExportDir] = useState("");
   const [message, setMessage] = useState<string | null>(null);
@@ -75,6 +78,28 @@ export function MenuScreen({
       await onRefresh();
       onCareerLoaded();
       setMessage("Career loaded.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const deleteSave = async (save: SaveSummary) => {
+    if (busy) return;
+    setBusy(`delete-${save.id}`);
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await onDeleteSave(save.id);
+      setConfirmDeleteId(null);
+      await loadSaves();
+      await onRefresh();
+      setMessage(
+        result.activeSaveCleared
+          ? "Active save deleted. Your live career is still in memory — use Save again to create a new file."
+          : `Deleted "${save.name}".`,
+      );
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -233,14 +258,47 @@ export function MenuScreen({
                     </span>
                   </td>
                   <td className="px-2 text-right">
-                    <button
-                      type="button"
-                      onClick={() => void load(save.id)}
-                      disabled={busy === `load-${save.id}`}
-                      className="h-7 rounded border border-line bg-ink-900 px-2 text-[13px] text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-45"
-                    >
-                      {busy === `load-${save.id}` ? "Loading…" : "Load"}
-                    </button>
+                    <div className="flex items-center justify-end gap-1.5">
+                      {confirmDeleteId === save.id ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void deleteSave(save)}
+                            disabled={busy === `delete-${save.id}`}
+                            className="h-7 whitespace-nowrap rounded border border-red-400/45 bg-red-400/12 px-2 text-[12px] font-semibold text-red-300 hover:bg-red-400/20 disabled:opacity-45"
+                          >
+                            {busy === `delete-${save.id}` ? "Deleting…" : "Confirm delete?"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            disabled={busy === `delete-${save.id}`}
+                            className="h-7 rounded border border-line bg-ink-900 px-2 text-[12px] text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-45"
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void load(save.id)}
+                            disabled={busy === `load-${save.id}`}
+                            className="h-7 rounded border border-line bg-ink-900 px-2 text-[13px] text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-45"
+                          >
+                            {busy === `load-${save.id}` ? "Loading…" : "Load"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(save.id)}
+                            disabled={busy !== null}
+                            className="h-7 rounded border border-line bg-ink-900 px-2 text-[12px] text-faint hover:border-red-400/40 hover:bg-red-400/10 hover:text-red-300 disabled:opacity-45"
+                          >
+                            Delete
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}

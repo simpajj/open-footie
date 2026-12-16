@@ -114,6 +114,8 @@ export const commands = {
 	getLeagues: (options?: InvokeOptions) => __TAURI_INVOKE<LeagueSummaryView[]>("get_leagues", undefined, options),
 	/** Current-season fixtures for one league. */
 	getFixtures: (leagueId: number, options?: InvokeOptions) => __TAURI_INVOKE<FixtureView_Serialize[]>("get_fixtures", { leagueId }, options),
+	/** Every current-season fixture for the user's club across league and cups. */
+	getClubFixtures: (options?: InvokeOptions) => __TAURI_INVOKE<FixtureView_Serialize[]>("get_club_fixtures", undefined, options),
 	/** Score, form, table positions, and recent meetings for one fixture. */
 	getMatchReport: (fixtureId: number, options?: InvokeOptions) => __TAURI_INVOKE<MatchReportView_Serialize>("get_match_report", { fixtureId }, options),
 	/** Club overview, squad, finances, and stadium in one payload. */
@@ -172,6 +174,13 @@ export const commands = {
 	releaseAcademyPlayer: (playerId: number, options?: InvokeOptions) => __TAURI_INVOKE<AcademySquadView_Serialize>("release_academy_player", { playerId }, options),
 	/** All SQLite career slots, newest first, for the save menu. */
 	listSaves: (options?: InvokeOptions) => __TAURI_INVOKE<SaveSummaryView[]>("list_saves", undefined, options),
+	/**
+	 * Delete one career save slot. Save slots are SQLite rows keyed strictly by
+	 * id, so a deletion can only touch that slot's owned rows. Deleting the active
+	 * slot keeps the live in-memory session and only clears the active-slot
+	 * reference so the manager can save again into a fresh row.
+	 */
+	deleteSave: (saveId: number, options?: InvokeOptions) => __TAURI_INVOKE<DeleteSaveResultView>("delete_save", { saveId }, options),
 	/** Open the OS folder picker. `Ok(None)` means the manager cancelled. */
 	pickDirectory: (title: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_directory", { title }, options),
 	updatePlayer: (request: PlayerEditorRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PlayerProfileView_Serialize>("update_player", { request }, options),
@@ -913,6 +922,10 @@ export type ClubView_Deserialize = {
 	averageAge: number | null,
 	stadiumName: string,
 	stadiumCapacity: number,
+	fanbaseSize: number,
+	fanLoyalty: number,
+	averageAttendance: number | null,
+	capacityFillPercent: number | null,
 	primaryColor: string,
 	secondaryColor: string,
 	badgeShape: BadgeShapeView,
@@ -948,6 +961,10 @@ export type ClubView_Serialize = {
 	averageAge: number | null,
 	stadiumName: string,
 	stadiumCapacity: number,
+	fanbaseSize: number,
+	fanLoyalty: number,
+	averageAttendance: number | null,
+	capacityFillPercent: number | null,
 	primaryColor: string,
 	secondaryColor: string,
 	badgeShape: BadgeShapeView,
@@ -1189,6 +1206,12 @@ export type DeadlineFeedEntryView_Serialize = {
 	discountPercent: number | null,
 };
 
+export type DeleteSaveResultView = {
+	saveId: number,
+	deleted: boolean,
+	activeSaveCleared: boolean,
+};
+
 export type DepthChartCandidateView = DepthChartCandidateView_Serialize | DepthChartCandidateView_Deserialize;
 
 export type DepthChartCandidateView_Deserialize = {
@@ -1208,6 +1231,10 @@ export type DepthChartCandidateView_Deserialize = {
 	retrainingPosition?: string | null,
 	retrainingProgress: number,
 	starterElsewhere?: string | null,
+	apps: number,
+	averageRating: number | null,
+	form: number,
+	potential: number,
 };
 
 export type DepthChartCandidateView_Serialize = {
@@ -1227,6 +1254,10 @@ export type DepthChartCandidateView_Serialize = {
 	retrainingPosition: string | null,
 	retrainingProgress: number,
 	starterElsewhere: string | null,
+	apps: number,
+	averageRating: number | null,
+	form: number,
+	potential: number,
 };
 
 export type DepthChartSlotView = DepthChartSlotView_Serialize | DepthChartSlotView_Deserialize;
@@ -1234,6 +1265,7 @@ export type DepthChartSlotView = DepthChartSlotView_Serialize | DepthChartSlotVi
 export type DepthChartSlotView_Deserialize = {
 	position: string,
 	slotCount: number,
+	slotNumber: number,
 	optionsCount: number,
 	thin: boolean,
 	first?: DepthChartCandidateView_Deserialize | null,
@@ -1244,6 +1276,7 @@ export type DepthChartSlotView_Deserialize = {
 export type DepthChartSlotView_Serialize = {
 	position: string,
 	slotCount: number,
+	slotNumber: number,
 	optionsCount: number,
 	thin: boolean,
 	first: DepthChartCandidateView_Serialize | null,

@@ -574,6 +574,8 @@ impl Database {
                         primary: color(&primary_color, id)?,
                         secondary: color(&secondary_color, id)?,
                     },
+                    fanbase_size: 0,
+                    fan_loyalty: 0,
                     badge_shape,
                     badge_pattern,
                     badge_motif,
@@ -847,6 +849,7 @@ impl Database {
         ensure_world_visual_identities(&mut world);
         ensure_world_identities(&mut world);
         sim_core::club_memory::ensure_world_rivalries(&mut world);
+        sim_core::backfill_world_fanbases(&mut world);
         world
             .validate()
             .map_err(|error| DbError::CorruptWorld(error.to_string()))?;

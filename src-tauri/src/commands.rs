@@ -21,9 +21,9 @@ use crate::career_dto::{
 };
 use crate::editor::persist_current_game;
 use crate::game_dto::{
-    AdvanceReportView, ClubFinanceSummaryView, GameView, InboxItemView, LeagueLeadersView,
-    LeagueTableView, NewGameRequest, PendingFixtureView, SaveSummaryView, WorldOptionsView,
-    WorldSearchResultView,
+    AdvanceReportView, ClubFinanceSummaryView, DeleteSaveResultView, GameView, InboxItemView,
+    LeagueLeadersView, LeagueTableView, NewGameRequest, PendingFixtureView, SaveSummaryView,
+    WorldOptionsView, WorldSearchResultView,
 };
 use crate::identity_dto::{
     self, ClubIdentityHistoryView, ClubIdentityView, UpdateClubIdentityRequest,
@@ -1133,6 +1133,15 @@ pub fn get_fixtures(
     career_dto::fixtures(&state.game, league_id)
 }
 
+/// Every current-season fixture for the user's club across league and cups.
+#[tauri::command]
+pub fn get_club_fixtures(state: State<'_, Mutex<AppState>>) -> Result<Vec<FixtureView>, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    Ok(career_dto::club_fixtures(&state.game))
+}
+
 /// Score, form, table positions, and recent meetings for one fixture.
 #[tauri::command]
 pub fn get_match_report(
@@ -1401,6 +1410,44 @@ pub fn list_saves(state: State<'_, Mutex<AppState>>) -> Result<Vec<SaveSummaryVi
         .map_err(|error| error.to_string())
 }
 
+fn delete_save_from_state(
+    state: &mut AppState,
+    save_id: i64,
+) -> Result<DeleteSaveResultView, String> {
+    let deleted = state
+        .database
+        .delete_save(save_id)
+        .map_err(|error| error.to_string())?;
+    if !deleted {
+        return Err(format!("save {save_id} was not found"));
+    }
+    let active_save_cleared = state.save_id == Some(save_id);
+    if active_save_cleared {
+        state.save_id = None;
+        state.save_name = None;
+    }
+    Ok(DeleteSaveResultView {
+        save_id,
+        deleted,
+        active_save_cleared,
+    })
+}
+
+/// Delete one career save slot. Save slots are SQLite rows keyed strictly by
+/// id, so a deletion can only touch that slot's owned rows. Deleting the active
+/// slot keeps the live in-memory session and only clears the active-slot
+/// reference so the manager can save again into a fresh row.
+#[tauri::command]
+pub fn delete_save(
+    state: State<'_, Mutex<AppState>>,
+    save_id: i64,
+) -> Result<DeleteSaveResultView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    delete_save_from_state(&mut state, save_id)
+}
+
 /// Export a world (or the latest career save) from `db_path` to a five-file
 /// JSON pack directory.
 #[tauri::command]
@@ -1517,6 +1564,39 @@ mod tests {
         commit_live(&mut state).expect("commit live match");
         assert_eq!(state.game.user_tactics, saved_tactics);
         assert_eq!(state.game.user_lineup, saved_lineup);
+    }
+
+    #[test]
+    fn delete_save_clears_active_slot_and_keeps_live_session() {
+        let game = Game::new(NewGameConfig::default()).expect("new game");
+        let mut state = AppState::new(game.clone(), Database::open_in_memory().expect("database"));
+        let active = state
+            .database
+            .save_game("Active", &game)
+            .expect("active save");
+        let other = state
+            .database
+            .save_game("Other", &game)
+            .expect("other save");
+        state.save_id = Some(active.id);
+        state.save_name = Some(active.name.clone());
+        let live_before = state.game.clone();
+
+        let result = delete_save_from_state(&mut state, active.id).expect("delete active");
+        assert!(result.deleted);
+        assert!(result.active_save_cleared);
+        assert_eq!(state.save_id, None);
+        assert_eq!(state.save_name, None);
+        assert_eq!(state.game, live_before);
+        let saves = state.database.list_saves().expect("saves");
+        assert_eq!(saves.len(), 1);
+        assert_eq!(saves[0].id, other.id);
+
+        let result = delete_save_from_state(&mut state, other.id).expect("delete other");
+        assert!(result.deleted);
+        assert!(!result.active_save_cleared);
+        assert!(delete_save_from_state(&mut state, 9_999).is_err());
+        assert!(delete_save_from_state(&mut state, 0).is_err());
     }
 
     #[test]

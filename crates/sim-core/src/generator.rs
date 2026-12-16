@@ -8,7 +8,7 @@
 //! aging cult heroes, poachers, free-agent bargains) so the first squad screen
 //! already gives the manager something to care about.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::attributes::{Attributes, HiddenAttributes, PlayerArchetype, Position, PositionGroup};
 use crate::operations::{
@@ -62,6 +62,15 @@ pub fn generate_world(config: &WorldGenConfig) -> World {
 /// seeded RNG stream that feeds them are untouched. The UI uses this to build a
 /// 10,000-player scouting database while headless soaks keep the compact world.
 pub fn generate_world_with_free_agents(config: &WorldGenConfig, free_agents: usize) -> World {
+    generate_world_with_legacy_names(config, free_agents).0
+}
+
+/// Internal variant that also returns the legacy replay names used to keep the
+/// main RNG stream identical to older builds.
+pub(crate) fn generate_world_with_legacy_names(
+    config: &WorldGenConfig,
+    free_agents: usize,
+) -> (World, BTreeMap<PlayerId, String>) {
     let season_start_year = config.season_start_year.max(1);
     let mut rng = SplitMix64::new(config.seed);
     let first_kickoff =
@@ -134,6 +143,8 @@ pub fn generate_world_with_free_agents(config: &WorldGenConfig, free_agents: usi
                         primary: Color::rgb(primary[0], primary[1], primary[2]),
                         secondary: Color::rgb(secondary[0], secondary[1], secondary[2]),
                     },
+                    fanbase_size: 0,
+                    fan_loyalty: 0,
                     badge_shape: BadgeShape::default(),
                     badge_pattern: BadgePattern::default(),
                     badge_motif: BadgeMotif::default(),
@@ -150,31 +161,41 @@ pub fn generate_world_with_free_agents(config: &WorldGenConfig, free_agents: usi
     }
 
     let mut players = Vec::with_capacity(clubs.len() * PLAYERS_PER_CLUB + free_agents);
-    let mut used_names = vec![HashSet::new(); NATIONS];
     let mut next_player_id: PlayerId = 1;
+    // New names draw from a dedicated stream; the main RNG still replays the
+    // legacy naming draws so world traits and fixtures stay deterministic.
+    let mut name_rng = SplitMix64::new(config.seed ^ 0x4E41_4D45_5F52_4E47);
+    let mut legacy_used_names: Vec<HashSet<String>> = vec![HashSet::new(); NATIONS];
+    let mut legacy_player_names: BTreeMap<PlayerId, String> = BTreeMap::new();
 
     for club in &clubs {
         let nation_index = (club.nation_id - 1) as usize;
         let blueprint = &NATION_BLUEPRINTS[nation_index];
+        let legacy_pool = legacy_pool_for(blueprint);
         let archetypes = choose_archetypes(club.reputation, &mut rng);
+        // Deduplicate natural names inside this squad only. Across a 10,000+
+        // player world, real football names are allowed to repeat.
+        let mut used_names: HashSet<String> = HashSet::new();
 
         for (slot, position) in SQUAD_TEMPLATE.iter().enumerate() {
+            let name = generate_name(blueprint, &mut used_names, &mut name_rng);
             players.push(build_player(
                 PlayerDraft {
                     id: next_player_id,
                     club_id: Some(club.id),
                     nation_id: club.nation_id,
-                    blueprint,
                     squad_number: Some(slot as u8 + 1),
                     position: *position,
                     archetype: archetypes[slot],
                     base_reputation: club.reputation,
                     season_start_year,
-                    name: None,
+                    name,
                 },
-                &mut used_names[nation_index],
                 &mut rng,
             ));
+            let old_name =
+                legacy_generate_name(legacy_pool, &mut legacy_used_names[nation_index], &mut rng);
+            legacy_player_names.insert(next_player_id, old_name);
             next_player_id += 1;
         }
     }
@@ -182,6 +203,7 @@ pub fn generate_world_with_free_agents(config: &WorldGenConfig, free_agents: usi
     for index in 0..free_agents {
         let nation_index = index % NATIONS;
         let blueprint = &NATION_BLUEPRINTS[nation_index];
+        let legacy_pool = legacy_pool_for(blueprint);
         let position = FREE_AGENT_POSITIONS[index % FREE_AGENT_POSITIONS.len()];
         let is_extra = index >= FREE_AGENTS;
         let (archetype, base_reputation) = if is_extra {
@@ -202,14 +224,18 @@ pub fn generate_world_with_free_agents(config: &WorldGenConfig, free_agents: usi
             };
             (archetype, 12)
         };
-        let name =
-            is_extra.then(|| generate_name(blueprint, &mut used_names[nation_index], &mut rng));
+        let mut used_names: HashSet<String> = HashSet::new();
+        let name = generate_name(blueprint, &mut used_names, &mut name_rng);
+        let mut old_name = if is_extra {
+            legacy_generate_name(legacy_pool, &mut legacy_used_names[nation_index], &mut rng)
+        } else {
+            String::new()
+        };
         players.push(build_player(
             PlayerDraft {
                 id: next_player_id,
                 club_id: None,
                 nation_id: nation_index as NationId + 1,
-                blueprint,
                 squad_number: None,
                 position,
                 archetype,
@@ -217,9 +243,13 @@ pub fn generate_world_with_free_agents(config: &WorldGenConfig, free_agents: usi
                 season_start_year,
                 name,
             },
-            &mut used_names[nation_index],
             &mut rng,
         ));
+        if !is_extra {
+            old_name =
+                legacy_generate_name(legacy_pool, &mut legacy_used_names[nation_index], &mut rng);
+        }
+        legacy_player_names.insert(next_player_id, old_name);
         next_player_id += 1;
     }
 
@@ -276,33 +306,27 @@ pub fn generate_world_with_free_agents(config: &WorldGenConfig, free_agents: usi
         facilities: Vec::new(),
         rivalries: Vec::new(),
     };
-    seed_world_support(&mut world);
-    world
+    seed_world_support_with_legacy_names(&mut world, Some(&mut legacy_player_names));
+    (world, legacy_player_names)
 }
 
-struct PlayerDraft<'a> {
+struct PlayerDraft {
     id: PlayerId,
     club_id: Option<ClubId>,
     nation_id: NationId,
-    blueprint: &'a NationBlueprint,
     squad_number: Option<u8>,
     position: Position,
     archetype: PlayerArchetype,
     base_reputation: u8,
     season_start_year: u16,
-    name: Option<String>,
+    name: String,
 }
 
-fn build_player(
-    draft: PlayerDraft<'_>,
-    used_names: &mut HashSet<String>,
-    rng: &mut SplitMix64,
-) -> Player {
+fn build_player(draft: PlayerDraft, rng: &mut SplitMix64) -> Player {
     let PlayerDraft {
         id,
         club_id,
         nation_id,
-        blueprint,
         squad_number,
         position,
         archetype,
@@ -375,7 +399,7 @@ fn build_player(
         id,
         club_id,
         nation_id,
-        name: name.unwrap_or_else(|| generate_name(blueprint, used_names, rng)),
+        name,
         age,
         position,
         secondary_positions: crate::seeded_secondary_positions(position, age),
@@ -406,9 +430,17 @@ fn build_player(
 /// only depends on durable world data, so a v1 world pack imported into a fresh
 /// database receives the same support staff and academy as the original world.
 pub fn seed_world_support(world: &mut World) {
+    seed_world_support_with_legacy_names(world, None);
+}
+
+fn seed_world_support_with_legacy_names(
+    world: &mut World,
+    mut legacy_player_names: Option<&mut BTreeMap<PlayerId, String>>,
+) {
     crate::visual::ensure_world_visual_identities(world);
     crate::identity::ensure_world_identities(world);
     crate::club_memory::ensure_world_rivalries(world);
+    crate::finance::backfill_world_fanbases(world);
     let mut rng = SplitMix64::new(world.seed ^ 0x51A7_5EED_0F1C_0FFE);
     let club_ids: Vec<ClubId> = world.clubs.iter().map(|club| club.id).collect();
     // Facilities exist on every generated or previously seeded world. Their
@@ -420,6 +452,8 @@ pub fn seed_world_support(world: &mut World) {
         .iter()
         .map(|member| member.name.clone())
         .collect();
+    let mut legacy_staff_names = used_staff_names.clone();
+    let mut name_rng = SplitMix64::new(world.seed ^ 0x4E41_4D45_5F53_5446);
 
     for club_id in &club_ids {
         if world.facilities_of_club(*club_id).is_none() {
@@ -467,8 +501,14 @@ pub fn seed_world_support(world: &mut World) {
                 300 + u32::from(rating) * u32::from(rating) * 60 + u32::from(club.reputation) * 50;
             let age = rng.range_u8(34, 59);
             let years = rng.range_u16(2, 4);
-            let name =
-                staff_name_for_nation(world, club.nation_id, &mut used_staff_names, &mut rng);
+            let name = staff_name_for_nation(
+                world,
+                club.nation_id,
+                &mut used_staff_names,
+                &mut legacy_staff_names,
+                &mut name_rng,
+                &mut rng,
+            );
             world.staff.push(Staff {
                 id,
                 name,
@@ -563,8 +603,14 @@ pub fn seed_world_support(world: &mut World) {
                     .unwrap_or(0);
                 Some(nation_ids[(home_index + slot) % nation_ids.len()])
             };
-            let name =
-                staff_name_for_nation(world, club.nation_id, &mut used_staff_names, &mut rng);
+            let name = staff_name_for_nation(
+                world,
+                club.nation_id,
+                &mut used_staff_names,
+                &mut legacy_staff_names,
+                &mut name_rng,
+                &mut rng,
+            );
             world.staff.push(Staff {
                 id,
                 name,
@@ -604,7 +650,14 @@ pub fn seed_world_support(world: &mut World) {
         let wage = 300 + u32::from(rating) * u32::from(rating) * 55;
         let age = rng.range_u8(30, 62);
         let id = next_staff_id(world);
-        let name = staff_name_for_nation(world, nation_id, &mut used_staff_names, &mut rng);
+        let name = staff_name_for_nation(
+            world,
+            nation_id,
+            &mut used_staff_names,
+            &mut legacy_staff_names,
+            &mut name_rng,
+            &mut rng,
+        );
         world.staff.push(Staff {
             id,
             name,
@@ -640,7 +693,14 @@ pub fn seed_world_support(world: &mut World) {
         let wage = 120 + u32::from(rating) * u32::from(rating) * 10;
         let age = rng.range_u8(30, 62);
         let id = next_staff_id(world);
-        let name = staff_name_for_nation(world, nation_id, &mut used_staff_names, &mut rng);
+        let name = staff_name_for_nation(
+            world,
+            nation_id,
+            &mut used_staff_names,
+            &mut legacy_staff_names,
+            &mut name_rng,
+            &mut rng,
+        );
         world.staff.push(Staff {
             id,
             name,
@@ -668,7 +728,7 @@ pub fn seed_world_support(world: &mut World) {
     if has_academy || had_support {
         return;
     }
-    let mut used_names: Vec<HashSet<String>> = world
+    let mut legacy_academy_names: Vec<HashSet<String>> = world
         .nations
         .iter()
         .map(|nation| {
@@ -676,7 +736,12 @@ pub fn seed_world_support(world: &mut World) {
                 .players
                 .iter()
                 .filter(|player| player.nation_id == nation.id)
-                .map(|player| player.name.clone())
+                .map(|player| {
+                    legacy_player_names
+                        .as_deref()
+                        .and_then(|map| map.get(&player.id).cloned())
+                        .unwrap_or_else(|| player.name.clone())
+                })
                 .collect()
         })
         .collect();
@@ -691,6 +756,12 @@ pub fn seed_world_support(world: &mut World) {
         let Some(club) = world.club(*club_id).cloned() else {
             continue;
         };
+        let mut used_names: HashSet<String> = world
+            .players
+            .iter()
+            .filter(|player| player.club_id == Some(*club_id))
+            .map(|player| player.name.clone())
+            .collect();
         let count = rng.range_usize(6, 10);
         let nation_index = (club.nation_id.saturating_sub(1)) as usize;
         for index in 0..count {
@@ -715,8 +786,18 @@ pub fn seed_world_support(world: &mut World) {
             let name = match blueprint_for_nation(world, club.nation_id)
                 .or_else(|| NATION_BLUEPRINTS.get(nation_index))
             {
-                Some(blueprint) if nation_index < used_names.len() => {
-                    generate_name(blueprint, &mut used_names[nation_index], &mut rng)
+                Some(blueprint) => {
+                    let name = generate_name(blueprint, &mut used_names, &mut name_rng);
+                    let legacy_pool = legacy_pool_for(blueprint);
+                    let old_name = legacy_generate_name(
+                        legacy_pool,
+                        &mut legacy_academy_names[nation_index],
+                        &mut rng,
+                    );
+                    if let Some(map) = legacy_player_names.as_deref_mut() {
+                        map.insert(next_id, old_name);
+                    }
+                    name
                 }
                 _ => staff_name(world.seed ^ next_id as u64),
             };
@@ -770,17 +851,21 @@ fn blueprint_for_nation(
 fn staff_name_for_nation(
     world: &World,
     nation_id: crate::NationId,
-    used: &mut HashSet<String>,
+    new_used: &mut HashSet<String>,
+    legacy_used: &mut HashSet<String>,
+    name_rng: &mut SplitMix64,
     rng: &mut SplitMix64,
 ) -> String {
     if let Some(blueprint) = blueprint_for_nation(world, nation_id) {
-        return generate_name(blueprint, used, rng);
+        let legacy_pool = legacy_pool_for(blueprint);
+        let _ = legacy_generate_name(legacy_pool, legacy_used, rng);
+        return generate_name(blueprint, new_used, name_rng);
     }
     for _ in 0..128 {
         let first = STAFF_FIRST_NAMES[rng.range_usize(0, STAFF_FIRST_NAMES.len() - 1)];
         let last = STAFF_LAST_NAMES[rng.range_usize(0, STAFF_LAST_NAMES.len() - 1)];
         let name = format!("{first} {last}");
-        if used.insert(name.clone()) {
+        if new_used.insert(name.clone()) {
             return name;
         }
     }
@@ -789,19 +874,19 @@ fn staff_name_for_nation(
         let last = STAFF_LAST_NAMES[rng.range_usize(0, STAFF_LAST_NAMES.len() - 1)];
         let initial = (b'A' + rng.range_u8(0, 25)) as char;
         let name = format!("{first} {initial}. {last}");
-        if used.insert(name.clone()) {
+        if new_used.insert(name.clone()) {
             return name;
         }
     }
-    let name = staff_name(world.seed ^ used.len() as u64);
-    let name = if used.insert(name.clone()) {
+    let name = staff_name(world.seed ^ new_used.len() as u64);
+    let name = if new_used.insert(name.clone()) {
         name
     } else {
         let mut candidate = name;
-        while used.contains(&candidate) {
+        while new_used.contains(&candidate) {
             candidate.push_str(" Jr.");
         }
-        used.insert(candidate.clone());
+        new_used.insert(candidate.clone());
         candidate
     };
     name
@@ -819,12 +904,32 @@ fn next_staff_id(world: &World) -> u32 {
 
 /// Add a small youth intake to every club. Most are squad filler, a few are real
 /// prospects, and the Head of Youth and academy level shift the odds.
+#[allow(dead_code)]
 pub(crate) fn generate_youth_intake(
     world: &mut World,
     rng: &mut SplitMix64,
     season_start_year: u16,
     total: usize,
     club_quality: &HashMap<ClubId, f64>,
+) -> Vec<PlayerId> {
+    let mut legacy_player_names = BTreeMap::new();
+    generate_youth_intake_with_legacy(
+        world,
+        rng,
+        season_start_year,
+        total,
+        club_quality,
+        &mut legacy_player_names,
+    )
+}
+
+pub(crate) fn generate_youth_intake_with_legacy(
+    world: &mut World,
+    rng: &mut SplitMix64,
+    season_start_year: u16,
+    total: usize,
+    club_quality: &HashMap<ClubId, f64>,
+    legacy_player_names: &mut BTreeMap<PlayerId, String>,
 ) -> Vec<PlayerId> {
     if total == 0 {
         return Vec::new();
@@ -833,7 +938,20 @@ pub(crate) fn generate_youth_intake(
     // annual turnover roughly replaces retirements without overloading anyone.
     let mut clubs = world.clubs.clone();
     clubs.sort_by_key(|club| (world.players_of_club(club.id).count(), club.id));
-    let mut used_names: Vec<HashSet<String>> = world
+    let mut used_names: HashMap<ClubId, HashSet<String>> = world
+        .clubs
+        .iter()
+        .map(|club| {
+            let names = world
+                .players
+                .iter()
+                .filter(|player| player.club_id == Some(club.id))
+                .map(|player| player.name.clone())
+                .collect();
+            (club.id, names)
+        })
+        .collect();
+    let mut legacy_used_names: Vec<HashSet<String>> = world
         .nations
         .iter()
         .map(|nation| {
@@ -841,10 +959,17 @@ pub(crate) fn generate_youth_intake(
                 .players
                 .iter()
                 .filter(|player| player.nation_id == nation.id)
-                .map(|player| player.name.clone())
+                .map(|player| {
+                    legacy_player_names
+                        .get(&player.id)
+                        .cloned()
+                        .unwrap_or_else(|| player.name.clone())
+                })
                 .collect()
         })
         .collect();
+    let mut name_rng =
+        SplitMix64::new(world.seed ^ 0x594F_5554_485F_4E4D ^ u64::from(season_start_year));
     let mut next_id = world
         .players
         .iter()
@@ -915,7 +1040,11 @@ pub(crate) fn generate_youth_intake(
         };
         // Academy players do not occupy first-team shirt numbers.
         let squad_number = None;
-        let name = generate_name(blueprint, &mut used_names[nation_index], rng);
+        let club_names = used_names.entry(club.id).or_default();
+        let name = generate_name(blueprint, club_names, &mut name_rng);
+        let legacy_pool = legacy_pool_for(blueprint);
+        let old_name = legacy_generate_name(legacy_pool, &mut legacy_used_names[nation_index], rng);
+        legacy_player_names.insert(next_id, old_name);
         let wage = (u32::from(current_ability) * 8 + rng.range_u32(250, 750)).max(500);
         let years = rng.range_u16(3, 5);
         let contract_expires = GameDate::new(season_start_year.saturating_add(years), 6, 30)
@@ -1050,6 +1179,7 @@ pub(crate) fn generate_emergency_player(
     club_id: ClubId,
     position: Position,
     season_start_year: u16,
+    legacy_player_names: &mut BTreeMap<PlayerId, String>,
 ) -> Option<PlayerId> {
     let club = world.club(club_id)?.clone();
     let nation_index = (club.nation_id.saturating_sub(1)) as usize;
@@ -1058,8 +1188,19 @@ pub(crate) fn generate_emergency_player(
     let mut used_names: HashSet<String> = world
         .players
         .iter()
-        .filter(|player| player.nation_id == club.nation_id)
+        .filter(|player| player.club_id == Some(club_id))
         .map(|player| player.name.clone())
+        .collect();
+    let mut legacy_used_names: HashSet<String> = world
+        .players
+        .iter()
+        .filter(|player| player.nation_id == club.nation_id)
+        .map(|player| {
+            legacy_player_names
+                .get(&player.id)
+                .cloned()
+                .unwrap_or_else(|| player.name.clone())
+        })
         .collect();
     let mut squad_numbers: HashSet<u8> = world
         .players_of_club(club_id)
@@ -1075,7 +1216,11 @@ pub(crate) fn generate_emergency_player(
     if let Some(number) = squad_number {
         squad_numbers.insert(number);
     }
-    let name = generate_name(blueprint, &mut used_names, rng);
+    let mut name_rng =
+        SplitMix64::new(world.seed ^ 0x454D_4552_4745_4E43 ^ u64::from(season_start_year));
+    let name = generate_name(blueprint, &mut used_names, &mut name_rng);
+    let legacy_pool = legacy_pool_for(blueprint);
+    let old_name = legacy_generate_name(legacy_pool, &mut legacy_used_names, rng);
     let id = world
         .players
         .iter()
@@ -1083,6 +1228,7 @@ pub(crate) fn generate_emergency_player(
         .max()
         .unwrap_or(0)
         .saturating_add(1);
+    legacy_player_names.insert(id, old_name);
     let wage = (u32::from(current_ability) * 8 + rng.range_u32(300, 800)).max(500);
     let contract_expires = GameDate::new(season_start_year.saturating_add(2), 6, 30)
         .expect("emergency contract expiry is valid");
@@ -1117,13 +1263,31 @@ pub(crate) fn generate_emergency_player(
 
 /// Replenish the unattached pool. Free agents remain signable at any time and
 /// keep the market moving even when every club is up against its budget.
+#[allow(dead_code)]
 pub(crate) fn generate_free_agents(
     world: &mut World,
     rng: &mut SplitMix64,
     season_start_year: u16,
     count: usize,
 ) -> Vec<PlayerId> {
-    let mut used_names: Vec<HashSet<String>> = world
+    let mut legacy_player_names = BTreeMap::new();
+    generate_free_agents_with_legacy(
+        world,
+        rng,
+        season_start_year,
+        count,
+        &mut legacy_player_names,
+    )
+}
+
+pub(crate) fn generate_free_agents_with_legacy(
+    world: &mut World,
+    rng: &mut SplitMix64,
+    season_start_year: u16,
+    count: usize,
+    legacy_player_names: &mut BTreeMap<PlayerId, String>,
+) -> Vec<PlayerId> {
+    let mut legacy_used_names: Vec<HashSet<String>> = world
         .nations
         .iter()
         .map(|nation| {
@@ -1131,10 +1295,17 @@ pub(crate) fn generate_free_agents(
                 .players
                 .iter()
                 .filter(|player| player.nation_id == nation.id)
-                .map(|player| player.name.clone())
+                .map(|player| {
+                    legacy_player_names
+                        .get(&player.id)
+                        .cloned()
+                        .unwrap_or_else(|| player.name.clone())
+                })
                 .collect()
         })
         .collect();
+    let mut name_rng =
+        SplitMix64::new(world.seed ^ 0x4652_4545_4147_454E ^ u64::from(season_start_year));
     let mut next_id = world
         .players
         .iter()
@@ -1147,6 +1318,7 @@ pub(crate) fn generate_free_agents(
     for index in 0..count {
         let nation_index = index % NATION_BLUEPRINTS.len();
         let blueprint = &NATION_BLUEPRINTS[nation_index];
+        let legacy_pool = legacy_pool_for(blueprint);
         let position = FREE_AGENT_POSITIONS[index % FREE_AGENT_POSITIONS.len()];
         let archetype = match index % 12 {
             0 => PlayerArchetype::Wonderkid,
@@ -1156,22 +1328,24 @@ pub(crate) fn generate_free_agents(
             _ => PlayerArchetype::SquadPlayer,
         };
         let base_reputation = 8 + rng.range_u8(0, 8);
+        let mut used_names: HashSet<String> = HashSet::new();
+        let name = generate_name(blueprint, &mut used_names, &mut name_rng);
         let player = build_player(
             PlayerDraft {
                 id: next_id,
                 club_id: None,
                 nation_id: nation_index as NationId + 1,
-                blueprint,
                 squad_number: None,
                 position,
                 archetype,
                 base_reputation,
                 season_start_year,
-                name: None,
+                name,
             },
-            &mut used_names[nation_index],
             rng,
         );
+        let old_name = legacy_generate_name(legacy_pool, &mut legacy_used_names[nation_index], rng);
+        legacy_player_names.insert(next_id, old_name);
         world.players.push(player);
         added.push(next_id);
         next_id = next_id.saturating_add(1);
@@ -1542,74 +1716,72 @@ fn generate_name(
     used: &mut HashSet<String>,
     rng: &mut SplitMix64,
 ) -> String {
-    // Plain First Last covers the initial pool naturally.
-    for _ in 0..256 {
-        let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
-        let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
+    let pick_first = |rng: &mut SplitMix64| {
+        blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)]
+    };
+    let pick_last = |rng: &mut SplitMix64| {
+        blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)]
+    };
+
+    // Natural First Last combinations. Double-barrelled surnames are an
+    // intentional stylistic rate rather than a collision-avoidance fallback.
+    for _ in 0..512 {
+        let first = pick_first(rng);
+        let last = pick_last(rng);
+        let double_barrel = rng.range_u32(0, 99) < u32::from(blueprint.double_surname_percent);
+        let name = if double_barrel {
+            let mut second = pick_last(rng);
+            for _ in 0..8 {
+                if second != last {
+                    break;
+                }
+                second = pick_last(rng);
+            }
+            if second == last {
+                format!("{first} {last}")
+            } else {
+                match blueprint.code {
+                    "ESP" => format!("{first} {last} {second}"),
+                    _ => format!("{first} {last}-{second}"),
+                }
+            }
+        } else {
+            format!("{first} {last}")
+        };
+        if used.insert(name.clone()) {
+            return name;
+        }
+    }
+
+    // Club-level collision fallback: keep re-rolling natural names first.
+    for _ in 0..2_048 {
+        let first = pick_first(rng);
+        let last = pick_last(rng);
         let name = format!("{first} {last}");
         if used.insert(name.clone()) {
             return name;
         }
     }
 
-    // Compound surnames fit football naming conventions and keep names
-    // readable without resorting to initials.
+    // A natural second given name is the next fallback, never middle initials
+    // or forced double-barrels.
     for _ in 0..1_024 {
-        let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
-        let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
-        let second = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
-        if last == second {
-            continue;
-        }
-        let name = match blueprint.code {
-            "ESP" => format!("{first} {last} {second}"),
-            _ => format!("{first} {last}-{second}"),
-        };
-        if used.insert(name.clone()) {
-            return name;
-        }
-    }
-
-    // Two given names provide another large natural space.
-    for _ in 0..1_024 {
-        let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
-        let middle = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
+        let first = pick_first(rng);
+        let middle = pick_first(rng);
         if first == middle {
             continue;
         }
-        let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
+        let last = pick_last(rng);
         let name = format!("{first} {middle} {last}");
         if used.insert(name.clone()) {
             return name;
         }
     }
 
-    // Two given names plus a compound surname if a deep pool ever needs it.
-    for _ in 0..2_048 {
-        let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
-        let middle = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
-        if first == middle {
-            continue;
-        }
-        let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
-        let second = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
-        if last == second {
-            continue;
-        }
-        let name = match blueprint.code {
-            "ESP" => format!("{first} {middle} {last} {second}"),
-            _ => format!("{first} {middle} {last}-{second}"),
-        };
-        if used.insert(name.clone()) {
-            return name;
-        }
-    }
-
-    // The spaces above are large enough for any generated world. Keep a
-    // non-numeric suffix fallback for pathological imports without ever
-    // reintroducing middle initials.
-    let first = blueprint.first_names[rng.range_usize(0, blueprint.first_names.len() - 1)];
-    let last = blueprint.last_names[rng.range_usize(0, blueprint.last_names.len() - 1)];
+    // Pathological tiny-pool imports: keep a readable suffix rather than a
+    // numeric id or stacked initials.
+    let first = pick_first(rng);
+    let last = pick_last(rng);
     let base = format!("{first} {last}");
     for suffix in ["", " Jr.", " II", " III", " IV", " V"] {
         let candidate = format!("{base}{suffix}");
@@ -1901,6 +2073,8 @@ struct NationBlueprint {
     name: &'static str,
     code: &'static str,
     reputation: u8,
+    /// Intentional rate of hyphenated / double-barrelled surnames, in percent.
+    double_surname_percent: u8,
     cities: [&'static str; CLUBS_PER_DIVISION],
     first_names: &'static [&'static str],
     last_names: &'static [&'static str],
@@ -1911,6 +2085,7 @@ const NATION_BLUEPRINTS: [NationBlueprint; NATIONS] = [
         name: "Albion",
         code: "ALB",
         reputation: 18,
+        double_surname_percent: 3,
         cities: [
             "Ashford",
             "Barrowfield",
@@ -1936,19 +2111,228 @@ const NATION_BLUEPRINTS: [NationBlueprint; NATIONS] = [
         first_names: &[
             "Alfie", "Arthur", "Ben", "Callum", "Charlie", "Danny", "Declan", "Eddie", "Finlay",
             "George", "Harry", "Isaac", "Jack", "Jamie", "Joe", "Jordan", "Kieran", "Leo", "Lewis",
-            "Marcus", "Nathan", "Oliver", "Reece", "Sam", "Theo", "Toby", "Tyler", "Will",
+            "Marcus", "Nathan", "Oliver", "Reece", "Sam", "Theo", "Toby", "Tyler", "Will", "Aaron",
+            "Adam", "Aidan", "Alex", "Archie", "Ashley", "Bailey", "Barney", "Bobby", "Bradley",
+            "Brandon", "Cameron", "Casey", "Chris", "Cody", "Connor", "Corey", "Dale", "Damian",
+            "Daniel", "David", "Dean", "Dylan", "Elliot", "Ethan", "Ewan", "Felix", "Finn",
+            "Frank", "Freddie", "Gareth", "Gary", "Gavin", "Glenn", "Graham", "Grant", "Harvey",
+            "Henry", "Hugo", "Ian", "Jacob", "Jake", "James", "Jason", "Jay", "Joel", "Josh",
+            "Jude", "Kai", "Karl", "Keaton", "Keith", "Ken", "Kevin", "Kian", "Kyle", "Laurie",
+            "Lee", "Lennon", "Liam", "Logan", "Louie", "Luca", "Luke", "Malachi", "Mark", "Martin",
+            "Matty", "Max", "Michael", "Mikey", "Mitchell", "Morgan", "Neil", "Nick", "Noel",
+            "Oscar", "Owen", "Pat", "Paul", "Peter", "Phil", "Rhys", "Ricky", "Riley", "Rob",
+            "Robin", "Ronnie", "Rory", "Ross", "Ryan", "Scott", "Sean", "Seth", "Shane", "Shaun",
+            "Simon", "Sonny", "Spencer", "Stanley", "Stephen", "Steve", "Teddy", "Thomas", "Tim",
+            "Tom", "Tony", "Travis", "Tristan", "Troy", "Warren", "Wayne", "Wesley", "Zac", "Zach",
         ],
         last_names: &[
-            "Adams", "Bailey", "Bennett", "Blake", "Brennan", "Carter", "Clarke", "Cole", "Dawson",
-            "Doyle", "Ellis", "Fletcher", "Foster", "Grant", "Hall", "Harper", "Hughes", "Hunt",
-            "Jennings", "Kelly", "Lawson", "Marsh", "Mercer", "Morgan", "Nash", "Palmer", "Quinn",
-            "Reid", "Rowe", "Shaw", "Sinclair", "Turner", "Walsh", "Ward", "Webb", "Young",
+            "Adams",
+            "Bailey",
+            "Bennett",
+            "Blake",
+            "Brennan",
+            "Carter",
+            "Clarke",
+            "Cole",
+            "Dawson",
+            "Doyle",
+            "Ellis",
+            "Fletcher",
+            "Foster",
+            "Grant",
+            "Hall",
+            "Harper",
+            "Hughes",
+            "Hunt",
+            "Jennings",
+            "Kelly",
+            "Lawson",
+            "Marsh",
+            "Mercer",
+            "Morgan",
+            "Nash",
+            "Palmer",
+            "Quinn",
+            "Reid",
+            "Rowe",
+            "Shaw",
+            "Sinclair",
+            "Turner",
+            "Walsh",
+            "Ward",
+            "Webb",
+            "Young",
+            "Abbott",
+            "Anderson",
+            "Bagley",
+            "Barnes",
+            "Bellingham",
+            "Booth",
+            "Bradley",
+            "Bridges",
+            "Brooks",
+            "Burton",
+            "Campbell",
+            "Carson",
+            "Chapman",
+            "Clayton",
+            "Collier",
+            "Cooper",
+            "Cox",
+            "Cross",
+            "Curran",
+            "Davidson",
+            "Dean",
+            "Dickinson",
+            "Donaldson",
+            "Drake",
+            "Dyer",
+            "Emerson",
+            "Falconer",
+            "Fenton",
+            "Fleming",
+            "Forbes",
+            "Francis",
+            "Fry",
+            "Gardiner",
+            "Gates",
+            "Gill",
+            "Godfrey",
+            "Gould",
+            "Greenwood",
+            "Grundy",
+            "Hale",
+            "Handley",
+            "Harman",
+            "Harvey",
+            "Hayes",
+            "Hendry",
+            "Higgins",
+            "Hogan",
+            "Hood",
+            "Houghton",
+            "Hudson",
+            "Hyde",
+            "Jarvis",
+            "Jones",
+            "Keating",
+            "Kenny",
+            "Kinsey",
+            "Lake",
+            "Langley",
+            "Leach",
+            "Leslie",
+            "Locke",
+            "Lowe",
+            "Maddox",
+            "Manning",
+            "Marsden",
+            "Matthew",
+            "McClean",
+            "McDowell",
+            "McKay",
+            "McManus",
+            "Merrick",
+            "Mills",
+            "Molloy",
+            "Moreton",
+            "Moss",
+            "Mullen",
+            "Naylor",
+            "Newman",
+            "Nixon",
+            "Norton",
+            "Oliver",
+            "Oswald",
+            "Painter",
+            "Parkinson",
+            "Payne",
+            "Peel",
+            "Perrin",
+            "Phillips",
+            "Pitt",
+            "Pomeroy",
+            "Power",
+            "Priest",
+            "Purdy",
+            "Quinlan",
+            "Randall",
+            "Ray",
+            "Reed",
+            "Reynolds",
+            "Riddell",
+            "Roach",
+            "Robson",
+            "Roper",
+            "Rowland",
+            "Ruff",
+            "Sadler",
+            "Samuel",
+            "Sargent",
+            "Scott",
+            "Senior",
+            "Shearer",
+            "Shipley",
+            "Simmonds",
+            "Slade",
+            "Smith",
+            "Southgate",
+            "Spicer",
+            "Staines",
+            "Stanton",
+            "Steel",
+            "Stevens",
+            "Stokes",
+            "Stratton",
+            "Stubbs",
+            "Sutcliffe",
+            "Sykes",
+            "Tate",
+            "Tennant",
+            "Thurlow",
+            "Tindall",
+            "Tomlinson",
+            "Townley",
+            "Tremayne",
+            "Trowbridge",
+            "Turnbull",
+            "Tyler",
+            "Urquhart",
+            "Veal",
+            "Vine",
+            "Wainwright",
+            "Waldron",
+            "Walmsley",
+            "Ware",
+            "Waters",
+            "Waugh",
+            "Weir",
+            "Welton",
+            "Weston",
+            "Wheeler",
+            "Whitelaw",
+            "Whitmore",
+            "Wiggins",
+            "Wilkes",
+            "Williams",
+            "Wilmot",
+            "Windsor",
+            "Winship",
+            "Wiseman",
+            "Wolstenholme",
+            "Woodhouse",
+            "Wooldridge",
+            "Worthington",
+            "Wycliffe",
+            "Yallop",
+            "Yeoman",
         ],
     },
     NationBlueprint {
         name: "Esperia",
         code: "ESP",
         reputation: 16,
+        double_surname_percent: 4,
         cities: [
             "Almar",
             "Bellavista",
@@ -1971,6 +2355,746 @@ const NATION_BLUEPRINTS: [NationBlueprint; NATIONS] = [
             "Valdoro",
             "Zafiro",
         ],
+        first_names: &[
+            "Adrian",
+            "Alejandro",
+            "Alvaro",
+            "Andres",
+            "Angel",
+            "Antonio",
+            "Arturo",
+            "Bruno",
+            "Carlos",
+            "Cesar",
+            "Cristian",
+            "Daniel",
+            "David",
+            "Diego",
+            "Domingo",
+            "Eduardo",
+            "Emilio",
+            "Enrique",
+            "Ernesto",
+            "Esteban",
+            "Fabian",
+            "Federico",
+            "Felipe",
+            "Fernando",
+            "Francisco",
+            "Gabriel",
+            "Gerardo",
+            "Gonzalo",
+            "Guillermo",
+            "Hector",
+            "Hugo",
+            "Ignacio",
+            "Iker",
+            "Ismael",
+            "Ivan",
+            "Jacobo",
+            "Jaime",
+            "Javier",
+            "Joaquin",
+            "Jorge",
+            "Jose",
+            "Juan",
+            "Julian",
+            "Leandro",
+            "Lorenzo",
+            "Lucas",
+            "Luis",
+            "Manuel",
+            "Marcelo",
+            "Marcos",
+            "Mario",
+            "Martin",
+            "Mateo",
+            "Mauricio",
+            "Miguel",
+            "Nicolas",
+            "Oscar",
+            "Pablo",
+            "Pedro",
+            "Rafael",
+            "Ramon",
+            "Raul",
+            "Ricardo",
+            "Roberto",
+            "Rodrigo",
+            "Ruben",
+            "Salvador",
+            "Samuel",
+            "Santiago",
+            "Saul",
+            "Sergio",
+            "Simon",
+            "Tomas",
+            "Valentin",
+            "Vicente",
+            "Victor",
+            "Xavier",
+            "Alonso",
+            "Amaro",
+            "Benito",
+            "Bernardo",
+            "Blas",
+            "Borja",
+            "Camilo",
+            "Carmelo",
+            "Ciro",
+            "Damian",
+            "Elias",
+            "Ezequiel",
+            "Felix",
+            "Gaspar",
+            "German",
+            "Gil",
+            "Gregorio",
+            "Hernan",
+            "Humberto",
+            "Isaac",
+            "Lazaro",
+            "Leon",
+            "Leonardo",
+            "Mariano",
+            "Maximo",
+            "Nestor",
+            "Octavio",
+            "Pascual",
+            "Patricio",
+            "Pau",
+            "Quique",
+            "Ramiro",
+            "Renato",
+            "Rogelio",
+            "Ruy",
+            "Sebastian",
+            "Teo",
+            "Ulises",
+            "Uriel",
+        ],
+        last_names: &[
+            "Aguilar",
+            "Almeida",
+            "Aranda",
+            "Bautista",
+            "Belmonte",
+            "Blanco",
+            "Cabrera",
+            "Campos",
+            "Cardoso",
+            "Castillo",
+            "Cortes",
+            "Cruz",
+            "Delgado",
+            "Duarte",
+            "Escobar",
+            "Fuentes",
+            "Gallardo",
+            "Garrido",
+            "Gil",
+            "Guzman",
+            "Herrera",
+            "Iglesias",
+            "Lara",
+            "Leon",
+            "Luna",
+            "Marin",
+            "Medina",
+            "Molina",
+            "Montero",
+            "Navarro",
+            "Ortega",
+            "Paredes",
+            "Pena",
+            "Ramirez",
+            "Reyes",
+            "Rivas",
+            "Acosta",
+            "Alcala",
+            "Alfaro",
+            "Andrade",
+            "Aparicio",
+            "Arenas",
+            "Armenteros",
+            "Arroyo",
+            "Ayala",
+            "Ballesteros",
+            "Barbero",
+            "Barrios",
+            "Benavente",
+            "Bernal",
+            "Blancas",
+            "Bravo",
+            "Bustamante",
+            "Calderon",
+            "Camara",
+            "Cantos",
+            "Carballo",
+            "Carmona",
+            "Carrillo",
+            "Casares",
+            "Castellanos",
+            "Cejas",
+            "Cervera",
+            "Chamorro",
+            "Cifuentes",
+            "Coloma",
+            "Cordero",
+            "Correa",
+            "Cortina",
+            "Costa",
+            "Cuellar",
+            "Cuevas",
+            "Delacruz",
+            "Delatorre",
+            "Dominguez",
+            "Duque",
+            "Elizondo",
+            "Eraso",
+            "Escribano",
+            "Esquivel",
+            "Fajardo",
+            "Feliciano",
+            "Fernandez",
+            "Fidalgo",
+            "Fonseca",
+            "Fragoso",
+            "Gaitan",
+            "Gallegos",
+            "Garcia",
+            "Gavidia",
+            "Godoy",
+            "Gracia",
+            "Guerra",
+            "Guillen",
+            "Heredia",
+            "Hierro",
+            "Horta",
+            "Illescas",
+            "Iribarren",
+            "Jara",
+            "Jordan",
+            "Lacruz",
+            "Laguna",
+            "Larios",
+            "Lemos",
+            "Lopes",
+            "Lozano",
+            "Lugo",
+            "Machado",
+            "Madrid",
+            "Manrique",
+            "Marchena",
+            "Martel",
+            "Maza",
+            "Menendez",
+            "Mesa",
+            "Miranda",
+            "Montana",
+            "Mora",
+            "Moreno",
+            "Moya",
+            "Naranjo",
+            "Navarrete",
+            "Noguera",
+            "Ochoa",
+            "Olmo",
+            "Orozco",
+            "Ovalle",
+            "Pacheco",
+            "Palacios",
+            "Pantoja",
+            "Pascual",
+            "Paz",
+            "Pelaez",
+            "Perez",
+            "Pernia",
+            "Piquer",
+            "Polanco",
+            "Portillo",
+            "Prieto",
+            "Puerto",
+            "Quesada",
+            "Quintana",
+            "Rabadan",
+            "Randez",
+            "Real",
+            "Redondo",
+            "Rendon",
+            "Retamal",
+            "Ribera",
+            "Rios",
+            "Robledo",
+            "Rocamora",
+            "Rojas",
+            "Roma",
+            "Romo",
+            "Rosa",
+            "Rosario",
+            "Ruiz",
+            "Sabado",
+            "Sainz",
+            "Salas",
+            "Salgado",
+            "Sanabria",
+            "Sanjuan",
+            "Santamaria",
+            "Santos",
+            "Sarmiento",
+            "Saucedo",
+            "Serna",
+            "Sierra",
+            "Soler",
+            "Soriano",
+            "Suarez",
+            "Tamayo",
+            "Tejedor",
+            "Teran",
+            "Toledo",
+            "Tormo",
+            "Torrecilla",
+            "Trejo",
+            "Trillo",
+            "Ubeda",
+            "Ugarte",
+            "Unzueta",
+            "Uribe",
+            "Valencina",
+            "Valera",
+            "Vallejo",
+            "Vara",
+            "Vega",
+            "Vera",
+            "Vergara",
+            "Vidal",
+            "Vigil",
+            "Villanueva",
+            "Vivanco",
+            "Yanez",
+            "Zafra",
+            "Zaragoza",
+        ],
+    },
+    NationBlueprint {
+        name: "Norrland",
+        code: "NOR",
+        reputation: 14,
+        double_surname_percent: 3,
+        cities: [
+            "Bjornstad",
+            "Coldhaven",
+            "Dalvik",
+            "Eidsberg",
+            "Fjordhavn",
+            "Grimstad",
+            "Halden",
+            "Isfjord",
+            "Kaldvik",
+            "Lillsund",
+            "Marstrand",
+            "Nordvik",
+            "Osterdal",
+            "Raukstad",
+            "Sandvik",
+            "Skagen",
+            "Storholm",
+            "Tromsdal",
+            "Vastervik",
+            "Yttervik",
+        ],
+        first_names: &[
+            "Anders",
+            "Axel",
+            "Bjorn",
+            "Casper",
+            "Elias",
+            "Emil",
+            "Erik",
+            "Filip",
+            "Gustav",
+            "Halvor",
+            "Henrik",
+            "Isak",
+            "Jens",
+            "Jonas",
+            "Karl",
+            "Lars",
+            "Leif",
+            "Magnus",
+            "Mattias",
+            "Nils",
+            "Oskar",
+            "Petter",
+            "Rasmus",
+            "Sigurd",
+            "Stefan",
+            "Sven",
+            "Torbjorn",
+            "Ulf",
+            "Viktor",
+            "Wilhelm",
+            "Alf",
+            "Arne",
+            "Birger",
+            "Bo",
+            "Dag",
+            "Einar",
+            "Erland",
+            "Espen",
+            "Fredrik",
+            "Frode",
+            "Geir",
+            "Gudmund",
+            "Gunnar",
+            "Hakon",
+            "Hans",
+            "Harald",
+            "Heikki",
+            "Helge",
+            "Ivar",
+            "Jan",
+            "Joakim",
+            "Johan",
+            "Jorgen",
+            "Kjell",
+            "Knut",
+            "Kristian",
+            "Kristen",
+            "Lasse",
+            "Lennart",
+            "Ludvig",
+            "Mads",
+            "Mikkel",
+            "Morten",
+            "Ola",
+            "Olav",
+            "Ove",
+            "Paal",
+            "Per",
+            "Ragnar",
+            "Rune",
+            "Sigge",
+            "Sigvard",
+            "Simen",
+            "Snorre",
+            "Stellan",
+            "Stig",
+            "Tage",
+            "Terje",
+            "Thor",
+            "Thorbjorn",
+            "Tore",
+            "Torsten",
+            "Trygve",
+            "Valdemar",
+            "Vegard",
+            "Vidar",
+            "Yngvar",
+            "Ake",
+            "Aleksander",
+            "Andreas",
+            "Anton",
+            "Arvid",
+            "Bendik",
+            "Bjarne",
+            "Brynjar",
+            "Didrik",
+            "Eirik",
+            "Even",
+            "Falk",
+            "Gabriel",
+            "Georg",
+            "Gregers",
+            "Hallvard",
+            "Herman",
+            "Hogne",
+            "Inge",
+            "Ingvar",
+            "Iver",
+            "Jakob",
+            "Janne",
+            "Jarle",
+            "Jesper",
+            "Johannes",
+            "Jokum",
+            "Julian",
+            "Kasper",
+            "Kare",
+            "Kristoffer",
+            "Laurits",
+            "Linus",
+            "Loke",
+            "Lukas",
+            "Malte",
+            "Marcus",
+            "Marius",
+            "Mathias",
+            "Nikolai",
+            "Njord",
+            "Odin",
+            "Olle",
+            "Orjan",
+            "Ottar",
+            "Peder",
+            "Pontus",
+            "Preben",
+            "Ragnvald",
+            "Reinholdt",
+            "Ruben",
+            "Samuel",
+            "Sebastian",
+            "Sigbjorn",
+            "Sindre",
+            "Sjurd",
+            "Skjold",
+            "Steinar",
+            "Sture",
+            "Sverre",
+            "Teodor",
+            "Tim",
+            "Tormod",
+            "Torvald",
+            "Trond",
+            "Ture",
+            "Ulrik",
+            "Uno",
+            "Valentin",
+            "Viggo",
+            "Vilhelm",
+            "Wessel",
+            "Yngve",
+        ],
+        last_names: &[
+            "Aaberg",
+            "Ahlgren",
+            "Berg",
+            "Bergstrom",
+            "Bjork",
+            "Blom",
+            "Dahl",
+            "Ek",
+            "Ekstrom",
+            "Engberg",
+            "Falk",
+            "Fjell",
+            "Forsberg",
+            "Fredriksen",
+            "Gundersen",
+            "Haugen",
+            "Hedlund",
+            "Holm",
+            "Jakobsen",
+            "Jansen",
+            "Karlsen",
+            "Knutsen",
+            "Kristensen",
+            "Lager",
+            "Lind",
+            "Lund",
+            "Mikkelsen",
+            "Molin",
+            "Nilsen",
+            "Nordby",
+            "Olsen",
+            "Pedersen",
+            "Rasmussen",
+            "Sandberg",
+            "Sjoberg",
+            "Strom",
+            "Aaker",
+            "Alvestad",
+            "Andresen",
+            "Asp",
+            "Bardsen",
+            "Bendixen",
+            "Berglund",
+            "Bjerke",
+            "Blomberg",
+            "Borgen",
+            "Brenna",
+            "Brynildsen",
+            "Carlsen",
+            "Christoffersen",
+            "Dalby",
+            "Ditlevsen",
+            "Eide",
+            "Elvestad",
+            "Engstrom",
+            "Erlandsen",
+            "Fagerberg",
+            "Falkenberg",
+            "Fjeld",
+            "Flaten",
+            "Foss",
+            "Fremstad",
+            "Frost",
+            "Garstad",
+            "Gjertsen",
+            "Gravdal",
+            "Gudbrandsen",
+            "Gunnarsen",
+            "Hagen",
+            "Hannevik",
+            "Haraldsson",
+            "Haug",
+            "Havik",
+            "Heiberg",
+            "Helgesen",
+            "Helmersen",
+            "Hesselberg",
+            "Hjort",
+            "Holmberg",
+            "Homme",
+            "Hovland",
+            "Isaksen",
+            "Jarl",
+            "Jerpstad",
+            "Jordal",
+            "Kahrs",
+            "Kilen",
+            "Klausen",
+            "Kolstad",
+            "Koren",
+            "Krogstad",
+            "Kvalheim",
+            "Lahti",
+            "Lauritzen",
+            "Leikvoll",
+            "Lindberg",
+            "Lindkvist",
+            "Lofthus",
+            "Lokken",
+            "Lundblad",
+            "Lundquist",
+            "Lyng",
+            "Maanum",
+            "Makinen",
+            "Mathisen",
+            "Melhus",
+            "Mjollner",
+            "Molde",
+            "Mork",
+            "Moss",
+            "Myrdal",
+            "Nesheim",
+            "Nielsen",
+            "Nordberg",
+            "Nordstrom",
+            "Nyberg",
+            "Nylund",
+            "Offerdal",
+            "Onstad",
+            "Ording",
+            "Osnes",
+            "Ostlund",
+            "Paal",
+            "Petersen",
+            "Pihlstrom",
+            "Pleym",
+            "Pram",
+            "Rabben",
+            "Ragnarson",
+            "Randby",
+            "Ranta",
+            "Rehn",
+            "Rennan",
+            "Ribsskog",
+            "Rinde",
+            "Risnes",
+            "Rohde",
+            "Romo",
+            "Rope",
+            "Rovik",
+            "Rydberg",
+            "Rypdal",
+            "Sarheim",
+            "Schjolberg",
+            "Seierstad",
+            "Sem",
+            "Setnes",
+            "Sjursen",
+            "Skage",
+            "Skau",
+            "Skjelbred",
+            "Skoge",
+            "Skoland",
+            "Skretteberg",
+            "Skyberg",
+            "Smed",
+            "Smeby",
+            "Snildal",
+            "Soderlund",
+            "Solbakken",
+            "Solhjell",
+            "Sommer",
+            "Sorensen",
+            "Soteland",
+            "Spakmo",
+            "Spilde",
+            "Stavem",
+            "Stenseth",
+            "Stefansen",
+            "Stenbro",
+            "Stensby",
+            "Stien",
+            "Stjerna",
+            "Stokke",
+            "Stolpe",
+            "Storeide",
+            "Storslett",
+            "Strandheim",
+            "Stubberud",
+            "Stuge",
+            "Sture",
+            "Styrke",
+            "Sundby",
+            "Sundli",
+            "Suren",
+            "Svalestad",
+            "Svanger",
+            "Svartvatn",
+            "Sveen",
+            "Svelland",
+            "Svenne",
+            "Sverdrup",
+            "Svindland",
+            "Svinsaga",
+            "Svorkmo",
+            "Sylte",
+            "Syslak",
+            "Saevig",
+            "Sorhaug",
+            "Sorum",
+        ],
+    },
+];
+/// Original small name pools. Kept only to replay the legacy RNG consumption
+/// so generated worlds stay deterministic for existing tests and soaks while new
+/// names come from the expanded pools.
+struct LegacyNamePool {
+    code: &'static str,
+    first_names: &'static [&'static str],
+    last_names: &'static [&'static str],
+}
+
+const LEGACY_NAME_POOLS: [LegacyNamePool; NATIONS] = [
+    LegacyNamePool {
+        code: "ALB",
+        first_names: &[
+            "Alfie", "Arthur", "Ben", "Callum", "Charlie", "Danny", "Declan", "Eddie", "Finlay",
+            "George", "Harry", "Isaac", "Jack", "Jamie", "Joe", "Jordan", "Kieran", "Leo", "Lewis",
+            "Marcus", "Nathan", "Oliver", "Reece", "Sam", "Theo", "Toby", "Tyler", "Will",
+        ],
+        last_names: &[
+            "Adams", "Bailey", "Bennett", "Blake", "Brennan", "Carter", "Clarke", "Cole", "Dawson",
+            "Doyle", "Ellis", "Fletcher", "Foster", "Grant", "Hall", "Harper", "Hughes", "Hunt",
+            "Jennings", "Kelly", "Lawson", "Marsh", "Mercer", "Morgan", "Nash", "Palmer", "Quinn",
+            "Reid", "Rowe", "Shaw", "Sinclair", "Turner", "Walsh", "Ward", "Webb", "Young",
+        ],
+    },
+    LegacyNamePool {
+        code: "ESP",
         first_names: &[
             "Adrian",
             "Alejandro",
@@ -2011,32 +3135,8 @@ const NATION_BLUEPRINTS: [NationBlueprint; NATIONS] = [
             "Ramirez", "Reyes", "Rivas",
         ],
     },
-    NationBlueprint {
-        name: "Norrland",
+    LegacyNamePool {
         code: "NOR",
-        reputation: 14,
-        cities: [
-            "Bjornstad",
-            "Coldhaven",
-            "Dalvik",
-            "Eidsberg",
-            "Fjordhavn",
-            "Grimstad",
-            "Halden",
-            "Isfjord",
-            "Kaldvik",
-            "Lillsund",
-            "Marstrand",
-            "Nordvik",
-            "Osterdal",
-            "Raukstad",
-            "Sandvik",
-            "Skagen",
-            "Storholm",
-            "Tromsdal",
-            "Vastervik",
-            "Yttervik",
-        ],
         first_names: &[
             "Anders", "Axel", "Bjorn", "Casper", "Elias", "Emil", "Erik", "Filip", "Gustav",
             "Halvor", "Henrik", "Isak", "Jens", "Jonas", "Karl", "Lars", "Leif", "Magnus",
@@ -2083,6 +3183,88 @@ const NATION_BLUEPRINTS: [NationBlueprint; NATIONS] = [
         ],
     },
 ];
+
+fn legacy_pool_for(blueprint: &NationBlueprint) -> &'static LegacyNamePool {
+    LEGACY_NAME_POOLS
+        .iter()
+        .find(|pool| pool.code == blueprint.code)
+        .expect("every generated nation has a legacy name pool")
+}
+
+fn legacy_generate_name(
+    pool: &LegacyNamePool,
+    used: &mut HashSet<String>,
+    rng: &mut SplitMix64,
+) -> String {
+    for _ in 0..256 {
+        let first = pool.first_names[rng.range_usize(0, pool.first_names.len() - 1)];
+        let last = pool.last_names[rng.range_usize(0, pool.last_names.len() - 1)];
+        let name = format!("{first} {last}");
+        if used.insert(name.clone()) {
+            return name;
+        }
+    }
+    for _ in 0..1_024 {
+        let first = pool.first_names[rng.range_usize(0, pool.first_names.len() - 1)];
+        let last = pool.last_names[rng.range_usize(0, pool.last_names.len() - 1)];
+        let second = pool.last_names[rng.range_usize(0, pool.last_names.len() - 1)];
+        if last == second {
+            continue;
+        }
+        let name = match pool.code {
+            "ESP" => format!("{first} {last} {second}"),
+            _ => format!("{first} {last}-{second}"),
+        };
+        if used.insert(name.clone()) {
+            return name;
+        }
+    }
+    for _ in 0..1_024 {
+        let first = pool.first_names[rng.range_usize(0, pool.first_names.len() - 1)];
+        let middle = pool.first_names[rng.range_usize(0, pool.first_names.len() - 1)];
+        if first == middle {
+            continue;
+        }
+        let last = pool.last_names[rng.range_usize(0, pool.last_names.len() - 1)];
+        let name = format!("{first} {middle} {last}");
+        if used.insert(name.clone()) {
+            return name;
+        }
+    }
+    for _ in 0..2_048 {
+        let first = pool.first_names[rng.range_usize(0, pool.first_names.len() - 1)];
+        let middle = pool.first_names[rng.range_usize(0, pool.first_names.len() - 1)];
+        if first == middle {
+            continue;
+        }
+        let last = pool.last_names[rng.range_usize(0, pool.last_names.len() - 1)];
+        let second = pool.last_names[rng.range_usize(0, pool.last_names.len() - 1)];
+        if last == second {
+            continue;
+        }
+        let name = match pool.code {
+            "ESP" => format!("{first} {middle} {last} {second}"),
+            _ => format!("{first} {middle} {last}-{second}"),
+        };
+        if used.insert(name.clone()) {
+            return name;
+        }
+    }
+    let first = pool.first_names[rng.range_usize(0, pool.first_names.len() - 1)];
+    let last = pool.last_names[rng.range_usize(0, pool.last_names.len() - 1)];
+    let base = format!("{first} {last}");
+    for suffix in ["", " Jr.", " II", " III", " IV", " V"] {
+        let candidate = format!("{base}{suffix}");
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+    }
+    let mut candidate = base;
+    while !used.insert(candidate.clone()) {
+        candidate.push_str(" Jr.");
+    }
+    candidate
+}
 
 #[cfg(test)]
 mod tests {
@@ -2538,7 +3720,7 @@ mod tests {
     #[test]
     fn deep_name_pools_do_not_use_numeric_suffixes() {
         let world = generate_world_with_free_agents(&WorldGenConfig::default(), 7_400);
-        let mut seen = HashSet::new();
+        let mut club_names: HashMap<ClubId, HashSet<String>> = HashMap::new();
         for player in &world.players {
             assert!(
                 player.name.split_whitespace().last().is_none_or(|token| {
@@ -2548,13 +3730,53 @@ mod tests {
                 player.name
             );
             assert!(!player.name.trim().is_empty());
-            // Names may repeat across nations, but a single nation's club pool
-            // should never collide once middle initials are in use.
-            if player.club_id.is_some() {
+            // Names may repeat across the wider world; a squad must stay clean.
+            if let Some(club_id) = player.club_id {
                 assert!(
-                    seen.insert((player.nation_id, player.name.clone())),
-                    "duplicate nation name: {}",
+                    club_names
+                        .entry(club_id)
+                        .or_default()
+                        .insert(player.name.clone()),
+                    "duplicate squad name at club {club_id}: {}",
                     player.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn expanded_name_pools_keep_double_barrel_rate_low_and_squads_unique() {
+        let mut rng = SplitMix64::new(0x5EED_CAFE);
+        for blueprint in &NATION_BLUEPRINTS {
+            let mut total = 0usize;
+            let mut double_barrelled = 0usize;
+            for club in 0..40 {
+                let mut used = HashSet::new();
+                for _ in 0..25 {
+                    let name = generate_name(blueprint, &mut used, &mut rng);
+                    let tokens: Vec<&str> = name
+                        .split_whitespace()
+                        .filter(|token| !matches!(*token, "Jr." | "II" | "III" | "IV" | "V"))
+                        .collect();
+                    let is_double = name.contains('-') || tokens.len() > 2;
+                    if is_double {
+                        double_barrelled += 1;
+                    }
+                    total += 1;
+                }
+                assert_eq!(
+                    used.len(),
+                    25,
+                    "{} club {club} produced a duplicate full name",
+                    blueprint.name
+                );
+            }
+            if matches!(blueprint.code, "ALB" | "NOR") {
+                let rate = double_barrelled as f64 / total as f64;
+                assert!(
+                    rate < 0.06,
+                    "{} double-barrelled rate was {rate:.3}",
+                    blueprint.name
                 );
             }
         }

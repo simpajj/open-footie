@@ -533,6 +533,14 @@ pub struct SaveSummaryView {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteSaveResultView {
+    pub save_id: i64,
+    pub deleted: bool,
+    pub active_save_cleared: bool,
+}
+
 impl From<SaveSummary> for SaveSummaryView {
     fn from(summary: SaveSummary) -> Self {
         Self {
