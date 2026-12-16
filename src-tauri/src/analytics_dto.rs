@@ -116,6 +116,8 @@ pub struct DepthChartCandidateView {
     pub is_natural: bool,
     pub is_secondary: bool,
     pub out_of_position: bool,
+    pub retraining_position: Option<String>,
+    pub retraining_progress: u8,
     pub starter_elsewhere: Option<String>,
 }
 
@@ -256,6 +258,8 @@ fn depth_candidate_view(candidate: sim_core::DepthChartCandidate) -> DepthChartC
         is_natural: candidate.is_natural,
         is_secondary: candidate.is_secondary,
         out_of_position: candidate.out_of_position,
+        retraining_position: candidate.retraining_position.map(position_code),
+        retraining_progress: candidate.retraining_progress,
         starter_elsewhere: candidate.starter_elsewhere.map(position_code),
     }
 }

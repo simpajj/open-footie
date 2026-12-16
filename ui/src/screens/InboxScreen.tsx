@@ -56,6 +56,7 @@ const KIND_LABEL: Record<InboxItem["kind"], string> = {
   club_record: "Record",
   match_milestones: "Milestones",
   matchday_preview: "Matchday",
+  player_development: "Development",
 };
 
 const KIND_TONE: Record<InboxItem["kind"], "neutral" | "emerald" | "amber" | "red" | "sky" | "orange"> = {
@@ -79,6 +80,7 @@ const KIND_TONE: Record<InboxItem["kind"], "neutral" | "emerald" | "amber" | "re
   club_record: "amber",
   match_milestones: "amber",
   matchday_preview: "sky",
+  player_development: "emerald",
 };
 
 function categoryOf(kind: InboxItem["kind"]): Category {
@@ -107,6 +109,7 @@ function categoryOf(kind: InboxItem["kind"]): Category {
     case "staff_news":
       return "board";
     case "identity_review":
+    case "player_development":
       return "board";
     case "sponsor_offer":
       return "board";

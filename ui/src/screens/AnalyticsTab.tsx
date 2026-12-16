@@ -18,11 +18,9 @@ import { cn, formatMoney } from "../lib/format";
 import type {
   ClubAnalytics,
   ContractHorizonGroup,
-  DepthChartCandidate,
   IdentityMatchLogEntry,
   IdentityVerdict,
   PlayerIdentityAudit,
-  RecruitmentPriority,
   SquadAgeProfile,
   UnitReadiness,
   WageEfficiency,
@@ -63,11 +61,10 @@ function tierTone(tier: PlayerIdentityAudit["tier"]): "emerald" | "sky" | "neutr
   return "neutral";
 }
 
-type AnalyticsSubView = "depth" | "audit" | "contracts";
+type AnalyticsSubView = "audit" | "contracts";
 type SquadFilter = "starters" | "full";
 
 const ANALYTICS_TABS: Array<{ value: AnalyticsSubView; label: string }> = [
-  { value: "depth", label: "Squad Depth" },
   { value: "audit", label: "Identity Audit" },
   { value: "contracts", label: "Contracts & Wages" },
 ];
@@ -91,11 +88,11 @@ export function AnalyticsTab({
   const [analytics, setAnalytics] = useState<ClubAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [subView, setSubView] = useState<AnalyticsSubView>(initialSubView ?? "depth");
+  const [subView, setSubView] = useState<AnalyticsSubView>(initialSubView ?? "audit");
   const [squadFilter, setSquadFilter] = useState<SquadFilter>("starters");
 
   useEffect(() => {
-    setSubView(initialSubView ?? "depth");
+    setSubView(initialSubView ?? "audit");
   }, [clubId, initialSubView]);
 
   useEffect(() => {
@@ -210,135 +207,13 @@ export function AnalyticsTab({
           ))}
         </div>
         <span className="text-[12px] text-faint">
-          {subView === "depth"
-            ? `${analytics.depthFormation} shape · ${analytics.depthChart.length} positions`
-            : subView === "audit"
-              ? `${analytics.matchLog.length} matches · ${analytics.players.length} squad players`
-              : `${analytics.contractHorizon.length} contract years · ${analytics.ageProfile.total} players`}
+          {subView === "audit"
+            ? `${analytics.matchLog.length} matches · ${analytics.players.length} squad players`
+            : `${analytics.contractHorizon.length} contract years · ${analytics.ageProfile.total} players`}
         </span>
       </div>
 
-      {subView === "depth" ? (
-        <>
-          <Panel
-            title={`Positional Depth Chart · ${analytics.depthFormation}`}
-            right={
-              <span className="text-[12px] text-faint">
-                Primary/secondary fit only · thin slots flagged
-              </span>
-            }
-            bodyClassName="overflow-auto"
-          >
-            <table className="w-full min-w-[900px] border-collapse text-left text-[13px]">
-              <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
-                <tr>
-                  <th className="h-8 w-36 px-2.5 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">Slot</th>
-                  <th className="h-8 px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">1st · Starter</th>
-                  <th className="h-8 px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">2nd · Backup</th>
-                  <th className="h-8 px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">3rd · Reserve / U19</th>
-                </tr>
-              </thead>
-              <tbody>
-                {analytics.depthChart.map((slot) => {
-                  const required = slot.slotCount > 1 ? 3 : 2;
-                  return (
-                    <tr
-                      key={slot.position}
-                      className={cn(
-                        "border-b border-line-soft/60 last:border-b-0",
-                        slot.thin &&
-                          (slot.optionsCount === 0 ? "bg-red-400/[0.05]" : "bg-amber-400/[0.04]"),
-                      )}
-                    >
-                      <td className="px-2.5 py-2 align-top">
-                        <div className="flex items-center gap-1.5">
-                          <PositionBadge code={slot.position} className="min-w-[34px]" />
-                          {slot.slotCount > 1 ? (
-                            <span className="text-[12px] tabnum text-faint">×{slot.slotCount}</span>
-                          ) : null}
-                        </div>
-                        {slot.thin ? (
-                          <div className="mt-1.5 flex flex-col items-start gap-1">
-                            <Badge tone={slot.optionsCount === 0 ? "red" : "amber"}>
-                              {slot.optionsCount === 0
-                                ? "No cover"
-                                : `Thin · ${slot.optionsCount}/${required}`}
-                            </Badge>
-                            <p className="text-[11px] text-faint">
-                              {slot.optionsCount} in-position option{slot.optionsCount === 1 ? "" : "s"}
-                            </p>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onNavigate({
-                                  kind: "search",
-                                  tab: "search",
-                                  position: slot.position,
-                                  fitsIdentity: true,
-                                })
-                              }
-                              className="text-[12px] font-semibold text-emerald-300 hover:text-emerald-200"
-                            >
-                              Scout upgrades →
-                            </button>
-                          </div>
-                        ) : (
-                          <p className="mt-1 text-[12px] text-faint">
-                            {slot.optionsCount} in-position options
-                          </p>
-                        )}
-                      </td>
-                      <td className="px-2 py-2 align-top">
-                        <DepthCell candidate={slot.first} onNavigate={onNavigate} />
-                      </td>
-                      <td className="px-2 py-2 align-top">
-                        <DepthCell candidate={slot.second} onNavigate={onNavigate} />
-                      </td>
-                      <td className="px-2 py-2 align-top">
-                        <DepthCell candidate={slot.third} onNavigate={onNavigate} />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </Panel>
-
-          <Panel
-            title="Recruitment Priorities"
-            right={
-              <span className="text-[12px] text-faint">
-                {analytics.presetLabel} · {analytics.priorities.length} focus areas
-              </span>
-            }
-            bodyClassName="p-3"
-          >
-            {analytics.priorities.length > 0 ? (
-              <div className="grid gap-2.5 lg:grid-cols-3">
-                {analytics.priorities.map((priority) => (
-                  <PriorityCard
-                    key={priority.group}
-                    priority={priority}
-                    onScout={() =>
-                      onNavigate({
-                        kind: "search",
-                        tab: "search",
-                        position: priority.group,
-                        fitsIdentity: true,
-                      })
-                    }
-                  />
-                ))}
-              </div>
-            ) : (
-              <EmptyState
-                title="No urgent priorities"
-                body="The squad covers the active identity's key units well."
-              />
-            )}
-          </Panel>
-        </>
-      ) : subView === "audit" ? (
+      {subView === "audit" ? (
         <>
           <Panel
             title="Identity Match Log · Intent vs. Outcome"
@@ -585,38 +460,6 @@ function MatchLogRow({
   );
 }
 
-function PriorityCard({
-  priority,
-  onScout,
-}: {
-  priority: RecruitmentPriority;
-  onScout: () => void;
-}) {
-  return (
-    <div className="flex flex-col gap-2 rounded-md border border-amber-400/25 bg-amber-400/[0.04] px-2.5 py-2">
-      <div>
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[12px] font-semibold uppercase tracking-[0.1em] text-amber-300">
-            {priority.group}
-          </span>
-          <span className={cn("text-[12px] font-semibold tabnum", scoreTone(priority.fitRating))}>
-            {priority.fitRating}% fit
-          </span>
-        </div>
-        <p className="mt-1 text-[13px] font-semibold leading-snug text-paper">{priority.headline}</p>
-        <p className="mt-1 text-[12px] leading-relaxed text-muted">{priority.detail}</p>
-      </div>
-      <button
-        type="button"
-        onClick={onScout}
-        className="mt-auto h-7 rounded border border-emerald-400/40 bg-emerald-400/10 px-2.5 text-[12px] font-semibold text-emerald-300 hover:bg-emerald-400/20"
-      >
-        Scout upgrades
-      </button>
-    </div>
-  );
-}
-
 function UnitRow({ unit }: { unit: UnitReadiness }) {
   return (
     <tr className="border-b border-line-soft/60 last:border-b-0">
@@ -699,68 +542,6 @@ function PlayerRow({
         {player.reasons.join(" · ")}
       </td>
     </tr>
-  );
-}
-
-function depthFitTone(tier: DepthChartCandidate["identityTier"]): "emerald" | "sky" | "neutral" {
-  if (tier === "strong_fit") return "emerald";
-  if (tier === "good_fit") return "sky";
-  return "neutral";
-}
-
-function DepthCell({
-  candidate,
-  onNavigate,
-}: {
-  candidate: DepthChartCandidate | null | undefined;
-  onNavigate: Navigate;
-}) {
-  if (!candidate) {
-    return <span className="text-[13px] text-faint">— no option</span>;
-  }
-  return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <EntityLink
-          kind="player"
-          id={candidate.playerId}
-          label={candidate.name}
-          onNavigate={onNavigate}
-          className="truncate text-paper"
-        />
-        {candidate.isAcademy ? (
-          <span className="rounded border border-sky-400/25 bg-sky-400/10 px-1 text-[11px] font-semibold text-sky-300">
-            U19
-          </span>
-        ) : null}
-      </div>
-      <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-faint">
-        <span>{candidate.position}</span>
-        <span>{candidate.isNatural ? "Natural" : candidate.isSecondary ? "Secondary" : "Out of pos"}</span>
-        <span>Age {candidate.age}</span>
-        <span>Exp {candidate.contractExpiryYear}</span>
-        <Badge
-          tone={depthFitTone(candidate.identityTier)}
-          className="h-[18px] px-1.5 text-[11px]"
-        >
-          {candidate.identityTier === "neutral" ? "Neutral" : candidate.identityTierLabel}
-        </Badge>
-      </div>
-      {candidate.starterElsewhere || candidate.outOfPosition ? (
-        <div className="flex flex-wrap items-center gap-1">
-          {candidate.starterElsewhere ? (
-            <Badge tone="amber" className="h-[18px] px-1.5 text-[11px]">
-              Starter at {candidate.starterElsewhere}
-            </Badge>
-          ) : null}
-          {candidate.outOfPosition ? (
-            <Badge tone="red" className="h-[18px] px-1.5 text-[11px]">
-              Out of pos
-            </Badge>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
   );
 }
 

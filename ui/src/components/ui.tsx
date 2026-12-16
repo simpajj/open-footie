@@ -158,14 +158,17 @@ export function PositionBadge({
   code,
   group,
   className,
+  title,
 }: {
   code: string;
   group?: string;
   className?: string;
+  title?: string;
 }) {
   const tone = positionClass(group ?? codeGroup(code));
   return (
     <span
+      title={title}
       className={cn(
         "inline-flex h-[21px] min-w-[32px] items-center justify-center rounded border px-1 text-[12px] font-semibold tabnum",
         tone,

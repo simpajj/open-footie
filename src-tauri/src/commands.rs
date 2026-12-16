@@ -17,7 +17,7 @@ use crate::advance;
 use crate::analytics_dto::{self, ClubAnalyticsView};
 use crate::career_dto::{
     self, ClubView, CupsView, FixtureView, LeagueSummaryView, MatchReportView, PlayerProfileView,
-    PlayerSearchFilter, PlayerSummaryView, SquadView, TacticsRequest, TacticsView,
+    PlayerSearchFilter, PlayerSummaryView, PositionView, SquadView, TacticsRequest, TacticsView,
 };
 use crate::editor::persist_current_game;
 use crate::game_dto::{
@@ -1092,6 +1092,24 @@ pub fn auto_pick_lineup(state: State<'_, Mutex<AppState>>) -> Result<TacticsView
         .map_err(|_| "application state is unavailable".to_string())?;
     state.game.auto_pick_user_lineup();
     Ok(career_dto::tactics_view(&state.game))
+}
+
+/// Set or clear one managed-club player's positional retraining target.
+#[tauri::command]
+pub fn set_player_retraining(
+    state: State<'_, Mutex<AppState>>,
+    player_id: u32,
+    target_position: Option<PositionView>,
+) -> Result<PlayerProfileView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state
+        .game
+        .set_player_retraining(player_id, target_position.map(PositionView::to_position))
+        .map_err(|error| error.to_string())?;
+    persist_current_game(&mut state)?;
+    career_dto::player_profile(&state.game, player_id)
 }
 
 /// Every loaded league, for the table and fixture switchers.

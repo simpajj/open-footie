@@ -1,4 +1,9 @@
-import type { Attributes, PlayerSummary, Squad } from "./models";
+import type {
+  Attributes,
+  PlayerSummary,
+  PositionFamiliarity,
+  Squad,
+} from "./models";
 
 export type Familiarity = "natural" | "accomplished" | "out";
 
@@ -59,25 +64,30 @@ export function preferredFoot(player: PlayerSummary): "Left" | "Right" | "Either
   return player.id % 5 === 0 ? "Left" : "Right";
 }
 
-const SECONDARY: Record<string, string[]> = {
-  GK: [],
-  DC: ["DM"],
-  DL: ["AML", "MC"],
-  DR: ["AMR", "MC"],
-  DM: ["DC", "MC"],
-  MC: ["DM", "AM"],
-  AM: ["MC", "ST"],
-  AML: ["MC", "ST"],
-  AMR: ["MC", "ST"],
-  ST: ["AM"],
-};
-
 export function secondaryPositions(player: PlayerSummary): string[] {
-  const list = SECONDARY[player.position] ?? [];
-  if (player.age <= 20) {
-    return list.slice(0, 1);
-  }
-  return list;
+  return player.secondaryPositions ?? [];
+}
+
+/** Look up the backend-computed familiarity for a player in a formation slot. */
+export function familiarityForSlot(
+  player: PlayerSummary,
+  slotPosition: string,
+): PositionFamiliarity | null {
+  return player.familiarityProfile?.find((entry) => entry.slot === slotPosition) ?? null;
+}
+
+export function familiarityRingForTier(tier: string | null | undefined): string {
+  if (tier === "natural") return "border-emerald-400/80";
+  if (tier === "secondary" || tier === "adjacent") return "border-amber-400/80";
+  return "border-red-400/80";
+}
+
+export function familiarityPillTone(
+  tier: string | null | undefined,
+): "emerald" | "amber" | "red" {
+  if (tier === "natural") return "emerald";
+  if (tier === "secondary" || tier === "adjacent") return "amber";
+  return "red";
 }
 
 export function squadRole(player: PlayerSummary, squad: Squad | null): string {
@@ -190,7 +200,6 @@ export function compatibilityScore(
   slotPosition: string,
   player: PlayerSummary,
 ): number {
-  const value = familiarity(slotPosition, player.position);
-  const base = value === "natural" ? 2 : value === "accomplished" ? 1 : 0;
-  return base * 1000 + player.currentAbility;
+  const familiarity = familiarityForSlot(player, slotPosition);
+  return (familiarity?.multiplier ?? 0) * 1000 + player.currentAbility;
 }

@@ -614,6 +614,10 @@ pub struct Game {
     /// Active transfer deadline day state, cleared once the calendar moves on.
     #[serde(default)]
     pub deadline_day: Option<DeadlineDayState>,
+    /// Match minutes played in a player's retraining slot since the last weekly
+    /// tick. Cleared after weekly retraining progress is applied.
+    #[serde(default)]
+    pub retraining_week_minutes: BTreeMap<PlayerId, u16>,
     rng: SplitMix64,
 }
 
@@ -764,6 +768,7 @@ impl Game {
             monthly_awards: Vec::new(),
             season_attribute_baselines: BTreeMap::new(),
             deadline_day: None,
+            retraining_week_minutes: BTreeMap::new(),
             rng: SplitMix64::new(seed ^ 0xC0DE_CAFE_1234_5678),
         };
         game.ensure_attribute_baselines();
@@ -1007,6 +1012,20 @@ impl Game {
     /// upgrade identity data when loading saves written before calibration.
     pub fn ensure_support_data(&mut self) {
         crate::generator::seed_world_support(&mut self.world);
+        for player in &mut self.world.players {
+            if player.secondary_positions.is_empty()
+                && player.position != crate::Position::Goalkeeper
+            {
+                player.secondary_positions =
+                    crate::seeded_secondary_positions(player.position, player.age);
+            }
+            if player.retraining_position.is_some_and(|target| {
+                target == player.position || player.secondary_positions.contains(&target)
+            }) {
+                player.retraining_position = None;
+                player.retraining_progress = 0;
+            }
+        }
         ensure_world_rivalries(&mut self.world);
         self.ensure_club_memory();
         self.initialize_finance_and_cups();
@@ -3240,7 +3259,7 @@ impl Game {
         if self.process_pending_transfer_negotiations(&mut report) {
             report.transfer_offer_received = true;
         }
-        self.pay_weekly_wages();
+        self.pay_weekly_wages(&mut report);
         if self.finance.sponsor_offers.is_some() && !self.finance.sponsor_offer_prompted {
             self.finance.sponsor_offer_prompted = true;
             self.push_sponsor_offer_inbox(&mut report);
@@ -3670,7 +3689,12 @@ impl Game {
             .collect();
         let slots = self.user_tactics.formation.slots();
         let score = |candidate: &crate::Player, slot: crate::FormationSlot| {
-            slot.positional_fit(candidate.position) * f32::from(candidate.hidden.current_ability)
+            let familiarity = crate::positional_familiarity(candidate, slot.position).multiplier;
+            let form = 0.90
+                + f32::from(candidate.form) / 100.0
+                + (f32::from(candidate.morale) - 10.0) / 200.0;
+            let fitness = 0.85 + f32::from(candidate.fitness) / 100.0 * 0.15;
+            familiarity * f32::from(candidate.hidden.current_ability) * form * fitness
         };
 
         let mut next = current.clone();
@@ -3682,7 +3706,6 @@ impl Game {
             let replacement = available
                 .iter()
                 .filter(|candidate| !next.contains(&candidate.id))
-                .filter(|candidate| slot.positional_fit(candidate.position) > 0.0)
                 .max_by(|first, second| {
                     score(first, slot)
                         .partial_cmp(&score(second, slot))
@@ -3699,9 +3722,6 @@ impl Game {
             // Put the player into the slot where he improves the XI most.
             let mut best: Option<(usize, f32)> = None;
             for (index, slot) in slots.iter().enumerate() {
-                if slot.positional_fit(player.position) <= 0.0 {
-                    continue;
-                }
                 let incumbent = next
                     .get(index)
                     .and_then(|id| self.world.player(*id))
@@ -3728,6 +3748,134 @@ impl Game {
     /// Restore engine auto-selection for the user's starting XI.
     pub fn auto_pick_user_lineup(&mut self) {
         self.user_lineup.clear();
+    }
+
+    /// Balanced bench order for the current starting XI and tactics. Used by the
+    /// tactics DTO so substitutes show useful positional cover first.
+    pub fn user_bench_order(&self) -> Vec<PlayerId> {
+        let Ok(team) = self.build_team(self.user_club_id) else {
+            return Vec::new();
+        };
+        crate::match_engine::balanced_bench_order(&team.players, &team.starters, &team.tactics)
+    }
+
+    /// Set or clear the one active positional retraining target for a managed
+    /// senior or academy player.
+    pub fn set_player_retraining(
+        &mut self,
+        player_id: PlayerId,
+        target: Option<crate::Position>,
+    ) -> Result<(), CareerError> {
+        let user_club_id = self.user_club_id;
+        let player = self
+            .world
+            .players
+            .iter_mut()
+            .find(|player| player.id == player_id)
+            .ok_or_else(|| {
+                CareerError::InvalidState(format!("player {player_id} does not exist"))
+            })?;
+        if player.club_id != Some(user_club_id) {
+            return Err(CareerError::InvalidState(
+                "only managed-club players can be retrained".to_string(),
+            ));
+        }
+        let Some(target) = target else {
+            player.retraining_position = None;
+            player.retraining_progress = 0;
+            return Ok(());
+        };
+        if player.position == target {
+            return Err(CareerError::InvalidState(
+                "that player is already natural in that position".to_string(),
+            ));
+        }
+        if player.secondary_positions.contains(&target) {
+            return Err(CareerError::InvalidState(
+                "that player is already accomplished in that position".to_string(),
+            ));
+        }
+        if (player.position == crate::Position::Goalkeeper)
+            != (target == crate::Position::Goalkeeper)
+        {
+            return Err(CareerError::InvalidState(
+                "goalkeepers cannot retrain as outfielders or vice versa".to_string(),
+            ));
+        }
+        if player.retraining_position != Some(target) {
+            player.retraining_position = Some(target);
+            player.retraining_progress = 0;
+        }
+        Ok(())
+    }
+
+    /// Advance every active retraining plan one week. Match minutes played in
+    /// the target slot add a bonus, and completion permanently adds the
+    /// position to the player's secondary roles.
+    fn advance_player_retraining(&mut self, report: &mut DayReport) {
+        let support: HashMap<ClubId, (u8, u8)> = self
+            .world
+            .clubs
+            .iter()
+            .map(|club| {
+                let training_level = self.club_facilities(club.id).training_level;
+                let coach = self.world.staff_rating(club.id, StaffRole::FirstTeamCoach);
+                (club.id, (training_level, coach))
+            })
+            .collect();
+        let week_minutes = std::mem::take(&mut self.retraining_week_minutes);
+        let mut completions: Vec<(PlayerId, String, crate::Position, ClubId)> = Vec::new();
+        for player in &mut self.world.players {
+            let Some(target) = player.retraining_position else {
+                continue;
+            };
+            if player.position == target || player.secondary_positions.contains(&target) {
+                player.retraining_position = None;
+                player.retraining_progress = 0;
+                continue;
+            }
+            let Some(club_id) = player.club_id else {
+                continue;
+            };
+            let (training_level, coach) = support.get(&club_id).copied().unwrap_or((1, 0));
+            let minutes = week_minutes.get(&player.id).copied().unwrap_or(0);
+            let gain =
+                crate::retraining_weekly_gain(player, target, training_level, coach, minutes);
+            if gain <= 0.0 {
+                continue;
+            }
+            let next = f32::from(player.retraining_progress) + gain;
+            if next >= 100.0 {
+                if !player.secondary_positions.contains(&target) {
+                    player.secondary_positions.push(target);
+                }
+                player.retraining_position = None;
+                player.retraining_progress = 0;
+                completions.push((player.id, player.name.clone(), target, club_id));
+            } else {
+                player.retraining_progress = next.round().clamp(0.0, 99.0) as u8;
+            }
+        }
+        let user_club_id = self.user_club_id;
+        for (player_id, name, target, club_id) in completions {
+            if club_id != user_club_id {
+                continue;
+            }
+            let club_name = self.user_club().name.clone();
+            self.push_inbox(
+                report,
+                InboxKind::PlayerDevelopment,
+                format!("Retraining complete — {name}"),
+                vec![format!(
+                    "{name} has completed positional retraining and is now accomplished at {}.",
+                    target.code()
+                )],
+                vec![
+                    InboxEntity::player(player_id, name),
+                    InboxEntity::club(club_id, club_name),
+                ],
+            );
+        }
     }
 
     fn tactics_for_club(&self, club_id: ClubId) -> Tactics {
@@ -3921,6 +4069,7 @@ impl Game {
             .saturating_add(played.report.total_goals().into());
 
         let ratings = rate_match(&played.report, &played.home_team, &played.away_team);
+        self.track_retraining_minutes(&played, &ratings);
         self.record_match_identity(&played, &ratings);
         let (home_alignment, away_alignment) = self
             .match_identity_pulses
@@ -3970,6 +4119,55 @@ impl Game {
             milestones,
             record_changes,
         })
+    }
+
+    fn track_retraining_minutes(&mut self, played: &PlayedFixture, ratings: &[PlayerMatchRating]) {
+        let mut slot_positions: HashMap<PlayerId, crate::Position> = HashMap::new();
+        for (team, side) in [
+            (&played.home_team, TeamSide::Home),
+            (&played.away_team, TeamSide::Away),
+        ] {
+            let slots = team.tactics.formation.slots();
+            for (index, player_id) in team.starters.iter().enumerate() {
+                if let Some(slot) = slots.get(index) {
+                    slot_positions.insert(*player_id, slot.position);
+                }
+            }
+            for event in &played.report.events {
+                if let MatchEvent::Substitution {
+                    ctx,
+                    player_off,
+                    player_on,
+                    ..
+                } = event
+                {
+                    if ctx.side == Some(side) {
+                        let position = slot_positions
+                            .remove(player_off)
+                            .or_else(|| team.player(*player_off).map(|player| player.position));
+                        if let Some(position) = position {
+                            slot_positions.insert(*player_on, position);
+                        }
+                    }
+                }
+            }
+        }
+        let contributions: Vec<(PlayerId, u16)> = ratings
+            .iter()
+            .filter(|rating| rating.minutes > 0)
+            .filter_map(|rating| {
+                let player = self.world.player(rating.player_id)?;
+                let target = player.retraining_position?;
+                if slot_positions.get(&rating.player_id).copied() == Some(target) {
+                    Some((rating.player_id, rating.minutes))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for (player_id, minutes) in contributions {
+            *self.retraining_week_minutes.entry(player_id).or_insert(0) += minutes;
+        }
     }
 
     fn apply_match_fitness(
@@ -5961,7 +6159,7 @@ impl Game {
         self.create_incoming_offer(bidder_id, player_id, fee, report)
     }
 
-    fn pay_weekly_wages(&mut self) {
+    fn pay_weekly_wages(&mut self, report: &mut DayReport) {
         if !self.days_simulated.is_multiple_of(7) {
             return;
         }
@@ -6045,6 +6243,7 @@ impl Game {
         self.season_facility_upkeep = self.season_facility_upkeep.saturating_add(total_upkeep);
         self.refresh_squad_sharpness();
         self.simulate_academy_week();
+        self.advance_player_retraining(report);
     }
 
     /// Weekly squad sharpness: the assistant manager nudges form and morale back
@@ -12113,5 +12312,220 @@ mod tests {
                 .is_some_and(|(first, second)| first.nation_id == second.nation_id)
         }));
         legacy.validate().expect("backfilled legacy game is valid");
+    }
+
+    fn eligible_retraining_player(game: &Game) -> (PlayerId, crate::Position) {
+        game.world
+            .senior_players_of_club(game.user_club_id)
+            .find_map(|player| {
+                crate::adjacent_positions(player.position)
+                    .iter()
+                    .copied()
+                    .find(|target| {
+                        *target != player.position && !player.secondary_positions.contains(target)
+                    })
+                    .map(|target| (player.id, target))
+            })
+            .expect("a user player with an adjacent retraining target")
+    }
+
+    #[test]
+    fn positional_retraining_progresses_weekly_and_completes_with_inbox_news() {
+        let mut game = game();
+        let (player_id, target) = eligible_retraining_player(&game);
+        let natural = game.world.player(player_id).expect("player").position;
+        let secondary = game
+            .world
+            .player(player_id)
+            .expect("player")
+            .secondary_positions
+            .first()
+            .copied();
+
+        assert!(game
+            .set_player_retraining(player_id, Some(natural))
+            .is_err());
+        if let Some(secondary) = secondary {
+            assert!(game
+                .set_player_retraining(player_id, Some(secondary))
+                .is_err());
+        }
+        assert!(game
+            .set_player_retraining(player_id, Some(crate::Position::Goalkeeper))
+            .is_err());
+        let other_club_player = game
+            .world
+            .players
+            .iter()
+            .find(|player| {
+                player
+                    .club_id
+                    .is_some_and(|club_id| club_id != game.user_club_id)
+                    && player.position != crate::Position::Goalkeeper
+            })
+            .expect("other club player")
+            .id;
+        assert!(game
+            .set_player_retraining(other_club_player, Some(target))
+            .is_err());
+
+        game.set_player_retraining(player_id, Some(target))
+            .expect("start retraining");
+        let mut report = DayReport::new(game.date, game.date);
+        game.advance_player_retraining(&mut report);
+        let base_progress = game
+            .world
+            .player(player_id)
+            .expect("player")
+            .retraining_progress;
+        assert!(base_progress > 0);
+
+        game.world
+            .players
+            .iter_mut()
+            .find(|player| player.id == player_id)
+            .expect("player")
+            .retraining_progress = 0;
+        game.retraining_week_minutes.insert(player_id, 90);
+        let mut report = DayReport::new(game.date, game.date);
+        game.advance_player_retraining(&mut report);
+        let boosted_progress = game
+            .world
+            .player(player_id)
+            .expect("player")
+            .retraining_progress;
+        assert!(
+            boosted_progress > base_progress,
+            "match minutes in the retraining slot should add bonus progress"
+        );
+        assert!(game.retraining_week_minutes.is_empty());
+
+        game.world
+            .players
+            .iter_mut()
+            .find(|player| player.id == player_id)
+            .expect("player")
+            .retraining_progress = 98;
+        let mut report = DayReport::new(game.date, game.date);
+        game.advance_player_retraining(&mut report);
+        let completed = game.world.player(player_id).expect("player");
+        assert!(completed.secondary_positions.contains(&target));
+        assert_eq!(completed.retraining_position, None);
+        assert_eq!(completed.retraining_progress, 0);
+        let item = game
+            .inbox
+            .iter()
+            .rev()
+            .find(|item| item.kind == InboxKind::PlayerDevelopment)
+            .expect("retraining completion inbox item");
+        assert!(item.headline.contains("Retraining complete"));
+        assert!(item.body.iter().any(|line| {
+            line.contains("has completed positional retraining") && line.contains(target.code())
+        }));
+
+        assert!(game.set_player_retraining(player_id, Some(target)).is_err());
+    }
+
+    #[test]
+    fn match_minutes_in_the_retraining_slot_are_tracked() {
+        let mut game = game();
+        let formation = crate::Formation::FourFourTwo;
+        let tactics = Tactics::with_formation(formation);
+        let left_back_slot = formation
+            .slots()
+            .iter()
+            .position(|slot| slot.position == crate::Position::LeftBack)
+            .expect("4-4-2 has a left-back slot");
+        let player_id = game
+            .world
+            .senior_players_of_club(game.user_club_id)
+            .find(|player| {
+                player.position == crate::Position::CentreBack
+                    && !game.injuries.contains_key(&player.id)
+            })
+            .expect("fit centre-back")
+            .id;
+        game.set_player_retraining(player_id, Some(crate::Position::LeftBack))
+            .expect("start retraining");
+        let mut lineup = game.user_starting_xi();
+        let existing = lineup
+            .iter()
+            .position(|id| *id == player_id)
+            .unwrap_or(left_back_slot);
+        lineup.swap(existing, left_back_slot);
+        game.set_user_tactics(tactics, Some(lineup))
+            .expect("explicit lineup");
+        let home_team = game.build_team(game.user_club_id).expect("home team");
+        let away_team = MatchTeam::uniform(999, "Opponent", 10, tactics);
+        let report = crate::simulate_match(crate::MatchConfig::new(
+            17,
+            home_team.clone(),
+            away_team.clone(),
+        ))
+        .expect("match");
+        let ratings = crate::stats::rate_match(&report, &home_team, &away_team);
+        let played = PlayedFixture {
+            fixture_index: 0,
+            fixture_id: 1,
+            league_id: game.user_league_id(),
+            home_club_id: game.user_club_id,
+            away_club_id: 999,
+            report,
+            home_team,
+            away_team,
+        };
+        game.track_retraining_minutes(&played, &ratings);
+        assert!(
+            game.retraining_week_minutes
+                .get(&player_id)
+                .copied()
+                .unwrap_or(0)
+                > 0,
+            "a starter playing in the retraining slot should bank match minutes"
+        );
+    }
+
+    #[test]
+    fn retraining_save_round_trip_and_legacy_payload_defaults() {
+        let mut game = game();
+        let (player_id, target) = eligible_retraining_player(&game);
+        game.set_player_retraining(player_id, Some(target))
+            .expect("start retraining");
+
+        let serialized = serde_json::to_string(&game).expect("serialize game");
+        let restored: Game = serde_json::from_str(&serialized).expect("restore game");
+        let restored_player = restored.world.player(player_id).expect("player");
+        assert_eq!(restored_player.retraining_position, Some(target));
+        assert_eq!(
+            restored_player.retraining_progress,
+            game.world
+                .player(player_id)
+                .expect("player")
+                .retraining_progress
+        );
+
+        let mut legacy_value = serde_json::to_value(&game).expect("serialize game value");
+        legacy_value
+            .as_object_mut()
+            .expect("game object")
+            .remove("retraining_week_minutes");
+        if let Some(players) = legacy_value
+            .get_mut("world")
+            .and_then(|world| world.get_mut("players"))
+            .and_then(|players| players.as_array_mut())
+        {
+            for player in players {
+                let object = player.as_object_mut().expect("player object");
+                object.remove("secondary_positions");
+                object.remove("retraining_position");
+                object.remove("retraining_progress");
+            }
+        }
+        let legacy: Game = serde_json::from_value(legacy_value).expect("legacy save loads");
+        let legacy_player = legacy.world.player(player_id).expect("player");
+        assert_eq!(legacy_player.retraining_position, None);
+        assert_eq!(legacy_player.retraining_progress, 0);
+        assert!(legacy_player.secondary_positions.is_empty());
+        legacy.validate().expect("legacy save validates");
     }
 }

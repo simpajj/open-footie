@@ -9,10 +9,11 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 use sim_core::{
-    contract_expiry_status, scout_status_for_player, Attributes, Club, ContractExpiryFilter,
-    ContractExpiryStatus, Fixture, Formation, FormationLine, Game, GameDate, League, MatchResult,
-    Mentality, PassingStyle, Player, Position, PositionGroup, Pressing, ScoutStatusFilter, Tactics,
-    TransferInterest, TransferInterestAssessment, TransferInterestModel,
+    contract_expiry_status, positional_familiarity, retraining_estimated_weeks,
+    scout_status_for_player, Attributes, Club, ContractExpiryFilter, ContractExpiryStatus, Fixture,
+    Formation, FormationLine, Game, GameDate, League, MatchResult, Mentality, PassingStyle, Player,
+    Position, PositionGroup, Pressing, ScoutStatusFilter, StaffRole, Tactics, TransferInterest,
+    TransferInterestAssessment, TransferInterestModel,
 };
 use specta::Type;
 
@@ -290,6 +291,77 @@ impl From<AttributeView> for Attributes {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum PositionView {
+    #[serde(rename = "GK")]
+    Goalkeeper,
+    #[serde(rename = "DC")]
+    CentreBack,
+    #[serde(rename = "DL")]
+    LeftBack,
+    #[serde(rename = "DR")]
+    RightBack,
+    #[serde(rename = "DM")]
+    DefensiveMidfielder,
+    #[serde(rename = "MC")]
+    CentreMidfielder,
+    #[serde(rename = "AM")]
+    AttackingMidfielder,
+    #[serde(rename = "AML")]
+    LeftWing,
+    #[serde(rename = "AMR")]
+    RightWing,
+    #[serde(rename = "ST")]
+    Striker,
+}
+
+impl PositionView {
+    pub fn to_position(self) -> Position {
+        match self {
+            Self::Goalkeeper => Position::Goalkeeper,
+            Self::CentreBack => Position::CentreBack,
+            Self::LeftBack => Position::LeftBack,
+            Self::RightBack => Position::RightBack,
+            Self::DefensiveMidfielder => Position::DefensiveMidfielder,
+            Self::CentreMidfielder => Position::CentreMidfielder,
+            Self::AttackingMidfielder => Position::AttackingMidfielder,
+            Self::LeftWing => Position::LeftWing,
+            Self::RightWing => Position::RightWing,
+            Self::Striker => Position::Striker,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PositionFamiliarityView {
+    pub slot: String,
+    pub tier: String,
+    pub tier_label: String,
+    pub multiplier: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerRetrainingOptionView {
+    pub position: String,
+    pub position_label: String,
+    pub tier: String,
+    pub tier_label: String,
+    pub multiplier: f32,
+    pub estimated_weeks: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerRetrainingView {
+    pub target_position: Option<String>,
+    pub target_position_label: Option<String>,
+    pub progress: u8,
+    pub estimated_weeks_remaining: Option<u8>,
+    pub options: Vec<PlayerRetrainingOptionView>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerSummaryView {
@@ -301,8 +373,14 @@ pub struct PlayerSummaryView {
     pub nation: String,
     pub nation_id: u32,
     pub position: String,
+    pub natural_position: String,
     pub position_label: String,
     pub position_group: String,
+    pub secondary_positions: Vec<String>,
+    /// Shared familiarity lookup for every position, so the UI never re-implements rules.
+    pub familiarity_profile: Vec<PositionFamiliarityView>,
+    pub retraining_position: Option<String>,
+    pub retraining_progress: u8,
     pub age: u8,
     pub squad_number: Option<u8>,
     pub morale: u8,
@@ -405,6 +483,7 @@ pub struct PlayerProfileView {
     pub development_note: Option<String>,
     pub monthly_award_count: u32,
     pub latest_monthly_award: Option<String>,
+    pub retraining: PlayerRetrainingView,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -480,6 +559,13 @@ pub struct TacticsSlotView {
     /// `0` left, `1` centre, `2` right.
     pub lane: u8,
     pub player_id: Option<u32>,
+    /// Natural position of the assigned player, if any.
+    pub player_position: Option<String>,
+    pub secondary_positions: Vec<String>,
+    /// Shared familiarity tier/multiplier for this player in this slot.
+    pub familiarity_tier: Option<String>,
+    pub familiarity_tier_label: Option<String>,
+    pub familiarity_multiplier: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -492,6 +578,9 @@ pub struct TacticsView {
     pub starters: Vec<u32>,
     pub slots: Vec<TacticsSlotView>,
     pub bench: Vec<u32>,
+    pub identity_preset_label: String,
+    pub tactical_fit_score: u8,
+    pub tactical_fit_label: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -911,6 +1000,86 @@ fn position_group(position: Position) -> &'static str {
     }
 }
 
+const FAMILIARITY_POSITIONS: [Position; 10] = [
+    Position::Goalkeeper,
+    Position::CentreBack,
+    Position::LeftBack,
+    Position::RightBack,
+    Position::DefensiveMidfielder,
+    Position::CentreMidfielder,
+    Position::AttackingMidfielder,
+    Position::LeftWing,
+    Position::RightWing,
+    Position::Striker,
+];
+
+fn familiarity_profile(player: &Player) -> Vec<PositionFamiliarityView> {
+    FAMILIARITY_POSITIONS
+        .into_iter()
+        .map(|slot| {
+            let familiarity = positional_familiarity(player, slot);
+            PositionFamiliarityView {
+                slot: slot.code().to_string(),
+                tier: familiarity.tier.code().to_string(),
+                tier_label: familiarity.tier.label().to_string(),
+                multiplier: familiarity.multiplier,
+            }
+        })
+        .collect()
+}
+
+fn position_code_list(positions: &[Position]) -> Vec<String> {
+    positions
+        .iter()
+        .map(|position| position.code().to_string())
+        .collect()
+}
+
+fn retraining_view(game: &Game, player: &Player) -> PlayerRetrainingView {
+    let target = player.retraining_position;
+    let is_managed = player.club_id == Some(game.user_club_id);
+    let facilities = game.club_facilities(game.user_club_id);
+    let coach = game.staff_rating(game.user_club_id, StaffRole::FirstTeamCoach);
+    let options = if is_managed {
+        FAMILIARITY_POSITIONS
+            .into_iter()
+            .filter(|target| {
+                *target != player.position
+                    && !player.secondary_positions.contains(target)
+                    && ((player.position == Position::Goalkeeper)
+                        == (*target == Position::Goalkeeper))
+            })
+            .map(|position| {
+                let familiarity = positional_familiarity(player, position);
+                PlayerRetrainingOptionView {
+                    position: position.code().to_string(),
+                    position_label: position.label().to_string(),
+                    tier: familiarity.tier.code().to_string(),
+                    tier_label: familiarity.tier.label().to_string(),
+                    multiplier: familiarity.multiplier,
+                    estimated_weeks: retraining_estimated_weeks(
+                        player,
+                        position,
+                        facilities.training_level,
+                        coach,
+                    ),
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    PlayerRetrainingView {
+        target_position: target.map(|position| position.code().to_string()),
+        target_position_label: target.map(|position| position.label().to_string()),
+        progress: player.retraining_progress,
+        estimated_weeks_remaining: target.map(|target| {
+            retraining_estimated_weeks(player, target, facilities.training_level, coach)
+        }),
+        options,
+    }
+}
+
 pub(crate) fn summary(
     game: &Game,
     player: &Player,
@@ -957,8 +1126,15 @@ fn summary_with_model(
         nation: nation_name(game, player.nation_id),
         nation_id: player.nation_id,
         position: player.position.code().to_string(),
+        natural_position: player.position.code().to_string(),
         position_label: player.position.label().to_string(),
         position_group: position_group(player.position).to_string(),
+        secondary_positions: position_code_list(&player.secondary_positions),
+        familiarity_profile: Vec::new(),
+        retraining_position: player
+            .retraining_position
+            .map(|position| position.code().to_string()),
+        retraining_progress: player.retraining_progress,
         age: player.age,
         squad_number: player.squad_number,
         morale: player.morale,
@@ -1023,6 +1199,11 @@ pub fn squad_view(game: &Game) -> SquadView {
         .senior_players_of_club(game.user_club_id)
         .map(|player| summary(game, player, &starters, &fit_baseline))
         .collect();
+    for view in &mut players {
+        if let Some(player) = game.world.player(view.id) {
+            view.familiarity_profile = familiarity_profile(player);
+        }
+    }
     players.sort_by(|first, second| {
         first
             .squad_number
@@ -1134,8 +1315,10 @@ pub fn player_profile(game: &Game, player_id: u32) -> Result<PlayerProfileView, 
     let latest_monthly_award = game
         .latest_monthly_award_for_player(player_id)
         .map(|awards| format!("Player of the Month · {}", awards.month_label));
+    let mut player_summary = summary(game, player, &starters, &fit_baseline);
+    player_summary.familiarity_profile = familiarity_profile(player);
     Ok(PlayerProfileView {
-        player: summary(game, player, &starters, &fit_baseline),
+        player: player_summary,
         archetype: player.archetype.code().to_string(),
         consistency: player.hidden.consistency,
         injury_proneness: player.hidden.injury_proneness,
@@ -1163,6 +1346,7 @@ pub fn player_profile(game: &Game, player_id: u32) -> Result<PlayerProfileView, 
         development_note,
         monthly_award_count,
         latest_monthly_award,
+        retraining: retraining_view(game, player),
     })
 }
 
@@ -1212,26 +1396,38 @@ pub fn tactics_view(game: &Game) -> TacticsView {
         .slots()
         .iter()
         .enumerate()
-        .map(|(index, slot)| TacticsSlotView {
-            index: index as u16,
-            position: slot.position.code().to_string(),
-            position_label: slot.position.label().to_string(),
-            line: formation_line_code(slot.line).to_string(),
-            lane: slot.lane,
-            player_id: starters.get(index).copied(),
+        .map(|(index, slot)| {
+            let player_id = starters.get(index).copied();
+            let player = player_id.and_then(|player_id| game.world.player(player_id));
+            let familiarity = player.map(|player| positional_familiarity(player, slot.position));
+            TacticsSlotView {
+                index: index as u16,
+                position: slot.position.code().to_string(),
+                position_label: slot.position.label().to_string(),
+                line: formation_line_code(slot.line).to_string(),
+                lane: slot.lane,
+                player_id,
+                player_position: player.map(|player| player.position.code().to_string()),
+                secondary_positions: player
+                    .map(|player| position_code_list(&player.secondary_positions))
+                    .unwrap_or_default(),
+                familiarity_tier: familiarity.map(|value| value.tier.code().to_string()),
+                familiarity_tier_label: familiarity.map(|value| value.tier.label().to_string()),
+                familiarity_multiplier: familiarity.map(|value| value.multiplier),
+            }
         })
         .collect();
-    let starter_ids: HashSet<u32> = starters.iter().copied().collect();
-    let mut bench: Vec<u32> = game
-        .world
-        .senior_players_of_club(game.user_club_id)
-        .filter(|player| !starter_ids.contains(&player.id))
-        .map(|player| player.id)
-        .collect();
-    bench.sort_by_key(|player_id| {
-        let player = game.world.player(*player_id);
-        std::cmp::Reverse(player.map_or(0, |player| player.hidden.current_ability))
-    });
+    let bench = game.user_bench_order();
+    let identity = game.club_identity(game.user_club_id);
+    let intent = sim_core::measure_intent_axes(tactics);
+    let tactical_fit_score = intent.alignment_score(identity.axes);
+    let tactical_fit_label = if tactical_fit_score >= 75 {
+        format!("Aligned with {}", identity.preset.label())
+    } else if tactical_fit_score >= 58 {
+        format!("Partly aligned with {}", identity.preset.label())
+    } else {
+        format!("Clashes with {}", identity.preset.label())
+    };
     TacticsView {
         formation: tactics.formation.code().to_string(),
         mentality: mentality_code(tactics.mentality).to_string(),
@@ -1240,6 +1436,9 @@ pub fn tactics_view(game: &Game) -> TacticsView {
         starters,
         slots,
         bench,
+        identity_preset_label: identity.preset.label().to_string(),
+        tactical_fit_score,
+        tactical_fit_label,
     }
 }
 
