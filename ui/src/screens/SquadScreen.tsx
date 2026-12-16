@@ -505,7 +505,7 @@ export function SquadScreen({
           }}
         />
         <div className="flex flex-wrap items-center gap-2">
-          {editorEnabled ? (
+          {editorEnabled && view !== "depth" ? (
             <div className="inline-flex items-center gap-1 rounded-md border border-amber-400/20 bg-amber-400/[0.04] px-1 py-0.5">
               <span className="px-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-amber-300/80">
                 Editor
@@ -909,7 +909,7 @@ export function SquadScreen({
                   <th className="h-8 min-w-[130px] px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                     Player
                   </th>
-                  <th className="h-8 w-[92px] px-1 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
+                  <th className="h-8 w-[128px] px-1 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                     Pos
                   </th>
                   {columnView === "readiness" ? (
@@ -1374,8 +1374,8 @@ function GroupRows({
                   ) : null}
                 </div>
               </td>
-              <td className="px-1">
-                <div className="flex min-w-0 flex-wrap items-center gap-1">
+              <td className="w-[128px] max-w-[128px] px-1">
+                <div className="flex min-w-0 items-center gap-1 whitespace-nowrap">
                   <PositionBadge
                     code={player.position}
                     group={player.positionGroup}
