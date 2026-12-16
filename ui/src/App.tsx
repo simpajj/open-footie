@@ -246,6 +246,15 @@ export default function App() {
     void loadSaves();
   }, [loadSaves]);
 
+  const deleteSave = useCallback(
+    async (saveId: number) => {
+      const result = await commands.deleteSave(saveId);
+      await loadSaves();
+      return result;
+    },
+    [loadSaves],
+  );
+
   const loadCareer = useCallback(
     async (saveId: number) => {
       setLoading(true);
@@ -598,6 +607,7 @@ export default function App() {
           onResume={(saveId) => void loadCareer(saveId)}
           onNewCareer={() => push({ kind: "new_game" })}
           onLoad={(saveId) => void loadCareer(saveId)}
+          onDeleteSave={deleteSave}
           onImportWorldPack={() => push({ kind: "new_game", mode: "pack" })}
         />
       </div>
@@ -827,6 +837,7 @@ export default function App() {
               setLastReport(null);
               reset({ kind: "inbox" });
             }}
+            onDeleteSave={deleteSave}
           />
         );
       case "new_game":

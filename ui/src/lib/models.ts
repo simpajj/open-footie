@@ -11,6 +11,7 @@ import type {
   ContinentalCupView_Serialize,
   CupRoundView_Serialize,
   CupsView_Serialize,
+  DeleteSaveResultView,
   DomesticCupView_Serialize,
   ContractHorizonGroupView,
   DepthChartCandidateView,
@@ -166,6 +167,7 @@ export type StaffMember = StaffView_Serialize;
 export type AcademySquad = AcademySquadView_Serialize;
 export type FinanceLine = FinanceLineView;
 export type SaveSummary = SaveSummaryView;
+export type DeleteSaveResult = DeleteSaveResultView;
 export type WorldPackIssue = WorldPackIssueView_Serialize;
 export type WorldPackPreview = WorldPackPreviewView_Serialize;
 

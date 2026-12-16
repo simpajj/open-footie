@@ -56,7 +56,6 @@ type ClubSortKey =
   | "goalsAgainst"
   | "cleanSheets"
   | "attendance"
-  | "fill"
   | "cards"
   | "identity";
 
@@ -334,8 +333,6 @@ export function LeagueScreen({
           return row.cleanSheets;
         case "attendance":
           return row.averageAttendance ?? 0;
-        case "fill":
-          return row.capacityFillPercent ?? 0;
         case "cards":
           return row.yellowCards + row.redCards * 2;
         case "identity":
@@ -659,7 +656,13 @@ export function LeagueScreen({
         ) : null}
       </div>
 
-      <div className="grid min-h-0 flex-1 gap-3 overflow-hidden xl:grid-cols-[minmax(0,1.45fr)_minmax(300px,0.55fr)] xl:grid-rows-[minmax(0,1fr)]">
+      <div
+        className={cn(
+          "grid min-h-0 flex-1 gap-3 overflow-hidden",
+          view === "standings" &&
+            "xl:grid-cols-[minmax(0,1.45fr)_minmax(300px,0.55fr)] xl:grid-rows-[minmax(0,1fr)]",
+        )}
+      >
         <Panel
           title={
             view === "standings"
@@ -877,6 +880,7 @@ export function LeagueScreen({
           )}
         </Panel>
 
+        {view === "standings" ? (
         <div className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-0.5">
           <Panel title="Division summary" bodyClassName="p-3" className="shrink-0">
             <div className="grid grid-cols-2 gap-3 text-[13px]">
@@ -948,6 +952,7 @@ export function LeagueScreen({
             onViewAll={() => viewAllPlayers("rating")}
           />
         </div>
+        ) : null}
       </div>
       </>
       )}
@@ -1182,7 +1187,7 @@ function SortHeader<K extends string>({
   return (
     <th
       className={cn(
-        "h-8 px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint",
+        "h-8 whitespace-nowrap px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint",
         align === "right" ? "text-right" : align === "center" ? "text-center" : "text-left",
         className,
       )}
@@ -1191,7 +1196,7 @@ function SortHeader<K extends string>({
         type="button"
         onClick={() => onSort(sortKey)}
         className={cn(
-          "inline-flex items-center gap-1 uppercase tracking-[0.12em] hover:text-paper",
+          "inline-flex items-center gap-1 whitespace-nowrap uppercase tracking-[0.12em] hover:text-paper",
           active && "text-paper",
         )}
       >
@@ -1232,7 +1237,7 @@ function PlayerStatsTable({
     );
   }
   return (
-    <table className="w-full min-w-[1020px] border-collapse text-left text-[13px]">
+    <table className="w-full min-w-[1020px] border-collapse whitespace-nowrap text-left text-[13px]">
       <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
         <tr>
           <SortHeader label="Player" sortKey="name" activeKey={sortKey} direction={direction} onSort={onSort} align="left" className="px-2.5" />
@@ -1322,27 +1327,26 @@ function ClubStatsTable({
     return <EmptyState title="No club stats yet" body="Club match totals appear after the first matchday." />;
   }
   return (
-    <table className="w-full min-w-[1040px] border-collapse text-left text-[13px]">
+    <table className="w-full min-w-[980px] border-collapse whitespace-nowrap text-left text-[13px]">
       <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
         <tr>
-          <SortHeader label="Club" sortKey="club" activeKey={sortKey} direction={direction} onSort={onSort} align="left" className="px-2.5" />
-          <SortHeader label="P" sortKey="played" activeKey={sortKey} direction={direction} onSort={onSort} className="w-10" />
-          <SortHeader label="Poss %" sortKey="possession" activeKey={sortKey} direction={direction} onSort={onSort} className="w-16" />
-          <SortHeader label="Shots/G" sortKey="shots" activeKey={sortKey} direction={direction} onSort={onSort} className="w-16" />
-          <SortHeader label="GF" sortKey="goalsFor" activeKey={sortKey} direction={direction} onSort={onSort} className="w-10" />
-          <SortHeader label="GA" sortKey="goalsAgainst" activeKey={sortKey} direction={direction} onSort={onSort} className="w-10" />
-          <SortHeader label="CS" sortKey="cleanSheets" activeKey={sortKey} direction={direction} onSort={onSort} className="w-10" />
-          <SortHeader label="Avg Att" sortKey="attendance" activeKey={sortKey} direction={direction} onSort={onSort} className="w-20" />
-          <SortHeader label="Fill %" sortKey="fill" activeKey={sortKey} direction={direction} onSort={onSort} className="w-16" />
+          <SortHeader label="Club" sortKey="club" activeKey={sortKey} direction={direction} onSort={onSort} align="left" className="px-3" />
+          <SortHeader label="P" sortKey="played" activeKey={sortKey} direction={direction} onSort={onSort} className="w-12" />
+          <SortHeader label="Poss %" sortKey="possession" activeKey={sortKey} direction={direction} onSort={onSort} className="w-20" />
+          <SortHeader label="Shots/G" sortKey="shots" activeKey={sortKey} direction={direction} onSort={onSort} className="w-20" />
+          <SortHeader label="GF" sortKey="goalsFor" activeKey={sortKey} direction={direction} onSort={onSort} className="w-12" />
+          <SortHeader label="GA" sortKey="goalsAgainst" activeKey={sortKey} direction={direction} onSort={onSort} className="w-12" />
+          <SortHeader label="CS" sortKey="cleanSheets" activeKey={sortKey} direction={direction} onSort={onSort} className="w-12" />
+          <SortHeader label="Avg Att (Fill)" sortKey="attendance" activeKey={sortKey} direction={direction} onSort={onSort} className="w-36" />
           <SortHeader label="Cards" sortKey="cards" activeKey={sortKey} direction={direction} onSort={onSort} className="w-20" />
-          <SortHeader label="Identity %" sortKey="identity" activeKey={sortKey} direction={direction} onSort={onSort} className="w-20" />
+          <SortHeader label="Identity %" sortKey="identity" activeKey={sortKey} direction={direction} onSort={onSort} className="w-24" />
         </tr>
       </thead>
       <tbody>
         {rows.map((row) => (
           <tr key={row.clubId} className="h-[31px] border-b border-line-soft/60 hover:bg-ink-800/50">
-            <td className="max-w-[190px] px-2.5">
-              <span className="mr-2 w-8 text-[12px] tabnum text-faint">{row.shortName}</span>
+            <td className="max-w-[200px] px-3">
+              <span className="mr-2 inline-block w-8 text-[12px] tabnum text-faint">{row.shortName}</span>
               <EntityLink
                 kind="club"
                 id={row.clubId}
@@ -1357,18 +1361,16 @@ function ClubStatsTable({
             <td className="px-2 text-right tabnum text-emerald-300">{row.goalsFor}</td>
             <td className="px-2 text-right tabnum text-red-300">{row.goalsAgainst}</td>
             <td className="px-2 text-right tabnum text-muted">{row.cleanSheets}</td>
-            <td className="px-2 text-right tabnum text-muted">
-              {Math.round(row.averageAttendance ?? 0).toLocaleString("en-GB")}
-            </td>
-            <td className="px-2 text-right tabnum text-muted">
-              {(row.capacityFillPercent ?? 0).toFixed(1)}%
+            <td className="px-3 text-right tabnum text-muted">
+              {Math.round(row.averageAttendance ?? 0).toLocaleString("en-GB")} (
+              {(row.capacityFillPercent ?? 0).toFixed(0)}%)
             </td>
             <td className="px-2 text-right tabnum text-[12px]">
               <span className="text-amber-300">{row.yellowCards}</span>
               <span className="text-faint"> / </span>
               <span className="text-red-300">{row.redCards}</span>
             </td>
-            <td className={cn("px-2 text-right tabnum font-semibold", alignmentTone(row.identityAlignment ?? 0))}>
+            <td className={cn("px-3 text-right tabnum font-semibold", alignmentTone(row.identityAlignment ?? 0))}>
               {(row.identityAlignment ?? 0).toFixed(1)}%
             </td>
           </tr>

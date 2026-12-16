@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import { cn, formatDate } from "../lib/format";
-import type { SaveSummary } from "../lib/models";
+import type { DeleteSaveResult, SaveSummary } from "../lib/models";
 import { ArrowRightIcon, FolderIcon, PlayIcon, ShieldIcon } from "../components/icons";
 import { ClubBadge } from "../components/ClubBadge";
 import { EmptyState, LoadingBlock } from "../components/ui";
@@ -12,6 +12,7 @@ export function TitleScreen({
   onResume,
   onNewCareer,
   onLoad,
+  onDeleteSave,
   onImportWorldPack,
 }: {
   saves: SaveSummary[];
@@ -19,11 +20,36 @@ export function TitleScreen({
   onResume: (saveId: number) => void;
   onNewCareer: () => void;
   onLoad: (saveId: number) => void;
+  onDeleteSave: (saveId: number) => Promise<DeleteSaveResult>;
   onImportWorldPack: () => void;
 }) {
   const [showLoad, setShowLoad] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const latest = saves[0] ?? null;
   const primaryNewCareer = !latest;
+
+  const removeSave = async (save: SaveSummary) => {
+    if (deletingId !== null) return;
+    setDeletingId(save.id);
+    setDeleteError(null);
+    setNotice(null);
+    try {
+      const result = await onDeleteSave(save.id);
+      setConfirmDeleteId(null);
+      setNotice(
+        result.activeSaveCleared
+          ? "Active save deleted. Your live career is still in memory — save again to create a new file."
+          : `Deleted "${save.name}".`,
+      );
+    } catch (cause) {
+      setDeleteError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   return (
     <div className="flex min-h-dvh flex-col bg-ink-950">
@@ -109,44 +135,87 @@ export function TitleScreen({
                   <p className="text-[13px] font-semibold text-paper">Saved careers</p>
                   <span className="text-[13px] text-faint">{saves.length}</span>
                 </div>
+                {notice ? (
+                  <p className="border-b border-line bg-emerald-400/[0.06] px-3 py-2 text-[12px] leading-relaxed text-emerald-200">
+                    {notice}
+                  </p>
+                ) : null}
+                {deleteError ? (
+                  <p className="border-b border-line bg-red-400/[0.06] px-3 py-2 text-[12px] leading-relaxed text-red-300">
+                    {deleteError}
+                  </p>
+                ) : null}
                 {saves.length === 0 ? (
                   <EmptyState title="No saved careers" body="Start a new career to create your first save." />
                 ) : (
                   <ul className="max-h-[280px] divide-y divide-line overflow-y-auto">
                     {saves.map((save) => (
                       <li key={save.id}>
-                        <button
-                          type="button"
-                          onClick={() => onLoad(save.id)}
-                          disabled={loading}
-                          className="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-ink-850 disabled:opacity-45"
-                        >
-                          <ClubBadge
-                            shortName={save.clubName.slice(0, 3)}
-                            primaryColor="#334155"
-                            secondaryColor="#0b0f14"
-                            badgeShape="classic_shield"
-                            badgePattern="solid"
-                            badgeMotif="monogram"
-                            size="sm"
-                          />
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-[12px] text-paper">{save.name}</span>
-                            <span className="block truncate text-[13px] tabnum text-muted">
-                              {save.clubName} · {save.managerName} · {formatDate(save.gameDate)}
+                        <div className="flex items-center gap-2 px-3 py-2.5 hover:bg-ink-850">
+                          <button
+                            type="button"
+                            onClick={() => onLoad(save.id)}
+                            disabled={loading || deletingId !== null}
+                            className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:opacity-45"
+                          >
+                            <ClubBadge
+                              shortName={save.clubName.slice(0, 3)}
+                              primaryColor="#334155"
+                              secondaryColor="#0b0f14"
+                              badgeShape="classic_shield"
+                              badgePattern="solid"
+                              badgeMotif="monogram"
+                              size="sm"
+                            />
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-[12px] text-paper">{save.name}</span>
+                              <span className="block truncate text-[13px] tabnum text-muted">
+                                {save.clubName} · {save.managerName} · {formatDate(save.gameDate)}
+                              </span>
                             </span>
-                          </span>
-                          {save.autoSave ? (
-                            <span className="rounded border border-line px-1.5 py-0.5 text-[12px] text-faint">
-                              Auto
-                            </span>
-                          ) : null}
-                          {!save.editorEnabled ? (
-                            <span className="rounded border border-red-400/25 px-1.5 py-0.5 text-[12px] text-red-300">
-                              Ironman
-                            </span>
-                          ) : null}
-                        </button>
+                            {save.autoSave ? (
+                              <span className="rounded border border-line px-1.5 py-0.5 text-[12px] text-faint">
+                                Auto
+                              </span>
+                            ) : null}
+                            {!save.editorEnabled ? (
+                              <span className="rounded border border-red-400/25 px-1.5 py-0.5 text-[12px] text-red-300">
+                                Ironman
+                              </span>
+                            ) : null}
+                          </button>
+                          <div className="flex shrink-0 items-center gap-1">
+                            {confirmDeleteId === save.id ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => void removeSave(save)}
+                                  disabled={deletingId === save.id}
+                                  className="h-6 whitespace-nowrap rounded border border-red-400/45 bg-red-400/12 px-1.5 text-[11px] font-semibold text-red-300 hover:bg-red-400/20 disabled:opacity-45"
+                                >
+                                  {deletingId === save.id ? "Deleting…" : "Confirm delete?"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  disabled={deletingId === save.id}
+                                  className="h-6 rounded border border-line bg-ink-900 px-1.5 text-[11px] text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-45"
+                                >
+                                  Cancel
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(save.id)}
+                                disabled={loading || deletingId !== null}
+                                className="h-6 rounded border border-line bg-ink-900 px-1.5 text-[11px] text-faint hover:border-red-400/40 hover:bg-red-400/10 hover:text-red-300 disabled:opacity-45"
+                              >
+                                Delete
+                              </button>
+                            )}
+                          </div>
+                        </div>
                       </li>
                     ))}
                   </ul>
