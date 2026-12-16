@@ -48,6 +48,11 @@ const FORMATIONS = ["4-4-2", "4-3-3", "3-5-2", "4-2-3-1"] as const;
 const MENTALITIES = ["defensive", "balanced", "attacking", "overload"] as const;
 const PASSING = ["short", "mixed", "direct"] as const;
 const PRESSING = ["low", "normal", "high"] as const;
+const MARKING_OPTIONS = [
+  { value: "zonal", label: "Zonal" },
+  { value: "mixed", label: "Mixed" },
+  { value: "man_marking", label: "Man-Marking" },
+];
 
 const TONE_DOT: Record<CommentaryTone, string> = {
   goal: "bg-mint",
@@ -338,7 +343,7 @@ export function LiveMatchScreen({
   );
 
   const setLiveTactics = (
-    change: Partial<{ formation: string; mentality: string; passing: string; pressing: string }>,
+    change: Partial<{ formation: string; mentality: string; passing: string; pressing: string; marking: string }>,
   ) => {
     if (!live || live.finished || live.committed || touchlineBusy) return;
     const next = {
@@ -346,6 +351,7 @@ export function LiveMatchScreen({
       mentality: change.mentality ?? live.userTactics.mentality,
       passing: change.passing ?? live.userTactics.passing,
       pressing: change.pressing ?? live.userTactics.pressing,
+      marking: change.marking ?? live.userTactics.marking,
     };
     setTouchlineBusy(true);
     void run(() => commands.setLiveTactics(next)).finally(() => setTouchlineBusy(false));
@@ -1372,7 +1378,7 @@ function TouchlinePanel({
   onCancel: () => void;
   onDismissAttention: () => void;
   onTactics: (
-    change: Partial<{ formation: string; mentality: string; passing: string; pressing: string }>,
+    change: Partial<{ formation: string; mentality: string; passing: string; pressing: string; marking: string }>,
   ) => void;
   onNavigate: Navigate;
 }) {
@@ -1539,7 +1545,7 @@ function MyTeamTab({
   onSelectOff: (id: number) => void;
   onConfirmSub: (playerOn: number) => void;
   onTactics: (
-    change: Partial<{ formation: string; mentality: string; passing: string; pressing: string }>,
+    change: Partial<{ formation: string; mentality: string; passing: string; pressing: string; marking: string }>,
   ) => void;
   onNavigate: Navigate;
 }) {
@@ -1682,7 +1688,7 @@ function InlineTactics({
   live: LiveMatch;
   busy: boolean;
   onChange: (
-    change: Partial<{ formation: string; mentality: string; passing: string; pressing: string }>,
+    change: Partial<{ formation: string; mentality: string; passing: string; pressing: string; marking: string }>,
   ) => void;
 }) {
   const locked = live.finished || live.committed || busy;
@@ -1725,25 +1731,35 @@ function InlineTactics({
         disabled={locked}
         onChange={(value) => onChange({ pressing: value })}
       />
+      <CompactSelect
+        label="Marking"
+        title="Zonal: holds shape vs. Short passing · Mixed: balanced zonal base with key-runner tracking · Man-Marking: disrupts Direct play & runners, higher stamina & card risk"
+        value={live.userTactics.marking}
+        options={MARKING_OPTIONS}
+        disabled={locked}
+        onChange={(value) => onChange({ marking: value })}
+      />
     </div>
   );
 }
 
 function CompactSelect({
   label,
+  title,
   value,
   options,
   disabled,
   onChange,
 }: {
   label: string;
+  title?: string;
   value: string;
   options: Array<{ value: string; label: string }>;
   disabled: boolean;
   onChange: (value: string) => void;
 }) {
   return (
-    <label className="flex min-w-0 flex-col gap-0.5 text-[12px] text-faint">
+    <label title={title} className="flex min-w-0 flex-col gap-0.5 text-[12px] text-faint">
       <span className="uppercase tracking-[0.06em]">{label}</span>
       <select
         value={value}
@@ -2107,7 +2123,7 @@ function TacticsTab({
   live: LiveMatch;
   busy: boolean;
   onChange: (
-    change: Partial<{ formation: string; mentality: string; passing: string; pressing: string }>,
+    change: Partial<{ formation: string; mentality: string; passing: string; pressing: string; marking: string }>,
   ) => void;
 }) {
   const locked = live.finished || live.committed || busy;
@@ -2147,6 +2163,14 @@ function TacticsTab({
         disabled={locked}
         onChange={(value) => onChange({ pressing: value })}
       />
+      <TacticsRow
+        label="Marking"
+        title="Zonal: holds shape vs. Short passing · Mixed: balanced zonal base with key-runner tracking · Man-Marking: disrupts Direct play & runners, higher stamina & card risk"
+        values={MARKING_OPTIONS}
+        active={live.userTactics.marking}
+        disabled={locked}
+        onChange={(value) => onChange({ marking: value })}
+      />
       <p className="text-[12px] tracking-[0.08em] text-faint">
         {busy ? "Applying instructions…" : "Live tactics — no pause required"}
       </p>
@@ -2156,34 +2180,39 @@ function TacticsTab({
 
 function TacticsRow({
   label,
+  title,
   values,
   active,
   disabled,
   onChange,
 }: {
   label: string;
-  values: readonly string[];
+  title?: string;
+  values: readonly (string | { value: string; label: string })[];
   active: string;
   disabled: boolean;
   onChange: (value: string) => void;
 }) {
+  const options = values.map((entry) =>
+    typeof entry === "string" ? { value: entry, label: entry } : entry,
+  );
   return (
-    <div>
+    <div title={title}>
       <p className="mb-1 text-[12px] tracking-[0.1em] text-faint">{label.toUpperCase()}</p>
       <div className="flex flex-wrap items-center">
-        {values.map((value) => (
+        {options.map((option) => (
           <button
-            key={value}
+            key={option.value}
             type="button"
             disabled={disabled}
-            onClick={() => onChange(value)}
+            onClick={() => onChange(option.value)}
             className={cn(
               "-ml-px h-6 border px-2 text-[13px] capitalize first:ml-0",
-              active === value ? "segmented-active relative z-10" : "segmented",
+              active === option.value ? "segmented-active relative z-10" : "segmented",
               disabled && "opacity-45",
             )}
           >
-            {value}
+            {option.label}
           </button>
         ))}
       </div>

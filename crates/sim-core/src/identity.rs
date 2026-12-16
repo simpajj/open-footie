@@ -10,7 +10,9 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::attributes::{Attributes, Position, PositionGroup};
-use crate::match_engine::{Formation, Mentality, PassingStyle, Pressing, Tactics, TeamMatchStats};
+use crate::match_engine::{
+    Formation, Marking, Mentality, PassingStyle, Pressing, Tactics, TeamMatchStats,
+};
 use crate::world::{ClubId, NationId, Player, World};
 
 /// The six coherent club styles plus the custom bucket.
@@ -171,6 +173,17 @@ impl IdentityPreset {
         }
     }
 
+    /// The marking scheme that best expresses this preset. The six modelled
+    /// presets split evenly across the three marking styles (2 / 2 / 2).
+    pub const fn preferred_marking(self) -> Marking {
+        match self {
+            Self::ControlledPossession | Self::AbsorbAndAmbush => Marking::Zonal,
+            Self::FullPitchDomination | Self::PragmaticGrind => Marking::Mixed,
+            Self::VerticalGegenpress | Self::RelentlessAttack => Marking::ManMarking,
+            Self::Custom => Marking::Mixed,
+        }
+    }
+
     /// Representative tactics used by tests and style previews.
     pub const fn representative_tactics(self, formation: Formation) -> Tactics {
         let (mentality, passing, pressing) = match self {
@@ -186,7 +199,7 @@ impl IdentityPreset {
             Self::PragmaticGrind => (Mentality::Balanced, PassingStyle::Mixed, Pressing::Normal),
             Self::Custom => (Mentality::Balanced, PassingStyle::Mixed, Pressing::Normal),
         };
-        Tactics::new(formation, mentality, passing, pressing)
+        Tactics::new(formation, mentality, passing, pressing).marking(self.preferred_marking())
     }
 }
 
@@ -201,25 +214,43 @@ pub fn ai_tactics_for_identity(
     formation: Formation,
     reputation_edge: i8,
 ) -> Tactics {
-    let (mentality, passing, pressing) = match identity.preset {
-        IdentityPreset::FullPitchDomination => {
-            (Mentality::Attacking, PassingStyle::Short, Pressing::High)
-        }
-        IdentityPreset::VerticalGegenpress => {
-            (Mentality::Attacking, PassingStyle::Direct, Pressing::High)
-        }
-        IdentityPreset::ControlledPossession => {
-            (Mentality::Balanced, PassingStyle::Short, Pressing::Normal)
-        }
-        IdentityPreset::AbsorbAndAmbush => {
-            (Mentality::Defensive, PassingStyle::Direct, Pressing::Low)
-        }
-        IdentityPreset::RelentlessAttack => {
-            (Mentality::Attacking, PassingStyle::Mixed, Pressing::High)
-        }
-        IdentityPreset::PragmaticGrind => {
-            (Mentality::Balanced, PassingStyle::Mixed, Pressing::Normal)
-        }
+    let (mentality, passing, pressing, marking) = match identity.preset {
+        IdentityPreset::FullPitchDomination => (
+            Mentality::Attacking,
+            PassingStyle::Short,
+            Pressing::High,
+            IdentityPreset::FullPitchDomination.preferred_marking(),
+        ),
+        IdentityPreset::VerticalGegenpress => (
+            Mentality::Attacking,
+            PassingStyle::Direct,
+            Pressing::High,
+            IdentityPreset::VerticalGegenpress.preferred_marking(),
+        ),
+        IdentityPreset::ControlledPossession => (
+            Mentality::Balanced,
+            PassingStyle::Short,
+            Pressing::Normal,
+            IdentityPreset::ControlledPossession.preferred_marking(),
+        ),
+        IdentityPreset::AbsorbAndAmbush => (
+            Mentality::Defensive,
+            PassingStyle::Direct,
+            Pressing::Low,
+            IdentityPreset::AbsorbAndAmbush.preferred_marking(),
+        ),
+        IdentityPreset::RelentlessAttack => (
+            Mentality::Attacking,
+            PassingStyle::Mixed,
+            Pressing::High,
+            IdentityPreset::RelentlessAttack.preferred_marking(),
+        ),
+        IdentityPreset::PragmaticGrind => (
+            Mentality::Balanced,
+            PassingStyle::Mixed,
+            Pressing::Normal,
+            IdentityPreset::PragmaticGrind.preferred_marking(),
+        ),
         IdentityPreset::Custom => custom_identity_matchday(identity.axes),
     };
     let mentality = if reputation_edge >= 5 {
@@ -229,10 +260,20 @@ pub fn ai_tactics_for_identity(
     } else {
         mentality
     };
-    Tactics::new(formation, mentality, passing, pressing)
+    Tactics::new(formation, mentality, passing, pressing).marking(marking)
 }
 
-fn custom_identity_matchday(axes: TacticalAxes) -> (Mentality, PassingStyle, Pressing) {
+fn custom_identity_marking(axes: TacticalAxes) -> Marking {
+    if axes.pressing >= 65 || (axes.tempo >= 70 && axes.attacking_risk >= 68) {
+        Marking::ManMarking
+    } else if axes.possession >= 62 || (axes.pressing <= 38 && axes.attacking_risk <= 42) {
+        Marking::Zonal
+    } else {
+        Marking::Mixed
+    }
+}
+
+fn custom_identity_matchday(axes: TacticalAxes) -> (Mentality, PassingStyle, Pressing, Marking) {
     let passing = if axes.possession >= 62 {
         PassingStyle::Short
     } else if axes.possession <= 42 || axes.tempo >= 70 {
@@ -257,7 +298,7 @@ fn custom_identity_matchday(axes: TacticalAxes) -> (Mentality, PassingStyle, Pre
     } else {
         Mentality::Balanced
     };
-    (mentality, passing, pressing)
+    (mentality, passing, pressing, custom_identity_marking(axes))
 }
 
 fn shift_mentality(mentality: Mentality, step: i8) -> Mentality {
@@ -538,6 +579,16 @@ impl ClubIdentity {
             return Err("identity axes must be between 0 and 100".to_string());
         }
         Ok(())
+    }
+
+    /// The marking style that fits this identity. Custom identities derive it
+    /// from their chosen axes; modelled presets use their fixed mapping.
+    pub fn preferred_marking(&self) -> Marking {
+        if self.preset == IdentityPreset::Custom {
+            custom_identity_marking(self.axes)
+        } else {
+            self.preset.preferred_marking()
+        }
     }
 
     pub fn adjacent_axis(&self, profile: &ActualStyleProfile) -> Option<(IdentityAxis, u8, u8)> {
@@ -1001,6 +1052,31 @@ pub fn measure_intent_axes(tactics: Tactics) -> TacticalAxes {
     )
 }
 
+const MARKING_FIT_BONUS: u8 = 6;
+const MARKING_FIT_MISMATCH_PENALTY: u8 = 10;
+
+/// Marking-fit penalty for a club identity. A mismatched marking scheme costs
+/// a clear tactical-fit penalty while matching the preferred style earns a
+/// small cohesion bonus.
+pub fn marking_fit_penalty(identity: &ClubIdentity, tactics: Tactics) -> u8 {
+    if tactics.marking == identity.preferred_marking() {
+        0
+    } else {
+        MARKING_FIT_MISMATCH_PENALTY
+    }
+}
+
+/// Combined identity fit score for the Lineup Summary and match pulse.
+pub fn tactical_fit_score(identity: &ClubIdentity, tactics: Tactics) -> u8 {
+    let intent = measure_intent_axes(tactics);
+    let base = intent.alignment_score(identity.axes);
+    if tactics.marking == identity.preferred_marking() {
+        base.saturating_add(MARKING_FIT_BONUS).min(100)
+    } else {
+        base.saturating_sub(MARKING_FIT_MISMATCH_PENALTY)
+    }
+}
+
 /// Four-axis pitch style realised from the 90-minute team statistics alone.
 ///
 /// This is the "outcome" half of the post-match split. Possession uses the
@@ -1251,7 +1327,7 @@ pub fn build_match_identity_pulse(
 ) -> MatchIdentityPulse {
     let intent_axes = measure_intent_axes(tactics);
     let outcome_axes = measure_outcome_axes(stats, possession_percent);
-    let intent_score = intent_axes.alignment_score(identity.axes);
+    let intent_score = tactical_fit_score(identity, tactics);
     let outcome_score = outcome_axes.alignment_score(identity.axes);
     let (verdict, verdict_detail) = build_identity_verdict(
         identity,
@@ -2463,45 +2539,52 @@ mod tests {
                 Mentality::Attacking,
                 PassingStyle::Short,
                 Pressing::High,
+                Marking::Mixed,
             ),
             (
                 IdentityPreset::VerticalGegenpress,
                 Mentality::Attacking,
                 PassingStyle::Direct,
                 Pressing::High,
+                Marking::ManMarking,
             ),
             (
                 IdentityPreset::ControlledPossession,
                 Mentality::Balanced,
                 PassingStyle::Short,
                 Pressing::Normal,
+                Marking::Zonal,
             ),
             (
                 IdentityPreset::AbsorbAndAmbush,
                 Mentality::Defensive,
                 PassingStyle::Direct,
                 Pressing::Low,
+                Marking::Zonal,
             ),
             (
                 IdentityPreset::RelentlessAttack,
                 Mentality::Attacking,
                 PassingStyle::Mixed,
                 Pressing::High,
+                Marking::ManMarking,
             ),
             (
                 IdentityPreset::PragmaticGrind,
                 Mentality::Balanced,
                 PassingStyle::Mixed,
                 Pressing::Normal,
+                Marking::Mixed,
             ),
         ];
-        for (preset, mentality, passing, pressing) in expected {
+        for (preset, mentality, passing, pressing, marking) in expected {
             let identity = ClubIdentity::from_preset(preset, SquadEthos::BalancedCore);
             let tactics = ai_tactics_for_identity(&identity, formation, 0);
             assert_eq!(tactics.formation, formation);
             assert_eq!(tactics.mentality, mentality, "{}", preset.label());
             assert_eq!(tactics.passing, passing, "{}", preset.label());
             assert_eq!(tactics.pressing, pressing, "{}", preset.label());
+            assert_eq!(tactics.marking, marking, "{}", preset.label());
         }
 
         let controlled = ClubIdentity::from_preset(
@@ -2512,10 +2595,12 @@ mod tests {
         assert_eq!(favourite.mentality, Mentality::Attacking);
         assert_eq!(favourite.passing, PassingStyle::Short);
         assert_eq!(favourite.pressing, Pressing::Normal);
+        assert_eq!(favourite.marking, Marking::Zonal);
         let underdog = ai_tactics_for_identity(&controlled, formation, -5);
         assert_eq!(underdog.mentality, Mentality::Defensive);
         assert_eq!(underdog.passing, PassingStyle::Short);
         assert_eq!(underdog.pressing, Pressing::Normal);
+        assert_eq!(underdog.marking, Marking::Zonal);
         // Clamped at the ends of the mentality ladder.
         let maxed = ai_tactics_for_identity(
             &ClubIdentity::from_preset(IdentityPreset::RelentlessAttack, SquadEthos::BalancedCore),
@@ -2523,6 +2608,7 @@ mod tests {
             9,
         );
         assert_eq!(maxed.mentality, Mentality::Overload);
+        assert_eq!(maxed.marking, Marking::ManMarking);
 
         let custom = ClubIdentity::new(
             IdentityPreset::Custom,
@@ -2533,6 +2619,44 @@ mod tests {
         assert_eq!(custom_tactics.mentality, Mentality::Overload);
         assert_eq!(custom_tactics.passing, PassingStyle::Short);
         assert_eq!(custom_tactics.pressing, Pressing::High);
+        assert_eq!(custom_tactics.marking, Marking::ManMarking);
+
+        for preset in IdentityPreset::ALL {
+            let identity = ClubIdentity::from_preset(preset, SquadEthos::BalancedCore);
+            let matching = preset.representative_tactics(formation);
+            let aligned = tactical_fit_score(&identity, matching);
+            let wrong_marking = if matching.marking == Marking::Zonal {
+                Marking::ManMarking
+            } else {
+                Marking::Zonal
+            };
+            let mismatched = tactical_fit_score(&identity, matching.marking(wrong_marking));
+            assert!(
+                aligned >= mismatched + 10,
+                "{} aligned {aligned} vs mismatched {mismatched}",
+                preset.label()
+            );
+            assert_eq!(
+                marking_fit_penalty(&identity, matching.marking(wrong_marking)),
+                10,
+                "{} marking fit penalty",
+                preset.label()
+            );
+        }
+    }
+
+    #[test]
+    fn presets_split_marking_styles_evenly() {
+        let mut counts = [0u8; 3];
+        for preset in IdentityPreset::ALL {
+            let index = match preset.preferred_marking() {
+                Marking::Zonal => 0,
+                Marking::Mixed => 1,
+                Marking::ManMarking => 2,
+            };
+            counts[index] += 1;
+        }
+        assert_eq!(counts, [2, 2, 2]);
     }
 
     #[test]

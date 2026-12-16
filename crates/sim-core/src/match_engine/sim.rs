@@ -16,7 +16,7 @@ use super::event::{
     CardReason, EventContext, InjurySeverity, MatchEvent, MatchReport, MatchStats, Score,
     ShootoutKick, ShootoutResult, StatTag, TeamMatchStats, TeamSide,
 };
-use super::tactics::{Mentality, PassingStyle, Tactics};
+use super::tactics::{Marking, Mentality, PassingStyle, Tactics};
 use super::team::{MatchPlayer, MatchTeam};
 use super::zone::Zone;
 use super::MatchError;
@@ -122,6 +122,7 @@ impl MatchSession {
             assist_candidate: None,
             direct_focus: None,
             counter_side: None,
+            broken_marking: None,
             home,
             away,
             events: Vec::with_capacity(256),
@@ -337,6 +338,9 @@ struct MatchCore {
     assist_candidate: Option<(TeamSide, PlayerId)>,
     direct_focus: Option<TeamSide>,
     counter_side: Option<TeamSide>,
+    /// Set when an attacker has just beaten a man-marker 1v1, leaving space
+    /// behind the broken assignment for the next shot in the move.
+    broken_marking: Option<TeamSide>,
     home: TeamRuntime,
     away: TeamRuntime,
     events: Vec<MatchEvent>,
@@ -357,6 +361,7 @@ impl MatchCore {
             self.assist_candidate = None;
             self.direct_focus = None;
             self.counter_side = None;
+            self.broken_marking = None;
             self.emit(MatchEvent::KickOff {
                 ctx: EventContext::new(SECOND_HALF, Zone::KICKOFF, Some(TeamSide::Away)),
             });
@@ -390,6 +395,7 @@ impl MatchCore {
                     self.assist_candidate = None;
                     self.direct_focus = None;
                     self.counter_side = None;
+                    self.broken_marking = None;
                 }
             } else {
                 if self.knockout && tied {
@@ -598,6 +604,7 @@ impl MatchCore {
             self.highlight_open = false;
             self.assist_candidate = None;
             self.direct_focus = None;
+            self.broken_marking = None;
             self.register_counter(other, side);
         }
     }
@@ -657,6 +664,9 @@ impl MatchCore {
             self.carrier = Some(result.player);
             self.assist_candidate = None;
             self.direct_focus = None;
+            if result.broke_marking {
+                self.broken_marking = Some(side);
+            }
         } else if result.foul {
             self.carrier = Some(result.player);
             self.assist_candidate = None;
@@ -667,6 +677,7 @@ impl MatchCore {
             self.highlight_open = false;
             self.assist_candidate = None;
             self.direct_focus = None;
+            self.broken_marking = None;
             self.register_counter(other, side);
         }
     }
@@ -680,6 +691,7 @@ impl MatchCore {
         let highlight_open = self.highlight_open;
         let direct_focus = self.direct_focus;
         let assist_candidate = self.assist_candidate;
+        let broken_marking = self.broken_marking == Some(side);
 
         let result = match side {
             TeamSide::Home => resolve_shot(
@@ -695,6 +707,7 @@ impl MatchCore {
                 self.home_day,
                 self.away_day,
                 counter_active,
+                broken_marking,
             ),
             TeamSide::Away => resolve_shot(
                 &mut self.rng,
@@ -709,8 +722,10 @@ impl MatchCore {
                 self.away_day,
                 self.home_day,
                 counter_active,
+                broken_marking,
             ),
         };
+        self.broken_marking = None;
 
         if result.start_highlight {
             self.events.push(MatchEvent::HighlightStart {
@@ -1292,6 +1307,27 @@ fn select_pass_target(
     pick_index(rng, &weights)
 }
 
+fn defender_marking_score(player: &RuntimePlayer, marking: Marking) -> f32 {
+    let tackling = player.effective(player.attributes.tackling);
+    let marking_attr = player.effective_marking();
+    let work_rate = player.effective(player.attributes.work_rate);
+    let decisions = player.effective_decisions();
+    let composure = player.effective_composure();
+    let pace = player.effective_pace();
+    let stamina = player.effective(player.attributes.stamina);
+    match marking {
+        Marking::Zonal => {
+            0.20 * tackling
+                + 0.12 * marking_attr
+                + 0.28 * work_rate
+                + 0.25 * decisions
+                + 0.15 * composure
+        }
+        Marking::Mixed => 0.50 * tackling + 0.28 * marking_attr + 0.22 * work_rate,
+        Marking::ManMarking => 0.32 * marking_attr + 0.26 * tackling + 0.24 * pace + 0.18 * stamina,
+    }
+}
+
 fn select_defender(
     rng: &mut SplitMix64,
     team: &TeamRuntime,
@@ -1299,6 +1335,7 @@ fn select_defender(
     lane: u8,
 ) -> usize {
     let defending_progress = 4 - attacking_progress.min(4);
+    let marking = team.tactics.marking;
     let weights: Vec<(usize, f32)> = team
         .lineup
         .iter()
@@ -1315,9 +1352,7 @@ fn select_defender(
             } else {
                 1.0
             };
-            let ability = 0.50 * player.effective(player.attributes.tackling)
-                + 0.28 * player.effective_marking()
-                + 0.22 * player.effective(player.attributes.work_rate);
+            let ability = defender_marking_score(player, marking);
             let weight = role_fit
                 * lane_fit(position_lane(player.position), lane)
                 * (0.35 + ability)
@@ -1465,6 +1500,7 @@ fn resolve_pass(
     let target_strength = target_player.effective(target_player.attributes.strength);
 
     let opponent_pressing = opponent.tactics.pressing;
+    let opponent_marking = opponent.tactics.marking;
     let opponent_defence = opponent.ratings.defence;
     let own_stamina = team.fatigue_factor();
     let midfield_edge = team.ratings.midfield - opponent.ratings.midfield;
@@ -1493,6 +1529,7 @@ fn resolve_pass(
     if opponent.tactics.is_high_press_aggression() && progress >= 2 {
         completion -= 0.040 + 0.020 * f32::from(progress - 2);
     }
+    completion += opponent_marking.pass_completion_bias(style, target_is_forward, target_strength);
     let completed = rng.chance_f32(completion.clamp(0.40, 0.96));
 
     let mut tags = Vec::new();
@@ -1522,7 +1559,16 @@ fn resolve_pass(
         let defender_index = select_defender(rng, opponent, progress, lane);
         let defender_id = opponent.players[defender_index].id;
         let defender_decisions = opponent.players[defender_index].effective_decisions();
-        let foul_chance = 0.14 * opponent_pressing.foul_bias() * (1.20 - defender_decisions * 0.40);
+        let marking_stretch = if opponent_marking == Marking::ManMarking {
+            1.0 + 0.10 * (1.0 - opponent.fatigue_factor()).max(0.0)
+        } else {
+            1.0
+        };
+        let foul_chance = 0.14
+            * opponent_pressing.foul_bias()
+            * opponent_marking.foul_bias()
+            * marking_stretch
+            * (1.20 - defender_decisions * 0.40);
         if rng.chance_f32(foul_chance) {
             foul = true;
             tags.push(StatTag::Foul);
@@ -1561,6 +1607,7 @@ struct DribbleResult {
     new_lane: u8,
     start_highlight: bool,
     tags: Vec<StatTag>,
+    broke_marking: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1584,17 +1631,29 @@ fn resolve_dribble(
 
     let defender_index = select_defender(rng, opponent, progress, lane);
     let defender = &opponent.players[defender_index];
-    let defender_tackling = defender.effective(defender.attributes.tackling);
-    let defender_marking = defender.effective_marking();
-    let defender_work_rate = defender.effective(defender.attributes.work_rate);
+    let defender_marking_attr = defender.effective_marking();
+    let defender_pace = defender.effective_pace();
     let defender_decisions = defender.effective_decisions();
     let opponent_pressing = opponent.tactics.pressing;
+    let opponent_marking = opponent.tactics.marking;
 
     let attack = 0.55 * dribbler_dribbling
         + 0.25 * dribbler_pace
         + 0.10 * dribbler_composure
         + 0.10 * team.fatigue_factor();
-    let defence = 0.50 * defender_tackling + 0.30 * defender_marking + 0.20 * defender_work_rate;
+    let defence = if opponent_marking == Marking::Mixed {
+        0.50 * defender.effective(defender.attributes.tackling)
+            + 0.30 * defender.effective_marking()
+            + 0.20 * defender.effective(defender.attributes.work_rate)
+    } else {
+        defender_marking_score(defender, opponent_marking)
+    };
+    let marking_mismatch = if opponent_marking == Marking::ManMarking {
+        ((dribbler_dribbling + dribbler_pace) * 0.5 - (defender_marking_attr + defender_pace) * 0.5)
+            .max(0.0)
+    } else {
+        0.0
+    };
     let mut success = 0.52 + (attack - defence) * 0.40
         - (opponent_pressing.pass_pressure() - 1.0) * 0.40
         + (team.fatigue_factor() - 0.80) * 0.10
@@ -1603,11 +1662,16 @@ fn resolve_dribble(
         } else {
             0.0
         };
+    if opponent_marking == Marking::ManMarking {
+        success += marking_mismatch * 0.34;
+    }
     if opponent.tactics.is_high_press_aggression() && progress >= 2 {
         success -= 0.070 + 0.015 * f32::from(progress - 2);
     }
     success = success.clamp(0.22, 0.88);
     let completed = rng.chance_f32(success);
+    let broke_marking =
+        completed && opponent_marking == Marking::ManMarking && marking_mismatch > 0.06;
 
     let new_progress = if completed && progress < 4 {
         let extra =
@@ -1648,7 +1712,16 @@ fn resolve_dribble(
     let mut foul = false;
     if !completed {
         let defender_id = opponent.players[defender_index].id;
-        let foul_chance = 0.16 * opponent_pressing.foul_bias() * (1.20 - defender_decisions * 0.40);
+        let marking_stretch = if opponent_marking == Marking::ManMarking {
+            1.0 + 0.10 * (1.0 - opponent.fatigue_factor()).max(0.0)
+        } else {
+            1.0
+        };
+        let foul_chance = 0.16
+            * opponent_pressing.foul_bias()
+            * opponent_marking.foul_bias()
+            * marking_stretch
+            * (1.20 - defender_decisions * 0.40);
         if rng.chance_f32(foul_chance) {
             foul = true;
             tags.push(StatTag::Foul);
@@ -1672,6 +1745,7 @@ fn resolve_dribble(
         new_lane,
         start_highlight: completed && new_progress >= 3 && !highlight_open,
         tags,
+        broke_marking,
     }
 }
 
@@ -1689,7 +1763,7 @@ fn roll_card(
 ) -> Option<CardDecision> {
     let already_booked = team.players[player_index].yellow > 0;
     let direct_red = rng.chance_f32(0.010);
-    let yellow = rng.chance_f32(0.17);
+    let yellow = rng.chance_f32((0.17 * team.tactics.marking.card_bias()).min(0.50));
     if direct_red {
         Some(CardDecision {
             player_index,
@@ -1745,6 +1819,7 @@ fn resolve_shot(
     own_day: f32,
     opponent_day: f32,
     counter_active: bool,
+    broken_marking: bool,
 ) -> ShotResult {
     let shooter_index = select_shooter(
         rng,
@@ -1795,6 +1870,12 @@ fn resolve_shot(
     } else {
         1.0
     };
+    let marking_xg_bias =
+        opponent
+            .tactics
+            .marking
+            .shot_xg_bias(team.tactics.passing, strength, pace);
+    let broken_marking_bonus = if broken_marking { 1.18 } else { 1.0 };
     let short_buildup_bonus = if team.tactics.passing == PassingStyle::Short && progress >= 4 {
         1.06 + 0.04 * composure
     } else {
@@ -1821,6 +1902,8 @@ fn resolve_shot(
         * if lone_striker { 0.96 } else { 1.0 }
         * direct_counter_bonus
         * short_buildup_bonus
+        * marking_xg_bias
+        * broken_marking_bonus
         * scoring_tempo)
         .clamp(0.003, 0.80);
 
@@ -2220,6 +2303,7 @@ impl TeamRuntime {
 
     fn drain_stamina(&mut self, rng: &mut SplitMix64, in_possession: bool) {
         let pressing = self.tactics.pressing.stamina_cost();
+        let marking = self.tactics.marking.stamina_cost();
         let mentality = self.tactics.mentality.stamina_bias();
         let lineup = self.lineup.clone();
         for index in lineup {
@@ -2231,8 +2315,9 @@ impl TeamRuntime {
             let stamina_resistance = 1.25 - f32::from(player.attributes.stamina) / 20.0 * 0.50;
             let jitter = rng.next_f32() * 0.05 - 0.025;
             let possession_cost = if in_possession { 0.0 } else { 0.015 };
-            let drain = 0.26 * pressing * work_rate * mentality * stamina_resistance
-                + possession_cost
+            let drain = (0.26 * pressing * work_rate * mentality * stamina_resistance
+                + possession_cost)
+                * marking
                 + jitter;
             player.stamina = (player.stamina - drain.max(0.0)).max(0.0);
         }
@@ -2305,9 +2390,11 @@ impl Ratings {
         let midfield_quality =
             (0.65 * average_midfield + 0.20 * average_attack + 0.15 * average_defence).min(1.20)
                 * formation.midfield_factor();
+        let marking_factor = marking_quality_factor(team);
         let defence_quality = (0.55 * average_defence + 0.20 * average_midfield + 0.25 * overall)
             .min(1.20)
-            * formation.defence_factor();
+            * formation.defence_factor()
+            * marking_factor;
 
         let attackers: Vec<&RuntimePlayer> = team
             .lineup
@@ -2328,6 +2415,55 @@ impl Ratings {
             pace,
         }
     }
+}
+
+/// How well the defensive unit's visible attributes suit the selected marking
+/// scheme, expressed relative to the balanced Mixed benchmark. A uniform squad
+/// always scores 1.0, so equal-rated calibration stays untouched while squads
+/// with skewed mental or physical profiles feel the difference.
+fn marking_quality_factor(team: &TeamRuntime) -> f32 {
+    let mut values = Vec::new();
+    for index in &team.lineup {
+        let player = &team.players[*index];
+        if matches!(
+            player.slot_position.group(),
+            PositionGroup::Defence | PositionGroup::Midfield
+        ) {
+            let familiarity = player.familiarity_multiplier();
+            let attr = |value: u8| f32::from(value) / 20.0 * familiarity;
+            let decisions = attr(player.attributes.decisions);
+            let composure = attr(player.attributes.composure);
+            let work_rate = attr(player.attributes.work_rate);
+            let marking = attr(player.attributes.marking);
+            let tackling = attr(player.attributes.tackling);
+            let pace = attr(player.attributes.pace);
+            let stamina = attr(player.attributes.stamina);
+            let mixed = 0.18 * decisions
+                + 0.10 * composure
+                + 0.10 * work_rate
+                + 0.26 * marking
+                + 0.21 * tackling
+                + 0.15 * pace;
+            let style = match team.tactics.marking {
+                Marking::Zonal => 0.40 * decisions + 0.25 * composure + 0.35 * work_rate,
+                Marking::Mixed => mixed,
+                Marking::ManMarking => {
+                    0.32 * marking + 0.26 * tackling + 0.24 * pace + 0.18 * stamina
+                }
+            };
+            values.push((style, mixed));
+        }
+    }
+    if values.is_empty() {
+        return 1.0;
+    }
+    let style_average = values.iter().map(|(style, _)| *style).sum::<f32>() / values.len() as f32;
+    let mixed_average = values.iter().map(|(_, mixed)| *mixed).sum::<f32>() / values.len() as f32;
+    if mixed_average <= 0.01 {
+        return 1.0;
+    }
+    let ratio = (style_average / mixed_average).clamp(0.55, 1.75);
+    (1.0 + 0.22 * (ratio - 1.0)).clamp(0.82, 1.20)
 }
 
 fn average(values: &[f32]) -> f32 {
@@ -2363,7 +2499,7 @@ fn average_attribute_of(players: &[&RuntimePlayer], value: impl Fn(&RuntimePlaye
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::match_engine::{Formation, Mentality, PassingStyle, Pressing};
+    use crate::match_engine::{Formation, Marking, Mentality, PassingStyle, Pressing};
 
     fn team(rating: u8, tactics: Tactics, club_id: ClubId) -> MatchTeam {
         MatchTeam::uniform(club_id, format!("Team {club_id}"), rating, tactics)
@@ -2416,6 +2552,7 @@ mod tests {
                     mentality: Mentality::Attacking,
                     passing: PassingStyle::Direct,
                     pressing: Pressing::High,
+                    marking: Marking::Mixed,
                 },
             )
             .expect("tactics");
@@ -2774,6 +2911,7 @@ mod tests {
             mentality: Mentality::Attacking,
             passing: PassingStyle::Mixed,
             pressing: Pressing::Normal,
+            marking: Marking::Mixed,
         };
         let mut strong_wins = 0u32;
         let mut strong_goals = 0u32;
@@ -2995,5 +3133,277 @@ mod tests {
         assert_eq!(league.minute, 90);
         assert!(league.shootout.is_none());
         assert!(!league.extra_time);
+    }
+    fn marking_tactics(marking: Marking, pressing: Pressing) -> Tactics {
+        Tactics::with_marking(
+            Formation::FourFourTwo,
+            Mentality::Balanced,
+            PassingStyle::Mixed,
+            pressing,
+            marking,
+        )
+    }
+
+    fn set_all_attributes(
+        team: &mut MatchTeam,
+        apply: impl Fn(&mut crate::attributes::Attributes),
+    ) {
+        for player in &mut team.players {
+            apply(&mut player.attributes);
+        }
+    }
+
+    #[test]
+    fn marking_stamina_and_discipline_follow_the_tradeoff_curve() {
+        const MATCHES: u32 = 100;
+        let markings = [Marking::Zonal, Marking::Mixed, Marking::ManMarking];
+        let mut stamina = [0.0f64; 3];
+        let mut fouls = [0u32; 3];
+        let mut yellows = [0u32; 3];
+        let opponent = Tactics::with_formation(Formation::FourFourTwo);
+        for (marking_index, marking) in markings.into_iter().enumerate() {
+            let tactics = marking_tactics(marking, Pressing::High);
+            for index in 0..MATCHES {
+                let report = simulate_match(MatchConfig::new(
+                    50_000 + marking_index as u64 * 2_000 + u64::from(index),
+                    team(12, tactics, 1),
+                    team(12, opponent, 2),
+                ))
+                .expect("match");
+                stamina[marking_index] += f64::from(report.stats.home.average_stamina_end);
+                fouls[marking_index] += u32::from(report.stats.home.fouls);
+                yellows[marking_index] += u32::from(report.stats.home.yellow_cards);
+            }
+        }
+        let average = |total: f64| total / MATCHES as f64;
+        let zonal_stamina = average(stamina[0]);
+        let mixed_stamina = average(stamina[1]);
+        let man_stamina = average(stamina[2]);
+        assert!(
+            zonal_stamina - mixed_stamina > 1.0 && mixed_stamina - man_stamina > 1.0,
+            "stamina ordering broke: zonal {zonal_stamina:.1}, mixed {mixed_stamina:.1}, man {man_stamina:.1}"
+        );
+        assert!(
+            fouls[2] > fouls[1] && fouls[1] > fouls[0],
+            "foul ordering broke: zonal {}, mixed {}, man {}",
+            fouls[0],
+            fouls[1],
+            fouls[2]
+        );
+        assert!(
+            yellows[2] > yellows[1] && yellows[1] >= yellows[0],
+            "yellow-card ordering broke: zonal {}, mixed {}, man {}",
+            yellows[0],
+            yellows[1],
+            yellows[2]
+        );
+    }
+
+    #[test]
+    fn marking_styles_have_distinct_matchup_counterplay() {
+        const MATCHES: u32 = 48;
+
+        let average_xg = |attacking: PassingStyle,
+                          marking: Marking,
+                          attack_setup: &dyn Fn(&mut MatchTeam)|
+         -> f64 {
+            let attacker_tactics = Tactics::new(
+                Formation::FourFourTwo,
+                Mentality::Balanced,
+                attacking,
+                Pressing::Normal,
+            );
+            let defender_tactics = Tactics::with_formation(Formation::FourFourTwo).marking(marking);
+            let mut total = 0.0f64;
+            for index in 0..MATCHES {
+                let mut home = team(14, attacker_tactics, 1);
+                attack_setup(&mut home);
+                let away = team(14, defender_tactics, 2);
+                let report =
+                    simulate_match(MatchConfig::new(60_000 + u64::from(index), home, away))
+                        .expect("match");
+                total += f64::from(report.stats.home.xg);
+            }
+            total / MATCHES as f64
+        };
+
+        // Zonal protects central lanes against patient Short buildup, while
+        // Direct physical/aerial play finds space between the zones.
+        let short_zonal = average_xg(PassingStyle::Short, Marking::Zonal, &|_| {});
+        let short_mixed = average_xg(PassingStyle::Short, Marking::Mixed, &|_| {});
+        let short_man = average_xg(PassingStyle::Short, Marking::ManMarking, &|_| {});
+        assert!(
+            short_zonal + 0.03 < short_mixed && short_zonal + 0.08 < short_man,
+            "Zonal should suppress Short buildup: zonal {short_zonal:.2}, mixed {short_mixed:.2}, man {short_man:.2}"
+        );
+
+        let direct_zonal = average_xg(PassingStyle::Direct, Marking::Zonal, &|_| {});
+        let direct_mixed = average_xg(PassingStyle::Direct, Marking::Mixed, &|_| {});
+        let direct_man = average_xg(PassingStyle::Direct, Marking::ManMarking, &|_| {});
+        assert!(
+            direct_zonal > direct_mixed + 0.03 && direct_mixed > direct_man + 0.05,
+            "Direct should punish Zonal and be disrupted by Man-Marking: zonal {direct_zonal:.2}, mixed {direct_mixed:.2}, man {direct_man:.2}"
+        );
+
+        let physical_setup = |team: &mut MatchTeam| {
+            set_all_attributes(team, |attributes| {
+                attributes.strength = 20;
+                attributes.pace = 18;
+            });
+        };
+        let physical_zonal = average_xg(PassingStyle::Direct, Marking::Zonal, &physical_setup);
+        let physical_mixed = average_xg(PassingStyle::Direct, Marking::Mixed, &physical_setup);
+        assert!(
+            physical_zonal > physical_mixed + 0.08,
+            "a physical Direct mismatch should punish Zonal: zonal {physical_zonal:.2}, mixed {physical_mixed:.2}"
+        );
+    }
+
+    #[test]
+    fn marking_scales_with_mental_physical_fit_and_1v1_exposure() {
+        const MATCHES: u32 = 48;
+        let markings = [Marking::Zonal, Marking::Mixed, Marking::ManMarking];
+
+        // Attribute-skewed defensive units should prefer their matching scheme.
+        let mut mental_defenders = team(12, Tactics::default(), 2);
+        set_all_attributes(&mut mental_defenders, |attributes| {
+            attributes.decisions = 20;
+            attributes.composure = 20;
+            attributes.work_rate = 20;
+            attributes.tackling = 8;
+            attributes.marking = 8;
+            attributes.pace = 8;
+            attributes.stamina = 8;
+        });
+        let mut physical_defenders = team(12, Tactics::default(), 2);
+        set_all_attributes(&mut physical_defenders, |attributes| {
+            attributes.tackling = 20;
+            attributes.marking = 20;
+            attributes.pace = 20;
+            attributes.stamina = 20;
+            attributes.decisions = 8;
+            attributes.composure = 8;
+            attributes.work_rate = 8;
+        });
+        let attacker_tactics = Tactics::new(
+            Formation::FourFourTwo,
+            Mentality::Balanced,
+            PassingStyle::Mixed,
+            Pressing::Normal,
+        );
+        let conceded = |defenders: &MatchTeam, marking: Marking| -> f64 {
+            let mut total = 0.0f64;
+            for index in 0..MATCHES {
+                let mut away = defenders.clone();
+                away.tactics = Tactics::with_formation(Formation::FourFourTwo).marking(marking);
+                let report = simulate_match(MatchConfig::new(
+                    70_000 + u64::from(index),
+                    team(14, attacker_tactics, 1),
+                    away,
+                ))
+                .expect("match");
+                total += f64::from(report.stats.home.xg);
+            }
+            total / MATCHES as f64
+        };
+        let mental_zonal = conceded(&mental_defenders, Marking::Zonal);
+        let mental_man = conceded(&mental_defenders, Marking::ManMarking);
+        assert!(
+            mental_zonal + 0.15 < mental_man,
+            "Zonal should use Decisions/Composure/Work Rate better than Man-Marking: zonal {mental_zonal:.2}, man {mental_man:.2}"
+        );
+        let physical_zonal = conceded(&physical_defenders, Marking::Zonal);
+        let physical_man = conceded(&physical_defenders, Marking::ManMarking);
+        assert!(
+            physical_man + 0.10 < physical_zonal,
+            "Man-Marking should use Marking/Tackling/Pace/Stamina better than Zonal: man {physical_man:.2}, zonal {physical_zonal:.2}"
+        );
+
+        // A superior Dribbling + Pace attacker breaks man-marking assignments
+        // and creates higher-quality chances behind the beaten marker.
+        let mut dribble_xg = [0.0f64; 3];
+        for (marking_index, marking) in markings.into_iter().enumerate() {
+            let defender_tactics = Tactics::with_formation(Formation::FourFourTwo).marking(marking);
+            let attacker_tactics = Tactics::new(
+                Formation::FourThreeThree,
+                Mentality::Balanced,
+                PassingStyle::Mixed,
+                Pressing::Normal,
+            );
+            for index in 0..MATCHES {
+                let mut home = team(14, attacker_tactics, 1);
+                set_all_attributes(&mut home, |attributes| {
+                    attributes.dribbling = 20;
+                    attributes.pace = 20;
+                });
+                let away = team(12, defender_tactics, 2);
+                let report =
+                    simulate_match(MatchConfig::new(80_000 + u64::from(index), home, away))
+                        .expect("match");
+                dribble_xg[marking_index] += f64::from(report.stats.home.xg);
+            }
+        }
+        let averages = dribble_xg.map(|total| total / MATCHES as f64);
+        assert!(
+            averages[2] > averages[1] + 0.15 && averages[2] > averages[0] + 0.15,
+            "Man-Marking should be exposed by elite Dribbling+Pace: zonal {:.2}, mixed {:.2}, man {:.2}",
+            averages[0],
+            averages[1],
+            averages[2]
+        );
+    }
+
+    #[test]
+    fn live_marking_switch_preserves_deterministic_simulation() {
+        let home_tactics = marking_tactics(Marking::Zonal, Pressing::Normal);
+        let away_tactics = Tactics::default();
+        let config = MatchConfig::new(
+            424_242,
+            team(13, home_tactics, 1),
+            team(13, away_tactics, 2),
+        );
+        let man_marking = home_tactics.marking(Marking::ManMarking);
+        let zonal_marking = home_tactics.marking(Marking::Zonal);
+
+        let run = |use_pause: bool| {
+            let mut session = MatchSession::new(config.clone()).expect("session");
+            session.advance_to(30).expect("first half hour");
+            if use_pause {
+                session.pause();
+            }
+            session
+                .apply_tactics(TeamSide::Home, man_marking)
+                .expect("switch to man marking");
+            if use_pause {
+                assert!(session.advance_minute().is_err());
+                session.resume();
+            }
+            session.advance_to(60).expect("hour mark");
+            if use_pause {
+                session.pause();
+            }
+            session
+                .apply_tactics(TeamSide::Home, zonal_marking)
+                .expect("switch back to zonal");
+            if use_pause {
+                session.resume();
+            }
+            session.advance_to(90).expect("full time");
+            session.into_report()
+        };
+
+        let paused = run(true);
+        let unpaused = run(false);
+        let replay = run(true);
+        assert_eq!(paused.events, unpaused.events);
+        assert_eq!(paused.stats, unpaused.stats);
+        assert_eq!(paused.score(), unpaused.score());
+        assert_eq!(paused.events, replay.events);
+        assert_eq!(paused.stats, replay.stats);
+        assert_eq!(paused.score(), replay.score());
+        assert_eq!(
+            paused.stats.home.average_stamina_end,
+            replay.stats.home.average_stamina_end
+        );
     }
 }

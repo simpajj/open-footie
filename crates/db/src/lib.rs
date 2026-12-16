@@ -128,6 +128,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "monthly_awards_and_attributes",
         sql: include_str!("../migrations/0018_monthly_awards_and_attributes.sql"),
     },
+    Migration {
+        version: 19,
+        name: "marking_style",
+        sql: include_str!("../migrations/0019_marking_style.sql"),
+    },
 ];
 
 /// Highest schema version this build of the app understands.

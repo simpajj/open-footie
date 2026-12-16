@@ -15,8 +15,8 @@ use crate::{ClubId, FixtureId, LeagueId, PlayerId, World};
 use super::event::MatchEvent;
 use super::team::MatchTeam;
 use super::{
-    simulate_match, Formation, MatchConfig, MatchError, Mentality, PassingStyle, Pressing, Tactics,
-    TeamSide,
+    simulate_match, Formation, Marking, MatchConfig, MatchError, Mentality, PassingStyle, Pressing,
+    Tactics, TeamSide,
 };
 
 /// One player's goal tally across the soaked season.
@@ -119,6 +119,13 @@ pub struct TacticalMatrixReport {
     pub pressing_ppg: [f64; 3],
     /// Marginal PPG for each formation on equal-rated squads.
     pub formation_ppg: [f64; 4],
+    /// Marginal PPG for Zonal / Mixed / Man-Marking on equal-rated squads.
+    pub marking_ppg: [f64; 3],
+    /// Highest PPG of any single Marking x Pressing x Passing combo.
+    pub max_marking_combo_ppg: f64,
+    /// Average end-of-match stamina for High Press with Zonal / Mixed /
+    /// Man-Marking on an equal, average-stamina squad.
+    pub high_press_stamina_end: [f64; 3],
 }
 
 impl TacticalMatrixReport {
@@ -160,6 +167,18 @@ impl TacticalMatrixReport {
         spread(&self.formation_ppg)
     }
 
+    pub fn marking_spread(&self) -> f64 {
+        spread(&self.marking_ppg)
+    }
+
+    /// High Press + Man-Marking must run the tank down faster than Mixed, which
+    /// must in turn cost more than Zonal. The gap is required to be visible,
+    /// not just a rounding error.
+    pub fn stamina_order_holds(&self) -> bool {
+        let [zonal, mixed, man] = self.high_press_stamina_end;
+        zonal - mixed >= 1.0 && mixed - man >= 1.0
+    }
+
     /// Counterplay works when deep direct sides are competitive with aggressive
     /// high pressing, no archetype runs away with the round robin, and the
     /// individual instruction axes do not carry a flat engine bonus.
@@ -171,9 +190,12 @@ impl TacticalMatrixReport {
             && direct >= overload - 3.0
             && direct <= overload + 12.0
             && self.max_archetype_ppg() <= 1.52
+            && self.max_marking_combo_ppg <= 1.52
             && self.passing_spread() <= 0.06
             && self.pressing_spread() <= 0.06
             && self.formation_spread() <= 0.06
+            && self.marking_spread() <= 0.05
+            && self.stamina_order_holds()
     }
 }
 
@@ -492,12 +514,14 @@ fn tactical_matrix_check(season_seed: u64) -> Result<TacticalMatrixReport, Match
         mentality: Mentality::Defensive,
         passing: PassingStyle::Direct,
         pressing: Pressing::Normal,
+        marking: Marking::Mixed,
     };
     let overload = Tactics {
         formation: Formation::FourFourTwo,
         mentality: Mentality::Overload,
         passing: PassingStyle::Mixed,
         pressing: Pressing::High,
+        marking: Marking::Mixed,
     };
 
     let outcomes: Vec<MatrixResult> = (0..MATCHES)
@@ -543,6 +567,10 @@ fn tactical_matrix_check(season_seed: u64) -> Result<TacticalMatrixReport, Match
     report.passing_ppg = passing_ppg;
     report.pressing_ppg = pressing_ppg;
     report.formation_ppg = formation_ppg;
+    let (marking_ppg, max_marking_combo_ppg) = marking_combo_matrix(season_seed)?;
+    report.marking_ppg = marking_ppg;
+    report.max_marking_combo_ppg = max_marking_combo_ppg;
+    report.high_press_stamina_end = high_press_stamina_check(season_seed)?;
     Ok(report)
 }
 
@@ -677,13 +705,16 @@ fn factorial_marginals(season_seed: u64) -> Result<([f64; 3], [f64; 3], [f64; 4]
             }
         }
     }
-    let mut fixtures = Vec::with_capacity(combos.len() * (combos.len() - 1) * 2);
+    const REPETITIONS: usize = 10;
+    let mut fixtures = Vec::with_capacity(combos.len() * (combos.len() - 1) * REPETITIONS);
     let mut match_index = 0usize;
-    for i in 0..combos.len() {
-        for j in (i + 1)..combos.len() {
-            for k in 0..2usize {
-                fixtures.push((i, j, k, match_index));
-                match_index += 1;
+    for _ in 0..REPETITIONS {
+        for i in 0..combos.len() {
+            for j in (i + 1)..combos.len() {
+                for k in 0..2usize {
+                    fixtures.push((i, j, k, match_index));
+                    match_index += 1;
+                }
             }
         }
     }
@@ -764,6 +795,133 @@ fn factorial_marginals(season_seed: u64) -> Result<([f64; 3], [f64; 3], [f64; 4]
         [pressing[0], pressing[1], pressing[2]],
         [formation[0], formation[1], formation[2], formation[3]],
     ))
+}
+
+/// Full equal-rated round robin across every Marking x Pressing x Passing
+/// combination. Returns marginal PPG per marking style plus the highest PPG of
+/// any single combo, so a dominant pairing cannot hide behind a flat marginal.
+fn marking_combo_matrix(season_seed: u64) -> Result<([f64; 3], f64), MatchError> {
+    const PASSING: [PassingStyle; 3] = [
+        PassingStyle::Short,
+        PassingStyle::Mixed,
+        PassingStyle::Direct,
+    ];
+    const PRESSING: [Pressing; 3] = [Pressing::Low, Pressing::Normal, Pressing::High];
+    const MARKING: [Marking; 3] = [Marking::Zonal, Marking::Mixed, Marking::ManMarking];
+    let mut combos = Vec::with_capacity(27);
+    for marking in MARKING {
+        for pressing in PRESSING {
+            for passing in PASSING {
+                combos.push((
+                    marking,
+                    Tactics::with_marking(
+                        Formation::FourFourTwo,
+                        Mentality::Balanced,
+                        passing,
+                        pressing,
+                        marking,
+                    ),
+                ));
+            }
+        }
+    }
+    const REPETITIONS: usize = 10;
+    let mut fixtures = Vec::with_capacity(combos.len() * (combos.len() - 1) * REPETITIONS);
+    let mut match_index = 0usize;
+    for _ in 0..REPETITIONS {
+        for i in 0..combos.len() {
+            for j in (i + 1)..combos.len() {
+                for k in 0..2usize {
+                    fixtures.push((i, j, k, match_index));
+                    match_index += 1;
+                }
+            }
+        }
+    }
+    let results: Vec<(usize, usize, u8, u8)> = fixtures
+        .into_par_iter()
+        .map(|(i, j, k, match_index)| {
+            let i_at_home = k == 0;
+            let (home_index, away_index, home_tactics, away_tactics) = if i_at_home {
+                (i, j, combos[i].1, combos[j].1)
+            } else {
+                (j, i, combos[j].1, combos[i].1)
+            };
+            let report = simulate_match(MatchConfig::new(
+                fixture_seed(season_seed ^ 0xACCE_0000, match_index as FixtureId + 1),
+                MatchTeam::uniform(1, "Home", 14, home_tactics),
+                MatchTeam::uniform(2, "Away", 14, away_tactics),
+            ))?;
+            let (home_points, away_points) = match report.winner() {
+                Some(TeamSide::Home) => (3u8, 0u8),
+                Some(TeamSide::Away) => (0u8, 3u8),
+                None => (1u8, 1u8),
+            };
+            Ok((home_index, away_index, home_points, away_points))
+        })
+        .collect::<Result<Vec<_>, MatchError>>()?;
+    let mut points = vec![0u32; combos.len()];
+    let mut played = vec![0u32; combos.len()];
+    for (home, away, home_points, away_points) in results {
+        points[home] += u32::from(home_points);
+        points[away] += u32::from(away_points);
+        played[home] += 1;
+        played[away] += 1;
+    }
+    let mut marking_points = [0u32; 3];
+    let mut marking_matches = [0u32; 3];
+    let mut max_combo_ppg = 0.0f64;
+    for (index, (marking, _)) in combos.iter().enumerate() {
+        let marking_index = MARKING
+            .iter()
+            .position(|candidate| candidate == marking)
+            .unwrap_or(0);
+        marking_points[marking_index] += points[index];
+        marking_matches[marking_index] += played[index];
+        if played[index] > 0 {
+            max_combo_ppg = max_combo_ppg.max(f64::from(points[index]) / f64::from(played[index]));
+        }
+    }
+    let marking = std::array::from_fn(|index| {
+        if marking_matches[index] == 0 {
+            0.0
+        } else {
+            f64::from(marking_points[index]) / f64::from(marking_matches[index])
+        }
+    });
+    Ok((marking, max_combo_ppg))
+}
+
+fn high_press_stamina_check(season_seed: u64) -> Result<[f64; 3], MatchError> {
+    const SAMPLES: usize = 16;
+    let opponent_tactics = Tactics::with_formation(Formation::FourFourTwo);
+    let mut result = [0.0f64; 3];
+    for (marking_index, marking) in [Marking::Zonal, Marking::Mixed, Marking::ManMarking]
+        .into_iter()
+        .enumerate()
+    {
+        let home_tactics = Tactics::with_marking(
+            Formation::FourFourTwo,
+            Mentality::Balanced,
+            PassingStyle::Mixed,
+            Pressing::High,
+            marking,
+        );
+        let mut stamina_total = 0.0f64;
+        for sample in 0..SAMPLES {
+            let report = simulate_match(MatchConfig::new(
+                fixture_seed(
+                    season_seed ^ 0x57A0_0000,
+                    (marking_index * SAMPLES + sample) as FixtureId + 1,
+                ),
+                MatchTeam::uniform(1, "High Press", 10, home_tactics),
+                MatchTeam::uniform(2, "Balanced", 10, opponent_tactics),
+            ))?;
+            stamina_total += f64::from(report.stats.home.average_stamina_end);
+        }
+        result[marking_index] = stamina_total / SAMPLES as f64;
+    }
+    Ok(result)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -914,6 +1072,22 @@ mod tests {
             "formation marginal spread is too wide: {:.3} PPG {:?}",
             matrix.formation_spread(),
             matrix.formation_ppg
+        );
+        assert!(
+            matrix.marking_spread() <= 0.05,
+            "marking marginal spread is too wide: {:.3} PPG {:?}",
+            matrix.marking_spread(),
+            matrix.marking_ppg
+        );
+        assert!(
+            matrix.max_marking_combo_ppg <= 1.52,
+            "one marking/pressing/passing combo dominates: {:.3} PPG",
+            matrix.max_marking_combo_ppg
+        );
+        assert!(
+            matrix.stamina_order_holds(),
+            "high-press stamina should fall Zonal > Mixed > Man-Marking, got {:?}",
+            matrix.high_press_stamina_end
         );
         assert!(
             matrix.is_competitive(),
