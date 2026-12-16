@@ -428,6 +428,114 @@ impl Pressing {
     }
 }
 
+/// How the defensive unit tracks opponents off the ball.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Marking {
+    Zonal,
+    Mixed,
+    ManMarking,
+}
+
+impl Default for Marking {
+    fn default() -> Self {
+        Self::Mixed
+    }
+}
+
+impl Marking {
+    pub const ALL: [Self; 3] = [Self::Zonal, Self::Mixed, Self::ManMarking];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Zonal => "Zonal",
+            Self::Mixed => "Mixed",
+            Self::ManMarking => "Man-Marking",
+        }
+    }
+
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Zonal => "zonal",
+            Self::Mixed => "mixed",
+            Self::ManMarking => "man_marking",
+        }
+    }
+
+    /// Relative stamina cost of the defensive assignment. Zonal shape is
+    /// economical, while man-marking chases runners all match.
+    pub(crate) fn stamina_cost(self) -> f32 {
+        match self {
+            Self::Zonal => 0.95,
+            Self::Mixed => 1.0,
+            Self::ManMarking => 1.14,
+        }
+    }
+
+    /// Relative foul risk of the marking scheme.
+    pub(crate) fn foul_bias(self) -> f32 {
+        match self {
+            Self::Zonal => 0.90,
+            Self::Mixed => 1.0,
+            Self::ManMarking => 1.12,
+        }
+    }
+
+    /// Relative booking risk once a foul is committed.
+    pub(crate) fn card_bias(self) -> f32 {
+        match self {
+            Self::Zonal => 0.94,
+            Self::Mixed => 1.0,
+            Self::ManMarking => 1.06,
+        }
+    }
+
+    /// Extra completion difficulty a marking scheme imposes on the attack.
+    /// Positive values make the pass easier for the attack.
+    pub(crate) fn pass_completion_bias(
+        self,
+        attack: PassingStyle,
+        target_is_forward: bool,
+        target_strength: f32,
+    ) -> f32 {
+        match (self, attack) {
+            (Self::Zonal, PassingStyle::Short) => -0.038,
+            (Self::Zonal, PassingStyle::Direct) => {
+                if target_is_forward {
+                    0.050 + 0.055 * (target_strength - 0.5).max(0.0)
+                } else {
+                    0.014
+                }
+            }
+            (Self::ManMarking, PassingStyle::Direct) => {
+                if target_is_forward {
+                    -0.055
+                } else {
+                    -0.018
+                }
+            }
+            (Self::ManMarking, PassingStyle::Short) => 0.0,
+            (Self::ManMarking, PassingStyle::Mixed) => 0.0,
+            _ => 0.0,
+        }
+    }
+
+    /// Shot-quality modifier imposed by the marking scheme.
+    pub(crate) fn shot_xg_bias(self, attack: PassingStyle, strength: f32, pace: f32) -> f32 {
+        match (self, attack) {
+            (Self::Zonal, PassingStyle::Short) => 0.94,
+            (Self::Zonal, PassingStyle::Direct) => {
+                let physical = 0.65 * (strength - 0.5).max(0.0) + 0.35 * (pace - 0.5).max(0.0);
+                1.060 + 0.13 * physical
+            }
+            (Self::ManMarking, PassingStyle::Direct) => 0.90,
+            (Self::ManMarking, PassingStyle::Short) => 1.0,
+            (Self::ManMarking, PassingStyle::Mixed) => 1.0,
+            _ => 1.0,
+        }
+    }
+}
+
 /// The complete tactical plan for one team.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tactics {
@@ -435,6 +543,10 @@ pub struct Tactics {
     pub mentality: Mentality,
     pub passing: PassingStyle,
     pub pressing: Pressing,
+    /// Defaults to [`Marking::Mixed`] so saves and packs written before the
+    /// marking axis existed keep their neutral behaviour.
+    #[serde(default)]
+    pub marking: Marking,
 }
 
 impl Tactics {
@@ -449,6 +561,23 @@ impl Tactics {
             mentality,
             passing,
             pressing,
+            marking: Marking::Mixed,
+        }
+    }
+
+    pub const fn with_marking(
+        formation: Formation,
+        mentality: Mentality,
+        passing: PassingStyle,
+        pressing: Pressing,
+        marking: Marking,
+    ) -> Self {
+        Self {
+            formation,
+            mentality,
+            passing,
+            pressing,
+            marking,
         }
     }
 
@@ -458,7 +587,12 @@ impl Tactics {
             mentality: Mentality::Balanced,
             passing: PassingStyle::Mixed,
             pressing: Pressing::Normal,
+            marking: Marking::Mixed,
         }
+    }
+
+    pub const fn marking(self, marking: Marking) -> Self {
+        Self { marking, ..self }
     }
 
     /// Relative chance-conversion tempo of this tactical plan. Matches apply
@@ -567,6 +701,30 @@ mod tests {
             })
             .collect();
         assert_eq!(shapes.len(), 4);
+    }
+
+    #[test]
+    fn legacy_tactics_without_marking_default_to_mixed() {
+        let json =
+            r#"{"formation":"4-4-2","mentality":"balanced","passing":"mixed","pressing":"normal"}"#;
+        let tactics: Tactics = serde_json::from_str(json).expect("legacy tactics deserialize");
+        assert_eq!(tactics.marking, Marking::Mixed);
+        assert_eq!(Tactics::default().marking, Marking::Mixed);
+        let round_trip: Tactics = serde_json::from_str(
+            &serde_json::to_string(&Tactics::default().marking(Marking::ManMarking))
+                .expect("serialize"),
+        )
+        .expect("deserialize");
+        assert_eq!(round_trip.marking, Marking::ManMarking);
+    }
+
+    #[test]
+    fn marking_codes_and_labels_are_stable() {
+        assert_eq!(Marking::Zonal.code(), "zonal");
+        assert_eq!(Marking::Mixed.code(), "mixed");
+        assert_eq!(Marking::ManMarking.code(), "man_marking");
+        assert_eq!(Marking::ManMarking.label(), "Man-Marking");
+        assert_eq!(Marking::default(), Marking::Mixed);
     }
 
     #[test]

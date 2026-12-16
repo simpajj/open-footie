@@ -10928,7 +10928,8 @@ mod tests {
             crate::Mentality::Attacking,
             crate::PassingStyle::Direct,
             crate::Pressing::High,
-        );
+        )
+        .marking(crate::Marking::ManMarking);
         let bench_player = game
             .world
             .senior_players_of_club(game.user_club_id)
@@ -10947,6 +10948,21 @@ mod tests {
         assert_eq!(restored.user_tactics, tactics);
         assert_eq!(restored.user_lineup, game.user_lineup);
         restored.validate().expect("tactics state is valid");
+    }
+
+    #[test]
+    fn legacy_save_without_marking_defaults_to_mixed() {
+        let game = game();
+        let mut value = serde_json::to_value(&game).expect("serialize game");
+        value
+            .get_mut("user_tactics")
+            .and_then(|tactics| tactics.as_object_mut())
+            .expect("user tactics object")
+            .remove("marking");
+        let restored: Game = serde_json::from_value(value).expect("legacy save loads");
+        assert_eq!(restored.user_tactics.marking, crate::Marking::Mixed);
+        assert_eq!(restored.user_tactics, game.user_tactics);
+        restored.validate().expect("legacy tactics state is valid");
     }
 
     #[test]

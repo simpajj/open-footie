@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 use sim_core::{
     contract_expiry_status, positional_familiarity, retraining_estimated_weeks,
     scout_status_for_player, Attributes, Club, ContractExpiryFilter, ContractExpiryStatus, Fixture,
-    Formation, FormationLine, Game, GameDate, League, MatchResult, Mentality, PassingStyle, Player,
-    Position, PositionGroup, Pressing, ScoutStatusFilter, StaffRole, Tactics, TransferInterest,
-    TransferInterestAssessment, TransferInterestModel,
+    Formation, FormationLine, Game, GameDate, League, Marking, MatchResult, Mentality,
+    PassingStyle, Player, Position, PositionGroup, Pressing, ScoutStatusFilter, StaffRole, Tactics,
+    TransferInterest, TransferInterestAssessment, TransferInterestModel,
 };
 use specta::Type;
 
@@ -543,6 +543,7 @@ pub struct SquadView {
     pub mentality: String,
     pub passing: String,
     pub pressing: String,
+    pub marking: String,
     pub starters: Vec<u32>,
     pub players: Vec<PlayerSummaryView>,
 }
@@ -575,6 +576,7 @@ pub struct TacticsView {
     pub mentality: String,
     pub passing: String,
     pub pressing: String,
+    pub marking: String,
     pub starters: Vec<u32>,
     pub slots: Vec<TacticsSlotView>,
     pub bench: Vec<u32>,
@@ -590,6 +592,8 @@ pub struct TacticsRequest {
     pub mentality: String,
     pub passing: String,
     pub pressing: String,
+    #[serde(default = "default_marking_code")]
+    pub marking: String,
     pub lineup: Option<Vec<u32>>,
 }
 
@@ -1241,6 +1245,7 @@ pub fn squad_view(game: &Game) -> SquadView {
         mentality: mentality_code(tactics.mentality).to_string(),
         passing: passing_code(tactics.passing).to_string(),
         pressing: pressing_code(tactics.pressing).to_string(),
+        marking: marking_code(tactics.marking).to_string(),
         starters: starters.into_iter().collect(),
         players,
     }
@@ -1423,8 +1428,7 @@ pub fn tactics_view(game: &Game) -> TacticsView {
         .collect();
     let bench = game.user_bench_order();
     let identity = game.club_identity(game.user_club_id);
-    let intent = sim_core::measure_intent_axes(tactics);
-    let tactical_fit_score = intent.alignment_score(identity.axes);
+    let tactical_fit_score = sim_core::tactical_fit_score(&identity, tactics);
     let tactical_fit_label = if tactical_fit_score >= 75 {
         format!("Aligned with {}", identity.preset.label())
     } else if tactical_fit_score >= 58 {
@@ -1437,6 +1441,7 @@ pub fn tactics_view(game: &Game) -> TacticsView {
         mentality: mentality_code(tactics.mentality).to_string(),
         passing: passing_code(tactics.passing).to_string(),
         pressing: pressing_code(tactics.pressing).to_string(),
+        marking: marking_code(tactics.marking).to_string(),
         starters,
         slots,
         bench,
@@ -1473,7 +1478,29 @@ pub fn parse_tactics(request: &TacticsRequest) -> Result<Tactics, String> {
         "high" => Pressing::High,
         other => return Err(format!("unsupported pressing style {other}")),
     };
-    Ok(Tactics::new(formation, mentality, passing, pressing))
+    let marking = parse_marking_code(&request.marking)?;
+    Ok(Tactics::new(formation, mentality, passing, pressing).marking(marking))
+}
+
+fn default_marking_code() -> String {
+    "mixed".to_string()
+}
+
+fn parse_marking_code(value: &str) -> Result<Marking, String> {
+    match value {
+        "zonal" => Ok(Marking::Zonal),
+        "mixed" => Ok(Marking::Mixed),
+        "man_marking" | "man-marking" | "manmarking" => Ok(Marking::ManMarking),
+        other => Err(format!("unsupported marking style {other}")),
+    }
+}
+
+fn marking_code(value: Marking) -> &'static str {
+    match value {
+        Marking::Zonal => "zonal",
+        Marking::Mixed => "mixed",
+        Marking::ManMarking => "man_marking",
+    }
 }
 
 fn mentality_code(value: Mentality) -> &'static str {
@@ -2429,6 +2456,7 @@ mod tests {
             mentality: "attacking".to_string(),
             passing: "direct".to_string(),
             pressing: "high".to_string(),
+            marking: "man_marking".to_string(),
             lineup: None,
         })
         .expect("valid tactics");
@@ -2438,6 +2466,7 @@ mod tests {
         assert_eq!(changed.mentality, "attacking");
         assert_eq!(changed.passing, "direct");
         assert_eq!(changed.pressing, "high");
+        assert_eq!(changed.marking, "man_marking");
         assert!(changed.slots.iter().all(|slot| slot.player_id.is_some()));
     }
 
