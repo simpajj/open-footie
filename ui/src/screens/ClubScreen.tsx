@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { commands } from "../bindings";
 import type { ClubEditorRequest } from "../bindings";
 import { ClubBadge } from "../components/ClubBadge";
+import { ClubRecordsPanel } from "../components/ClubRecordsPanel";
 import { ClubKit } from "../components/ClubKit";
 import {
   ConditionBar,
@@ -317,6 +318,8 @@ export function ClubScreen({
         <Metric label="AVG AGE" value={(club.averageAge ?? 0).toFixed(1)} className="border-b border-r border-line-soft" />
         <Metric label="STADIUM" value={club.stadiumCapacity.toLocaleString("en-GB")} hint={club.stadiumName} className="border-b border-line-soft" />
       </div>
+
+      <ClubRecordsPanel club={club} onNavigate={onNavigate} />
 
       {editorEnabled && editor && editorOpen ? (
         <Panel

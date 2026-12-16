@@ -117,6 +117,7 @@ impl Database {
         self.sync_game_identity_rows(summary.id, game)?;
         self.sync_game_history_rows(summary.id, game)?;
         self.sync_game_finance_and_cup_rows(summary.id, game)?;
+        self.sync_game_club_memory_rows(summary.id, game)?;
         Ok(summary)
     }
 
@@ -390,6 +391,148 @@ impl Database {
         Ok(())
     }
 
+    /// Mirror club records, player-club totals, and rivalries into SQLite.
+    fn sync_game_club_memory_rows(&self, save_id: i64, game: &Game) -> Result<(), DbError> {
+        let connection = self.connection();
+        for table in ["club_records", "club_player_totals", "club_rivalries"] {
+            connection.execute(
+                &format!("DELETE FROM {table} WHERE owner_kind = 'save' AND owner_id = ?1"),
+                [save_id],
+            )?;
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO club_records (
+                     owner_kind, owner_id, club_id,
+                     top_scorer_player_id, top_scorer_name, top_scorer_goals,
+                     appearance_leader_player_id, appearance_leader_name, appearance_leader_apps,
+                     most_goals_player_id, most_goals_player_name, most_goals_goals, most_goals_season,
+                     record_paid_player_id, record_paid_player_name, record_paid_fee,
+                     record_paid_season, record_paid_counterparty_id, record_paid_counterparty_name,
+                     record_received_player_id, record_received_player_name, record_received_fee,
+                     record_received_season, record_received_counterparty_id,
+                     record_received_counterparty_name,
+                     biggest_win_scoreline, biggest_win_goals_for, biggest_win_goals_against,
+                     biggest_win_opponent_id, biggest_win_opponent_name, biggest_win_competition,
+                     biggest_win_date,
+                     heaviest_defeat_scoreline, heaviest_defeat_goals_for,
+                     heaviest_defeat_goals_against, heaviest_defeat_opponent_id,
+                     heaviest_defeat_opponent_name, heaviest_defeat_competition,
+                     heaviest_defeat_date,
+                     highest_finish_tier, highest_finish_position, highest_finish_season,
+                     league_titles, domestic_cups, continental_cups
+                 ) VALUES (
+                     'save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+                     ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24,
+                     ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36,
+                     ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44
+                 )",
+            )?;
+            for (club_id, records) in &game.club_records {
+                let top_scorer = records.top_scorer.as_ref();
+                let appearance = records.appearance_leader.as_ref();
+                let season_goals = records.most_goals_in_season.as_ref();
+                let paid = records.record_transfer_paid.as_ref();
+                let received = records.record_transfer_received.as_ref();
+                let biggest = records.biggest_win.as_ref();
+                let defeat = records.heaviest_defeat.as_ref();
+                let finish = records.highest_league_finish.as_ref();
+                insert.execute(params![
+                    save_id,
+                    i64::from(*club_id),
+                    top_scorer.map(|record| i64::from(record.player_id)),
+                    top_scorer.map(|record| record.player_name.as_str()),
+                    top_scorer.map_or(0i64, |record| i64::from(record.goals)),
+                    appearance.map(|record| i64::from(record.player_id)),
+                    appearance.map(|record| record.player_name.as_str()),
+                    appearance.map_or(0i64, |record| i64::from(record.apps)),
+                    season_goals.map(|record| i64::from(record.player_id)),
+                    season_goals.map(|record| record.player_name.as_str()),
+                    season_goals.map_or(0i64, |record| i64::from(record.goals)),
+                    season_goals.map(|record| record.season.as_str()),
+                    paid.and_then(|record| record.player_id).map(i64::from),
+                    paid.map(|record| record.player_name.as_str()),
+                    paid.map_or(0i64, |record| record.fee),
+                    paid.map(|record| record.season.as_str()),
+                    paid.and_then(|record| record.counterparty_club_id)
+                        .map(i64::from),
+                    paid.map(|record| record.counterparty_club_name.as_str()),
+                    received.and_then(|record| record.player_id).map(i64::from),
+                    received.map(|record| record.player_name.as_str()),
+                    received.map_or(0i64, |record| record.fee),
+                    received.map(|record| record.season.as_str()),
+                    received
+                        .and_then(|record| record.counterparty_club_id)
+                        .map(i64::from),
+                    received.map(|record| record.counterparty_club_name.as_str()),
+                    biggest.map(|record| record.scoreline.as_str()),
+                    biggest.map_or(0i64, |record| i64::from(record.goals_for)),
+                    biggest.map_or(0i64, |record| i64::from(record.goals_against)),
+                    biggest.map(|record| i64::from(record.opponent_club_id)),
+                    biggest.map(|record| record.opponent_name.as_str()),
+                    biggest.map(|record| record.competition.as_str()),
+                    biggest.map(|record| record.date.to_iso()),
+                    defeat.map(|record| record.scoreline.as_str()),
+                    defeat.map_or(0i64, |record| i64::from(record.goals_for)),
+                    defeat.map_or(0i64, |record| i64::from(record.goals_against)),
+                    defeat.map(|record| i64::from(record.opponent_club_id)),
+                    defeat.map(|record| record.opponent_name.as_str()),
+                    defeat.map(|record| record.competition.as_str()),
+                    defeat.map(|record| record.date.to_iso()),
+                    finish.map(|record| i64::from(record.tier)),
+                    finish.map(|record| i64::from(record.position)),
+                    finish.map(|record| record.season.as_str()),
+                    i64::from(records.trophies.league_titles),
+                    i64::from(records.trophies.domestic_cups),
+                    i64::from(records.trophies.continental_cups),
+                ])?;
+            }
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO club_player_totals (
+                     owner_kind, owner_id, club_id, player_id, player_name, apps, goals
+                 ) VALUES ('save', ?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+            for (club_id, players) in &game.player_club_totals {
+                for (player_id, total) in players {
+                    insert.execute(params![
+                        save_id,
+                        i64::from(*club_id),
+                        i64::from(*player_id),
+                        &total.player_name,
+                        i64::from(total.apps),
+                        i64::from(total.goals)
+                    ])?;
+                }
+            }
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO club_rivalries (
+                     owner_kind, owner_id, club_a, club_b, kind
+                 ) VALUES ('save', ?1, ?2, ?3, ?4)",
+            )?;
+            for rivalry in &game.world.rivalries {
+                if rivalry.club_a == rivalry.club_b {
+                    continue;
+                }
+                let (club_a, club_b) = if rivalry.club_a < rivalry.club_b {
+                    (rivalry.club_a, rivalry.club_b)
+                } else {
+                    (rivalry.club_b, rivalry.club_a)
+                };
+                insert.execute(params![
+                    save_id,
+                    i64::from(club_a),
+                    i64::from(club_b),
+                    rivalry.kind.code()
+                ])?;
+            }
+        }
+        Ok(())
+    }
+
     /// Keep the queryable identity tables in step with the JSON career payload.
     fn sync_game_identity_rows(&self, save_id: i64, game: &Game) -> Result<(), DbError> {
         let connection = self.connection();
@@ -545,6 +688,7 @@ impl Database {
         self.sync_game_identity_rows(save_id, &game)?;
         self.sync_game_history_rows(save_id, &game)?;
         self.sync_game_finance_and_cup_rows(save_id, &game)?;
+        self.sync_game_club_memory_rows(save_id, &game)?;
         let mut summary = self.save_summary(save_id)?;
         if !summary.editor_enabled {
             game.editor_enabled = false;
@@ -1312,5 +1456,85 @@ mod tests {
             .expect("continental cup");
         assert_eq!(cup.entrants.len(), 12);
         loaded.game.validate().expect("legacy cup save is valid");
+    }
+
+    #[test]
+    fn legacy_save_without_club_memory_loads_with_seeded_records_and_rivalries() {
+        let mut game = fresh_game();
+        for _ in 0..20 {
+            let report = game.advance_to_matchday().expect("advance");
+            if report.stop == Some(sim_core::StopReason::UserMatch)
+                && game.pending_user_fixture().is_some()
+            {
+                break;
+            }
+        }
+        assert!(!game.player_stats.is_empty());
+        let mut value = serde_json::to_value(&game).expect("serialize game");
+        let object = value.as_object_mut().expect("game object");
+        for key in [
+            "club_records",
+            "player_club_totals",
+            "last_matchday_preview_fixture",
+        ] {
+            object.remove(key);
+        }
+        if let Some(world) = value
+            .get_mut("world")
+            .and_then(|world| world.as_object_mut())
+        {
+            world.remove("rivalries");
+        }
+        let legacy_json = serde_json::to_string(&value).expect("legacy json");
+        let database = Database::open_in_memory().expect("database");
+        database
+            .connection()
+            .execute(
+                "INSERT INTO game_saves (
+                     name, manager_name, club_id, club_name, season_label, game_date,
+                     format_version, is_auto, editor_enabled, state_json
+                 ) VALUES ('Legacy memory', 'Old Manager', 1, 'Old Club', '2025/26',
+                           '2025-07-01', 1, 0, 1, ?1)",
+                [&legacy_json],
+            )
+            .expect("insert legacy save");
+        let loaded = database.load_game(1).expect("legacy save loads");
+        assert!(!loaded.game.world.rivalries.is_empty());
+        assert_eq!(
+            loaded.game.club_records.len(),
+            loaded.game.world.clubs.len()
+        );
+        assert!(!loaded.game.player_club_totals.is_empty());
+        loaded.game.validate().expect("seeded legacy game is valid");
+        let rivalries: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM club_rivalries
+                 WHERE owner_kind = 'save' AND owner_id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .expect("rivalry count");
+        assert_eq!(rivalries as usize, loaded.game.world.rivalries.len());
+        let records: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM club_records
+                 WHERE owner_kind = 'save' AND owner_id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .expect("record count");
+        assert_eq!(records as usize, loaded.game.world.clubs.len());
+        let totals: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM club_player_totals
+                 WHERE owner_kind = 'save' AND owner_id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .expect("player totals count");
+        assert!(totals > 0);
     }
 }

@@ -838,9 +838,11 @@ impl Database {
             fixtures,
             staff,
             facilities,
+            rivalries: Vec::new(),
         };
         ensure_world_visual_identities(&mut world);
         ensure_world_identities(&mut world);
+        sim_core::club_memory::ensure_world_rivalries(&mut world);
         world
             .validate()
             .map_err(|error| DbError::CorruptWorld(error.to_string()))?;

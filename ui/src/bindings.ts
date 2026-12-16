@@ -415,6 +415,20 @@ export type ClubAnalyticsView_Serialize = {
 	wageEfficiency: WageEfficiencyView,
 };
 
+export type ClubAppearanceRecordView = ClubAppearanceRecordView_Serialize | ClubAppearanceRecordView_Deserialize;
+
+export type ClubAppearanceRecordView_Deserialize = {
+	playerId?: number | null,
+	playerName: string,
+	apps: number,
+};
+
+export type ClubAppearanceRecordView_Serialize = {
+	playerId: number | null,
+	playerName: string,
+	apps: number,
+};
+
 export type ClubEditorRequest = ClubEditorRequest_Serialize | ClubEditorRequest_Deserialize;
 
 export type ClubEditorRequest_Deserialize = {
@@ -566,6 +580,23 @@ export type ClubIdentityView_Serialize = {
 	ethosOptions: SquadEthosOptionView[],
 };
 
+export type ClubLeagueFinishView = {
+	tier: number,
+	position: number,
+	season: string,
+};
+
+export type ClubMatchRecordView = {
+	scoreline: string,
+	goalsFor: number,
+	goalsAgainst: number,
+	opponentClubId: number,
+	opponentName: string,
+	competition: string,
+	date: string,
+	dateIso: string,
+};
+
 export type ClubOperationsView = ClubOperationsView_Serialize | ClubOperationsView_Deserialize;
 
 export type ClubOperationsView_Deserialize = {
@@ -703,6 +734,32 @@ export type ClubPreviewPlayerView = {
 	currentAbility: number,
 };
 
+export type ClubRecordsView = ClubRecordsView_Serialize | ClubRecordsView_Deserialize;
+
+export type ClubRecordsView_Deserialize = {
+	topScorer?: ClubScorerRecordView_Deserialize | null,
+	appearanceLeader?: ClubAppearanceRecordView_Deserialize | null,
+	mostGoalsInSeason?: ClubSeasonGoalRecordView_Deserialize | null,
+	recordTransferPaid?: ClubTransferRecordView_Deserialize | null,
+	recordTransferReceived?: ClubTransferRecordView_Deserialize | null,
+	biggestWin?: ClubMatchRecordView | null,
+	heaviestDefeat?: ClubMatchRecordView | null,
+	highestLeagueFinish?: ClubLeagueFinishView | null,
+	trophies: ClubTrophyCountView,
+};
+
+export type ClubRecordsView_Serialize = {
+	topScorer: ClubScorerRecordView_Serialize | null,
+	appearanceLeader: ClubAppearanceRecordView_Serialize | null,
+	mostGoalsInSeason: ClubSeasonGoalRecordView_Serialize | null,
+	recordTransferPaid: ClubTransferRecordView_Serialize | null,
+	recordTransferReceived: ClubTransferRecordView_Serialize | null,
+	biggestWin: ClubMatchRecordView | null,
+	heaviestDefeat: ClubMatchRecordView | null,
+	highestLeagueFinish: ClubLeagueFinishView | null,
+	trophies: ClubTrophyCountView,
+};
+
 export type ClubRefView = ClubRefView_Serialize | ClubRefView_Deserialize;
 
 export type ClubRefView_Deserialize = {
@@ -745,6 +802,70 @@ export type ClubRefView_Serialize = {
 	badgeText: string | null,
 };
 
+export type ClubRivalView = {
+	clubId: number,
+	name: string,
+	shortName: string,
+	/**  `derby` or `rivalry`. */
+	kind: string,
+};
+
+export type ClubScorerRecordView = ClubScorerRecordView_Serialize | ClubScorerRecordView_Deserialize;
+
+export type ClubScorerRecordView_Deserialize = {
+	playerId?: number | null,
+	playerName: string,
+	goals: number,
+};
+
+export type ClubScorerRecordView_Serialize = {
+	playerId: number | null,
+	playerName: string,
+	goals: number,
+};
+
+export type ClubSeasonGoalRecordView = ClubSeasonGoalRecordView_Serialize | ClubSeasonGoalRecordView_Deserialize;
+
+export type ClubSeasonGoalRecordView_Deserialize = {
+	playerId?: number | null,
+	playerName: string,
+	goals: number,
+	season: string,
+};
+
+export type ClubSeasonGoalRecordView_Serialize = {
+	playerId: number | null,
+	playerName: string,
+	goals: number,
+	season: string,
+};
+
+export type ClubTransferRecordView = ClubTransferRecordView_Serialize | ClubTransferRecordView_Deserialize;
+
+export type ClubTransferRecordView_Deserialize = {
+	playerId?: number | null,
+	playerName: string,
+	fee: number,
+	season: string,
+	counterpartyClubId?: number | null,
+	counterpartyClubName: string,
+};
+
+export type ClubTransferRecordView_Serialize = {
+	playerId: number | null,
+	playerName: string,
+	fee: number,
+	season: string,
+	counterpartyClubId: number | null,
+	counterpartyClubName: string,
+};
+
+export type ClubTrophyCountView = {
+	leagueTitles: number,
+	domesticCups: number,
+	continentalCups: number,
+};
+
 export type ClubView = ClubView_Serialize | ClubView_Deserialize;
 
 export type ClubView_Deserialize = {
@@ -777,6 +898,8 @@ export type ClubView_Deserialize = {
 	badgeText?: string | null,
 	isUserClub: boolean,
 	identity: ClubIdentitySummaryView,
+	records: ClubRecordsView_Deserialize,
+	rivals: ClubRivalView[],
 	players: PlayerSummaryView_Deserialize[],
 };
 
@@ -810,6 +933,8 @@ export type ClubView_Serialize = {
 	badgeText: string | null,
 	isUserClub: boolean,
 	identity: ClubIdentitySummaryView,
+	records: ClubRecordsView_Serialize,
+	rivals: ClubRivalView[],
 	players: PlayerSummaryView_Serialize[],
 };
 
@@ -1231,6 +1356,8 @@ export type FixtureView_Deserialize = {
 	stageLabel?: string | null,
 	homePenalties?: number | null,
 	awayPenalties?: number | null,
+	/**  `derby` or `rivalry` when the two clubs are seeded rivals. */
+	rivalryKind?: string | null,
 };
 
 export type FixtureView_Serialize = {
@@ -1281,6 +1408,8 @@ export type FixtureView_Serialize = {
 	stageLabel: string | null,
 	homePenalties: number | null,
 	awayPenalties: number | null,
+	/**  `derby` or `rivalry` when the two clubs are seeded rivals. */
+	rivalryKind: string | null,
 };
 
 export type ForceTransferRequest = ForceTransferRequest_Serialize | ForceTransferRequest_Deserialize;
@@ -1513,7 +1642,7 @@ export type InboxItemView_Serialize = {
 	read: boolean,
 };
 
-export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "transfer_news" | "scouting_report" | "season_review" | "season_awards" | "facility_update" | "academy_update" | "staff_news" | "identity_review" | "sponsor_offer" | "cup_roundup";
+export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "transfer_news" | "scouting_report" | "season_review" | "season_awards" | "facility_update" | "academy_update" | "staff_news" | "identity_review" | "sponsor_offer" | "cup_roundup" | "club_record" | "match_milestones" | "matchday_preview";
 
 export type InjuryView = {
 	severity: string,
@@ -1761,6 +1890,10 @@ export type LiveMatchView_Deserialize = {
 	matchday: number,
 	dateIso: string,
 	venue: string,
+	/**  `derby` or `rivalry` when the two clubs are seeded rivals. */
+	rivalryKind?: string | null,
+	/**  Managed-club goal milestones and hat-tricks reached during this match. */
+	milestoneNotes?: LiveMilestoneNoteView[],
 	minute: number,
 	maxMinute: number,
 	extraTime: boolean,
@@ -1786,6 +1919,10 @@ export type LiveMatchView_Serialize = {
 	matchday: number,
 	dateIso: string,
 	venue: string,
+	/**  `derby` or `rivalry` when the two clubs are seeded rivals. */
+	rivalryKind: string | null,
+	/**  Managed-club goal milestones and hat-tricks reached during this match. */
+	milestoneNotes: LiveMilestoneNoteView[],
 	minute: number,
 	maxMinute: number,
 	extraTime: boolean,
@@ -1803,6 +1940,14 @@ export type LiveMatchView_Serialize = {
 	ball: LiveBallView,
 	events: LiveEventView_Serialize[],
 	userTactics: LiveTacticsView,
+};
+
+export type LiveMilestoneNoteView = {
+	minute: number,
+	playerId: number,
+	playerName: string,
+	label: string,
+	text: string,
 };
 
 export type LivePlayerView = LivePlayerView_Serialize | LivePlayerView_Deserialize;
@@ -2016,6 +2161,10 @@ export type MatchPreviewView_Deserialize = {
 	venue: string,
 	/**  `home` or `away` for the manager's club. */
 	userSide: string,
+	/**  `derby` or `rivalry` when the two clubs are seeded rivals. */
+	rivalryKind?: string | null,
+	/**  Contextual stakes in priority order; the UI shows at most two pills. */
+	stakes?: MatchStakeView[],
 	home: MatchPreviewSideView_Deserialize,
 	away: MatchPreviewSideView_Deserialize,
 };
@@ -2029,6 +2178,10 @@ export type MatchPreviewView_Serialize = {
 	venue: string,
 	/**  `home` or `away` for the manager's club. */
 	userSide: string,
+	/**  `derby` or `rivalry` when the two clubs are seeded rivals. */
+	rivalryKind: string | null,
+	/**  Contextual stakes in priority order; the UI shows at most two pills. */
+	stakes: MatchStakeView[],
 	home: MatchPreviewSideView_Serialize,
 	away: MatchPreviewSideView_Serialize,
 };
@@ -2161,6 +2314,13 @@ export type MatchSideView_Serialize = {
 	position: number | null,
 	form: string[],
 	topScorer: TopScorerView | null,
+};
+
+/**  One contextual stake pill shown on the pre-match header. */
+export type MatchStakeView = {
+	kind: string,
+	label: string,
+	note: string,
 };
 
 export type MatchStatsView = {
