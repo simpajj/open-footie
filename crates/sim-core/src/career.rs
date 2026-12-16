@@ -56,8 +56,8 @@ use crate::scouting::{
     scouting_pick_index, ReportInput, ScoutGrade, ScoutingAssignment, ScoutingReport,
 };
 use crate::stats::{
-    match_attendance, rate_match, record_match_stats, top_scorers, ClubSeasonStats, LeagueTable,
-    MonthlyAwards, MonthlyManagerAward, MonthlyPlayerAward, PlayerCareerHonor, PlayerCareerSeason,
+    rate_match, record_match_stats, top_scorers, ClubSeasonStats, LeagueTable, MonthlyAwards,
+    MonthlyManagerAward, MonthlyPlayerAward, PlayerCareerHonor, PlayerCareerSeason,
     PlayerMatchRating, PlayerSeasonStats, TopScorer,
 };
 use crate::visual::{derive_club_visual_identity, ClubVisualIdentity};
@@ -618,6 +618,10 @@ pub struct Game {
     /// tick. Cleared after weekly retraining progress is applied.
     #[serde(default)]
     pub retraining_week_minutes: BTreeMap<PlayerId, u16>,
+    /// Replay-only legacy names kept so the original RNG stream stays stable
+    /// across rollovers. Not shown anywhere in the UI.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    legacy_player_names: BTreeMap<PlayerId, String>,
     rng: SplitMix64,
 }
 
@@ -637,7 +641,7 @@ impl Game {
     ) -> Result<Self, CareerError> {
         let manager_name = validate_manager_name(&config.manager_name)?;
         let season_start_year = config.season_start_year.max(1);
-        let world = crate::generate_world_with_free_agents(
+        let (world, legacy_player_names) = crate::generator::generate_world_with_legacy_names(
             &WorldGenConfig {
                 seed: config.seed,
                 name: format!("OpenFootie {season_start_year}"),
@@ -645,12 +649,13 @@ impl Game {
             },
             free_agents,
         );
-        Self::from_world_with_seed(
+        Self::from_world_with_seed_and_legacy(
             world,
             manager_name,
             config.user_club_id,
             config.seed,
             config.editor_enabled,
+            legacy_player_names,
         )
     }
 
@@ -669,11 +674,29 @@ impl Game {
     }
 
     fn from_world_with_seed(
+        world: World,
+        manager_name: &str,
+        user_club_id: ClubId,
+        seed: u64,
+        editor_enabled: bool,
+    ) -> Result<Self, CareerError> {
+        Self::from_world_with_seed_and_legacy(
+            world,
+            manager_name,
+            user_club_id,
+            seed,
+            editor_enabled,
+            BTreeMap::new(),
+        )
+    }
+
+    fn from_world_with_seed_and_legacy(
         mut world: World,
         manager_name: &str,
         user_club_id: ClubId,
         seed: u64,
         editor_enabled: bool,
+        legacy_player_names: BTreeMap<PlayerId, String>,
     ) -> Result<Self, CareerError> {
         crate::generator::seed_world_support(&mut world);
         world
@@ -769,6 +792,7 @@ impl Game {
             season_attribute_baselines: BTreeMap::new(),
             deadline_day: None,
             retraining_week_minutes: BTreeMap::new(),
+            legacy_player_names,
             rng: SplitMix64::new(seed ^ 0xC0DE_CAFE_1234_5678),
         };
         game.ensure_attribute_baselines();
@@ -1012,6 +1036,7 @@ impl Game {
     /// upgrade identity data when loading saves written before calibration.
     pub fn ensure_support_data(&mut self) {
         crate::generator::seed_world_support(&mut self.world);
+        crate::finance::backfill_world_fanbases(&mut self.world);
         for player in &mut self.world.players {
             if player.secondary_positions.is_empty()
                 && player.position != crate::Position::Goalkeeper
@@ -2150,12 +2175,23 @@ impl Game {
                 FacilityTrack::Stadium => {
                     if let Some(club) = self.world.clubs.iter_mut().find(|club| club.id == club_id)
                     {
-                        club.stadium.capacity = club
-                            .stadium
-                            .capacity
+                        let old_capacity = club.stadium.capacity;
+                        let old_reputation = club.reputation;
+                        club.stadium.capacity = old_capacity
                             .saturating_add(project.added_seats)
                             .min(crate::operations::MAX_STADIUM_CAPACITY);
-                        club.reputation = club.reputation.saturating_add(1).min(20);
+                        club.reputation = old_reputation.saturating_add(1).min(20);
+                        // New seats and the reputation bump grow the supporter
+                        // base in line with the historic capacity-based crowd.
+                        if old_capacity > 0 && club.fanbase_size > 0 {
+                            let old_fill = f64::from(club.fanbase_size) / f64::from(old_capacity);
+                            let rep_gain =
+                                f64::from(club.reputation.saturating_sub(old_reputation)) * 0.023;
+                            let new_fill = (old_fill + rep_gain).clamp(0.2, 1.25);
+                            club.fanbase_size = (f64::from(club.stadium.capacity) * new_fill)
+                                .round()
+                                .max(250.0) as u32;
+                        }
                     }
                 }
             }
@@ -4023,8 +4059,6 @@ impl Game {
         player_index: &HashMap<PlayerId, usize>,
         report: &mut DayReport,
     ) -> Result<CommitOutcome, CareerError> {
-        self.settle_matchday_finance(&played);
-        let match_detail = self.match_detail_from_report(&played.report);
         let fixture_snapshot = self
             .world
             .fixtures
@@ -4033,6 +4067,9 @@ impl Game {
             .ok_or_else(|| {
                 CareerError::InvalidState(format!("missing fixture {}", played.fixture_id))
             })?;
+        let (home_attendance, home_gate) = self.match_gate_for_fixture(&fixture_snapshot);
+        self.settle_matchday_finance(&played, home_gate);
+        let match_detail = self.match_detail_from_report(&played.report);
         let fixture = self
             .world
             .fixtures
@@ -4098,7 +4135,7 @@ impl Game {
             .map_or((0, 0), |pair| {
                 (pair.home.alignment_score, pair.away.alignment_score)
             });
-        self.record_club_match_stats(&played, home_alignment, away_alignment);
+        self.record_club_match_stats(&played, home_alignment, away_alignment, home_attendance);
         // Seed active stints before folding the new match into player_stats so
         // legacy saves mid-season keep the games already played this season.
         self.ensure_player_season_stints();
@@ -6450,14 +6487,104 @@ impl Game {
         }
     }
 
-    fn settle_matchday_finance(&mut self, played: &PlayedFixture) {
+    /// Match attendance and normalized gate receipts for one fixture: current
+    /// league form and table position dampened by fan loyalty, opponent draw,
+    /// stakes, and ticket policy.
+    fn match_gate_for_fixture(&self, fixture: &Fixture) -> (u32, i64) {
+        let Some(home) = self.world.club(fixture.home_club_id) else {
+            return (0, 0);
+        };
+        let Some(away) = self.world.club(fixture.away_club_id) else {
+            return (0, 0);
+        };
+        let policy = if home.id == self.user_club_id {
+            self.finance.ticket_pricing
+        } else {
+            crate::finance::TicketPricingPolicy::Standard
+        };
+        let performance = self.attendance_performance(home.id, fixture.date);
+        let stakes = crate::club_memory::match_stakes(self, fixture);
+        let stakes_multiplier = crate::finance::stakes_attendance_multiplier(&stakes);
+        let home_tier = self
+            .world
+            .league(home.league_id)
+            .map(|league| league.tier)
+            .unwrap_or(2);
+        crate::finance::match_gate_income_for_fixture(
+            home,
+            away,
+            fixture.id,
+            crate::finance::AttendanceContext {
+                policy,
+                performance,
+                stakes_multiplier,
+                home_tier: Some(home_tier),
+            },
+        )
+    }
+
+    /// Blend recent league form with table position into a -1..=1 signal.
+    fn attendance_performance(&self, club_id: ClubId, through: crate::GameDate) -> f64 {
+        let Some(club) = self.world.club(club_id) else {
+            return 0.0;
+        };
+        let table = self.league_table(club.league_id);
+        let position_component = table
+            .and_then(|table| table.row(club_id).map(|row| (row, table.rows.len())))
+            .map_or(0.0, |(row, count)| {
+                if row.played == 0 || count <= 1 {
+                    0.0
+                } else {
+                    let middle = (count as f64 + 1.0) / 2.0;
+                    ((middle - f64::from(row.position)) / (count as f64 / 2.0)).clamp(-1.0, 1.0)
+                }
+            });
+        let mut results: Vec<(crate::GameDate, u8)> = self
+            .world
+            .fixtures
+            .iter()
+            .filter(|fixture| {
+                fixture.is_league()
+                    && fixture.league_id == club.league_id
+                    && fixture.season_start_year == self.season_start_year
+                    && fixture.date <= through
+                    && (fixture.home_club_id == club_id || fixture.away_club_id == club_id)
+            })
+            .filter_map(|fixture| {
+                let result = fixture.result?;
+                let (goals_for, goals_against) = if fixture.home_club_id == club_id {
+                    (result.home_goals, result.away_goals)
+                } else {
+                    (result.away_goals, result.home_goals)
+                };
+                let points = match goals_for.cmp(&goals_against) {
+                    std::cmp::Ordering::Greater => 3,
+                    std::cmp::Ordering::Equal => 1,
+                    std::cmp::Ordering::Less => 0,
+                };
+                Some((fixture.date, points))
+            })
+            .collect();
+        results.sort_by_key(|(date, _)| *date);
+        let recent = results.len().min(5);
+        let form_component = if recent == 0 {
+            0.0
+        } else {
+            let points: u32 = results[results.len() - recent..]
+                .iter()
+                .map(|(_, points)| u32::from(*points))
+                .sum();
+            let points_per_game = f64::from(points) / recent as f64;
+            ((points_per_game - 1.35) / 1.35).clamp(-1.0, 1.0)
+        };
+        (0.65 * form_component + 0.35 * position_component).clamp(-1.0, 1.0)
+    }
+
+    fn settle_matchday_finance(&mut self, played: &PlayedFixture, gate: i64) {
         let Some(fixture) = self.world.fixtures.get(played.fixture_index).cloned() else {
             return;
         };
         let Some(home) = self.world.club(fixture.home_club_id).cloned() else {
-            return;
-        };
-        let Some(away) = self.world.club(fixture.away_club_id).cloned() else {
             return;
         };
         let policy = if home.id == self.user_club_id {
@@ -6465,9 +6592,6 @@ impl Game {
         } else {
             crate::finance::TicketPricingPolicy::Standard
         };
-        let (attendance, gate) =
-            crate::finance::gate_income_for_fixture(&home, &away, fixture.id, policy);
-        let _ = attendance;
         let cost = crate::finance::matchday_cost_per_match(&home);
 
         match fixture.competition {
@@ -7575,6 +7699,7 @@ impl Game {
 
     fn rollover_season(&mut self, report: &mut DayReport) -> Result<(), CareerError> {
         let summary = self.build_season_summary();
+        let season_had_matches = summary.matches > 0;
         self.finalize_player_career_history(&summary);
         if summary.matches > 0 {
             self.add_season_review(&summary, report);
@@ -7595,7 +7720,20 @@ impl Game {
             self.season_summaries.push(summary);
             self.economy_reports.push(economy);
         }
+        let old_tiers: HashMap<ClubId, u8> = self
+            .world
+            .clubs
+            .iter()
+            .filter_map(|club| {
+                self.world
+                    .league(club.league_id)
+                    .map(|league| (club.id, league.tier))
+            })
+            .collect();
         self.apply_promotion_relegation(report);
+        if season_had_matches {
+            self.drift_club_fanbases(&old_tiers);
+        }
         self.snapshot_attribute_baselines_before_development();
         self.age_and_develop_players();
         let club_retirements = self.retire_players(report);
@@ -7631,14 +7769,21 @@ impl Game {
             .len()
             .saturating_mul(2)
             .saturating_add(club_retirements);
-        crate::generator::generate_youth_intake(
+        crate::generator::generate_youth_intake_with_legacy(
             &mut self.world,
             &mut self.rng,
             next_year,
             intake_target,
             &quality,
+            &mut self.legacy_player_names,
         );
-        crate::generator::generate_free_agents(&mut self.world, &mut self.rng, next_year, 24);
+        crate::generator::generate_free_agents_with_legacy(
+            &mut self.world,
+            &mut self.rng,
+            next_year,
+            24,
+            &mut self.legacy_player_names,
+        );
         self.trim_squads(report);
         self.trim_ai_academies();
         self.ensure_roster_minimums();
@@ -7999,6 +8144,7 @@ impl Game {
         played: &PlayedFixture,
         home_alignment: u8,
         away_alignment: u8,
+        home_attendance: u32,
     ) {
         if played.fixture_id != 0
             && self
@@ -8012,36 +8158,10 @@ impl Game {
         }
         let home_club = self.world.club(played.home_club_id).cloned();
         let away_club = self.world.club(played.away_club_id).cloned();
-        let rivalry_kind = self
-            .world
-            .rivalry_between(played.home_club_id, played.away_club_id)
-            .map(|rivalry| rivalry.kind);
         let home_possession = played.report.stats.home_possession_percent();
         let away_possession = 100.0 - home_possession;
         if let Some(club) = &home_club {
-            let policy = if club.id == self.user_club_id {
-                self.finance.ticket_pricing
-            } else {
-                crate::finance::TicketPricingPolicy::Standard
-            };
-            let base_attendance = away_club.as_ref().map_or_else(
-                || {
-                    match_attendance(
-                        club.stadium.capacity,
-                        club.reputation,
-                        club.reputation,
-                        played.fixture_id,
-                    )
-                },
-                |away| {
-                    crate::finance::attendance_for_fixture(club, away, played.fixture_id, policy)
-                },
-            );
-            let attendance = crate::finance::apply_rivalry_attendance_bump(
-                club.stadium.capacity,
-                base_attendance,
-                rivalry_kind,
-            );
+            let attendance = home_attendance.min(club.stadium.capacity);
             self.club_season_stats
                 .entry(club.id)
                 .or_insert_with(|| ClubSeasonStats::new(club.id))
@@ -8761,6 +8881,93 @@ impl Game {
         }
     }
 
+    /// Gently drift each club's supporter base after promotion, relegation,
+    /// trophies, and a sustained league finish.
+    fn drift_club_fanbases(&mut self, old_tiers: &HashMap<ClubId, u8>) {
+        let season = self.season_start_year;
+        let mut finishes: HashMap<ClubId, (u16, u16)> = HashMap::new();
+        for (league_id, table) in &self.tables {
+            let _ = league_id;
+            let count = table.rows.len() as u16;
+            for row in &table.rows {
+                finishes.insert(row.club_id, (row.position, count));
+            }
+        }
+        let mut trophy_bonus: HashMap<ClubId, f64> = HashMap::new();
+        for list in [&self.cups.domestic] {
+            for cup in list.iter().filter(|cup| cup.season_start_year == season) {
+                if let Some(winner) = cup.winner {
+                    *trophy_bonus.entry(winner).or_insert(1.0) *= 1.02;
+                }
+            }
+        }
+        if let Some(cup) = self
+            .cups
+            .continental
+            .as_ref()
+            .filter(|cup| cup.season_start_year == season)
+        {
+            if let Some(winner) = cup.winner {
+                *trophy_bonus.entry(winner).or_insert(1.0) *= 1.03;
+            }
+        }
+        let new_tiers: HashMap<ClubId, u8> = self
+            .world
+            .clubs
+            .iter()
+            .filter_map(|club| {
+                self.world
+                    .league(club.league_id)
+                    .map(|league| (club.id, league.tier))
+            })
+            .collect();
+        for club in &mut self.world.clubs {
+            crate::finance::ensure_club_fanbase(
+                club,
+                new_tiers.get(&club.id).copied().unwrap_or(2),
+            );
+            let old_tier = old_tiers
+                .get(&club.id)
+                .copied()
+                .unwrap_or_else(|| new_tiers.get(&club.id).copied().unwrap_or(2));
+            let new_tier = new_tiers.get(&club.id).copied().unwrap_or(old_tier);
+            if new_tier != old_tier {
+                let delta_fill = (crate::finance::tier_fanbase_bias(new_tier)
+                    - crate::finance::tier_fanbase_bias(old_tier))
+                    / 100.0;
+                let adjusted =
+                    f64::from(club.fanbase_size) + f64::from(club.stadium.capacity) * delta_fill;
+                club.fanbase_size = adjusted.round().max(0.0) as u32;
+            }
+            let mut factor = 1.0f64;
+            if new_tier < old_tier {
+                factor *= 1.015;
+            } else if new_tier > old_tier {
+                factor *= 0.985;
+            }
+            if let Some((position, count)) = finishes.get(&club.id).copied() {
+                let count = count.max(1);
+                if position == 1 {
+                    factor *= 1.012;
+                } else if position <= 3 {
+                    factor *= 1.008;
+                } else if position <= 6 {
+                    factor *= 1.004;
+                } else if position > count.saturating_sub(3) {
+                    factor *= 0.994;
+                } else if position > count / 2 {
+                    factor *= 0.998;
+                }
+            }
+            if let Some(bonus) = trophy_bonus.get(&club.id) {
+                factor *= *bonus;
+            }
+            let max_size = club.stadium.capacity.saturating_mul(3).max(1_000);
+            club.fanbase_size = ((f64::from(club.fanbase_size) * factor).round() as u32)
+                .clamp(250.min(max_size), max_size);
+        }
+    }
+
     fn age_and_develop_players(&mut self) {
         for player in &mut self.world.players {
             player.age = player.age.saturating_add(1).min(50);
@@ -9280,6 +9487,7 @@ impl Game {
                 club_id,
                 position,
                 season,
+                &mut self.legacy_player_names,
             );
         }
     }

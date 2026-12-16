@@ -123,14 +123,24 @@ pub struct DepthChartCandidate {
     pub retraining_progress: u8,
     /// Set when a fallback option is already the first-choice starter elsewhere.
     pub starter_elsewhere: Option<Position>,
+    /// Senior/league appearances this season, for the card quality signal.
+    pub apps: u16,
+    /// Season average rating, or zero before the first rated appearance.
+    pub average_rating: f64,
+    /// Current form (1-20) used when a senior player has no rating yet.
+    pub form: u8,
+    /// Potential ability (1-200), shown as the academy scout tier.
+    pub potential: u8,
 }
 
-/// US-sports-style depth row for one distinct position in the active formation.
+/// US-sports-style depth row for one formation slot (paired positions split).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DepthChartSlot {
     pub position: Position,
     /// How many starting slots ask for this position (e.g. two centre-backs).
     pub slot_count: u8,
+    /// 1-based index of this row among slots asking for the same position.
+    pub slot_number: u8,
     /// Senior natural/accomplished options available at this position.
     pub options_count: u16,
     pub thin: bool,
@@ -433,6 +443,7 @@ fn required_depth_options(slot_count: u8) -> u16 {
 
 #[allow(clippy::too_many_arguments)]
 fn depth_candidate(
+    game: &Game,
     player: &Player,
     _slot_position: Position,
     identity: &ClubIdentity,
@@ -442,6 +453,14 @@ fn depth_candidate(
     starter_elsewhere: Option<Position>,
 ) -> DepthChartCandidate {
     let fit = evaluate_identity_fit_with_baseline(player, identity, baseline);
+    let stats = if is_academy {
+        game.academy_stats
+            .get(&player.id)
+            .or_else(|| game.player_stats.get(&player.id))
+    } else {
+        game.player_stats.get(&player.id)
+    };
+    let (apps, average_rating) = stats.map_or((0, 0.0), |line| (line.apps, line.average_rating()));
     DepthChartCandidate {
         player_id: player.id,
         name: player.name.clone(),
@@ -457,6 +476,10 @@ fn depth_candidate(
         retraining_position: player.retraining_position,
         retraining_progress: player.retraining_progress,
         starter_elsewhere,
+        apps,
+        average_rating,
+        form: player.form,
+        potential: player.hidden.potential,
     }
 }
 
@@ -488,13 +511,15 @@ fn pick_depth_normal<'a>(
     position_starters: &[PlayerId],
     selected_ids: &HashSet<PlayerId>,
     row_ids: &HashSet<PlayerId>,
+    same_position_selected: &HashSet<PlayerId>,
 ) -> Option<&'a Player> {
     let mut candidates: Vec<&'a Player> = senior_players
         .iter()
         .copied()
         .filter(|player| {
             !row_ids.contains(&player.id)
-                && !selected_ids.contains(&player.id)
+                && (!selected_ids.contains(&player.id)
+                    || same_position_selected.contains(&player.id))
                 && slot_match(player, slot_position) != SlotMatch::Out
         })
         .collect();
@@ -812,8 +837,9 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
         .map(|(_, priority)| priority)
         .collect();
 
-    // Positional depth chart mapped to the club's active formation. Duplicate
-    // slots (e.g. two centre-backs) collapse into one row with a slot count.
+    // Positional depth chart mapped to the club's active formation. Every
+    // formation slot gets its own row so paired positions (DC x2, MC x2, ST x2)
+    // expose both actual starters instead of pushing one into the backup column.
     let active_formation = if club_id == game.user_club_id {
         game.user_tactics.formation
     } else {
@@ -830,8 +856,9 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
         .map(|team| team.starters)
         .unwrap_or_default()
     };
+    let formation_slots = active_formation.slots();
     let mut position_starters: BTreeMap<Position, Vec<PlayerId>> = BTreeMap::new();
-    for (index, slot) in active_formation.slots().iter().enumerate() {
+    for (index, slot) in formation_slots.iter().enumerate() {
         if let Some(player_id) = ordered_starters.get(index) {
             position_starters
                 .entry(slot.position)
@@ -839,16 +866,9 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
                 .push(*player_id);
         }
     }
-    let mut unique_positions: Vec<(Position, u8)> = Vec::new();
-    for slot in active_formation.slots() {
-        if let Some(entry) = unique_positions
-            .iter_mut()
-            .find(|(position, _)| *position == slot.position)
-        {
-            entry.1 = entry.1.saturating_add(1);
-        } else {
-            unique_positions.push((slot.position, 1));
-        }
+    let mut slot_counts: BTreeMap<Position, u8> = BTreeMap::new();
+    for slot in formation_slots {
+        *slot_counts.entry(slot.position).or_default() += 1;
     }
     let academy_players: Vec<&Player> = game
         .world
@@ -856,21 +876,21 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
         .filter(|player| player.age <= 19)
         .collect();
 
-    // Choose one first-choice starter per distinct formation position before
-    // filling backups, so a starter in one slot cannot silently show up as a
-    // backup elsewhere while genuine cover exists.
-    let mut first_by_position: BTreeMap<Position, &Player> = BTreeMap::new();
+    // Lock every active starter into their own formation slot first, before
+    // choosing backups. That keeps 1ST · STARTER aligned with the real XI.
+    let mut first_by_slot: Vec<Option<&Player>> = Vec::with_capacity(formation_slots.len());
     let mut first_positions: BTreeMap<PlayerId, Position> = BTreeMap::new();
     let mut reserved_first: HashSet<PlayerId> = HashSet::new();
-    for &(position, _) in &unique_positions {
+    for (index, slot) in formation_slots.iter().enumerate() {
+        let position = slot.position;
         let starters_for_position = position_starters
             .get(&position)
             .cloned()
             .unwrap_or_default();
-        let actual_starter = starters_for_position
-            .iter()
+        let actual_starter = ordered_starters
+            .get(index)
             .copied()
-            .find(|player_id| !reserved_first.contains(player_id))
+            .filter(|player_id| !reserved_first.contains(player_id))
             .and_then(|player_id| {
                 senior_players
                     .iter()
@@ -900,15 +920,24 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
                 candidates.first().copied()
             });
         if let Some(player) = chosen {
-            first_by_position.insert(position, player);
             first_positions.insert(player.id, position);
             reserved_first.insert(player.id);
         }
+        first_by_slot.push(chosen);
     }
     let mut selected_ids: HashSet<PlayerId> = reserved_first.clone();
+    let mut assigned_by_position: BTreeMap<Position, HashSet<PlayerId>> = BTreeMap::new();
+    let mut slot_occurrences: BTreeMap<Position, u8> = BTreeMap::new();
 
-    let mut depth_chart = Vec::with_capacity(unique_positions.len());
-    for (position, slot_count) in unique_positions {
+    let mut depth_chart = Vec::with_capacity(formation_slots.len());
+    for (index, slot) in formation_slots.iter().enumerate() {
+        let position = slot.position;
+        let slot_count = slot_counts.get(&position).copied().unwrap_or(1);
+        let slot_number = {
+            let entry = slot_occurrences.entry(position).or_insert(0);
+            *entry = entry.saturating_add(1);
+            *entry
+        };
         let starters_for_position = position_starters
             .get(&position)
             .cloned()
@@ -920,10 +949,11 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
             .collect();
         let options_count = matching_senior.len() as u16;
         let required_options = required_depth_options(slot_count);
-        let Some(first_player) = first_by_position.get(&position).copied() else {
+        let Some(first_player) = first_by_slot.get(index).copied().flatten() else {
             depth_chart.push(DepthChartSlot {
                 position,
                 slot_count,
+                slot_number,
                 options_count,
                 thin: options_count < required_options,
                 first: None,
@@ -933,6 +963,7 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
             continue;
         };
         let first = depth_candidate(
+            game,
             first_player,
             position,
             &identity,
@@ -943,6 +974,10 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
         );
         let mut row_ids: HashSet<PlayerId> = HashSet::new();
         row_ids.insert(first_player.id);
+        let same_position_selected = assigned_by_position
+            .get(&position)
+            .cloned()
+            .unwrap_or_default();
 
         let second = if let Some(player) = pick_depth_normal(
             &senior_players,
@@ -950,10 +985,16 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
             &starters_for_position,
             &selected_ids,
             &row_ids,
+            &same_position_selected,
         ) {
             selected_ids.insert(player.id);
             row_ids.insert(player.id);
+            assigned_by_position
+                .entry(position)
+                .or_default()
+                .insert(player.id);
             Some(depth_candidate(
+                game,
                 player,
                 position,
                 &identity,
@@ -974,6 +1015,7 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
             row_ids.insert(player.id);
             let starter_elsewhere = starter_elsewhere.filter(|other| *other != position);
             Some(depth_candidate(
+                game,
                 player,
                 position,
                 &identity,
@@ -986,16 +1028,26 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
             None
         };
 
+        let third_same_position = assigned_by_position
+            .get(&position)
+            .cloned()
+            .unwrap_or_default();
         let third = if let Some(player) = pick_depth_normal(
             &senior_players,
             position,
             &starters_for_position,
             &selected_ids,
             &row_ids,
+            &third_same_position,
         ) {
             selected_ids.insert(player.id);
             row_ids.insert(player.id);
+            assigned_by_position
+                .entry(position)
+                .or_default()
+                .insert(player.id);
             Some(depth_candidate(
+                game,
                 player,
                 position,
                 &identity,
@@ -1010,8 +1062,9 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
                 .copied()
                 .filter(|player| {
                     slot_match(player, position) != SlotMatch::Out
-                        && !selected_ids.contains(&player.id)
                         && !row_ids.contains(&player.id)
+                        && (!selected_ids.contains(&player.id)
+                            || third_same_position.contains(&player.id))
                 })
                 .collect();
             academy.sort_by(|first, second| {
@@ -1030,7 +1083,12 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
             if let Some(player) = academy.first().copied() {
                 selected_ids.insert(player.id);
                 row_ids.insert(player.id);
+                assigned_by_position
+                    .entry(position)
+                    .or_default()
+                    .insert(player.id);
                 Some(depth_candidate(
+                    game,
                     player,
                     position,
                     &identity,
@@ -1051,6 +1109,7 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
                 row_ids.insert(player.id);
                 let starter_elsewhere = starter_elsewhere.filter(|other| *other != position);
                 Some(depth_candidate(
+                    game,
                     player,
                     position,
                     &identity,
@@ -1067,6 +1126,7 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
         depth_chart.push(DepthChartSlot {
             position,
             slot_count,
+            slot_number,
             options_count,
             thin: options_count < required_options,
             first: Some(first),
@@ -1346,6 +1406,19 @@ mod tests {
         assert!(analytics.ethos_alignment <= 100);
         let _ = identity;
 
+        let active_formation = game.user_tactics.formation;
+        assert_eq!(analytics.depth_chart.len(), active_formation.slots().len());
+        let mut paired_slots: BTreeMap<Position, Vec<u8>> = BTreeMap::new();
+        for slot in &analytics.depth_chart {
+            paired_slots
+                .entry(slot.position)
+                .or_default()
+                .push(slot.slot_number);
+        }
+        for (position, numbers) in &paired_slots {
+            let expected: Vec<u8> = (1..=numbers.len() as u8).collect();
+            assert_eq!(numbers, &expected, "slot numbers for {position:?} split");
+        }
         let first_ids: HashSet<PlayerId> = analytics
             .depth_chart
             .iter()
@@ -1363,7 +1436,6 @@ mod tests {
                 slot.thin,
                 slot.options_count < required_depth_options(slot.slot_count)
             );
-            let active_formation = game.user_tactics.formation;
             let is_formation_slot = active_formation
                 .slots()
                 .iter()

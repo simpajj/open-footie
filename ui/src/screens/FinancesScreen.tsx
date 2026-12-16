@@ -278,6 +278,16 @@ export function FinancesScreen({
             <Row label="Squad size" value={`${club.players.length}`} />
             <Row label="Stadium" value={club.stadiumName} />
             <Row label="Capacity" value={club.stadiumCapacity.toLocaleString("en-GB")} />
+            <Row label="Fanbase" value={club.fanbaseSize.toLocaleString("en-GB")} />
+            <Row label="Fan loyalty" value={`${club.fanLoyalty}/20`} />
+            <Row
+              label="Avg attendance"
+              value={
+                (club.averageAttendance ?? 0) > 0
+                  ? `${Math.round(club.averageAttendance ?? 0).toLocaleString("en-GB")} (${(club.capacityFillPercent ?? 0).toFixed(0)}%)`
+                  : "—"
+              }
+            />
             <Row label="Top earner" value={formatMoney(earners[0]?.wage ?? 0)} />
             <Row label="Annual wage bill" value={formatMoney(annualWageBill)} last />
           </Panel>

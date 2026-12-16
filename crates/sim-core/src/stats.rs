@@ -677,6 +677,9 @@ pub struct ClubSeasonStats {
     pub clean_sheets: u16,
     pub attendance_total: u64,
     pub capacity_total: u64,
+    /// Home league matches with recorded attendance. Missing on older saves.
+    #[serde(default)]
+    pub home_matches: u16,
     pub yellow_cards: u16,
     pub red_cards: u16,
     pub identity_alignment_sum: u32,
@@ -695,6 +698,7 @@ impl ClubSeasonStats {
             clean_sheets: 0,
             attendance_total: 0,
             capacity_total: 0,
+            home_matches: 0,
             yellow_cards: 0,
             red_cards: 0,
             identity_alignment_sum: 0,
@@ -725,6 +729,7 @@ impl ClubSeasonStats {
             if let Some((attendance, capacity)) = attendance {
                 self.attendance_total = self.attendance_total.saturating_add(attendance);
                 self.capacity_total = self.capacity_total.saturating_add(capacity);
+                self.home_matches = self.home_matches.saturating_add(1);
             }
         }
         self.yellow_cards = self.yellow_cards.saturating_add(stats.yellow_cards);
@@ -752,11 +757,17 @@ impl ClubSeasonStats {
     }
 
     pub fn average_attendance(&self) -> f64 {
-        if self.capacity_total > 0 {
-            self.attendance_total as f64 / f64::from(self.matches.max(1))
-        } else {
-            0.0
+        if self.capacity_total == 0 {
+            return 0.0;
         }
+        let home_matches = if self.home_matches > 0 {
+            u32::from(self.home_matches)
+        } else {
+            // Legacy payloads predate home_matches; half of matches approximates
+            // home fixtures in a balanced schedule.
+            u32::from(self.matches).div_ceil(2).max(1)
+        };
+        self.attendance_total as f64 / f64::from(home_matches)
     }
 
     pub fn capacity_fill_percent(&self) -> f64 {

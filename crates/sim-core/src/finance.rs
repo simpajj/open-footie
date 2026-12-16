@@ -500,25 +500,189 @@ pub fn ticket_price(club: &Club, policy: TicketPricingPolicy) -> i64 {
     ((base * policy.price_multiplier()).round() as i64).max(1)
 }
 
-/// Deterministic attendance for a fixture under the home club's ticket policy.
+/// Multiplier used to calibrate the fanbase attendance model around 1.0x of
+/// the historic capacity/reputation gate baseline.
+const FANBASE_BASE_SCALE: f64 = 1.0;
+
+/// Small top-flight draw bias baked into the supporter base; the attendance
+/// reference reputation compensates for it so neutral crowds stay calibrated.
+pub fn tier_fanbase_bias(tier: u8) -> f64 {
+    match tier {
+        1 => 2.0,
+        2 => -2.0,
+        _ => 0.0,
+    }
+}
+
+fn infer_tier_for_attendance(club: &Club) -> u8 {
+    if club.reputation >= 12 {
+        1
+    } else {
+        2
+    }
+}
+
+/// Deterministic fanbase seed from reputation, division tier, and stadium size.
+pub fn seed_fanbase_size(reputation: u8, tier: u8, capacity: u32, _club_id: u32) -> u32 {
+    let rep = f64::from(reputation.clamp(1, 20));
+    let fill = (45.0 + rep * 2.3 + tier_fanbase_bias(tier)).clamp(25.0, 96.0);
+    ((f64::from(capacity) * fill / 100.0) * FANBASE_BASE_SCALE)
+        .round()
+        .max(0.0) as u32
+}
+
+/// Deterministic 1-20 loyalty seed. Bigger clubs are slightly stickier, with
+/// a stable club-id spread so neighbouring clubs are not identical.
+pub fn seed_fan_loyalty(club_id: u32, reputation: u8) -> u8 {
+    let spread = ((club_id.wrapping_mul(2_654_435_761) >> 24) % 5) as u8;
+    (8 + reputation / 4 + spread).clamp(1, 20)
+}
+
+/// Backfill legacy clubs that predate persisted fanbase fields.
+pub fn ensure_club_fanbase(club: &mut Club, tier: u8) {
+    if club.fanbase_size == 0 {
+        club.fanbase_size =
+            seed_fanbase_size(club.reputation, tier, club.stadium.capacity, club.id);
+    }
+    if club.fan_loyalty == 0 || club.fan_loyalty > 20 {
+        club.fan_loyalty = seed_fan_loyalty(club.id, club.reputation);
+    }
+}
+
+/// Deterministically upgrade every club missing persisted fanbase data.
+pub fn backfill_world_fanbases(world: &mut World) {
+    let tiers: BTreeMap<LeagueId, u8> = world
+        .leagues
+        .iter()
+        .map(|league| (league.id, league.tier))
+        .collect();
+    for club in &mut world.clubs {
+        let tier = tiers.get(&club.league_id).copied().unwrap_or(2);
+        ensure_club_fanbase(club, tier);
+    }
+}
+
+fn effective_fanbase_size(club: &Club, tier: u8) -> u32 {
+    if club.fanbase_size > 0 {
+        club.fanbase_size
+    } else {
+        seed_fanbase_size(club.reputation, tier, club.stadium.capacity, club.id)
+    }
+}
+
+fn effective_fan_loyalty(club: &Club) -> u8 {
+    if (1..=20).contains(&club.fan_loyalty) {
+        club.fan_loyalty
+    } else {
+        10
+    }
+}
+
+/// Match context that moves attendance away from the neutral baseline.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AttendanceContext {
+    pub policy: TicketPricingPolicy,
+    /// -1..=1; positive is good form/table position, negative is a poor run.
+    pub performance: f64,
+    /// Derby, six-pointer, and cup knockout lift; 1.0 is neutral.
+    pub stakes_multiplier: f64,
+    /// Current home club tier when known; legacy callers fall back to rep.
+    pub home_tier: Option<u8>,
+}
+
+impl Default for AttendanceContext {
+    fn default() -> Self {
+        Self {
+            policy: TicketPricingPolicy::Standard,
+            performance: 0.0,
+            stakes_multiplier: 1.0,
+            home_tier: None,
+        }
+    }
+}
+
+/// Loyalty dampens both good and bad attendance swings, especially poor form.
+pub fn form_position_attendance_multiplier(fan_loyalty: u8, performance: f64) -> f64 {
+    let loyalty = (f64::from(fan_loyalty.clamp(1, 20)) - 1.0) / 19.0;
+    let performance = performance.clamp(-1.0, 1.0);
+    if performance >= 0.0 {
+        1.0 + performance * 0.06 * (1.0 - 0.35 * loyalty)
+    } else {
+        1.0 + performance * 0.14 * (1.0 - 0.65 * loyalty)
+    }
+}
+
+/// Derby, six-pointer, and cup-knockout crowd lift.
+pub fn stakes_attendance_multiplier(stakes: &[crate::club_memory::MatchStake]) -> f64 {
+    use crate::club_memory::MatchStakeKind;
+    if stakes.is_empty() {
+        return 1.0;
+    }
+    let mut multiplier: f64 = 1.0;
+    for stake in stakes {
+        multiplier += match stake.kind {
+            MatchStakeKind::Derby => 0.06,
+            MatchStakeKind::Rivalry => 0.03,
+            MatchStakeKind::TitleSixPointer => 0.03,
+            MatchStakeKind::PromotionBattle => 0.025,
+            MatchStakeKind::RelegationSixPointer => 0.03,
+            MatchStakeKind::CupKnockout => 0.05,
+            MatchStakeKind::GiantKilling => 0.025,
+        };
+    }
+    multiplier.clamp(1.0, 1.15)
+}
+
+/// Deterministic home attendance from the club's fanbase, form, opponent draw,
+/// stakes, and ticket policy, always capped at stadium capacity.
+pub fn match_attendance_for_fixture(
+    home: &Club,
+    away: &Club,
+    fixture_id: u32,
+    context: AttendanceContext,
+) -> u32 {
+    let capacity = home.stadium.capacity;
+    if capacity == 0 {
+        return 0;
+    }
+    let capacity_f = f64::from(capacity);
+    let tier = context
+        .home_tier
+        .unwrap_or_else(|| infer_tier_for_attendance(home));
+    let bias = tier_fanbase_bias(tier);
+    let reference_rep = f64::from(home.reputation.clamp(1, 20)) + 2.0 * bias;
+    let opponent_pp = 0.5 * (f64::from(away.reputation) - reference_rep);
+    let fanbase = f64::from(effective_fanbase_size(home, tier));
+    let popularity_attendance = capacity_f * opponent_pp / 100.0;
+    let base_crowd = (fanbase + popularity_attendance) * FANBASE_BASE_SCALE;
+    let form_factor =
+        form_position_attendance_multiplier(effective_fan_loyalty(home), context.performance);
+    let stakes_factor = context.stakes_multiplier.clamp(1.0, 1.30);
+    let policy_attendance = capacity_f * f64::from(context.policy.fill_delta()) / 100.0;
+    let hash = (u64::from(fixture_id)).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56;
+    let jitter_pp = (hash % 9) as f64 - 4.0;
+    let jitter_attendance = capacity_f * jitter_pp / 100.0;
+    let raw = base_crowd * form_factor * stakes_factor + policy_attendance + jitter_attendance;
+    let attendance = raw.round().max(0.0) as u32;
+    attendance.min(capacity)
+}
+
+/// Deterministic neutral attendance for a fixture under the home ticket policy.
 pub fn attendance_for_fixture(
     home: &Club,
     away: &Club,
     fixture_id: u32,
     policy: TicketPricingPolicy,
 ) -> u32 {
-    if home.stadium.capacity == 0 {
-        return 0;
-    }
-    let base = 45.0
-        + f64::from(home.reputation) * 1.8
-        + f64::from(away.reputation) * 0.5
-        + policy.fill_delta() as f64;
-    let hash = (u64::from(fixture_id)).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56;
-    let jitter = (hash % 9) as i64 - 4;
-    let fill = (base.round() as i64 + jitter).clamp(28, 100) as u32;
-    (u64::from(home.stadium.capacity) * u64::from(fill) / 100).min(u64::from(home.stadium.capacity))
-        as u32
+    match_attendance_for_fixture(
+        home,
+        away,
+        fixture_id,
+        AttendanceContext {
+            policy,
+            ..AttendanceContext::default()
+        },
+    )
 }
 
 pub fn gate_income_for_fixture(
@@ -530,6 +694,62 @@ pub fn gate_income_for_fixture(
     let attendance = attendance_for_fixture(home, away, fixture_id, policy);
     let price = ticket_price(home, policy);
     (attendance, i64::from(attendance).saturating_mul(price))
+}
+
+/// The pre-fanbase capacity/reputation attendance formula used as the league
+/// gate-receipt baseline for soak-safe normalization.
+pub fn baseline_attendance_for_fixture(
+    home: &Club,
+    away: &Club,
+    fixture_id: u32,
+    policy: TicketPricingPolicy,
+) -> u32 {
+    if home.stadium.capacity == 0 {
+        return 0;
+    }
+    let base = 45.0
+        + f64::from(home.reputation) * 1.8
+        + f64::from(away.reputation) * 0.5
+        + f64::from(policy.fill_delta());
+    let hash = (u64::from(fixture_id)).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56;
+    let jitter = (hash % 9) as i64 - 4;
+    let fill = (base.round() as i64 + jitter).clamp(28, 100) as u32;
+    (u64::from(home.stadium.capacity) * u64::from(fill) / 100).min(u64::from(home.stadium.capacity))
+        as u32
+}
+
+/// Actual home attendance plus gate receipts normalized around the legacy
+/// league-wide gate baseline. Form, loyalty, and stakes still move the gate
+/// through the actual attendance ratio, while neutral demand stays anchored so
+/// aggregate club finances remain soak-safe.
+pub fn match_gate_income_for_fixture(
+    home: &Club,
+    away: &Club,
+    fixture_id: u32,
+    context: AttendanceContext,
+) -> (u32, i64) {
+    let attendance = match_attendance_for_fixture(home, away, fixture_id, context);
+    let price = ticket_price(home, context.policy);
+    let baseline = baseline_attendance_for_fixture(home, away, fixture_id, context.policy);
+    let neutral_context = AttendanceContext {
+        performance: 0.0,
+        stakes_multiplier: 1.0,
+        ..context
+    };
+    let neutral = match_attendance_for_fixture(home, away, fixture_id, neutral_context);
+    let gate = if neutral == 0 {
+        i64::from(attendance).saturating_mul(price)
+    } else {
+        // Keep gate receipts anchored to the legacy baseline while still
+        // letting the attendance swing move the matchday income.
+        let swing = f64::from(attendance) / f64::from(neutral);
+        let factor = swing.max(0.01).powf(0.35);
+        let normalized = (f64::from(baseline) * factor)
+            .round()
+            .clamp(0.0, f64::from(home.stadium.capacity)) as u32;
+        i64::from(normalized).saturating_mul(price)
+    };
+    (attendance, gate)
 }
 
 /// Derby and rivalry atmosphere lift applied to reported attendance only.
@@ -684,13 +904,12 @@ pub fn expected_ticket_projection(
     policy: TicketPricingPolicy,
     home_matches: u32,
 ) -> (u32, i64, i64) {
-    let expected_fill = (45.0
-        + f64::from(club.reputation) * 1.8
-        + f64::from(club.reputation) * 0.5
-        + policy.fill_delta() as f64)
-        .clamp(28.0, 100.0);
-    let expected_attendance =
-        (f64::from(club.stadium.capacity) * expected_fill / 100.0).round() as u32;
+    let tier = infer_tier_for_attendance(club);
+    let capacity = f64::from(club.stadium.capacity);
+    let expected_attendance = (f64::from(effective_fanbase_size(club, tier))
+        + capacity * f64::from(policy.fill_delta()) / 100.0)
+        .round()
+        .clamp(0.0, capacity) as u32;
     let ticket = ticket_price(club, policy);
     let per_match = i64::from(expected_attendance).saturating_mul(ticket);
     let season = per_match.saturating_mul(i64::from(home_matches));
@@ -1348,6 +1567,8 @@ mod tests {
                 primary: crate::Color::rgb(0, 0, 0),
                 secondary: crate::Color::rgb(255, 255, 255),
             },
+            fanbase_size: 0,
+            fan_loyalty: 0,
             badge_shape: Default::default(),
             badge_pattern: Default::default(),
             badge_motif: Default::default(),
@@ -1372,6 +1593,168 @@ mod tests {
         assert_eq!(
             gate,
             i64::from(attendance) * ticket_price(&home, TicketPricingPolicy::Standard)
+        );
+    }
+    #[test]
+    fn generated_and_legacy_clubs_receive_fanbase_fields() {
+        let world = generate_world(&WorldGenConfig::default());
+        for club in &world.clubs {
+            assert!(club.fanbase_size > 0, "{} has no fanbase", club.name);
+            assert!(
+                (1..=20).contains(&club.fan_loyalty),
+                "{} loyalty {}",
+                club.name,
+                club.fan_loyalty
+            );
+        }
+        let mut legacy = world.clone();
+        let target = legacy.clubs[0].clone();
+        let preserved = legacy.clubs[1].clone();
+        legacy.clubs[0].fanbase_size = 0;
+        legacy.clubs[0].fan_loyalty = 0;
+        legacy.clubs[1].fanbase_size = 12_345;
+        legacy.clubs[1].fan_loyalty = 17;
+        backfill_world_fanbases(&mut legacy);
+        let tier = legacy
+            .league(legacy.clubs[0].league_id)
+            .map(|league| league.tier)
+            .unwrap_or(2);
+        assert_eq!(
+            legacy.clubs[0].fanbase_size,
+            seed_fanbase_size(target.reputation, tier, target.stadium.capacity, target.id)
+        );
+        assert_eq!(
+            legacy.clubs[0].fan_loyalty,
+            seed_fan_loyalty(target.id, target.reputation)
+        );
+        assert_eq!(legacy.clubs[1].fanbase_size, 12_345);
+        assert_eq!(legacy.clubs[1].fan_loyalty, 17);
+        let _ = preserved;
+    }
+
+    #[test]
+    fn attendance_responds_to_form_loyalty_opponents_stakes_and_pricing() {
+        let world = generate_world(&WorldGenConfig::default());
+        let mut home = world
+            .clubs
+            .iter()
+            .min_by_key(|club| club.reputation)
+            .expect("club")
+            .clone();
+        home.stadium.capacity = 20_000;
+        home.fanbase_size = 10_000;
+        home.fan_loyalty = 10;
+        let mut away = world.clubs[0].clone();
+        away.reputation = 8;
+        let neutral = AttendanceContext::default();
+        let good = AttendanceContext {
+            performance: 0.8,
+            ..neutral
+        };
+        let poor = AttendanceContext {
+            performance: -0.8,
+            ..neutral
+        };
+        let neutral_attendance = match_attendance_for_fixture(&home, &away, 7, neutral);
+        let good_attendance = match_attendance_for_fixture(&home, &away, 7, good);
+        let poor_attendance = match_attendance_for_fixture(&home, &away, 7, poor);
+        assert!(good_attendance > neutral_attendance);
+        assert!(poor_attendance < neutral_attendance);
+
+        let mut loyal = home.clone();
+        loyal.fan_loyalty = 20;
+        let mut fickle = home.clone();
+        fickle.fan_loyalty = 1;
+        assert!(
+            form_position_attendance_multiplier(20, -1.0)
+                > form_position_attendance_multiplier(1, -1.0)
+        );
+        assert!(
+            match_attendance_for_fixture(&loyal, &away, 7, poor)
+                > match_attendance_for_fixture(&fickle, &away, 7, poor)
+        );
+
+        let mut big_away = away.clone();
+        big_away.reputation = 20;
+        let mut small_away = away.clone();
+        small_away.reputation = 2;
+        assert!(
+            match_attendance_for_fixture(&home, &big_away, 7, neutral)
+                > match_attendance_for_fixture(&home, &small_away, 7, neutral)
+        );
+
+        let stakes = AttendanceContext {
+            stakes_multiplier: 1.2,
+            ..neutral
+        };
+        assert!(match_attendance_for_fixture(&home, &away, 7, stakes) > neutral_attendance);
+
+        let low = match_attendance_for_fixture(
+            &home,
+            &away,
+            7,
+            AttendanceContext {
+                policy: TicketPricingPolicy::Low,
+                ..neutral
+            },
+        );
+        let premium = match_attendance_for_fixture(
+            &home,
+            &away,
+            7,
+            AttendanceContext {
+                policy: TicketPricingPolicy::Premium,
+                ..neutral
+            },
+        );
+        assert!(low > neutral_attendance);
+        assert!(premium < neutral_attendance);
+
+        let mut full = home.clone();
+        full.stadium.capacity = 100;
+        full.fanbase_size = 100_000;
+        assert!(match_attendance_for_fixture(&full, &away, 7, good) <= full.stadium.capacity);
+
+        let (neutral_gate) = match_gate_income_for_fixture(&home, &away, 7, neutral).1;
+        let good_gate = match_gate_income_for_fixture(&home, &away, 7, good).1;
+        let poor_gate = match_gate_income_for_fixture(&home, &away, 7, poor).1;
+        let stakes_gate = match_gate_income_for_fixture(&home, &away, 7, stakes).1;
+        assert!(good_gate > neutral_gate);
+        assert!(poor_gate < neutral_gate);
+        assert!(stakes_gate > neutral_gate);
+    }
+
+    #[test]
+    fn fanbase_gate_receipts_stay_normalised_near_the_legacy_baseline() {
+        let world = generate_world(&WorldGenConfig::default());
+        let mut new_total: i64 = 0;
+        let mut legacy_total: i64 = 0;
+        for fixture in world.fixtures.iter().filter(|fixture| fixture.is_league()) {
+            let Some(home) = world.club(fixture.home_club_id) else {
+                continue;
+            };
+            let Some(away) = world.club(fixture.away_club_id) else {
+                continue;
+            };
+            let (_, gate) =
+                gate_income_for_fixture(home, away, fixture.id, TicketPricingPolicy::Standard);
+            new_total = new_total.saturating_add(gate);
+            let fill = (45.0 + f64::from(home.reputation) * 1.8 + f64::from(away.reputation) * 0.5)
+                .clamp(28.0, 100.0);
+            let hash = u64::from(fixture.id).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56;
+            let jitter = (hash % 9) as i64 - 4;
+            let fill = (fill.round() as i64 + jitter).clamp(28, 100) as u32;
+            let attendance = (u64::from(home.stadium.capacity) * u64::from(fill) / 100)
+                .min(u64::from(home.stadium.capacity)) as u32;
+            let legacy_gate =
+                i64::from(attendance) * ticket_price(home, TicketPricingPolicy::Standard);
+            legacy_total = legacy_total.saturating_add(legacy_gate);
+        }
+        assert!(legacy_total > 0);
+        let ratio = new_total as f64 / legacy_total as f64;
+        assert!(
+            (0.93..=1.07).contains(&ratio),
+            "normalised gate ratio drifted to {ratio:.3}"
         );
     }
 }

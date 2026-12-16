@@ -951,6 +951,10 @@ pub struct ClubView {
     pub average_age: f64,
     pub stadium_name: String,
     pub stadium_capacity: u32,
+    pub fanbase_size: u32,
+    pub fan_loyalty: u8,
+    pub average_attendance: f64,
+    pub capacity_fill_percent: f64,
     pub primary_color: String,
     pub secondary_color: String,
     pub badge_shape: BadgeShapeView,
@@ -1652,6 +1656,29 @@ pub fn fixtures(game: &Game, league_id: u32) -> Result<Vec<FixtureView>, String>
     Ok(fixtures)
 }
 
+/// Every current-season fixture involving the user's club across all competitions.
+pub fn club_fixtures(game: &Game) -> Vec<FixtureView> {
+    let mut fixtures: Vec<FixtureView> = game
+        .world
+        .fixtures
+        .iter()
+        .filter(|fixture| {
+            fixture.season_start_year == game.season_start_year
+                && (fixture.home_club_id == game.user_club_id
+                    || fixture.away_club_id == game.user_club_id)
+        })
+        .map(|fixture| fixture_view(game, fixture, game.world.league(fixture.league_id)))
+        .collect();
+    fixtures.sort_by(|first, second| {
+        first
+            .date_iso
+            .cmp(&second.date_iso)
+            .then_with(|| first.matchday.cmp(&second.matchday))
+            .then_with(|| first.id.cmp(&second.id))
+    });
+    fixtures
+}
+
 pub(crate) fn form_for(
     game: &Game,
     club_id: u32,
@@ -2034,6 +2061,11 @@ pub fn club_view(game: &Game, club_id: u32) -> Result<ClubView, String> {
     let total_age: u32 = players.iter().map(|player| u32::from(player.age)).sum();
     let weekly_wage_spend = players.iter().map(|player| player.wage).sum();
     let squad_value = players.iter().map(|player| player.value).sum();
+    let attendance_stats = game.club_season_stats.get(&club.id);
+    let (average_attendance, capacity_fill_percent) = attendance_stats
+        .map_or((0.0, 0.0), |stats| {
+            (stats.average_attendance(), stats.capacity_fill_percent())
+        });
     Ok(ClubView {
         id: club.id,
         name: club.name.clone(),
@@ -2060,6 +2092,10 @@ pub fn club_view(game: &Game, club_id: u32) -> Result<ClubView, String> {
         },
         stadium_name: club.stadium.name.clone(),
         stadium_capacity: club.stadium.capacity,
+        fanbase_size: club.fanbase_size,
+        fan_loyalty: club.fan_loyalty,
+        average_attendance,
+        capacity_fill_percent,
         primary_color: club.colors.primary.to_hex(),
         secondary_color: club.colors.secondary.to_hex(),
         badge_shape: club.badge_shape.into(),
@@ -2467,5 +2503,22 @@ mod tests {
             .players
             .iter()
             .all(|player| !player.identity_fit.reasons.is_empty()));
+    }
+
+    #[test]
+    fn club_view_exposes_fanbase_and_club_fixtures_cover_all_competitions() {
+        let mut game = Game::new(NewGameConfig::default()).expect("game");
+        let view = club_view(&game, game.user_club_id).expect("club view");
+        assert!(view.fanbase_size > 0);
+        assert!((1..=20).contains(&view.fan_loyalty));
+        assert_eq!(view.average_attendance, 0.0);
+        game.advance_days(140).expect("advance into cup season");
+        let fixtures = club_fixtures(&game);
+        assert!(!fixtures.is_empty());
+        assert!(fixtures.iter().all(|fixture| fixture.is_user_fixture));
+        assert!(fixtures
+            .iter()
+            .any(|fixture| fixture.competition == "league"));
+        assert!(fixtures.iter().any(|fixture| fixture.is_cup));
     }
 }

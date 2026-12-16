@@ -276,6 +276,8 @@ fn build_world(pack: &WorldPackFiles) -> Result<PreparedWorld, WorldPackError> {
                     capacity: checked_u32(club.stadium.capacity, "stadium capacity")?,
                 },
                 colors,
+                fanbase_size: 0,
+                fan_loyalty: 0,
                 badge_shape: optional_enum(
                     &club.id,
                     "badge_shape",
