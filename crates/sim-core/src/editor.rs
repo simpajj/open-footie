@@ -523,7 +523,7 @@ impl Game {
             .retain(|negotiation| negotiation.player_id != request.player_id);
 
         if let Some((to_club_id, to_club_name, _)) = &to_club {
-            self.transfer_history.push(TransferRecord {
+            let record = TransferRecord {
                 player_id: player.id,
                 player_name: player.name.clone(),
                 age: player.age,
@@ -547,7 +547,9 @@ impl Game {
                     TransferKind::Paid
                 },
                 was_listed,
-            });
+            };
+            self.transfer_history.push(record.clone());
+            self.record_transfer_club_records(&record);
         }
         if let Some((to_club_id, _, _)) = &to_club {
             self.record_player_transfer_stint(request.player_id, *to_club_id, request.fee);

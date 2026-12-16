@@ -4,6 +4,7 @@ import { commands } from "../bindings";
 import { ClubBadge } from "../components/ClubBadge";
 import { ClubKit } from "../components/ClubKit";
 import {
+  Badge,
   ConditionBar,
   ErrorBlock,
   FormPills,
@@ -300,6 +301,30 @@ export function PreMatchScreen({
             <p className="text-[12px] tabnum text-faint">
               {formatDate(preview.dateIso)} · {preview.venue}
             </p>
+            {preview.stakes.length > 0 ? (
+              <div className="mt-0.5 flex max-w-[360px] flex-col items-center gap-1">
+                <div className="flex flex-wrap items-center justify-center gap-1">
+                  {preview.stakes.slice(0, 2).map((stake) => (
+                    <Badge
+                      key={stake.kind}
+                      tone={
+                        stake.kind === "derby" || stake.kind === "rivalry"
+                          ? "amber"
+                          : stake.kind === "title_six_pointer" || stake.kind === "promotion_battle"
+                            ? "emerald"
+                            : stake.kind === "relegation_six_pointer"
+                              ? "red"
+                              : "sky"
+                      }
+                      className="h-[19px] px-1.5 text-[11px] uppercase tracking-[0.06em]"
+                    >
+                      {stake.label}
+                    </Badge>
+                  ))}
+                </div>
+                <p className="text-[12px] leading-snug text-muted">{preview.stakes[0].note}</p>
+              </div>
+            ) : null}
           </div>
           <PreviewTeamHeader
             side={preview.away}

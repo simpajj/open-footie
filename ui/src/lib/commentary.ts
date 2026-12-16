@@ -77,6 +77,7 @@ export function commentaryFor(
   event: LiveEvent,
   home: LiveTeam,
   away: LiveTeam,
+  rivalryKind?: string | null,
 ): CommentaryLine {
   const side = event.side === "home" ? home : event.side === "away" ? away : null;
   const seed = event.id * 31 + event.minute * 7;
@@ -89,16 +90,27 @@ export function commentaryFor(
 
   switch (event.kind) {
     case "kick_off":
+      const derbyLine =
+        rivalryKind === "derby"
+          ? "Derby day! The crowd is roaring and every challenge matters."
+          : rivalryKind === "rivalry"
+            ? "Old rivals meet again — the atmosphere is crackling."
+            : null;
       return {
         tone: "whistle",
         label: event.minute === 0 ? "KICK-OFF" : "SECOND HALF",
         text:
           event.minute === 0
-            ? pick(seed, [
-                `The whistle goes and ${team} get us under way.`,
-                `Kick-off! The ground is packed and the noise is enormous.`,
-                `We are off. ${team} knock it around and settle early.`,
-              ])
+            ? derbyLine
+              ? pick(seed, [
+                  derbyLine,
+                  `Derby day! ${team} get us under way in a cauldron of noise.`,
+                ])
+              : pick(seed, [
+                  `The whistle goes and ${team} get us under way.`,
+                  `Kick-off! The ground is packed and the noise is enormous.`,
+                  `We are off. ${team} knock it around and settle early.`,
+                ])
             : pick(seed, [
                 "Second half under way. No time to catch your breath.",
                 "The teams are back out and we go again.",
@@ -321,10 +333,16 @@ export function commentaryFor(
                     `It's in! ${actor} sends the crowd into raptures!`,
                     `${actor} buries it! What a moment for ${team}!`,
                   ]);
+      const rivalrySuffix =
+        rivalryKind === "derby"
+          ? " The derby crowd erupts!"
+          : rivalryKind === "rivalry"
+            ? " The old rivalry ignites!"
+            : "";
       return {
         tone: "goal",
         label: "GOAL",
-        text: `${goalText}${assist} It is ${score}.`,
+        text: `${goalText}${assist} It is ${score}.${rivalrySuffix}`,
       };
     }
     case "woodwork":
@@ -377,12 +395,19 @@ export function commentaryFor(
           `${actor} makes way. ${partner ?? "The substitute"} gets his chance.`,
         ]),
       };
-    case "full_time":
+    case "full_time": {
+      const rivalrySuffix =
+        rivalryKind === "derby"
+          ? " Derby bragging rights are settled."
+          : rivalryKind === "rivalry"
+            ? " The rivalry adds another chapter."
+            : "";
       return {
         tone: "whistle",
         label: "FULL TIME",
-        text: `Full time: ${home.name} ${event.scoreHome ?? 0}–${event.scoreAway ?? 0} ${away.name}.`,
+        text: `Full time: ${home.name} ${event.scoreHome ?? 0}–${event.scoreAway ?? 0} ${away.name}.${rivalrySuffix}`,
       };
+    }
     default:
       return { tone: "info", text: `${actor} is involved for ${team}.` };
   }

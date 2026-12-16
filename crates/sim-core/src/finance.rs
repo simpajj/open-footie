@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::world::RivalryKind;
 use crate::{Club, ClubId, Game, GameDate, LeagueId, World};
 
 /// Manager-controlled ticket pricing policy.
@@ -529,6 +530,30 @@ pub fn gate_income_for_fixture(
     let attendance = attendance_for_fixture(home, away, fixture_id, policy);
     let price = ticket_price(home, policy);
     (attendance, i64::from(attendance).saturating_mul(price))
+}
+
+/// Derby and rivalry atmosphere lift applied to reported attendance only.
+/// Gate income and match probabilities deliberately keep the baseline model.
+pub fn rivalry_attendance_multiplier(kind: RivalryKind) -> f64 {
+    match kind {
+        RivalryKind::Derby => 1.12,
+        RivalryKind::Rivalry => 1.08,
+    }
+}
+
+/// Apply the +8-12% derby bump to a reported attendance, capped at capacity.
+pub fn apply_rivalry_attendance_bump(
+    capacity: u32,
+    attendance: u32,
+    rivalry: Option<RivalryKind>,
+) -> u32 {
+    let Some(kind) = rivalry else {
+        return attendance.min(capacity);
+    };
+    let bumped = (f64::from(attendance) * rivalry_attendance_multiplier(kind))
+        .round()
+        .max(f64::from(attendance) + 1.0) as u32;
+    bumped.min(capacity)
 }
 
 /// End-of-season league position prize money. Every place higher pays more.
@@ -1293,5 +1318,60 @@ mod tests {
         assert!(snapshot.actual.facility_upkeep > 0);
         assert!(snapshot.actual.operations > 0);
         assert!(snapshot.actual.commercial > 0);
+    }
+
+    #[test]
+    fn rivalry_attendance_bump_is_capped_and_never_touches_gate_income() {
+        assert_eq!(apply_rivalry_attendance_bump(10_000, 5_000, None), 5_000);
+        let derby = apply_rivalry_attendance_bump(10_000, 5_000, Some(RivalryKind::Derby));
+        let rivalry = apply_rivalry_attendance_bump(10_000, 5_000, Some(RivalryKind::Rivalry));
+        assert_eq!(derby, 5_600);
+        assert_eq!(rivalry, 5_400);
+        assert_eq!(
+            apply_rivalry_attendance_bump(5_000, 4_950, Some(RivalryKind::Derby)),
+            5_000
+        );
+        let home = crate::Club {
+            id: 1,
+            nation_id: 1,
+            league_id: 1,
+            name: "Home".to_string(),
+            short_name: "HOM".to_string(),
+            reputation: 12,
+            balance: 0,
+            wage_budget: 1,
+            stadium: crate::Stadium {
+                name: "Ground".to_string(),
+                capacity: 10_000,
+            },
+            colors: crate::ClubColors {
+                primary: crate::Color::rgb(0, 0, 0),
+                secondary: crate::Color::rgb(255, 255, 255),
+            },
+            badge_shape: Default::default(),
+            badge_pattern: Default::default(),
+            badge_motif: Default::default(),
+            home_kit_pattern: Default::default(),
+            away_primary_color: Default::default(),
+            away_secondary_color: Default::default(),
+            away_kit_pattern: Default::default(),
+            badge_established: None,
+            badge_text: None,
+            identity: None,
+        };
+        let away = crate::Club {
+            id: 2,
+            ..home.clone()
+        };
+        let (attendance, gate) =
+            gate_income_for_fixture(&home, &away, 7, TicketPricingPolicy::Standard);
+        assert_eq!(
+            attendance,
+            attendance_for_fixture(&home, &away, 7, TicketPricingPolicy::Standard)
+        );
+        assert_eq!(
+            gate,
+            i64::from(attendance) * ticket_price(&home, TicketPricingPolicy::Standard)
+        );
     }
 }

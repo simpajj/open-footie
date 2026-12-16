@@ -347,6 +347,9 @@ pub struct FixtureView {
     pub stage_label: Option<String>,
     pub home_penalties: Option<u8>,
     pub away_penalties: Option<u8>,
+    /// `derby` or `rivalry` when the two clubs are seeded rivals.
+    #[serde(default)]
+    pub rivalry_kind: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -533,6 +536,95 @@ pub struct CupsView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct ClubScorerRecordView {
+    pub player_id: Option<u32>,
+    pub player_name: String,
+    pub goals: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClubAppearanceRecordView {
+    pub player_id: Option<u32>,
+    pub player_name: String,
+    pub apps: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClubSeasonGoalRecordView {
+    pub player_id: Option<u32>,
+    pub player_name: String,
+    pub goals: u32,
+    pub season: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClubTransferRecordView {
+    pub player_id: Option<u32>,
+    pub player_name: String,
+    pub fee: i64,
+    pub season: String,
+    pub counterparty_club_id: Option<u32>,
+    pub counterparty_club_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClubMatchRecordView {
+    pub scoreline: String,
+    pub goals_for: u8,
+    pub goals_against: u8,
+    pub opponent_club_id: u32,
+    pub opponent_name: String,
+    pub competition: String,
+    pub date: String,
+    pub date_iso: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClubLeagueFinishView {
+    pub tier: u8,
+    pub position: u16,
+    pub season: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClubTrophyCountView {
+    pub league_titles: u32,
+    pub domestic_cups: u32,
+    pub continental_cups: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClubRecordsView {
+    pub top_scorer: Option<ClubScorerRecordView>,
+    pub appearance_leader: Option<ClubAppearanceRecordView>,
+    pub most_goals_in_season: Option<ClubSeasonGoalRecordView>,
+    pub record_transfer_paid: Option<ClubTransferRecordView>,
+    pub record_transfer_received: Option<ClubTransferRecordView>,
+    pub biggest_win: Option<ClubMatchRecordView>,
+    pub heaviest_defeat: Option<ClubMatchRecordView>,
+    pub highest_league_finish: Option<ClubLeagueFinishView>,
+    pub trophies: ClubTrophyCountView,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClubRivalView {
+    pub club_id: u32,
+    pub name: String,
+    pub short_name: String,
+    /// `derby` or `rivalry`.
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct ClubView {
     pub id: u32,
     pub name: String,
@@ -563,6 +655,8 @@ pub struct ClubView {
     pub badge_text: Option<String>,
     pub is_user_club: bool,
     pub identity: ClubIdentitySummaryView,
+    pub records: ClubRecordsView,
+    pub rivals: Vec<ClubRivalView>,
     pub players: Vec<PlayerSummaryView>,
 }
 
@@ -1080,6 +1174,10 @@ fn fixture_view(game: &Game, fixture: &Fixture, league: Option<&League>) -> Fixt
         played: score.is_some(),
         is_user_fixture: fixture.home_club_id == game.user_club_id
             || fixture.away_club_id == game.user_club_id,
+        rivalry_kind: game
+            .world
+            .rivalry_between(fixture.home_club_id, fixture.away_club_id)
+            .map(|rivalry| rivalry.kind.code().to_string()),
     }
 }
 
@@ -1374,6 +1472,95 @@ pub fn match_report(game: &Game, fixture_id: u32) -> Result<MatchReportView, Str
     })
 }
 
+fn existing_player_id(game: &Game, player_id: u32) -> Option<u32> {
+    game.world.player(player_id).map(|player| player.id)
+}
+
+fn club_records_view(game: &Game, records: &sim_core::ClubRecords) -> ClubRecordsView {
+    ClubRecordsView {
+        top_scorer: records
+            .top_scorer
+            .as_ref()
+            .map(|record| ClubScorerRecordView {
+                player_id: existing_player_id(game, record.player_id),
+                player_name: record.player_name.clone(),
+                goals: record.goals,
+            }),
+        appearance_leader: records.appearance_leader.as_ref().map(|record| {
+            ClubAppearanceRecordView {
+                player_id: existing_player_id(game, record.player_id),
+                player_name: record.player_name.clone(),
+                apps: record.apps,
+            }
+        }),
+        most_goals_in_season: records.most_goals_in_season.as_ref().map(|record| {
+            ClubSeasonGoalRecordView {
+                player_id: existing_player_id(game, record.player_id),
+                player_name: record.player_name.clone(),
+                goals: record.goals,
+                season: record.season.clone(),
+            }
+        }),
+        record_transfer_paid: records.record_transfer_paid.as_ref().map(|record| {
+            ClubTransferRecordView {
+                player_id: record
+                    .player_id
+                    .and_then(|player_id| existing_player_id(game, player_id)),
+                player_name: record.player_name.clone(),
+                fee: record.fee,
+                season: record.season.clone(),
+                counterparty_club_id: record.counterparty_club_id,
+                counterparty_club_name: record.counterparty_club_name.clone(),
+            }
+        }),
+        record_transfer_received: records.record_transfer_received.as_ref().map(|record| {
+            ClubTransferRecordView {
+                player_id: record
+                    .player_id
+                    .and_then(|player_id| existing_player_id(game, player_id)),
+                player_name: record.player_name.clone(),
+                fee: record.fee,
+                season: record.season.clone(),
+                counterparty_club_id: record.counterparty_club_id,
+                counterparty_club_name: record.counterparty_club_name.clone(),
+            }
+        }),
+        biggest_win: records
+            .biggest_win
+            .as_ref()
+            .map(|record| club_match_record_view(record)),
+        heaviest_defeat: records
+            .heaviest_defeat
+            .as_ref()
+            .map(|record| club_match_record_view(record)),
+        highest_league_finish: records.highest_league_finish.as_ref().map(|record| {
+            ClubLeagueFinishView {
+                tier: record.tier,
+                position: record.position,
+                season: record.season.clone(),
+            }
+        }),
+        trophies: ClubTrophyCountView {
+            league_titles: records.trophies.league_titles,
+            domestic_cups: records.trophies.domestic_cups,
+            continental_cups: records.trophies.continental_cups,
+        },
+    }
+}
+
+fn club_match_record_view(record: &sim_core::ClubMatchRecord) -> ClubMatchRecordView {
+    ClubMatchRecordView {
+        scoreline: record.scoreline.clone(),
+        goals_for: record.goals_for,
+        goals_against: record.goals_against,
+        opponent_club_id: record.opponent_club_id,
+        opponent_name: record.opponent_name.clone(),
+        competition: record.competition.clone(),
+        date: record.date.to_string(),
+        date_iso: record.date.to_iso(),
+    }
+}
+
 pub fn club_view(game: &Game, club_id: u32) -> Result<ClubView, String> {
     let club: &Club = game
         .world
@@ -1439,6 +1626,20 @@ pub fn club_view(game: &Game, club_id: u32) -> Result<ClubView, String> {
         badge_text: club.badge_text.clone(),
         is_user_club: club.id == game.user_club_id,
         identity: identity_dto::club_identity_summary(game, club_id),
+        records: club_records_view(game, &game.club_records_for(club_id)),
+        rivals: game
+            .world
+            .rivals_of(club_id)
+            .into_iter()
+            .filter_map(|(other_id, kind)| {
+                game.world.club(other_id).map(|other| ClubRivalView {
+                    club_id: other.id,
+                    name: other.name.clone(),
+                    short_name: other.short_name.clone(),
+                    kind: kind.code().to_string(),
+                })
+            })
+            .collect(),
         players,
     })
 }

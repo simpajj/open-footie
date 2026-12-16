@@ -274,6 +274,7 @@ pub fn generate_world_with_free_agents(config: &WorldGenConfig, free_agents: usi
         fixtures,
         staff: Vec::new(),
         facilities: Vec::new(),
+        rivalries: Vec::new(),
     };
     seed_world_support(&mut world);
     world
@@ -404,6 +405,7 @@ fn build_player(
 pub fn seed_world_support(world: &mut World) {
     crate::visual::ensure_world_visual_identities(world);
     crate::identity::ensure_world_identities(world);
+    crate::club_memory::ensure_world_rivalries(world);
     let mut rng = SplitMix64::new(world.seed ^ 0x51A7_5EED_0F1C_0FFE);
     let club_ids: Vec<ClubId> = world.clubs.iter().map(|club| club.id).collect();
     // Facilities exist on every generated or previously seeded world. Their
