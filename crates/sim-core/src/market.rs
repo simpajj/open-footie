@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::attributes::{Position, PositionGroup};
+use crate::personality::PlayerTrait;
 use crate::{Club, ClubId, GameDate, LeagueId, Player, PlayerId, World};
 
 /// Transfer windows: the summer window and the January window.
@@ -229,7 +230,12 @@ pub fn contract_demand(player: &Player, club: &Club, role: SquadRole) -> u32 {
     let value_anchor = player_value(player) as f64 / 900.0;
     let base = f64::from(player.wage).max(value_anchor).max(500.0);
     let reputation_factor = 0.80 + f64::from(club.reputation) / 50.0;
-    let demand = base * role.wage_factor() * reputation_factor;
+    let mercenary = if player.has_trait(PlayerTrait::Mercenary) {
+        1.08
+    } else {
+        1.0
+    };
+    let demand = base * role.wage_factor() * reputation_factor * mercenary;
     demand.round().clamp(500.0, 250_000.0) as u32
 }
 

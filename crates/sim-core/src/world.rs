@@ -12,6 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::attributes::{Attributes, HiddenAttributes, PlayerArchetype, Position};
 use crate::identity::ClubIdentity;
 use crate::operations::{ClubFacilities, FacilityTrack, SquadTier, Staff, StaffRole};
+use crate::personality::{validate_player_traits, PlayerTrait};
 use crate::schedule::{verify_league_schedule, ScheduleError};
 use crate::visual::{BadgeMotif, BadgePattern, BadgeShape, KitPattern};
 use crate::GameDate;
@@ -176,6 +177,12 @@ pub struct Club {
     /// world packs and legacy saves can be upgraded deterministically on load.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<ClubIdentity>,
+    /// Club captain. Defaults on legacy payloads and is backfilled on load.
+    #[serde(default)]
+    pub captain_id: Option<PlayerId>,
+    /// Vice-captain, ready to lead if the captain is unavailable.
+    #[serde(default)]
+    pub vice_captain_id: Option<PlayerId>,
 }
 
 /// A player contract and everything a manager needs to judge him at a glance.
@@ -217,6 +224,10 @@ pub struct Player {
     /// and play youth fixtures until they are promoted.
     #[serde(default)]
     pub squad_tier: SquadTier,
+    /// Visible personality traits, capped at two. Empty on legacy saves and
+    /// v1 world packs until deterministic seeding runs on load.
+    #[serde(default)]
+    pub traits: Vec<PlayerTrait>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -405,6 +416,7 @@ impl World {
             });
         }
         crate::visual::ensure_world_visual_identities(&mut pack.world);
+        crate::personality::ensure_world_personality(&mut pack.world);
         let club_reputations: HashMap<ClubId, u8> = pack
             .world
             .clubs
@@ -667,6 +679,36 @@ impl World {
                     club.id
                 )));
             }
+            if let Some(captain_id) = club.captain_id {
+                if !self
+                    .players
+                    .iter()
+                    .any(|player| player.id == captain_id && player.club_id == Some(club.id))
+                {
+                    return Err(WorldError::Invalid(format!(
+                        "club {} captain {} is not in its squad",
+                        club.id, captain_id
+                    )));
+                }
+            }
+            if let Some(vice_id) = club.vice_captain_id {
+                if club.vice_captain_id == club.captain_id {
+                    return Err(WorldError::Invalid(format!(
+                        "club {} has the same captain and vice-captain",
+                        club.id
+                    )));
+                }
+                if !self
+                    .players
+                    .iter()
+                    .any(|player| player.id == vice_id && player.club_id == Some(club.id))
+                {
+                    return Err(WorldError::Invalid(format!(
+                        "club {} vice-captain {} is not in its squad",
+                        club.id, vice_id
+                    )));
+                }
+            }
             if let Some(identity) = &club.identity {
                 identity.validate().map_err(|message| {
                     WorldError::Invalid(format!("club {} identity: {message}", club.id))
@@ -748,6 +790,9 @@ impl World {
                     player.id
                 )));
             }
+            validate_player_traits(&player.traits).map_err(|message| {
+                WorldError::Invalid(format!("player {} {message}", player.id))
+            })?;
 
             if let Some(number) = player.squad_number {
                 check_scale("player squad number", number, 1, 99)?;

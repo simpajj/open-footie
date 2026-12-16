@@ -155,6 +155,8 @@ pub(crate) fn generate_world_with_legacy_names(
                     badge_established: None,
                     badge_text: None,
                     identity: None,
+                    captain_id: None,
+                    vice_captain_id: None,
                 });
             }
         }
@@ -420,6 +422,7 @@ fn build_player(draft: PlayerDraft, rng: &mut SplitMix64) -> Player {
         contract_expires,
         archetype,
         squad_tier: SquadTier::Senior,
+        traits: Vec::new(),
     }
 }
 
@@ -726,6 +729,7 @@ fn seed_world_support_with_legacy_names(
         .iter()
         .any(|player| player.squad_tier == SquadTier::Academy);
     if has_academy || had_support {
+        crate::personality::ensure_world_personality(world);
         return;
     }
     let mut legacy_academy_names: Vec<HashSet<String>> = world
@@ -752,6 +756,7 @@ fn seed_world_support_with_legacy_names(
         .max()
         .unwrap_or(0)
         .saturating_add(1);
+    let world_seed = world.seed;
     for club_id in &club_ids {
         let Some(club) = world.club(*club_id).cloned() else {
             continue;
@@ -832,10 +837,15 @@ fn seed_world_support_with_legacy_names(
                 .expect("academy contract date is valid"),
                 archetype,
                 squad_tier: SquadTier::Academy,
+                traits: Vec::new(),
             });
+            if let Some(player) = world.players.last_mut() {
+                player.traits = crate::personality::seed_player_traits(player, world_seed);
+            }
             next_id = next_id.saturating_add(1);
         }
     }
+    crate::personality::ensure_world_personality(world);
 }
 
 fn blueprint_for_nation(
@@ -978,6 +988,7 @@ pub(crate) fn generate_youth_intake_with_legacy(
         .unwrap_or(0)
         .saturating_add(1);
     let mut added = Vec::with_capacity(total);
+    let world_seed = world.seed;
 
     for index in 0..total {
         let club = &clubs[index % clubs.len()];
@@ -1074,7 +1085,11 @@ pub(crate) fn generate_youth_intake_with_legacy(
             contract_expires,
             archetype,
             squad_tier: SquadTier::Academy,
+            traits: Vec::new(),
         });
+        if let Some(player) = world.players.last_mut() {
+            player.traits = crate::personality::seed_player_traits(player, world_seed);
+        }
         added.push(next_id);
         next_id = next_id.saturating_add(1);
     }
@@ -1232,6 +1247,7 @@ pub(crate) fn generate_emergency_player(
     let wage = (u32::from(current_ability) * 8 + rng.range_u32(300, 800)).max(500);
     let contract_expires = GameDate::new(season_start_year.saturating_add(2), 6, 30)
         .expect("emergency contract expiry is valid");
+    let world_seed = world.seed;
     world.players.push(Player {
         id,
         club_id: Some(club_id),
@@ -1257,7 +1273,11 @@ pub(crate) fn generate_emergency_player(
         contract_expires,
         archetype: PlayerArchetype::AcademyGraduate,
         squad_tier: SquadTier::Senior,
+        traits: Vec::new(),
     });
+    if let Some(player) = world.players.last_mut() {
+        player.traits = crate::personality::seed_player_traits(player, world_seed);
+    }
     Some(id)
 }
 
@@ -1346,6 +1366,8 @@ pub(crate) fn generate_free_agents_with_legacy(
         );
         let old_name = legacy_generate_name(legacy_pool, &mut legacy_used_names[nation_index], rng);
         legacy_player_names.insert(next_id, old_name);
+        let mut player = player;
+        player.traits = crate::personality::seed_player_traits(&player, world.seed);
         world.players.push(player);
         added.push(next_id);
         next_id = next_id.saturating_add(1);

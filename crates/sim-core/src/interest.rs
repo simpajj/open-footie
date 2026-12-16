@@ -18,6 +18,7 @@ use crate::identity::{
 };
 use crate::market::{player_value, SquadRole};
 use crate::operations::SquadTier;
+use crate::personality::PlayerTrait;
 use crate::scouting::estimate_wage_and_role;
 use crate::world::{Club, ClubId, Player, PlayerId, World};
 use crate::{Game, GameDate};
@@ -382,6 +383,11 @@ impl TransferInterestModel {
                         .map_or(8, |league| i32::from(league.reputation))
             });
         let reputation_gap = self.buyer_prestige - seller_prestige;
+        let mercenary = player.has_trait(PlayerTrait::Mercenary);
+        if mercenary && (reputation_gap > 0 || (self.buyer_tier == 1 && seller_tier > 1)) {
+            score += 8.0;
+            drivers.push("Mercenary ambition".to_string());
+        }
         if reputation_gap >= 0 {
             // Sideways and upward moves in reputation are rewarded modestly.
             score += 2.0 + (f64::from(reputation_gap) * 0.35).min(8.0);
@@ -398,7 +404,7 @@ impl TransferInterestModel {
                     current_role,
                     Some(SquadRole::Rotation | SquadRole::Backup | SquadRole::Prospect)
                 );
-            let penalty = if prime && !fringe {
+            let mut penalty = if prime && !fringe {
                 52.0 * f64::from(step)
             } else if prime {
                 12.0 * f64::from(step)
@@ -407,8 +413,13 @@ impl TransferInterestModel {
             } else {
                 20.0 * f64::from(step)
             };
+            if mercenary {
+                penalty *= 0.75;
+            }
             score -= penalty;
-            if prime && !fringe && penalty >= 40.0 {
+            if prime && !fringe && !mercenary && penalty >= 40.0 {
+                tier_block = Some(format!("Wants Tier {} football", seller_tier));
+            } else if prime && !fringe && mercenary && self.buyer_tier > 1 && penalty >= 40.0 {
                 tier_block = Some(format!("Wants Tier {} football", seller_tier));
             }
         } else if self.buyer_tier < seller_tier {

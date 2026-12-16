@@ -164,6 +164,12 @@ pub struct PackClub {
     /// defaults on import.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<PackClubIdentity>,
+    /// Optional club captain player slug. Omitted packs get deterministic
+    /// captains on import.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captain_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vice_captain_id: Option<String>,
 }
 
 /// Optional club identity fields on the v1 wire format.
@@ -230,6 +236,10 @@ pub struct PackPlayer {
     /// treated as a senior player and the importer seeds a fresh academy.
     #[serde(default)]
     pub squad_tier: Option<String>,
+    /// Visible personality traits. Omitted v1 packs get deterministic traits
+    /// seeded during import.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub traits: Vec<String>,
 }
 
 /// Visible attributes, all `1..=20`.
