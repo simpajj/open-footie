@@ -44,6 +44,9 @@ const KIND_LABEL: Record<InboxItem["kind"], string> = {
   identity_review: "Identity",
   sponsor_offer: "Sponsor",
   cup_roundup: "Cup",
+  club_record: "Record",
+  match_milestones: "Milestones",
+  matchday_preview: "Matchday",
 };
 
 const KIND_TONE: Record<InboxItem["kind"], "neutral" | "emerald" | "amber" | "red" | "sky" | "orange"> = {
@@ -63,6 +66,9 @@ const KIND_TONE: Record<InboxItem["kind"], "neutral" | "emerald" | "amber" | "re
   identity_review: "emerald",
   sponsor_offer: "amber",
   cup_roundup: "sky",
+  club_record: "amber",
+  match_milestones: "amber",
+  matchday_preview: "sky",
 };
 
 function categoryOf(kind: InboxItem["kind"]): Category {
@@ -71,6 +77,8 @@ function categoryOf(kind: InboxItem["kind"]): Category {
       return "board";
     case "match_report":
     case "league_roundup":
+    case "match_milestones":
+    case "matchday_preview":
       return "match";
     case "transfer_bid":
     case "transfer_news":
@@ -93,13 +101,39 @@ function categoryOf(kind: InboxItem["kind"]): Category {
       return "board";
     case "cup_roundup":
       return "match";
+    case "club_record":
+      return "board";
   }
 }
 
 function actionFor(item: InboxItem, onNavigate: Navigate) {
   const player = item.entities.find((entity) => entity.kind === "player");
   const match = item.entities.find((entity) => entity.kind === "match");
+  const club = item.entities.find((entity) => entity.kind === "club");
   const category = categoryOf(item.kind);
+  if (item.kind === "matchday_preview" && match) {
+    return {
+      label: "Open pre-match",
+      icon: CalendarIcon,
+      run: () => onNavigate({ kind: "pre_match", fixtureId: match.id }),
+    };
+  }
+  if (item.kind === "club_record") {
+    if (player) {
+      return {
+        label: "Open player profile",
+        icon: SquadIcon,
+        run: () => onNavigate({ kind: "player", playerId: player.id }),
+      };
+    }
+    if (club) {
+      return {
+        label: "Open club",
+        icon: WalletIcon,
+        run: () => onNavigate({ kind: "club", clubId: club.id }),
+      };
+    }
+  }
   if (category === "transfer") {
     return {
       label: "Open Transfer Centre",

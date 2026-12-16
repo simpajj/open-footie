@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use crate::world::RivalryKind;
 use crate::PlayerId;
 
 use super::event::{InjurySeverity, MatchEvent, StatTag, TeamSide};
@@ -17,6 +18,7 @@ pub struct Commentary {
     home_name: String,
     away_name: String,
     player_names: HashMap<PlayerId, String>,
+    rivalry: Option<RivalryKind>,
 }
 
 impl Commentary {
@@ -29,7 +31,24 @@ impl Commentary {
             home_name: home.name.clone(),
             away_name: away.name.clone(),
             player_names,
+            rivalry: None,
         }
+    }
+
+    /// Attach seeded rivalry flavour lines without changing simulation events.
+    pub fn with_rivalry(mut self, rivalry: RivalryKind) -> Self {
+        self.rivalry = Some(rivalry);
+        self
+    }
+
+    pub fn from_teams_with_rivalry(
+        home: &MatchTeam,
+        away: &MatchTeam,
+        rivalry: Option<RivalryKind>,
+    ) -> Self {
+        let mut commentary = Self::from_teams(home, away);
+        commentary.rivalry = rivalry;
+        commentary
     }
 
     pub fn describe_all(&self, events: &[MatchEvent]) -> Vec<String> {
@@ -41,10 +60,19 @@ impl Commentary {
         match event {
             MatchEvent::KickOff { .. } => {
                 if minute == 0 {
-                    format!(
-                        "[{minute}'] We are under way: {} get us started.",
-                        self.team(event.side())
-                    )
+                    if let Some(rivalry) = self.rivalry {
+                        format!(
+                            "[{minute}'] {} day — {} and {} get us under way.",
+                            rivalry.label(),
+                            self.home_name,
+                            self.away_name
+                        )
+                    } else {
+                        format!(
+                            "[{minute}'] We are under way: {} get us started.",
+                            self.team(event.side())
+                        )
+                    }
                 } else {
                     format!("[{minute}'] The second half is under way.")
                 }
@@ -137,6 +165,12 @@ impl Commentary {
                     line.push_str(&format!(" Assisted by {}.", self.player(*assist)));
                 }
                 line.push_str(&format!(" It is {}-{}.", score.0, score.1));
+                if let Some(rivalry) = self.rivalry {
+                    line.push_str(&format!(
+                        " The {} crowd erupts.",
+                        rivalry.label().to_lowercase()
+                    ));
+                }
                 line
             }
             MatchEvent::Woodwork { shooter, .. } => {
@@ -176,10 +210,19 @@ impl Commentary {
                 home_goals,
                 away_goals,
                 ..
-            } => format!(
-                "[{minute}'] Full time: {} {}–{} {}.",
-                self.home_name, home_goals, away_goals, self.away_name
-            ),
+            } => {
+                let mut line = format!(
+                    "[{minute}'] Full time: {} {}–{} {}.",
+                    self.home_name, home_goals, away_goals, self.away_name
+                );
+                if let Some(rivalry) = self.rivalry {
+                    line.push_str(&format!(
+                        " Bragging rights in the {} go to the stronger side.",
+                        rivalry.label().to_lowercase()
+                    ));
+                }
+                line
+            }
         }
     }
 
@@ -210,6 +253,20 @@ mod tests {
 
     fn team(club_id: u32, name: &str) -> MatchTeam {
         MatchTeam::uniform(club_id, name, 12, Tactics::default())
+    }
+
+    #[test]
+    fn derby_commentary_adds_flavour_without_changing_events() {
+        let home = team(1, "Ashford");
+        let away = team(2, "Bramley");
+        let ordinary = Commentary::from_teams(&home, &away);
+        let derby = Commentary::from_teams_with_rivalry(&home, &away, Some(RivalryKind::Derby));
+        let report = simulate_match(MatchConfig::new(21, home, away)).expect("match");
+        let plain_lines = ordinary.describe_all(&report.events);
+        let derby_lines = derby.describe_all(&report.events);
+        assert_eq!(plain_lines.len(), derby_lines.len());
+        assert!(derby_lines.iter().any(|line| line.contains("Derby")));
+        assert_ne!(plain_lines[0], derby_lines[0]);
     }
 
     #[test]

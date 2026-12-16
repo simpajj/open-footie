@@ -34,6 +34,9 @@ pub enum InboxKind {
     IdentityReview,
     SponsorOffer,
     CupRoundup,
+    ClubRecord,
+    MatchMilestones,
+    MatchdayPreview,
 }
 
 /// Which screen an entity id belongs to.

@@ -16,6 +16,10 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::attributes::{PlayerArchetype, PositionGroup};
+use crate::club_memory::{
+    detect_player_milestones, ensure_world_rivalries, match_stakes, ClubRecordChange, ClubRecords,
+    PlayerClubTotal, PlayerMilestone, PlayerMilestoneKind,
+};
 use crate::identity::{
     build_match_identity_pulse, default_formation_for_club, evaluate_identity_fit_with_baseline,
     legacy_ai_axes, legacy_ai_identity_fit_tier, legacy_measure_match_axes, season_style_profile,
@@ -53,6 +57,7 @@ use crate::stats::{
     PlayerCareerHonor, PlayerCareerSeason, PlayerMatchRating, PlayerSeasonStats, TopScorer,
 };
 use crate::visual::{derive_club_visual_identity, ClubVisualIdentity};
+use crate::world::RivalryKind;
 use crate::{
     Club, ClubId, Fixture, FixtureId, GameDate, LeagueId, MatchResult, Player, PlayerId, Season,
     SeasonPhase, World, WorldGenConfig,
@@ -271,6 +276,10 @@ pub struct LiveMatchSetup {
     pub away_visual: ClubVisualIdentity,
     pub user_side: TeamSide,
     pub config: MatchConfig,
+    /// Seeded rivalry between the two clubs, if any.
+    pub rivalry_kind: Option<RivalryKind>,
+    /// Managed-club players' cumulative goals before kick-off, for live milestone notes.
+    pub user_goal_totals: BTreeMap<PlayerId, u32>,
 }
 
 /// An injury that keeps a player out for a number of days.
@@ -567,6 +576,15 @@ pub struct Game {
     /// Season-level club match totals used by the Club Stats table.
     #[serde(default)]
     pub club_season_stats: BTreeMap<ClubId, ClubSeasonStats>,
+    /// Per-club all-time records and honours.
+    #[serde(default)]
+    pub club_records: BTreeMap<ClubId, ClubRecords>,
+    /// Cumulative player appearances and goals per club.
+    #[serde(default)]
+    pub player_club_totals: BTreeMap<ClubId, BTreeMap<PlayerId, PlayerClubTotal>>,
+    /// Last pending user fixture announced by a matchday preview story.
+    #[serde(default)]
+    pub last_matchday_preview_fixture: Option<FixtureId>,
     /// Facility cash spent this season, captured in the economy report.
     #[serde(default)]
     pub season_facility_investment: i64,
@@ -717,12 +735,16 @@ impl Game {
             player_season_stints: BTreeMap::new(),
             player_honors: BTreeMap::new(),
             club_season_stats: BTreeMap::new(),
+            club_records: BTreeMap::new(),
+            player_club_totals: BTreeMap::new(),
+            last_matchday_preview_fixture: None,
             season_facility_investment: 0,
             season_facility_upkeep: 0,
             finance: crate::finance::FinanceState::default(),
             cups: crate::cup::CupState::default(),
             rng: SplitMix64::new(seed ^ 0xC0DE_CAFE_1234_5678),
         };
+        game.ensure_club_memory();
         game.initialize_finance_and_cups();
         game.finance.ledger_tracking_initialized = true;
         if game.finance.sponsor_offers.is_some() {
@@ -962,6 +984,8 @@ impl Game {
     /// upgrade identity data when loading saves written before calibration.
     pub fn ensure_support_data(&mut self) {
         crate::generator::seed_world_support(&mut self.world);
+        ensure_world_rivalries(&mut self.world);
+        self.ensure_club_memory();
         self.initialize_finance_and_cups();
         crate::finance::backfill_legacy_ledgers(self);
         let max_report_id = self
@@ -1004,6 +1028,273 @@ impl Game {
                         "Legacy pulse — recorded before intent/outcome tracking.".to_string();
                 }
             }
+        }
+    }
+
+    // ----- Club records, rivalries, and memory -----------------------------
+
+    /// Seed rivalries and rebuild record books for legacy saves on load.
+    /// Idempotent: a save that already carries record data is left untouched
+    /// apart from filling missing club keys.
+    pub fn ensure_club_memory(&mut self) {
+        ensure_world_rivalries(&mut self.world);
+        let club_ids: Vec<ClubId> = self.world.clubs.iter().map(|club| club.id).collect();
+        if self.player_club_totals.is_empty() {
+            let mut totals = BTreeMap::new();
+            {
+                let world = &self.world;
+                crate::club_memory::backfill_player_totals(
+                    &mut totals,
+                    &self.player_career_history,
+                    &self.player_season_stints,
+                    &self.player_stats,
+                    self.season_start_year,
+                    |player_id| {
+                        world.player(player_id).map_or_else(
+                            || format!("Player {player_id}"),
+                            |player| player.name.clone(),
+                        )
+                    },
+                );
+            }
+            self.player_club_totals = totals;
+        }
+        if self.club_records.is_empty() {
+            let season_label = self.season_label();
+            let current_year = self.season_start_year;
+            let mut records: BTreeMap<ClubId, ClubRecords> = club_ids
+                .iter()
+                .map(|club_id| (*club_id, ClubRecords::default()))
+                .collect();
+
+            for (club_id, players) in &self.player_club_totals {
+                let Some(record) = records.get_mut(club_id) else {
+                    continue;
+                };
+                for total in players.values() {
+                    record.record_appearance(
+                        *club_id,
+                        total.player_id,
+                        &total.player_name,
+                        total.apps,
+                    );
+                    record.record_goal_total(
+                        *club_id,
+                        total.player_id,
+                        &total.player_name,
+                        total.goals,
+                    );
+                }
+            }
+
+            let mut season_rows: Vec<(ClubId, PlayerId, String, u32)> = Vec::new();
+            for (player_id, rows) in &self.player_career_history {
+                for row in rows {
+                    if let Some(club_id) = row.club_id {
+                        if row.goals > 0 {
+                            season_rows.push((
+                                club_id,
+                                *player_id,
+                                row.season.clone(),
+                                u32::from(row.goals),
+                            ));
+                        }
+                    }
+                }
+            }
+            for (player_id, stints) in &self.player_season_stints {
+                let has_current_history =
+                    self.player_career_history
+                        .get(player_id)
+                        .is_some_and(|rows| {
+                            rows.iter().any(|row| row.season_start_year == current_year)
+                        });
+                if has_current_history {
+                    continue;
+                }
+                let current_stints: Vec<_> = stints
+                    .iter()
+                    .filter(|row| row.season_start_year == current_year)
+                    .collect();
+                if !current_stints.is_empty() {
+                    for row in current_stints {
+                        if let Some(club_id) = row.club_id {
+                            if row.goals > 0 {
+                                season_rows.push((
+                                    club_id,
+                                    *player_id,
+                                    row.season.clone(),
+                                    u32::from(row.goals),
+                                ));
+                            }
+                        }
+                    }
+                } else if let Some(stats) = self.player_stats.get(player_id) {
+                    if let Some(club_id) = stats.club_id {
+                        if stats.goals > 0 {
+                            season_rows.push((
+                                club_id,
+                                *player_id,
+                                season_label.clone(),
+                                u32::from(stats.goals),
+                            ));
+                        }
+                    }
+                }
+            }
+            for (player_id, stats) in &self.player_stats {
+                let has_current_history =
+                    self.player_career_history
+                        .get(player_id)
+                        .is_some_and(|rows| {
+                            rows.iter().any(|row| row.season_start_year == current_year)
+                        });
+                let has_stint = self
+                    .player_season_stints
+                    .get(player_id)
+                    .is_some_and(|rows| {
+                        rows.iter().any(|row| row.season_start_year == current_year)
+                    });
+                if has_current_history || has_stint {
+                    continue;
+                }
+                if let Some(club_id) = stats.club_id {
+                    if stats.goals > 0 {
+                        season_rows.push((
+                            club_id,
+                            *player_id,
+                            season_label.clone(),
+                            u32::from(stats.goals),
+                        ));
+                    }
+                }
+            }
+            for (club_id, player_id, season, goals) in season_rows {
+                let name = self.player_name(player_id);
+                if let Some(record) = records.get_mut(&club_id) {
+                    record.record_season_goals(club_id, player_id, &name, goals, &season);
+                }
+            }
+
+            for transfer in &self.transfer_history {
+                if transfer.fee <= 0 {
+                    continue;
+                }
+                let season = Season::new(transfer.season_start_year).label();
+                if let Some(record) = records.get_mut(&transfer.to_club_id) {
+                    record.record_transfer_paid(
+                        transfer.to_club_id,
+                        transfer.player_id,
+                        &transfer.player_name,
+                        transfer.fee,
+                        &season,
+                        transfer.from_club_id,
+                        &transfer.from_club_name,
+                    );
+                }
+                if let Some(from_club_id) = transfer.from_club_id {
+                    if let Some(record) = records.get_mut(&from_club_id) {
+                        record.record_transfer_received(
+                            from_club_id,
+                            transfer.player_id,
+                            &transfer.player_name,
+                            transfer.fee,
+                            &season,
+                            Some(transfer.to_club_id),
+                            &transfer.to_club_name,
+                        );
+                    }
+                }
+            }
+
+            let fixtures: Vec<Fixture> = self
+                .world
+                .fixtures
+                .iter()
+                .filter(|fixture| fixture.result.is_some())
+                .cloned()
+                .collect();
+            for fixture in fixtures {
+                let Some(result) = fixture.result else {
+                    continue;
+                };
+                let competition = self.fixture_competition_label(&fixture);
+                let home_name = self.club_name(fixture.home_club_id);
+                let away_name = self.club_name(fixture.away_club_id);
+                if let Some(record) = records.get_mut(&fixture.home_club_id) {
+                    record.record_match_result(
+                        fixture.home_club_id,
+                        fixture.away_club_id,
+                        &away_name,
+                        result.home_goals,
+                        result.away_goals,
+                        &competition,
+                        fixture.date,
+                        Some(fixture.id),
+                    );
+                }
+                if let Some(record) = records.get_mut(&fixture.away_club_id) {
+                    record.record_match_result(
+                        fixture.away_club_id,
+                        fixture.home_club_id,
+                        &home_name,
+                        result.away_goals,
+                        result.home_goals,
+                        &competition,
+                        fixture.date,
+                        Some(fixture.id),
+                    );
+                }
+            }
+
+            let current_played = self.world.fixtures.iter().any(|fixture| {
+                fixture.season_start_year == current_year && fixture.result.is_some()
+            });
+            if current_played {
+                let table_rows: Vec<(ClubId, u8, u16, String)> = self
+                    .tables
+                    .iter()
+                    .flat_map(|(league_id, table)| {
+                        let tier = self
+                            .world
+                            .league(*league_id)
+                            .map_or(0, |league| league.tier);
+                        table
+                            .rows
+                            .iter()
+                            .map(move |row| {
+                                (row.club_id, tier, row.position, table.season_label.clone())
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .collect();
+                for (club_id, tier, position, season) in table_rows {
+                    if let Some(record) = records.get_mut(&club_id) {
+                        record.record_league_finish(club_id, tier, position, &season);
+                    }
+                }
+            }
+            self.club_records = records;
+        } else {
+            for club_id in club_ids {
+                self.club_records.entry(club_id).or_default();
+            }
+        }
+    }
+
+    /// Record book for any club, defaulting to an empty book when not seeded.
+    pub fn club_records_for(&self, club_id: ClubId) -> ClubRecords {
+        self.club_records.get(&club_id).cloned().unwrap_or_default()
+    }
+
+    fn fixture_competition_label(&self, fixture: &Fixture) -> String {
+        match fixture.competition {
+            crate::FixtureCompetition::League => self
+                .world
+                .league(fixture.league_id)
+                .map_or_else(|| "League".to_string(), |league| league.name.clone()),
+            crate::FixtureCompetition::DomesticCup => self.cup_descriptor(fixture).0,
+            crate::FixtureCompetition::ContinentalCup => self.cup_descriptor(fixture).0,
         }
     }
 
@@ -2226,7 +2517,7 @@ impl Game {
                 ));
             }
         }
-        self.complete_transfer(
+        let (_, record_changes) = self.complete_transfer(
             negotiation.player_id,
             self.user_club_id,
             terms.fee,
@@ -2261,6 +2552,7 @@ impl Game {
                 negotiation.player_name,
             )],
         );
+        self.add_record_changes(&record_changes, &mut report);
         Ok(())
     }
 
@@ -2330,7 +2622,7 @@ impl Game {
             CareerError::InvalidState("the bidding club has disappeared".to_string())
         })?;
         let wage = contract_demand(player, buyer, role);
-        self.complete_transfer(
+        let (_, record_changes) = self.complete_transfer(
             offer.player_id,
             offer.from_club_id,
             offer.fee,
@@ -2357,6 +2649,7 @@ impl Game {
                 InboxEntity::club(offer.from_club_id, self.club_name(offer.from_club_id)),
             ],
         );
+        self.add_record_changes(&record_changes, &mut report);
         Ok(true)
     }
 
@@ -2472,6 +2765,20 @@ impl Game {
         let home_visual = visual(home_club);
         let away_visual = visual(away_club);
 
+        let rivalry_kind = self
+            .world
+            .rivalry_between(fixture.home_club_id, fixture.away_club_id)
+            .map(|rivalry| rivalry.kind);
+        let user_goal_totals = self
+            .player_club_totals
+            .get(&self.user_club_id)
+            .map(|players| {
+                players
+                    .iter()
+                    .map(|(player_id, total)| (*player_id, total.goals))
+                    .collect()
+            })
+            .unwrap_or_default();
         Ok(LiveMatchSetup {
             fixture_id: fixture.id,
             league_id: fixture.league_id,
@@ -2497,6 +2804,8 @@ impl Game {
             away_visual,
             user_side,
             config: MatchConfig::new(seed, home_team, away_team).with_knockout(fixture.is_cup()),
+            rivalry_kind,
+            user_goal_totals,
         })
     }
 
@@ -2731,6 +3040,9 @@ impl Game {
             self.maybe_training_injury(&mut report);
         }
         crate::cup::progress_after_day(self, &mut report);
+        if deferred_user_match {
+            self.maybe_push_matchday_preview(&mut report);
+        }
 
         self.maybe_identity_midseason_note(&mut report);
 
@@ -2808,18 +3120,24 @@ impl Game {
             .map(|played| (played.fixture_id, played.report.clone()));
 
         let mut user_ratings: Option<Vec<PlayerMatchRating>> = None;
+        let mut user_milestones: Vec<PlayerMilestone> = Vec::new();
+        let mut user_record_changes: Vec<ClubRecordChange> = Vec::new();
         for played in background {
-            self.commit_match(played, &player_index, report)?;
+            let _ = self.commit_match(played, &player_index, report)?;
         }
         if let Some(played) = user_played {
-            let ratings = self.commit_match(played, &player_index, report)?;
-            user_ratings = Some(ratings);
+            let outcome = self.commit_match(played, &player_index, report)?;
+            user_ratings = Some(outcome.ratings);
+            user_milestones = outcome.milestones;
+            user_record_changes = outcome.record_changes;
         }
 
         if let Some((fixture_id, match_report)) = user_news {
             if let (Some(ratings), Some(summary)) = (user_ratings, self.match_summary(fixture_id)) {
                 report.user_match = Some(summary.clone());
                 self.add_user_match_report(fixture_id, &match_report, &ratings, &summary, report);
+                self.add_match_milestones(&user_milestones, &summary, report);
+                self.add_record_changes(&user_record_changes, report);
                 if self
                     .world
                     .fixtures
@@ -2950,13 +3268,21 @@ impl Game {
         };
 
         let mut day = DayReport::new(self.date, self.date);
-        let ratings = self.commit_match(played, &player_index, &mut day)?;
+        let outcome = self.commit_match(played, &player_index, &mut day)?;
         let summary = self.match_summary(fixture_id).ok_or_else(|| {
             CareerError::InvalidState(format!("fixture {fixture_id} did not commit a result"))
         })?;
         day.user_match = Some(summary.clone());
         self.maybe_identity_midseason_note(&mut day);
-        self.add_user_match_report(fixture_id, &match_news.1, &ratings, &summary, &mut day);
+        self.add_user_match_report(
+            fixture_id,
+            &match_news.1,
+            &outcome.ratings,
+            &summary,
+            &mut day,
+        );
+        self.add_match_milestones(&outcome.milestones, &summary, &mut day);
+        self.add_record_changes(&outcome.record_changes, &mut day);
         if self
             .world
             .fixtures
@@ -3279,9 +3605,17 @@ impl Game {
         played: PlayedFixture,
         player_index: &HashMap<PlayerId, usize>,
         report: &mut DayReport,
-    ) -> Result<Vec<PlayerMatchRating>, CareerError> {
+    ) -> Result<CommitOutcome, CareerError> {
         self.settle_matchday_finance(&played);
         let match_detail = self.match_detail_from_report(&played.report);
+        let fixture_snapshot = self
+            .world
+            .fixtures
+            .get(played.fixture_index)
+            .cloned()
+            .ok_or_else(|| {
+                CareerError::InvalidState(format!("missing fixture {}", played.fixture_id))
+            })?;
         let fixture = self
             .world
             .fixtures
@@ -3357,6 +3691,8 @@ impl Game {
                 self.record_player_stint_match(rating);
             }
         }
+        let (milestones, record_changes) =
+            self.record_club_memory_match(&played, &ratings, &fixture_snapshot);
         self.apply_match_fitness(&ratings, player_index);
         if self.apply_match_injuries(&played, player_index, report) {
             report.injury_to_starter = true;
@@ -3373,7 +3709,11 @@ impl Game {
             }
         }
 
-        Ok(ratings)
+        Ok(CommitOutcome {
+            ratings,
+            milestones,
+            record_changes,
+        })
     }
 
     fn apply_match_fitness(
@@ -3941,7 +4281,7 @@ impl Game {
                         self.reject_negotiation(&negotiation, &error.to_string(), report);
                         continue;
                     }
-                    if let Err(error) = self.complete_transfer(
+                    let record_changes = match self.complete_transfer(
                         negotiation.player_id,
                         self.user_club_id,
                         negotiation.terms.fee,
@@ -3949,9 +4289,12 @@ impl Game {
                         negotiation.terms.contract_years,
                         negotiation.terms.role,
                     ) {
-                        self.reject_negotiation(&negotiation, &error.to_string(), report);
-                        continue;
-                    }
+                        Ok((_, changes)) => changes,
+                        Err(error) => {
+                            self.reject_negotiation(&negotiation, &error.to_string(), report);
+                            continue;
+                        }
+                    };
                     self.set_negotiation_status(
                         negotiation.id,
                         TransferNegotiationStatus::Accepted,
@@ -3980,6 +4323,7 @@ impl Game {
                             InboxEntity::club(self.user_club_id, self.user_club().name.clone()),
                         ],
                     );
+                    self.add_record_changes(&record_changes, report);
                 }
                 TransferVerdict::Counter(terms, message) => {
                     self.set_negotiation_status(
@@ -4166,6 +4510,52 @@ impl Game {
         }
     }
 
+    pub(crate) fn record_transfer_club_records(
+        &mut self,
+        record: &TransferRecord,
+    ) -> Vec<ClubRecordChange> {
+        if record.fee <= 0 {
+            return Vec::new();
+        }
+        let season = Season::new(record.season_start_year).label();
+        let mut changes = Vec::new();
+        if let Some(change) = self
+            .club_records
+            .entry(record.to_club_id)
+            .or_default()
+            .record_transfer_paid(
+                record.to_club_id,
+                record.player_id,
+                &record.player_name,
+                record.fee,
+                &season,
+                record.from_club_id,
+                &record.from_club_name,
+            )
+        {
+            changes.push(change);
+        }
+        if let Some(from_club_id) = record.from_club_id {
+            if let Some(change) = self
+                .club_records
+                .entry(from_club_id)
+                .or_default()
+                .record_transfer_received(
+                    from_club_id,
+                    record.player_id,
+                    &record.player_name,
+                    record.fee,
+                    &season,
+                    Some(record.to_club_id),
+                    &record.to_club_name,
+                )
+            {
+                changes.push(change);
+            }
+        }
+        changes
+    }
+
     fn complete_transfer(
         &mut self,
         player_id: PlayerId,
@@ -4174,7 +4564,7 @@ impl Game {
         wage: u32,
         contract_years: u8,
         role: SquadRole,
-    ) -> Result<TransferRecord, CareerError> {
+    ) -> Result<(TransferRecord, Vec<ClubRecordChange>), CareerError> {
         if !(1..=5).contains(&contract_years) {
             return Err(CareerError::InvalidState(
                 "a contract must be between one and five years".to_string(),
@@ -4323,7 +4713,8 @@ impl Game {
         }
         self.transfer_history.push(record.clone());
         self.record_player_transfer_stint(player_id, to_club_id, fee);
-        Ok(record)
+        let changes = self.record_transfer_club_records(&record);
+        Ok((record, changes))
     }
 
     /// Daily AI activity: list surplus, identify gaps, and sign targets within
@@ -5590,12 +5981,213 @@ impl Game {
         );
     }
 
+    fn add_record_changes(&mut self, changes: &[ClubRecordChange], report: &mut DayReport) {
+        for change in changes {
+            if change.club_id != self.user_club_id {
+                continue;
+            }
+            let club_name = self.club_name(change.club_id);
+            let headline = format!("Club record — {club_name}: {}", change.headline);
+            let mut entities = vec![InboxEntity::club(change.club_id, club_name)];
+            if let Some(player_id) = change.player_id {
+                if self.world.player(player_id).is_some() {
+                    let name = change
+                        .player_name
+                        .clone()
+                        .unwrap_or_else(|| self.player_name(player_id));
+                    entities.push(InboxEntity::player(player_id, name));
+                }
+            }
+            if let Some(opponent_id) = change.opponent_club_id {
+                if self.world.club(opponent_id).is_some() {
+                    let name = change
+                        .opponent_name
+                        .clone()
+                        .unwrap_or_else(|| self.club_name(opponent_id));
+                    entities.push(InboxEntity::club(opponent_id, name));
+                }
+            }
+            if let Some(fixture_id) = change.fixture_id {
+                entities.push(InboxEntity::match_item(fixture_id, "Match report"));
+            }
+            entities.truncate(6);
+            self.push_inbox(
+                report,
+                InboxKind::ClubRecord,
+                headline,
+                vec![change.detail.clone(), change.context.clone()],
+                entities,
+            );
+        }
+    }
+
+    fn add_match_milestones(
+        &mut self,
+        milestones: &[PlayerMilestone],
+        summary: &MatchSummary,
+        report: &mut DayReport,
+    ) {
+        let user_milestones: Vec<&PlayerMilestone> = milestones
+            .iter()
+            .filter(|milestone| milestone.club_id == self.user_club_id)
+            .collect();
+        if user_milestones.is_empty() {
+            return;
+        }
+        let mut body = Vec::new();
+        let debuts: Vec<&str> = user_milestones
+            .iter()
+            .filter(|milestone| milestone.kind == PlayerMilestoneKind::SeniorDebut)
+            .map(|milestone| milestone.player_name.as_str())
+            .collect();
+        if !debuts.is_empty() {
+            body.push(format!("Senior debuts: {}.", debuts.join(", ")));
+        }
+        let others: Vec<String> = user_milestones
+            .iter()
+            .filter(|milestone| milestone.kind != PlayerMilestoneKind::SeniorDebut)
+            .map(|milestone| format!("{}: {}", milestone.player_name, milestone.label))
+            .collect();
+        if !others.is_empty() {
+            body.push(others.join(" · "));
+        }
+        if body.is_empty() {
+            return;
+        }
+        let club_name = self.user_club().name.clone();
+        let mut entities = vec![
+            InboxEntity::match_item(summary.fixture_id, summary.scoreline()),
+            InboxEntity::club(self.user_club_id, club_name),
+        ];
+        let mut seen_players = HashSet::new();
+        for milestone in &user_milestones {
+            if entities.len() >= 6 {
+                break;
+            }
+            if seen_players.insert(milestone.player_id)
+                && self.world.player(milestone.player_id).is_some()
+            {
+                entities.push(InboxEntity::player(
+                    milestone.player_id,
+                    milestone.player_name.clone(),
+                ));
+            }
+        }
+        self.push_inbox(
+            report,
+            InboxKind::MatchMilestones,
+            format!("Match milestones — {}", summary.scoreline()),
+            body,
+            entities,
+        );
+    }
+
+    fn maybe_push_matchday_preview(&mut self, report: &mut DayReport) {
+        let Some(fixture) = self.pending_user_fixture().cloned() else {
+            return;
+        };
+        if self.last_matchday_preview_fixture == Some(fixture.id) {
+            return;
+        }
+        self.last_matchday_preview_fixture = Some(fixture.id);
+        let home_name = self.club_name(fixture.home_club_id);
+        let away_name = self.club_name(fixture.away_club_id);
+        let venue = self.world.club(fixture.home_club_id).map_or_else(
+            || "Home ground".to_string(),
+            |club| club.stadium.name.clone(),
+        );
+        let competition = self.fixture_competition_label(&fixture);
+        let stakes = match_stakes(self, &fixture);
+        let first_line = if stakes.is_empty() {
+            "No special table stake — three points are on the line.".to_string()
+        } else {
+            let labels = stakes
+                .iter()
+                .take(2)
+                .map(|stake| stake.label.as_str())
+                .collect::<Vec<_>>()
+                .join(" · ");
+            format!("{labels}: {}", stakes[0].note)
+        };
+        let second_line = format!("{competition} · {} · {}.", fixture.date, venue);
+        self.push_inbox(
+            report,
+            InboxKind::MatchdayPreview,
+            format!(
+                "Matchday {}: {} v {}",
+                fixture.matchday, home_name, away_name
+            ),
+            vec![first_line, second_line],
+            vec![
+                InboxEntity::club(fixture.home_club_id, home_name),
+                InboxEntity::club(fixture.away_club_id, away_name),
+                InboxEntity::match_item(fixture.id, "Match preview"),
+            ],
+        );
+    }
+
     // ----- Season rollover -------------------------------------------------
 
     fn should_rollover_season(&self) -> bool {
         self.date.month() == 7
             && self.date.day() == 1
             && self.date.year() == self.season_start_year.saturating_add(1)
+    }
+
+    fn record_season_rollover_records(&mut self, season_label: &str, report: &mut DayReport) {
+        let table_rows: Vec<(ClubId, u8, u16)> = self
+            .tables
+            .iter()
+            .flat_map(|(league_id, table)| {
+                let tier = self
+                    .world
+                    .league(*league_id)
+                    .map_or(0, |league| league.tier);
+                table
+                    .rows
+                    .iter()
+                    .map(move |row| (row.club_id, tier, row.position))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let mut changes = Vec::new();
+        for (club_id, tier, position) in table_rows {
+            let record = self.club_records.entry(club_id).or_default();
+            if position == 1 {
+                record.add_league_title();
+            }
+            if let Some(change) = record.record_league_finish(club_id, tier, position, season_label)
+            {
+                changes.push(change);
+            }
+        }
+        let season = self.season_start_year;
+        let domestic_winners: Vec<ClubId> = self
+            .cups
+            .domestic
+            .iter()
+            .filter(|cup| cup.season_start_year == season)
+            .filter_map(|cup| cup.winner)
+            .collect();
+        for club_id in domestic_winners {
+            self.club_records
+                .entry(club_id)
+                .or_default()
+                .add_domestic_cup();
+        }
+        if let Some(winner) = self
+            .cups
+            .continental
+            .as_ref()
+            .filter(|cup| cup.season_start_year == season)
+            .and_then(|cup| cup.winner)
+        {
+            self.club_records
+                .entry(winner)
+                .or_default()
+                .add_continental_cup();
+        }
+        self.add_record_changes(&changes, report);
     }
 
     fn rollover_season(&mut self, report: &mut DayReport) -> Result<(), CareerError> {
@@ -5605,6 +6197,7 @@ impl Game {
             self.add_season_review(&summary, report);
             self.add_season_awards(&summary.awards, report);
             self.archive_season_identity(&summary, report);
+            self.record_season_rollover_records(&summary.season_label, report);
         }
 
         // End-of-season revenue is paid against the table that just finished,
@@ -5928,7 +6521,7 @@ impl Game {
                     .filter(|row| row.club_id == club_id)
                     .fold(0u16, |total, row| total.saturating_add(row.apps));
                 let after = before.saturating_add(apps_added);
-                for threshold in [50u16, 100, 200] {
+                for threshold in [50u16, 100, 200, 300] {
                     if before < threshold && after >= threshold {
                         milestones.push(PlayerCareerHonor {
                             season: season_label.clone(),
@@ -6033,6 +6626,10 @@ impl Game {
         }
         let home_club = self.world.club(played.home_club_id).cloned();
         let away_club = self.world.club(played.away_club_id).cloned();
+        let rivalry_kind = self
+            .world
+            .rivalry_between(played.home_club_id, played.away_club_id)
+            .map(|rivalry| rivalry.kind);
         let home_possession = played.report.stats.home_possession_percent();
         let away_possession = 100.0 - home_possession;
         if let Some(club) = &home_club {
@@ -6041,7 +6638,7 @@ impl Game {
             } else {
                 crate::finance::TicketPricingPolicy::Standard
             };
-            let attendance = away_club.as_ref().map_or_else(
+            let base_attendance = away_club.as_ref().map_or_else(
                 || {
                     match_attendance(
                         club.stadium.capacity,
@@ -6053,6 +6650,11 @@ impl Game {
                 |away| {
                     crate::finance::attendance_for_fixture(club, away, played.fixture_id, policy)
                 },
+            );
+            let attendance = crate::finance::apply_rivalry_attendance_bump(
+                club.stadium.capacity,
+                base_attendance,
+                rivalry_kind,
             );
             self.club_season_stats
                 .entry(club.id)
@@ -6081,6 +6683,152 @@ impl Game {
                     away_alignment,
                 );
         }
+    }
+
+    /// Fold one completed match into club records, cumulative player totals,
+    /// and managed-club milestones. Returns inbox-ready changes and milestones.
+    fn record_club_memory_match(
+        &mut self,
+        played: &PlayedFixture,
+        ratings: &[PlayerMatchRating],
+        fixture: &Fixture,
+    ) -> (Vec<PlayerMilestone>, Vec<ClubRecordChange>) {
+        let season_start_year = self.season_start_year;
+        let season_label = self.season_label();
+        let user_club_id = self.user_club_id;
+        let names: HashMap<PlayerId, String> = ratings
+            .iter()
+            .map(|rating| (rating.player_id, self.player_name(rating.player_id)))
+            .collect();
+        let competition = self.fixture_competition_label(fixture);
+        let home_name = self.club_name(played.home_club_id);
+        let away_name = self.club_name(played.away_club_id);
+
+        let mut milestones = Vec::new();
+        let mut record_changes = Vec::new();
+        for rating in ratings {
+            if rating.minutes == 0 {
+                continue;
+            }
+            let name = names
+                .get(&rating.player_id)
+                .cloned()
+                .unwrap_or_else(|| format!("Player {}", rating.player_id));
+            let (old_apps, old_goals, new_apps, new_goals) = {
+                let players = self.player_club_totals.entry(rating.club_id).or_default();
+                let entry = players
+                    .entry(rating.player_id)
+                    .or_insert_with(|| PlayerClubTotal {
+                        player_id: rating.player_id,
+                        player_name: name.clone(),
+                        apps: 0,
+                        goals: 0,
+                    });
+                let old_apps = entry.apps;
+                let old_goals = entry.goals;
+                entry.player_name = name.clone();
+                entry.apps = old_apps.saturating_add(1);
+                entry.goals = old_goals.saturating_add(u32::from(rating.goals));
+                (old_apps, old_goals, entry.apps, entry.goals)
+            };
+            if rating.club_id == user_club_id {
+                milestones.extend(detect_player_milestones(
+                    rating.player_id,
+                    &name,
+                    rating.club_id,
+                    old_apps,
+                    old_goals,
+                    new_apps,
+                    new_goals,
+                    rating.goals,
+                ));
+            }
+            let season_goals = self
+                .player_season_stints
+                .get(&rating.player_id)
+                .and_then(|rows| {
+                    rows.iter()
+                        .rev()
+                        .find(|row| {
+                            row.season_start_year == season_start_year
+                                && row.club_id == Some(rating.club_id)
+                        })
+                        .map(|row| u32::from(row.goals))
+                })
+                .or_else(|| {
+                    self.player_stats
+                        .get(&rating.player_id)
+                        .filter(|stats| stats.club_id == Some(rating.club_id))
+                        .map(|stats| u32::from(stats.goals))
+                });
+            let mut changes = Vec::new();
+            {
+                let record = self.club_records.entry(rating.club_id).or_default();
+                if let Some(change) =
+                    record.record_appearance(rating.club_id, rating.player_id, &name, new_apps)
+                {
+                    changes.push(change);
+                }
+                if let Some(change) =
+                    record.record_goal_total(rating.club_id, rating.player_id, &name, new_goals)
+                {
+                    changes.push(change);
+                }
+                if let Some(season_goals) = season_goals {
+                    if let Some(change) = record.record_season_goals(
+                        rating.club_id,
+                        rating.player_id,
+                        &name,
+                        season_goals,
+                        &season_label,
+                    ) {
+                        changes.push(change);
+                    }
+                }
+            }
+            if rating.club_id == user_club_id {
+                for mut change in changes {
+                    change.fixture_id = Some(played.fixture_id);
+                    record_changes.push(change);
+                }
+            }
+        }
+
+        let home_changes = self
+            .club_records
+            .entry(played.home_club_id)
+            .or_default()
+            .record_match_result(
+                played.home_club_id,
+                played.away_club_id,
+                &away_name,
+                played.report.home_goals,
+                played.report.away_goals,
+                &competition,
+                fixture.date,
+                Some(played.fixture_id),
+            );
+        if played.home_club_id == user_club_id {
+            record_changes.extend(home_changes);
+        }
+        let away_changes = self
+            .club_records
+            .entry(played.away_club_id)
+            .or_default()
+            .record_match_result(
+                played.away_club_id,
+                played.home_club_id,
+                &home_name,
+                played.report.away_goals,
+                played.report.home_goals,
+                &competition,
+                fixture.date,
+                Some(played.fixture_id),
+            );
+        if played.away_club_id == user_club_id {
+            record_changes.extend(away_changes);
+        }
+        (milestones, record_changes)
     }
 
     /// Complete career history for one player, including the active stints or a
@@ -8150,6 +8898,12 @@ fn decline_physical(player: &mut Player, amount: u8) {
     player.hidden.potential = player.hidden.potential.max(player.hidden.current_ability);
 }
 
+struct CommitOutcome {
+    ratings: Vec<PlayerMatchRating>,
+    milestones: Vec<PlayerMilestone>,
+    record_changes: Vec<ClubRecordChange>,
+}
+
 struct PlayedFixture {
     fixture_index: usize,
     fixture_id: FixtureId,
@@ -9753,5 +10507,101 @@ mod tests {
             premium_gate.1 > low_gate.1,
             "premium price yields more per match"
         );
+    }
+
+    #[test]
+    fn matchday_records_and_milestones_emit_club_memory_news() {
+        let mut game = game();
+        let user = game.user_club_id;
+        let starter = game.user_starting_xi()[0];
+        let name = game.world.player(starter).expect("starter").name.clone();
+        game.player_club_totals.entry(user).or_default().insert(
+            starter,
+            PlayerClubTotal {
+                player_id: starter,
+                player_name: name.clone(),
+                apps: 49,
+                goals: 0,
+            },
+        );
+        game.club_records.entry(user).or_default().appearance_leader =
+            Some(crate::club_memory::ClubAppearanceRecord {
+                player_id: u32::MAX,
+                player_name: "Ghost".to_string(),
+                apps: 0,
+            });
+        let _ = advance_until_user_match(&mut game);
+        assert!(game
+            .player_club_totals
+            .get(&user)
+            .and_then(|players| players.get(&starter))
+            .is_some_and(|total| total.apps >= 50));
+        let milestone_item = game
+            .inbox
+            .iter()
+            .rev()
+            .find(|item| item.kind == InboxKind::MatchMilestones)
+            .expect("milestone inbox item");
+        assert!(
+            milestone_item
+                .body
+                .iter()
+                .any(|line| line.contains(&name) && line.contains("50 appearances")),
+            "{:?}",
+            milestone_item.body
+        );
+        let record_item = game
+            .inbox
+            .iter()
+            .rev()
+            .find(|item| item.kind == InboxKind::ClubRecord)
+            .expect("record inbox item");
+        assert_eq!(record_item.body.len(), 2);
+        assert!(!record_item.entities.is_empty());
+        game.validate().expect("game with club memory is valid");
+    }
+
+    #[test]
+    fn legacy_save_without_club_memory_backfills_rivalries_and_records() {
+        let mut game = game();
+        let _ = advance_until_user_match(&mut game);
+        let mut value = serde_json::to_value(&game).expect("serialize game");
+        let object = value.as_object_mut().expect("game object");
+        for key in [
+            "club_records",
+            "player_club_totals",
+            "last_matchday_preview_fixture",
+        ] {
+            object.remove(key);
+        }
+        if let Some(world) = value
+            .get_mut("world")
+            .and_then(|world| world.as_object_mut())
+        {
+            world.remove("rivalries");
+        }
+        let mut legacy: Game = serde_json::from_value(value).expect("legacy game loads");
+        assert!(legacy.club_records.is_empty());
+        assert!(legacy.world.rivalries.is_empty());
+        legacy.ensure_support_data();
+        assert!(!legacy.world.rivalries.is_empty());
+        assert_eq!(legacy.club_records.len(), legacy.world.clubs.len());
+        assert!(legacy
+            .club_records
+            .get(&legacy.user_club_id)
+            .and_then(|records| records.appearance_leader.as_ref())
+            .is_some());
+        assert!(legacy
+            .club_records
+            .values()
+            .any(|records| records.top_scorer.is_some()));
+        assert!(legacy.world.rivalries.iter().all(|rivalry| {
+            legacy
+                .world
+                .club(rivalry.club_a)
+                .zip(legacy.world.club(rivalry.club_b))
+                .is_some_and(|(first, second)| first.nation_id == second.nation_id)
+        }));
+        legacy.validate().expect("backfilled legacy game is valid");
     }
 }

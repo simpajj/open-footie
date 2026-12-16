@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { commands } from "../bindings";
 import type { FacilityEditorRequest, StaffEditorRequest } from "../bindings";
 import { ClubBadge } from "../components/ClubBadge";
+import { ClubRecordsPanel } from "../components/ClubRecordsPanel";
 import { ClubKit } from "../components/ClubKit";
 import {
   Badge,
@@ -354,6 +355,8 @@ function ProfileTab({
         <Metric label="Academy" value={operations.academySize} hint={`Level ${operations.youthLevel}/10`} className="border-b border-r border-line" />
         <Metric label="Squad" value={players.length} hint={`Average age ${(club.averageAge ?? 0).toFixed(1)}`} className="border-b border-line" />
       </div>
+
+      <ClubRecordsPanel club={club} onNavigate={onNavigate} />
 
       <Panel title="Matchday identity" bodyClassName="flex flex-wrap items-center justify-between gap-4 p-4">
         <div className="flex items-center gap-5">

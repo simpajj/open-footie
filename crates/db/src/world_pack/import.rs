@@ -400,6 +400,7 @@ fn build_world(pack: &WorldPackFiles) -> Result<PreparedWorld, WorldPackError> {
         fixtures,
         staff: Vec::new(),
         facilities: Vec::new(),
+        rivalries: Vec::new(),
     };
     sim_core::generator::seed_world_support(&mut world);
     world

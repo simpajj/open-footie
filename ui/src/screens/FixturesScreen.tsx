@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { commands } from "../bindings";
 import { ClubBadge } from "../components/ClubBadge";
 import {
+  Badge,
   EmptyState,
   EntityLink,
   ErrorBlock,
@@ -248,10 +249,10 @@ export function FixturesScreen({
             }
           />
         ) : (
-          <table className="w-full min-w-[640px] border-collapse text-left text-[13px]">
+          <table className="w-full min-w-[700px] border-collapse text-left text-[13px]">
             <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
               <tr>
-                <th className="h-8 w-[82px] px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
+                <th className="h-8 w-[132px] px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                   Date
                 </th>
                 <th className="h-8 px-2 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
@@ -329,7 +330,19 @@ function MatchdayGroup({
               if (clickable) onNavigate({ kind: "match", fixtureId: fixture.id });
             }}
           >
-            <td className="px-2 text-[13px] tabnum text-faint">{formatShortDate(fixture.dateIso)}</td>
+            <td className="px-2 text-[13px] tabnum text-faint">
+              <div className="flex items-center gap-1.5 whitespace-nowrap">
+                <span>{formatShortDate(fixture.dateIso)}</span>
+                {fixture.rivalryKind ? (
+                  <Badge
+                    tone={fixture.rivalryKind === "derby" ? "amber" : "orange"}
+                    className="h-[18px] px-1 text-[10px] uppercase tracking-[0.06em]"
+                  >
+                    {fixture.rivalryKind === "derby" ? "Derby" : "Rivalry"}
+                  </Badge>
+                ) : null}
+              </div>
+            </td>
             <td className="px-2 text-right">
               <div className="flex items-center justify-end gap-2">
                 <ClubBadge
