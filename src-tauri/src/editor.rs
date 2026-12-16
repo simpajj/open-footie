@@ -385,6 +385,8 @@ pub fn apply_facility_update(
             club_id: request.club_id,
             training_level: request.training_level,
             youth_level: request.youth_level,
+            scouting_level: request.scouting_level,
+            stadium_capacity: request.stadium_capacity,
         })
     })?;
     operations_dto::club_operations(&state.game, request.club_id)

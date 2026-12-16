@@ -74,6 +74,8 @@ export const commands = {
 	getPlayer: (playerId: number, options?: InvokeOptions) => __TAURI_INVOKE<PlayerProfileView_Serialize>("get_player", { playerId }, options),
 	/** Every player in the world, used by the virtualised scouting screen. */
 	getAllPlayers: (options?: InvokeOptions) => __TAURI_INVOKE<PlayerSummaryView_Serialize[]>("get_all_players", undefined, options),
+	/** Filtered Player Search rows with transfer interest and scouting status. */
+	searchPlayers: (filter: PlayerSearchFilter_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PlayerSummaryView_Serialize[]>("search_players", { filter }, options),
 	/** Transfer window, budget, live negotiations, bids, and scouting briefs. */
 	getTransferMarket: (options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("get_transfer_market", undefined, options),
 	/** Submit a bid and contract terms in one request. Free agents use fee 0. */
@@ -1044,6 +1046,12 @@ export type ContinentalGroupView_Serialize = {
 	fixtures: FixtureView_Serialize[],
 };
 
+/**  Contract-expiry filter option for Player Search. */
+export type ContractExpiryFilterView = "any" | "within_6_months" | "within_1_year";
+
+/**  Serializable contract-expiry bucket for a Player Search row. */
+export type ContractExpiryStatusView = "free_agent" | "within_6_months" | "within_1_year" | "beyond";
+
 export type ContractHorizonGroupView = {
 	year: number,
 	total: number,
@@ -1368,6 +1376,8 @@ export type FacilityEditorRequest = {
 	clubId: number,
 	trainingLevel: number,
 	youthLevel: number,
+	scoutingLevel: number,
+	stadiumCapacity: number,
 };
 
 export type FacilityProjectView = {
@@ -2751,6 +2761,55 @@ export type PlayerProfileView_Serialize = {
 	latestMonthlyAward: string | null,
 };
 
+/**  Full Player Search filter payload shared with the Tauri command. */
+export type PlayerSearchFilter = PlayerSearchFilter_Serialize | PlayerSearchFilter_Deserialize;
+
+/**  Full Player Search filter payload shared with the Tauri command. */
+export type PlayerSearchFilter_Deserialize = {
+	query?: string,
+	position?: string | null,
+	minAge?: number,
+	maxAge?: number,
+	maxValue?: number | null,
+	minAbility?: number,
+	minFinishing?: number,
+	minPassing?: number,
+	minTackling?: number,
+	minPace?: number,
+	minGoalkeeping?: number,
+	freeAgentsOnly?: boolean,
+	transferListedOnly?: boolean,
+	fitsIdentityOnly?: boolean,
+	realisticOnly?: boolean,
+	contractExpiry?: ContractExpiryFilterView,
+	nationId?: number | null,
+	leagueId?: number | null,
+	scoutStatus?: ScoutStatusFilterView,
+};
+
+/**  Full Player Search filter payload shared with the Tauri command. */
+export type PlayerSearchFilter_Serialize = {
+	query: string,
+	position: string | null,
+	minAge: number,
+	maxAge: number,
+	maxValue: number | null,
+	minAbility: number,
+	minFinishing: number,
+	minPassing: number,
+	minTackling: number,
+	minPace: number,
+	minGoalkeeping: number,
+	freeAgentsOnly: boolean,
+	transferListedOnly: boolean,
+	fitsIdentityOnly: boolean,
+	realisticOnly: boolean,
+	contractExpiry: ContractExpiryFilterView,
+	nationId: number | null,
+	leagueId: number | null,
+	scoutStatus: ScoutStatusFilterView,
+};
+
 export type PlayerSummaryView = PlayerSummaryView_Serialize | PlayerSummaryView_Deserialize;
 
 export type PlayerSummaryView_Deserialize = {
@@ -2773,9 +2832,11 @@ export type PlayerSummaryView_Deserialize = {
 	potential: number,
 	/**  Exact (true) or a deterministic estimate (false). */
 	scouted: boolean,
-	/**  `known`, `scouting`, or `unknown` for players outside the user's league. */
+	/**  `known`, `scouted`, `in_progress`, or `unscouted`. */
 	scoutStatus: string,
 	scoutingDaysRemaining?: number | null,
+	leagueId?: number | null,
+	leagueName: string,
 	abilityLow: number,
 	abilityHigh: number,
 	/**  Attribute bands. They collapse to the same value once scouted. */
@@ -2807,6 +2868,11 @@ export type PlayerSummaryView_Deserialize = {
 	youthCleanSheets: number,
 	/**  Transparent, explainable fit against the managed club's identity. */
 	identityFit: IdentityFitView,
+	/**  Shared transfer-interest tier for the managed club. */
+	interestTier: TransferInterestView,
+	interestReason: string,
+	/**  Contract expiry bucket relative to the current game date. */
+	contractExpiry: ContractExpiryStatusView,
 };
 
 export type PlayerSummaryView_Serialize = {
@@ -2829,9 +2895,11 @@ export type PlayerSummaryView_Serialize = {
 	potential: number,
 	/**  Exact (true) or a deterministic estimate (false). */
 	scouted: boolean,
-	/**  `known`, `scouting`, or `unknown` for players outside the user's league. */
+	/**  `known`, `scouted`, `in_progress`, or `unscouted`. */
 	scoutStatus: string,
 	scoutingDaysRemaining: number | null,
+	leagueId: number | null,
+	leagueName: string,
 	abilityLow: number,
 	abilityHigh: number,
 	/**  Attribute bands. They collapse to the same value once scouted. */
@@ -2863,6 +2931,11 @@ export type PlayerSummaryView_Serialize = {
 	youthCleanSheets: number,
 	/**  Transparent, explainable fit against the managed club's identity. */
 	identityFit: IdentityFitView,
+	/**  Shared transfer-interest tier for the managed club. */
+	interestTier: TransferInterestView,
+	interestReason: string,
+	/**  Contract expiry bucket relative to the current game date. */
+	contractExpiry: ContractExpiryStatusView,
 };
 
 export type RecruitmentPriorityView = {
@@ -2919,6 +2992,9 @@ export type ScoutFocusView_Serialize = {
 export type ScoutRequest = {
 	playerId: number,
 };
+
+/**  Scout-status filter option for Player Search. */
+export type ScoutStatusFilterView = "all" | "scouted" | "unscouted";
 
 export type ScoutingAssignmentRequest = ScoutingAssignmentRequest_Serialize | ScoutingAssignmentRequest_Deserialize;
 
@@ -3400,6 +3476,9 @@ export type TransferBidRequest = {
 	/**  `key_player`, `first_team`, `rotation`, `backup`, or `prospect`. */
 	role: string,
 };
+
+/**  Serializable transfer-interest tier for Player Search rows. */
+export type TransferInterestView = "keen" | "open" | "doubtful" | "uninterested";
 
 export type TransferListRequest = {
 	playerId: number,

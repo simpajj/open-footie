@@ -57,7 +57,10 @@ const POSITION_OPTIONS = [
 ] as const;
 
 const GRID_TEMPLATE =
-  "minmax(150px, 1.3fr) 42px 34px minmax(110px, 0.9fr) 58px 72px 66px 66px 66px 66px 72px 48px 66px";
+  "minmax(150px, 1.3fr) 42px 42px minmax(110px, 0.9fr) 58px 88px 72px 66px 66px 66px 66px 72px 48px 66px";
+
+type ContractExpiryFilter = "any" | "within_6_months" | "within_1_year";
+type ScoutStatusFilter = "all" | "scouted" | "unscouted";
 
 export function SearchScreen({
   players,
@@ -72,6 +75,7 @@ export function SearchScreen({
   initialTab,
   initialPosition,
   initialFitsIdentity,
+  onTabChange,
   onChanged,
   onMarketChanged,
 }: {
@@ -87,6 +91,7 @@ export function SearchScreen({
   initialTab?: Tab;
   initialPosition?: string;
   initialFitsIdentity?: boolean;
+  onTabChange?: (tab: Tab) => void;
   onChanged: () => void;
   onMarketChanged: (market: TransferMarket) => void;
 }) {
@@ -106,6 +111,11 @@ export function SearchScreen({
   const [shortlistOnly, setShortlistOnly] = useState(false);
   const [transferListedOnly, setTransferListedOnly] = useState(false);
   const [fitsIdentityOnly, setFitsIdentityOnly] = useState(initialFitsIdentity ?? false);
+  const [realisticOnly, setRealisticOnly] = useState(true);
+  const [nationId, setNationId] = useState("");
+  const [leagueId, setLeagueId] = useState("");
+  const [contractExpiry, setContractExpiry] = useState<ContractExpiryFilter>("any");
+  const [scoutStatus, setScoutStatus] = useState<ScoutStatusFilter>("all");
   const [sortKey, setSortKey] = useState<SortKey>("ability");
   const [direction, setDirection] = useState<SortDirection>("desc");
   const [actionBusy, setActionBusy] = useState<string | null>(null);
@@ -113,7 +123,7 @@ export function SearchScreen({
   const [scoutError, setScoutError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (initialTab) setTab(initialTab);
+    setTab(initialTab ?? "search");
   }, [initialTab]);
 
   useEffect(() => {
@@ -184,6 +194,34 @@ export function SearchScreen({
       if (shortlistOnly && !shortlist.has(player.id)) return false;
       if (transferListedOnly && !player.transferListed) return false;
       if (fitsIdentityOnly && player.identityFit.tier === "neutral") return false;
+      if (realisticOnly && player.interestTier !== "keen" && player.interestTier !== "open") {
+        return false;
+      }
+      if (
+        contractExpiry === "within_6_months" &&
+        player.contractExpiry !== "free_agent" &&
+        player.contractExpiry !== "within_6_months"
+      ) {
+        return false;
+      }
+      if (contractExpiry === "within_1_year" && player.contractExpiry === "beyond") {
+        return false;
+      }
+      if (nationId && player.nationId !== Number(nationId)) return false;
+      if (leagueId && player.leagueId !== Number(leagueId)) return false;
+      if (
+        scoutStatus === "scouted" &&
+        player.scoutStatus !== "known" &&
+        player.scoutStatus !== "scouted"
+      ) {
+        return false;
+      }
+      if (
+        scoutStatus === "unscouted" &&
+        (player.scoutStatus === "known" || player.scoutStatus === "scouted")
+      ) {
+        return false;
+      }
       if (tab === "shortlist" && !shortlist.has(player.id)) return false;
       if (position) {
         if (["GK", "DEF", "MID", "ATT"].includes(position)) {
@@ -249,6 +287,11 @@ export function SearchScreen({
     shortlistOnly,
     transferListedOnly,
     fitsIdentityOnly,
+    realisticOnly,
+    nationId,
+    leagueId,
+    contractExpiry,
+    scoutStatus,
     shortlist,
     tab,
     sortKey,
@@ -280,6 +323,11 @@ export function SearchScreen({
     setShortlistOnly(false);
     setTransferListedOnly(false);
     setFitsIdentityOnly(false);
+    setRealisticOnly(true);
+    setNationId("");
+    setLeagueId("");
+    setContractExpiry("any");
+    setScoutStatus("all");
   };
 
   const activeFilters = [
@@ -297,6 +345,11 @@ export function SearchScreen({
     shortlistOnly,
     transferListedOnly,
     fitsIdentityOnly,
+    realisticOnly,
+    nationId !== "",
+    leagueId !== "",
+    contractExpiry !== "any",
+    scoutStatus !== "all",
   ].filter(Boolean).length;
 
   const userListedPlayers = useMemo(
@@ -306,6 +359,12 @@ export function SearchScreen({
       ),
     [players, userClubId, market?.userListed],
   );
+
+  const scopedLeagues = useMemo(() => {
+    const leagues = market?.scoutingLeagues ?? [];
+    if (!nationId) return leagues;
+    return leagues.filter((league) => league.nationId === Number(nationId));
+  }, [market?.scoutingLeagues, nationId]);
 
   const tabOptions = TABS.map((entry) => ({
     ...entry,
@@ -359,7 +418,14 @@ export function SearchScreen({
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Segmented options={tabOptions} value={tab} onChange={setTab} />
+          <Segmented
+            options={tabOptions}
+            value={tab}
+            onChange={(next) => {
+              setTab(next);
+              onTabChange?.(next);
+            }}
+          />
         </div>
       </div>
 
@@ -410,7 +476,7 @@ export function SearchScreen({
             }
             bodyClassName="p-2.5"
           >
-            <div className="grid grid-cols-2 gap-2 lg:grid-cols-4 xl:grid-cols-6">
+            <div className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
               <SearchField label="Name / club">
                 <input
                   value={query}
@@ -428,6 +494,49 @@ export function SearchScreen({
                   {POSITION_OPTIONS.map(([value, label]) => (
                     <option key={value} value={value} className="bg-ink-900">
                       {label}
+                    </option>
+                  ))}
+                </select>
+              </SearchField>
+              <SearchField label="Nation">
+                <select
+                  value={nationId}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setNationId(next);
+                    if (next) {
+                      const current = (market?.scoutingLeagues ?? []).find(
+                        (league) => league.id === Number(leagueId),
+                      );
+                      if (current && current.nationId !== Number(next)) setLeagueId("");
+                    }
+                  }}
+                  className="w-full bg-transparent text-[13px] text-paper outline-none"
+                  aria-label="Filter by nation"
+                >
+                  <option value="" className="bg-ink-900">
+                    All nations
+                  </option>
+                  {(market?.scoutingNations ?? []).map((nation) => (
+                    <option key={nation.id} value={nation.id} className="bg-ink-900">
+                      {nation.name}
+                    </option>
+                  ))}
+                </select>
+              </SearchField>
+              <SearchField label="League">
+                <select
+                  value={leagueId}
+                  onChange={(event) => setLeagueId(event.target.value)}
+                  className="w-full bg-transparent text-[13px] text-paper outline-none"
+                  aria-label="Filter by league"
+                >
+                  <option value="" className="bg-ink-900">
+                    All leagues
+                  </option>
+                  {scopedLeagues.map((league) => (
+                    <option key={league.id} value={league.id} className="bg-ink-900">
+                      {league.name} · Tier {league.tier}
                     </option>
                   ))}
                 </select>
@@ -475,7 +584,43 @@ export function SearchScreen({
                   className="w-full bg-transparent tabnum text-[13px] text-paper outline-none"
                 />
               </SearchField>
-              <div className="flex flex-wrap items-end gap-2 pb-0.5">
+              <SearchField label="Contract expiry">
+                <select
+                  value={contractExpiry}
+                  onChange={(event) => setContractExpiry(event.target.value as ContractExpiryFilter)}
+                  className="w-full bg-transparent text-[13px] text-paper outline-none"
+                  aria-label="Filter by contract expiry"
+                >
+                  <option value="any" className="bg-ink-900">
+                    Any
+                  </option>
+                  <option value="within_6_months" className="bg-ink-900">
+                    ≤ 6m
+                  </option>
+                  <option value="within_1_year" className="bg-ink-900">
+                    ≤ 1y
+                  </option>
+                </select>
+              </SearchField>
+              <SearchField label="Scout status">
+                <select
+                  value={scoutStatus}
+                  onChange={(event) => setScoutStatus(event.target.value as ScoutStatusFilter)}
+                  className="w-full bg-transparent text-[13px] text-paper outline-none"
+                  aria-label="Filter by scout status"
+                >
+                  <option value="all" className="bg-ink-900">
+                    All
+                  </option>
+                  <option value="scouted" className="bg-ink-900">
+                    Scouted
+                  </option>
+                  <option value="unscouted" className="bg-ink-900">
+                    Unscouted
+                  </option>
+                </select>
+              </SearchField>
+              <div className="col-span-2 flex flex-wrap items-end gap-2 pb-0.5 md:col-span-3 lg:col-span-4 xl:col-span-6">
                 <Toggle
                   label="Free agents"
                   checked={freeAgentsOnly}
@@ -495,6 +640,13 @@ export function SearchScreen({
                   label="Fits Club Identity"
                   checked={fitsIdentityOnly}
                   onChange={() => setFitsIdentityOnly((value) => !value)}
+                />
+                <Toggle
+                  label="Realistic"
+                  title="Show achievable Keen and Open targets first"
+                  checked={realisticOnly}
+                  onChange={() => setRealisticOnly((value) => !value)}
+                  prominent
                 />
               </div>
             </div>
@@ -592,7 +744,7 @@ function PlayerTable({
     >
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
         <div
-          className="sticky top-0 z-10 grid min-w-[960px] border-b border-line bg-ink-850 text-[12px] font-medium uppercase tracking-[0.1em] text-faint"
+          className="sticky top-0 z-10 grid min-w-[1060px] border-b border-line bg-ink-850 text-[12px] font-medium uppercase tracking-[0.1em] text-faint"
           style={{ gridTemplateColumns: GRID_TEMPLATE }}
         >
           <SortCell label="Player" active={sortKey === "name"} direction={direction} onClick={() => onSort("name")} />
@@ -600,6 +752,7 @@ function PlayerTable({
           <SortCell label="Age" active={sortKey === "age"} direction={direction} onClick={() => onSort("age")} align="right" />
           <span className="px-2 py-2">Club</span>
           <span className="px-1 py-2 text-center">Fit</span>
+          <span className="px-1 py-2 text-center">INT</span>
           <SortCell label="CA" active={sortKey === "ability"} direction={direction} onClick={() => onSort("ability")} align="right" />
           <span className="px-1.5 py-2 text-right">Fin</span>
           <span className="px-1.5 py-2 text-right">Pas</span>
@@ -623,19 +776,21 @@ function PlayerTable({
             }
           />
         ) : (
-          <div className="relative min-w-[960px]" style={{ height: `${virtualizer.getTotalSize()}px` }}>
+          <div className="relative min-w-[1060px]" style={{ height: `${virtualizer.getTotalSize()}px` }}>
             {virtualizer.getVirtualItems().map((virtualRow) => {
               const player = rows[virtualRow.index];
               if (!player) return null;
               const shortlisted = shortlist.has(player.id);
-              const canScout = !player.scouted && player.scoutStatus !== "scouting";
+              const canScout = !player.scouted && player.scoutStatus !== "in_progress";
               const scoutingId = `scout-${player.id}`;
+              const scouting = player.scoutStatus === "in_progress";
               return (
                 <div
                   key={player.id}
                   className={cn(
                     "group absolute left-0 top-0 grid w-full cursor-pointer items-center border-b border-line/60 text-[13px] transition-colors hover:bg-ink-800/60",
                     virtualRow.index % 2 === 1 && "bg-ink-925/30",
+                    scouting && "shadow-[inset_2px_0_0_0_rgba(56,189,248,0.4)]",
                   )}
                   style={{
                     gridTemplateColumns: GRID_TEMPLATE,
@@ -644,13 +799,19 @@ function PlayerTable({
                   }}
                   onClick={() => onNavigate({ kind: "player", playerId: player.id })}
                 >
-                  <span className="min-w-0 px-2">
+                  <span className="flex min-w-0 items-center gap-1.5 px-2">
+                    {scouting ? (
+                      <span
+                        className="inline-block h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-sky-400"
+                        title={`Scouting · ${player.scoutingDaysRemaining ?? 0}d remaining`}
+                      />
+                    ) : null}
                     <EntityLink
                       kind="player"
                       id={player.id}
                       label={player.name}
                       onNavigate={onNavigate}
-                      className="block truncate text-paper"
+                      className="block min-w-0 truncate text-paper"
                     />
                   </span>
                   <span className="text-center">
@@ -660,7 +821,7 @@ function PlayerTable({
                       className="h-[21px] min-w-[28px] px-1 text-[12px]"
                     />
                   </span>
-                  <span className="px-1 text-right tabnum text-muted">{player.age}</span>
+                  <span className="whitespace-nowrap px-1 text-right tabnum text-muted">{player.age}</span>
                   <span className="min-w-0 px-2">
                     {player.clubId ? (
                       <EntityLink
@@ -681,6 +842,9 @@ function PlayerTable({
                       <IdentityFitBadge fit={player.identityFit} />
                     )}
                   </span>
+                  <span className="flex justify-center">
+                    <InterestBadge player={player} />
+                  </span>
                   <span className="whitespace-nowrap px-2 text-right tabnum text-paper">
                     {player.scouted ? player.currentAbility : `${player.abilityLow}–${player.abilityHigh}`}
                   </span>
@@ -691,7 +855,7 @@ function PlayerTable({
                   <span className="whitespace-nowrap px-2 text-right tabnum text-amber-300">
                     {formatCompactMoney(player.value)}
                   </span>
-                  <span className="px-1 text-right tabnum text-muted">
+                  <span className="whitespace-nowrap px-1 text-right tabnum text-muted">
                     {player.averageRating && player.averageRating > 0
                       ? player.averageRating.toFixed(1)
                       : "—"}
@@ -729,7 +893,7 @@ function PlayerTable({
                       title={
                         canScout
                           ? "Scout player"
-                          : player.scoutStatus === "scouting"
+                          : player.scoutStatus === "in_progress"
                             ? `Scouting · ${player.scoutingDaysRemaining ?? 0}d`
                             : "Fully scouted"
                       }
@@ -753,6 +917,37 @@ function PlayerTable({
         <span>{rows.length.toLocaleString("en-GB")} rows shown</span>
       </div>
     </Panel>
+  );
+}
+
+function InterestBadge({ player }: { player: PlayerSummary }) {
+  const tier = player.interestTier;
+  const label =
+    tier === "keen"
+      ? "Keen"
+      : tier === "open"
+        ? "Open"
+        : tier === "doubtful"
+          ? "Doubtful"
+          : "Uninterested";
+  const tone =
+    tier === "keen"
+      ? "border-emerald-400/35 bg-emerald-400/10 text-emerald-300"
+      : tier === "open"
+        ? "border-amber-400/30 bg-amber-400/10 text-amber-300"
+        : tier === "doubtful"
+          ? "border-line bg-ink-800 text-faint"
+          : "border-line/60 bg-transparent text-faint/50";
+  return (
+    <span
+      title={player.interestReason}
+      className={cn(
+        "inline-flex h-[19px] max-w-full items-center justify-center truncate whitespace-nowrap rounded border px-1 text-[10px] font-semibold leading-none",
+        tone,
+      )}
+    >
+      {label}
+    </span>
   );
 }
 
@@ -1436,20 +1631,27 @@ function Toggle({
   label,
   checked,
   onChange,
+  title,
+  prominent = false,
 }: {
   label: string;
   checked: boolean;
   onChange: () => void;
+  title?: string;
+  prominent?: boolean;
 }) {
   return (
     <button
       type="button"
       onClick={onChange}
+      title={title}
       className={cn(
         "inline-flex h-[23px] items-center gap-1 rounded border px-1.5 text-[13px]",
         checked
           ? "border-emerald-400/35 bg-emerald-400/10 text-emerald-300"
           : "border-line bg-ink-950 text-faint hover:text-muted",
+        prominent && checked && "font-semibold ring-1 ring-emerald-400/25",
+        prominent && !checked && "font-medium",
       )}
     >
       <span className={cn("h-1.5 w-1.5 rounded-full", checked ? "bg-emerald-400" : "bg-line")} />

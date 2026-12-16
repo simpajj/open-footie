@@ -7,6 +7,7 @@ use openfootie_lib::editor::{
     self, BulkEditorActionView, BulkEditorRequest, BulkEditorScopeView, ClubEditorRequest,
     ForceTransferRequest, PlayerEditorRequest,
 };
+use openfootie_lib::operations_dto::FacilityEditorRequest;
 use openfootie_lib::state::AppState;
 use openfootie_lib::visual_dto::{
     BadgeMotifView, BadgePatternView, BadgeShapeView, KitPatternView,
@@ -340,6 +341,44 @@ fn player_edit_and_heal_persist_and_change_the_next_match_sheet() {
     assert_ne!(
         state.game.pending_user_fixture().map(|fixture| fixture.id),
         Some(fixture_id)
+    );
+}
+
+#[test]
+fn facility_edit_updates_all_facilities_and_persists() {
+    let mut state = fresh_state(true);
+    let club_id = state.game.user_club_id;
+    let next = editor::apply_facility_update(
+        &mut state,
+        FacilityEditorRequest {
+            club_id,
+            training_level: 9,
+            youth_level: 8,
+            scouting_level: 5,
+            stadium_capacity: 51_000,
+        },
+    )
+    .expect("facility update");
+    assert_eq!(next.training_level, 9);
+    assert_eq!(next.youth_level, 8);
+    assert_eq!(next.scouting_level, 5);
+    assert_eq!(next.stadium_capacity, 51_000);
+
+    let save_id = state.save_id.expect("facility edit created a save slot");
+    let loaded = state.database.load_game(save_id).expect("reload");
+    let facilities = loaded.game.club_facilities(club_id);
+    assert_eq!(facilities.training_level, 9);
+    assert_eq!(facilities.youth_level, 8);
+    assert_eq!(facilities.scouting_level, 5);
+    assert_eq!(
+        loaded
+            .game
+            .world
+            .club(club_id)
+            .expect("club")
+            .stadium
+            .capacity,
+        51_000
     );
 }
 
