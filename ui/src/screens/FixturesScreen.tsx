@@ -112,29 +112,67 @@ export function FixturesScreen({
     (fixture) => fixture.homeClubId === userClubId || fixture.awayClubId === userClubId,
   );
   const total = grouped.reduce((sum, entry) => sum + entry[1].length, 0);
+  const isDomesticCupSelection = cupSelection.startsWith("domestic:");
+  const isContinentalCupSelection = cupSelection === "continental";
+  const viewingCup = isDomesticCupSelection || isContinentalCupSelection;
+  const selectedDomesticCup = isDomesticCupSelection
+    ? cups?.domestic.find(
+        (cup) => cup.id === Number(cupSelection.slice("domestic:".length)),
+      ) ?? null
+    : null;
+  const selectedContinentalCup = isContinentalCupSelection ? cups?.continental ?? null : null;
+  const cupSeasonLabel = cups?.seasonLabel ?? "";
+  const headerEyebrow = isContinentalCupSelection
+    ? "CONTINENTAL CUP"
+    : isDomesticCupSelection
+      ? "DOMESTIC CUP"
+      : "Fixtures";
+  const headerTitle = isContinentalCupSelection
+    ? selectedContinentalCup?.name ?? cups?.continental?.name ?? "Continental Cup"
+    : isDomesticCupSelection
+      ? selectedDomesticCup?.name ?? "Domestic Cup"
+      : scope === "club"
+        ? "My club season"
+        : "League matchdays";
+  const headerSubtitle = isContinentalCupSelection
+    ? selectedContinentalCup
+      ? `${cupSeasonLabel} · 16 clubs · 4 groups of 4 · top two advance${
+          selectedContinentalCup.winnerName
+            ? ` · Holder: ${selectedContinentalCup.winnerName}`
+            : ""
+        }`
+      : "Loading cup format"
+    : isDomesticCupSelection
+      ? selectedDomesticCup
+        ? `${cupSeasonLabel} · 40 clubs · Tier 1 + Tier 2 knockout${
+            selectedDomesticCup.winnerName ? ` · Winner: ${selectedDomesticCup.winnerName}` : ""
+          }`
+        : "Loading cup format"
+      : `${league?.name ?? "League"} · ${clubFixtures.length} club fixtures${
+          nextFixture ? ` · next ${formatShortDate(nextFixture.dateIso)}` : " · season complete"
+        }`;
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <SectionLabel>Fixtures</SectionLabel>
+          <SectionLabel>{headerEyebrow}</SectionLabel>
           <h1 className="mt-0.5 text-[22px] font-semibold tracking-[-0.02em] text-paper">
-            {scope === "club" ? "My club season" : "League matchdays"}
+            {headerTitle}
           </h1>
-          <p className="mt-1 text-[13px] tabnum text-muted">
-            {league?.name ?? "League"} · {clubFixtures.length} club fixtures
-            {nextFixture ? ` · next ${formatShortDate(nextFixture.dateIso)}` : " · season complete"}
-          </p>
+          <p className="mt-1 text-[13px] tabnum text-muted">{headerSubtitle}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Segmented
-            options={[
-              { value: "club", label: "My club" },
-              { value: "league", label: "League matchdays" },
-            ]}
-            value={scope}
-            onChange={setScope}
-          />
+          {!viewingCup ? (
+            <Segmented
+              options={[
+                { value: "club", label: "My club" },
+                { value: "league", label: "League matchdays" },
+              ]}
+              value={scope}
+              onChange={setScope}
+            />
+          ) : null}
           <label className="flex items-center gap-2 text-[13px] text-faint">
             Competition
             <select

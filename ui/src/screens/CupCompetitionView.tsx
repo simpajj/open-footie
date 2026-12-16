@@ -1,5 +1,5 @@
 import { ClubBadge } from "../components/ClubBadge";
-import { EmptyState, EntityLink, LoadingBlock, Panel, SectionLabel, type Navigate } from "../components/ui";
+import { EmptyState, EntityLink, LoadingBlock, Panel, type Navigate } from "../components/ui";
 import { cn, formatShortDate, sortLabel } from "../lib/format";
 import type { ContinentalCup, Cups, CupRound, DomesticCup, Fixture } from "../lib/models";
 
@@ -69,27 +69,10 @@ function DomesticCupBracket({
   onNavigate: Navigate;
 }) {
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <SectionLabel>{cup.nationName} · Domestic Cup</SectionLabel>
-          <h1 className="mt-0.5 text-[22px] font-semibold tracking-[-0.02em] text-paper">{cup.name}</h1>
-          <p className="mt-1 text-[13px] text-muted">
-            Combined Tier 1 + Tier 2 knockout · 50/50 gate splits · per-round prize money
-          </p>
-        </div>
-        {cup.winnerName ? (
-          <div className="rounded-md border border-amber-400/30 bg-amber-400/10 px-3 py-1.5 text-right">
-            <p className="text-[11px] uppercase tracking-[0.14em] text-amber-300">Winner</p>
-            <p className="text-[13px] font-semibold text-paper">{cup.winnerName}</p>
-          </div>
-        ) : null}
-      </div>
-      <div className="grid gap-3 xl:grid-cols-2">
-        {cup.rounds.map((round) => (
-          <RoundPanel key={round.stage} round={round} userClubId={userClubId} onNavigate={onNavigate} />
-        ))}
-      </div>
+    <div className="grid gap-3 xl:grid-cols-2">
+      {cup.rounds.map((round) => (
+        <RoundPanel key={round.stage} round={round} userClubId={userClubId} onNavigate={onNavigate} />
+      ))}
     </div>
   );
 }
@@ -105,24 +88,10 @@ function ContinentalCupView({
 }) {
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <SectionLabel>Cross-nation · Tier 1 elite</SectionLabel>
-          <h1 className="mt-0.5 text-[22px] font-semibold tracking-[-0.02em] text-paper">{cup.name}</h1>
-          <p className="mt-1 text-[13px] text-muted">
-            Top four of each Tier 1 league · four groups of three · home and away to the knockout tree
-          </p>
-        </div>
-        {cup.winnerName ? (
-          <div className="rounded-md border border-sky-400/30 bg-sky-400/10 px-3 py-1.5 text-right">
-            <p className="text-[11px] uppercase tracking-[0.14em] text-sky-300">Continental champion</p>
-            <p className="text-[13px] font-semibold text-paper">{cup.winnerName}</p>
-          </div>
-        ) : null}
-      </div>
-
       <div className="grid gap-3 lg:grid-cols-2">
-        {cup.groups.map((group) => (
+        {cup.groups.map((group) => {
+          const matchdays = groupFixturesByMatchday(group.fixtures);
+          return (
           <Panel key={group.name} title={group.name} bodyClassName="p-0">
             <table className="w-full border-collapse text-left text-[13px]">
               <thead className="bg-ink-850 text-[11px] uppercase tracking-[0.1em] text-faint">
@@ -170,22 +139,48 @@ function ContinentalCupView({
                 })}
               </tbody>
             </table>
-            <div className="border-t border-line px-2 py-1.5">
-              <p className="mb-1 text-[11px] uppercase tracking-[0.12em] text-faint">Group fixtures</p>
-              <div className="space-y-0.5">
-                {group.fixtures.map((fixture) => (
-                  <CupFixtureLine
-                    key={fixture.id}
-                    fixture={fixture}
-                    userClubId={userClubId}
-                    onNavigate={onNavigate}
-                    dense
-                  />
-                ))}
+            <div className="border-t border-line px-2 py-2">
+              <p className="mb-1.5 text-[11px] uppercase tracking-[0.12em] text-faint">Group fixtures</p>
+              <div className="space-y-2">
+                {matchdays.map(([matchday, fixtures]) => {
+                  const playing = new Set<number>();
+                  for (const fixture of fixtures) {
+                    playing.add(fixture.homeClubId);
+                    playing.add(fixture.awayClubId);
+                  }
+                  const byes = group.standings
+                    .filter((row) => !playing.has(row.clubId))
+                    .map((row) => row.clubShort);
+                  return (
+                    <div key={matchday}>
+                      <div className="flex items-center justify-between px-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-faint">
+                        <span>Matchday {matchday}</span>
+                        <span className="tabnum">{formatShortDate(fixtures[0]?.dateIso ?? "")}</span>
+                      </div>
+                      <div className="space-y-0.5">
+                        {fixtures.map((fixture) => (
+                          <CupFixtureLine
+                            key={fixture.id}
+                            fixture={fixture}
+                            userClubId={userClubId}
+                            onNavigate={onNavigate}
+                            dense
+                          />
+                        ))}
+                      </div>
+                      {byes.length > 0 ? (
+                        <p className="px-1.5 pt-0.5 text-[10px] tracking-[0.04em] text-faint">
+                          Bye: {byes.join(" · ")}
+                        </p>
+                      ) : null}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </Panel>
-        ))}
+          );
+        })}
       </div>
 
       <div className="grid gap-3 xl:grid-cols-3">
@@ -195,6 +190,16 @@ function ContinentalCupView({
       </div>
     </div>
   );
+}
+
+function groupFixturesByMatchday(fixtures: Fixture[]): Array<[number, Fixture[]]> {
+  const groups = new Map<number, Fixture[]>();
+  for (const fixture of fixtures) {
+    const list = groups.get(fixture.matchday) ?? [];
+    list.push(fixture);
+    groups.set(fixture.matchday, list);
+  }
+  return [...groups.entries()].sort((first, second) => first[0] - second[0]);
 }
 
 function RoundPanel({

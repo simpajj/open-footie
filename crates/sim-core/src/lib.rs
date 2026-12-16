@@ -56,12 +56,12 @@ pub use editor::{
 };
 pub use finance::{
     annual_broadcast, annual_commercial_baseline, annual_operations, attendance_for_fixture,
-    base_ticket_price, build_tier_pnl, club_finance_snapshot, club_star_draw_factor,
-    cup_prize_for_round, effective_sponsor_contract, gate_income_for_fixture,
-    league_position_prize, matchday_cost_per_match, pnl_sanity_issues, sponsor_anchor,
-    ticket_price, ClubFinanceLedger, ClubFinanceSnapshot, FinanceState, SponsorBonusResult,
-    SponsorContract, SponsorDealKind, SponsorOffer, SponsorOffers, TicketPricingPolicy,
-    TierPnlBreakdown,
+    backfill_legacy_ledgers, base_ticket_price, build_tier_pnl, club_finance_snapshot,
+    club_star_draw_factor, cup_prize_for_round, effective_sponsor_contract,
+    gate_income_for_fixture, league_position_prize, matchday_cost_per_match, pnl_sanity_issues,
+    sponsor_anchor, ticket_price, ClubFinanceLedger, ClubFinanceSnapshot, FinanceState,
+    SponsorBonusResult, SponsorContract, SponsorDealKind, SponsorOffer, SponsorOffers,
+    TicketPricingPolicy, TierPnlBreakdown,
 };
 pub use generator::{
     generate_world, generate_world_with_free_agents, WorldGenConfig, CLUBS_PER_DIVISION,

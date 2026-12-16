@@ -257,6 +257,9 @@ pub fn sponsor_anchor(club: &Club) -> i64 {
 pub struct ClubFinanceLedger {
     #[serde(default)]
     pub season_start_year: u16,
+    /// True when this ledger was estimated from legacy save state on load.
+    #[serde(default)]
+    pub backfilled: bool,
     #[serde(default)]
     pub matchday: i64,
     #[serde(default)]
@@ -293,6 +296,27 @@ impl ClubFinanceLedger {
             season_start_year,
             ..Self::default()
         }
+    }
+
+    pub fn is_zero_for_tracking(&self) -> bool {
+        [
+            self.matchday,
+            self.commercial,
+            self.broadcast,
+            self.prize_money,
+            self.cup_gates,
+            self.transfer_income,
+            self.player_wages,
+            self.staff_wages,
+            self.facility_upkeep,
+            self.matchday_costs,
+            self.operations,
+            self.board_dividends,
+            self.transfer_spend,
+            self.facility_investment,
+        ]
+        .iter()
+        .all(|value| *value == 0)
     }
 
     pub fn total_income(&self) -> i64 {
@@ -364,6 +388,10 @@ impl ClubFinanceLedger {
 pub struct FinanceState {
     #[serde(default)]
     pub ticket_pricing: TicketPricingPolicy,
+    /// Distinguishes a save that has already run the ledger model from a
+    /// pre-0016 payload that needs a starting estimate on load.
+    #[serde(default)]
+    pub ledger_tracking_initialized: bool,
     #[serde(default)]
     pub sponsor_contracts: BTreeMap<ClubId, SponsorContract>,
     #[serde(default)]
@@ -583,6 +611,27 @@ pub struct TierPnlBreakdown {
     pub median_net_cash_change: i64,
 }
 
+/// One ticket pricing option's projected attendance and gate impact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TicketPolicyProjection {
+    pub policy: TicketPricingPolicy,
+    pub ticket_price: i64,
+    pub projected_attendance: u32,
+    pub per_home_match_gate: i64,
+    pub projected_season_gate: i64,
+}
+
+/// Current progress toward the conditions of the active sponsor contract.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SponsorBonusProgress {
+    pub performance_target_label: String,
+    pub performance_met: bool,
+    pub cup_met: bool,
+    pub identity_alignment: u8,
+    pub identity_u23_percent: u8,
+    pub identity_met: bool,
+}
+
 /// Detailed club finance snapshot for the Finances screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClubFinanceSnapshot {
@@ -597,6 +646,30 @@ pub struct ClubFinanceSnapshot {
     pub sponsor_contract: SponsorContract,
     pub sponsor_offer_active: bool,
     pub sponsor_offers: Vec<SponsorOffer>,
+    pub ledger_backfilled: bool,
+    pub projected_home_matches: u32,
+    pub ticket_policy_projections: Vec<TicketPolicyProjection>,
+    pub sponsor_progress: SponsorBonusProgress,
+}
+
+/// Project average home attendance, per-ticket price, and season gate revenue
+/// for a ticket policy using the same deterministic model as the planner.
+pub fn expected_ticket_projection(
+    club: &Club,
+    policy: TicketPricingPolicy,
+    home_matches: u32,
+) -> (u32, i64, i64) {
+    let expected_fill = (45.0
+        + f64::from(club.reputation) * 1.8
+        + f64::from(club.reputation) * 0.5
+        + policy.fill_delta() as f64)
+        .clamp(28.0, 100.0);
+    let expected_attendance =
+        (f64::from(club.stadium.capacity) * expected_fill / 100.0).round() as u32;
+    let ticket = ticket_price(club, policy);
+    let per_match = i64::from(expected_attendance).saturating_mul(ticket);
+    let season = per_match.saturating_mul(i64::from(home_matches));
+    (expected_attendance, ticket, season)
 }
 
 /// Build the season-to-date ledger and compact full-season projection.
@@ -611,6 +684,7 @@ pub fn club_finance_snapshot(game: &Game, club_id: ClubId) -> Option<ClubFinance
         .get(&club_id)
         .cloned()
         .unwrap_or_else(|| ClubFinanceLedger::new(game.season_start_year));
+    let ledger_backfilled = actual.backfilled;
     let tier = game
         .world
         .league(club.league_id)
@@ -662,20 +736,24 @@ pub fn club_finance_snapshot(game: &Game, club_id: ClubId) -> Option<ClubFinance
     let broadcast = annual_broadcast(club, tier);
     let operations = annual_operations(club);
     let matchday_cost = matchday_cost_per_match(club);
-    let ticket = ticket_price(club, policy);
 
     // Expected gate for an average home league fixture. Reputation and away
     // draw are close to the club's own profile in a balanced division.
-    let expected_fill = (45.0
-        + f64::from(club.reputation) * 1.8
-        + f64::from(club.reputation) * 0.5
-        + policy.fill_delta() as f64)
-        .clamp(28.0, 100.0);
-    let expected_attendance =
-        (f64::from(club.stadium.capacity) * expected_fill / 100.0).round() as i64;
-    let projected_matchday = i64::from(home_matches)
-        .saturating_mul(expected_attendance)
-        .saturating_mul(ticket);
+    let (_, _, projected_matchday) = expected_ticket_projection(club, policy, home_matches);
+    let ticket_policy_projections = TicketPricingPolicy::ALL
+        .into_iter()
+        .map(|option| {
+            let (projected_attendance, ticket_price, projected_season_gate) =
+                expected_ticket_projection(club, option, home_matches);
+            TicketPolicyProjection {
+                policy: option,
+                ticket_price,
+                projected_attendance,
+                per_home_match_gate: i64::from(projected_attendance).saturating_mul(ticket_price),
+                projected_season_gate,
+            }
+        })
+        .collect();
 
     // Project the user's current league position prize; before a match use mid-table.
     let projected_position = game
@@ -730,6 +808,30 @@ pub fn club_finance_snapshot(game: &Game, club_id: ClubId) -> Option<ClubFinance
         ..Default::default()
     };
 
+    let league_position = game
+        .league_table(club.league_id)
+        .and_then(|table| table.position_of(club_id))
+        .unwrap_or(0);
+    let promotion_spots = game
+        .world
+        .league(club.league_id)
+        .map_or(3, |league| league.promotion_spots.max(1));
+    let performance_target_label = if tier == 1 {
+        "Top 4 finish".to_string()
+    } else {
+        format!("Promotion (top {})", promotion_spots.max(1))
+    };
+    let performance_met = if tier == 1 {
+        league_position > 0 && league_position <= 4
+    } else {
+        league_position > 0 && league_position <= u16::from(promotion_spots)
+    };
+    let profile = game.club_style_profile(club_id);
+    let identity_alignment = profile.alignment_score;
+    let identity_u23_percent = profile.u23_minutes_percent.round().clamp(0.0, 100.0) as u8;
+    let identity_met =
+        profile.matches > 0 && identity_alignment >= 70 && profile.u23_minutes_percent >= 25.0;
+
     Some(ClubFinanceSnapshot {
         season_label: game.season_label(),
         weeks_elapsed,
@@ -746,7 +848,126 @@ pub fn club_finance_snapshot(game: &Game, club_id: ClubId) -> Option<ClubFinance
             .sponsor_offers
             .as_ref()
             .map_or_else(Vec::new, |offers| offers.offers.clone()),
+        ledger_backfilled,
+        projected_home_matches: home_matches,
+        ticket_policy_projections,
+        sponsor_progress: SponsorBonusProgress {
+            performance_target_label,
+            performance_met,
+            cup_met: crate::cup::reached_quarter_final(game, club_id),
+            identity_alignment,
+            identity_u23_percent,
+            identity_met,
+        },
     })
+}
+
+/// Estimate a starting season-to-date ledger for a pre-0016 save whose ledger
+/// was introduced mid-season and would otherwise show all-zero totals.
+pub fn backfill_legacy_ledgers(game: &mut Game) {
+    if game.finance.ledger_tracking_initialized {
+        return;
+    }
+    let season = game.season_start_year;
+    let Some(season_start) = GameDate::new(season, 7, 1).ok() else {
+        game.finance.ledger_tracking_initialized = true;
+        return;
+    };
+    let days_elapsed = season_start.days_until(game.date);
+    let weeks_elapsed = (days_elapsed / 7).max(1);
+    let user_club_id = game.user_club_id;
+    let clubs = game.world.clubs.clone();
+    let mut backfills: Vec<(ClubId, ClubFinanceLedger)> = Vec::new();
+    for club in &clubs {
+        let existing_zero = game
+            .finance
+            .ledgers
+            .get(&club.id)
+            .is_none_or(ClubFinanceLedger::is_zero_for_tracking);
+        if !existing_zero {
+            continue;
+        }
+        let home_fixtures: Vec<crate::Fixture> = game
+            .world
+            .fixtures
+            .iter()
+            .filter(|fixture| {
+                fixture.season_start_year == season
+                    && fixture.competition == crate::FixtureCompetition::League
+                    && fixture.home_club_id == club.id
+                    && fixture.result.is_some()
+            })
+            .cloned()
+            .collect();
+        let home_games = home_fixtures.len() as i64;
+        if weeks_elapsed == 0 && home_games == 0 {
+            continue;
+        }
+        let week_count = i64::from(weeks_elapsed);
+        let player_bill: i64 = game
+            .world
+            .senior_players_of_club(club.id)
+            .map(|player| i64::from(player.wage))
+            .sum();
+        let staff_bill: i64 = game
+            .world
+            .staff_of_club(club.id)
+            .map(|member| i64::from(member.wage_weekly))
+            .sum();
+        let facilities = game
+            .world
+            .facilities_of_club(club.id)
+            .cloned()
+            .unwrap_or_else(|| {
+                crate::operations::default_club_facilities(club.id, club.reputation)
+            });
+        let upkeep = i64::from(crate::operations::weekly_facility_upkeep(
+            &facilities,
+            club.stadium.capacity,
+        ));
+        let policy = if club.id == user_club_id {
+            game.finance.ticket_pricing
+        } else {
+            TicketPricingPolicy::Standard
+        };
+        let contract = effective_sponsor_contract(game, club);
+        let weekly_commercial =
+            (annual_commercial_baseline(&game.world, club) + contract.base_seasonal) / 52;
+        let weekly_operations = annual_operations(club) / 52;
+        let mut ledger = ClubFinanceLedger::new(season);
+        ledger.backfilled = true;
+        ledger.player_wages = player_bill.saturating_mul(week_count);
+        ledger.staff_wages = staff_bill.saturating_mul(week_count);
+        ledger.facility_upkeep = upkeep.saturating_mul(week_count);
+        ledger.operations = weekly_operations.saturating_mul(week_count);
+        ledger.commercial = weekly_commercial.saturating_mul(week_count);
+        let matchday_cost = matchday_cost_per_match(club);
+        for fixture in &home_fixtures {
+            if let Some(away) = game.world.club(fixture.away_club_id) {
+                let (_, gate) = gate_income_for_fixture(club, away, fixture.id, policy);
+                ledger.matchday = ledger.matchday.saturating_add(gate);
+            }
+            ledger.matchday_costs = ledger.matchday_costs.saturating_add(matchday_cost);
+        }
+        for record in &game.transfer_history {
+            if record.season_start_year != season {
+                continue;
+            }
+            if record.to_club_id == club.id {
+                ledger.transfer_spend = ledger.transfer_spend.saturating_add(record.fee);
+            }
+            if record.from_club_id == Some(club.id) {
+                ledger.transfer_income = ledger.transfer_income.saturating_add(record.fee);
+            }
+        }
+        if !ledger.is_zero_for_tracking() {
+            backfills.push((club.id, ledger));
+        }
+    }
+    for (club_id, ledger) in backfills {
+        game.finance.ledgers.insert(club_id, ledger);
+    }
+    game.finance.ledger_tracking_initialized = true;
 }
 
 /// Sanity issues for one season's per-tier P&L. Empty means healthy.
@@ -1009,5 +1230,68 @@ mod tests {
         assert!(issues
             .iter()
             .any(|issue| issue.contains("operating margin")));
+    }
+    #[test]
+    fn weekly_ticks_and_home_match_record_the_ledger() {
+        let mut game = crate::Game::new(crate::NewGameConfig::default()).expect("new game");
+        let user_club_id = game.user_club_id;
+        game.advance_days(7).expect("one week");
+        let ledger = game
+            .finance
+            .ledgers
+            .get(&user_club_id)
+            .cloned()
+            .expect("ledger");
+        assert!(ledger.player_wages > 0, "player wages must tick weekly");
+        assert!(ledger.staff_wages > 0, "staff wages must tick weekly");
+        assert!(
+            ledger.facility_upkeep > 0,
+            "facility upkeep must tick weekly"
+        );
+        assert!(ledger.operations > 0, "operations must tick weekly");
+        assert!(ledger.commercial > 0, "commercial income must tick weekly");
+
+        let fixture = game
+            .world
+            .fixtures
+            .iter()
+            .find(|fixture| {
+                fixture.season_start_year == game.season_start_year
+                    && fixture.competition == crate::FixtureCompetition::League
+                    && fixture.home_club_id == user_club_id
+                    && fixture.result.is_none()
+            })
+            .cloned()
+            .expect("user home league fixture");
+        let days = game.date.days_until(fixture.date);
+        game.advance_days(days).expect("advance to home match");
+        let ledger = game
+            .finance
+            .ledgers
+            .get(&user_club_id)
+            .cloned()
+            .expect("ledger");
+        assert!(ledger.matchday > 0, "home match must record gate income");
+        assert!(
+            ledger.matchday_costs > 0,
+            "home match must record matchday costs"
+        );
+    }
+
+    #[test]
+    fn legacy_zero_ledger_is_backfilled_on_load() {
+        let mut game = crate::Game::new(crate::NewGameConfig::default()).expect("new game");
+        game.advance_days(20).expect("advance into season");
+        let mut value = serde_json::to_value(&game).expect("serialize game");
+        value.as_object_mut().expect("object").remove("finance");
+        let mut legacy: crate::Game = serde_json::from_value(value).expect("legacy parse");
+        legacy.ensure_support_data();
+        let snapshot = club_finance_snapshot(&legacy, legacy.user_club_id).expect("snapshot");
+        assert!(snapshot.ledger_backfilled);
+        assert!(snapshot.actual.player_wages > 0);
+        assert!(snapshot.actual.staff_wages > 0);
+        assert!(snapshot.actual.facility_upkeep > 0);
+        assert!(snapshot.actual.operations > 0);
+        assert!(snapshot.actual.commercial > 0);
     }
 }

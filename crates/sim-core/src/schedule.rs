@@ -71,9 +71,9 @@ pub fn berger_schedule_seeded(
 /// hosts every pairing; on odd rounds the second-listed team hosts. That
 /// alternates the pivot home/away every round and gives every club clean
 /// home/away alternation without long streaks. The second leg repeats the same
-/// pairings in the same order with venues reversed. For four teams the uniform
-/// polarity would leave a club with three straight away games, so the non-pivot
-/// pairing always hosts the second-listed team and the second leg is reversed.
+/// pairings in the same order with venues reversed. Four-team double round
+/// robins use an explicit minimal-repeat venue pattern because perfect home/away
+/// alternation for all four clubs is impossible in a complete double round robin.
 pub fn berger_schedule(teams: &[ClubId]) -> Result<Vec<ScheduledRound>, ScheduleError> {
     if teams.len() < 2 {
         return Err(ScheduleError::TooFewTeams { teams: teams.len() });
@@ -83,8 +83,33 @@ pub fn berger_schedule(teams: &[ClubId]) -> Result<Vec<ScheduledRound>, Schedule
     }
 
     let team_count = teams.len();
+    if team_count == 4 {
+        // A four-team double round robin cannot alternate home and away for all
+        // four clubs (that would split the teams into two fixed venue sets that
+        // never meet). This pattern is optimal: two clubs alternate every round
+        // and the other two have a single back-to-back venue spell.
+        let [a, b, c, d] = [teams[0], teams[1], teams[2], teams[3]];
+        let pattern = [
+            [(d, a), (c, b)],
+            [(a, c), (b, d)],
+            [(c, a), (d, b)],
+            [(a, d), (b, c)],
+            [(b, a), (d, c)],
+            [(a, b), (c, d)],
+        ];
+        return Ok(pattern
+            .into_iter()
+            .enumerate()
+            .map(|(index, pairs)| ScheduledRound {
+                matchday: (index + 1) as u16,
+                matches: pairs
+                    .into_iter()
+                    .map(|(home, away)| ScheduledMatch { home, away })
+                    .collect(),
+            })
+            .collect());
+    }
     let rounds_per_leg = team_count - 1;
-    let four_teams = team_count == 4;
     let mut ring = teams.to_vec();
     let mut schedule = Vec::with_capacity(rounds_per_leg * 2);
 
@@ -94,11 +119,7 @@ pub fn berger_schedule(teams: &[ClubId]) -> Result<Vec<ScheduledRound>, Schedule
         for pairing in 0..team_count / 2 {
             let first = ring[pairing];
             let second = ring[team_count - 1 - pairing];
-            let first_at_home = if four_teams && pairing > 0 {
-                false
-            } else {
-                round.is_multiple_of(2)
-            };
+            let first_at_home = round.is_multiple_of(2);
             let (home, away) = if first_at_home {
                 (first, second)
             } else {
@@ -116,24 +137,13 @@ pub fn berger_schedule(teams: &[ClubId]) -> Result<Vec<ScheduledRound>, Schedule
         ring.insert(1, last);
     }
 
-    // Leg two: reverse the venues. Four-team leagues reverse the round order as
-    // well, because a same-order mirror cannot keep the boundary streak <= 2.
-    if four_teams {
-        for (offset, first_leg) in (0..rounds_per_leg).rev().enumerate() {
-            let matches = mirror_matches(&schedule[first_leg]);
-            schedule.push(ScheduledRound {
-                matchday: (rounds_per_leg + offset + 1) as u16,
-                matches,
-            });
-        }
-    } else {
-        for first_leg in 0..rounds_per_leg {
-            let matches = mirror_matches(&schedule[first_leg]);
-            schedule.push(ScheduledRound {
-                matchday: (rounds_per_leg + first_leg + 1) as u16,
-                matches,
-            });
-        }
+    // Leg two: reverse the venues.
+    for first_leg in 0..rounds_per_leg {
+        let matches = mirror_matches(&schedule[first_leg]);
+        schedule.push(ScheduledRound {
+            matchday: (rounds_per_leg + first_leg + 1) as u16,
+            matches,
+        });
     }
 
     Ok(schedule)

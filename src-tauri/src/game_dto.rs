@@ -671,6 +671,28 @@ pub struct SponsorContractView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct TicketPolicyImpactView {
+    pub policy: String,
+    pub label: String,
+    pub ticket_price: i64,
+    pub projected_attendance: u32,
+    pub per_home_match_gate: i64,
+    pub projected_season_gate: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SponsorProgressView {
+    pub performance_target_label: String,
+    pub performance_met: bool,
+    pub cup_met: bool,
+    pub identity_alignment: u8,
+    pub identity_u23_percent: u8,
+    pub identity_met: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct ClubFinanceSummaryView {
     pub season_label: String,
     pub weeks_elapsed: u32,
@@ -679,6 +701,7 @@ pub struct ClubFinanceSummaryView {
     pub expenditure: Vec<FinanceLineView>,
     pub total_income: i64,
     pub total_expenditure: i64,
+    pub operating_margin: i64,
     pub net: i64,
     pub annual_wage_bill: i64,
     pub projected_income: Vec<FinanceLineView>,
@@ -692,4 +715,7 @@ pub struct ClubFinanceSummaryView {
     pub sponsor_contract: SponsorContractView,
     pub sponsor_offer_active: bool,
     pub sponsor_offers: Vec<SponsorOfferView>,
+    pub ledger_backfilled: bool,
+    pub ticket_policy_options: Vec<TicketPolicyImpactView>,
+    pub sponsor_progress: SponsorProgressView,
 }

@@ -2,8 +2,9 @@
 //!
 //! Domestic cups combine both divisions of one nation: sixteen bottom seeds
 //! play a preliminary round, then the twenty-four byes join the eight winners
-//! in a 32-team knockout. The continental cup takes the top four of each Tier 1
-//! league, plays four groups of three home and away, then a single-leg
+//! in a 32-team knockout. The continental cup takes the top five of each Tier 1
+//! league plus the reigning holder (or the best sixth-place side), seeds sixteen
+//! clubs into four groups of four home and away, then runs a single-leg
 //! quarter-final, semi-final, and final. All ties are resolved with extra time
 //! and penalties by the match engine.
 
@@ -20,6 +21,8 @@ use crate::{
 };
 
 pub const CONTINENTAL_CUP_ID: u32 = 100;
+/// Revision bumped when group scheduling changes so pre-season saves can redraw.
+pub const CONTINENTAL_SCHEDULE_REVISION: u8 = 3;
 
 /// One knockout round in a cup state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,7 +73,7 @@ impl DomesticCup {
     }
 }
 
-/// One three-club continental group.
+/// One four-club continental group.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContinentalGroup {
     pub name: String,
@@ -84,6 +87,8 @@ pub struct ContinentalCup {
     pub id: u32,
     pub name: String,
     pub season_start_year: u16,
+    #[serde(default)]
+    pub schedule_revision: u8,
     pub entrants: Vec<ClubId>,
     pub groups: Vec<ContinentalGroup>,
     pub group_dates: Vec<GameDate>,
@@ -293,8 +298,30 @@ fn continental_group_dates(season: u16) -> Vec<GameDate> {
         date(season, 10, 15),
         date(season, 11, 19),
         date(season, 12, 10),
+        date(season + 1, 1, 7),
         date(season + 1, 1, 21),
         date(season + 1, 2, 18),
+    ]
+}
+
+/// Seven-date four-team double round robin with staggered byes. Every club
+/// still plays each opponent home and away (six matches), but the two bye
+/// stagger lets all four clubs alternate home and away without a repeat.
+fn four_team_group_rounds(club_ids: &[ClubId], seed: u64) -> Vec<Vec<(ClubId, ClubId)>> {
+    let mut rotated = club_ids.to_vec();
+    shuffle(&mut rotated, seed);
+    if rotated.len() != 4 {
+        return Vec::new();
+    }
+    let [a, b, c, d] = [rotated[0], rotated[1], rotated[2], rotated[3]];
+    vec![
+        vec![(c, d)],
+        vec![(a, c), (d, b)],
+        vec![(b, d), (c, a)],
+        vec![(a, b)],
+        vec![(b, a), (d, c)],
+        vec![(a, d), (c, b)],
+        vec![(b, c), (d, a)],
     ]
 }
 
@@ -383,6 +410,75 @@ fn pair_clubs(clubs: &mut Vec<ClubId>, seed: u64) -> Vec<(ClubId, ClubId)> {
         .collect()
 }
 
+fn last_cup_was_home(
+    game: &Game,
+    club_id: ClubId,
+    cup_id: u32,
+    season_start_year: u16,
+) -> Option<bool> {
+    game.world
+        .fixtures
+        .iter()
+        .filter(|fixture| {
+            fixture.cup_id == Some(cup_id)
+                && fixture.season_start_year == season_start_year
+                && (fixture.home_club_id == club_id || fixture.away_club_id == club_id)
+        })
+        .max_by_key(|fixture| (fixture.date, fixture.id))
+        .map(|fixture| fixture.home_club_id == club_id)
+}
+
+fn orient_cup_pair(
+    game: &Game,
+    cup_id: u32,
+    season_start_year: u16,
+    first: ClubId,
+    second: ClubId,
+    seed: u64,
+) -> (ClubId, ClubId) {
+    let first_home = last_cup_was_home(game, first, cup_id, season_start_year);
+    let second_home = last_cup_was_home(game, second, cup_id, season_start_year);
+    match (first_home, second_home) {
+        // If one side was away in its last cup match, put it at home now.
+        (Some(false), _) => (first, second),
+        (None, Some(false)) => (second, first),
+        // Otherwise keep the side that was home last time on the road.
+        (Some(true), Some(true)) | (Some(true), None) | (None, Some(true)) => (second, first),
+        _ => {
+            let mut rng = SplitMix64::new(seed);
+            if rng.chance(50) {
+                (first, second)
+            } else {
+                (second, first)
+            }
+        }
+    }
+}
+
+fn pair_clubs_for_cup(
+    game: &Game,
+    clubs: &mut Vec<ClubId>,
+    cup_id: u32,
+    season_start_year: u16,
+    seed: u64,
+) -> Vec<(ClubId, ClubId)> {
+    shuffle(clubs, seed);
+    clubs
+        .chunks_exact(2)
+        .enumerate()
+        .map(|(index, pair)| {
+            orient_cup_pair(
+                game,
+                cup_id,
+                season_start_year,
+                pair[0],
+                pair[1],
+                seed ^ (index as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+            )
+        })
+        .collect()
+}
+
 fn fixture_winner(game: &Game, fixture_id: FixtureId) -> Option<ClubId> {
     let fixture = game.world.fixtures.iter().find(|f| f.id == fixture_id)?;
     let result = fixture.result?;
@@ -441,16 +537,275 @@ fn push_cup_note(
 /// Initialize cups for a new career or an old save in pre-season.
 pub fn ensure_current_season(game: &mut Game) {
     let season = game.season_start_year;
+    let pre_season = matches!(game.date.month(), 7 | 8);
     if game.cups.is_initialized() && game.cups.season_start_year == season {
+        let legacy_format = game.cups.continental.as_ref().is_some_and(|cup| {
+            cup.entrants.len() != 16
+                || cup.groups.len() != 4
+                || cup.groups.iter().any(|group| group.club_ids.len() != 4)
+        });
+        let any_season_match_played = game
+            .world
+            .fixtures
+            .iter()
+            .any(|fixture| fixture.season_start_year == season && fixture.result.is_some());
+        if legacy_format && pre_season && !any_season_match_played {
+            // Regenerate a pre-season save that still has the old 12-club draw.
+            game.world
+                .fixtures
+                .retain(|fixture| !(fixture.is_cup() && fixture.season_start_year == season));
+            generate_cups_for_season(game, season);
+            return;
+        }
+        let schedule_outdated = game
+            .cups
+            .continental
+            .as_ref()
+            .is_some_and(|cup| cup.schedule_revision < CONTINENTAL_SCHEDULE_REVISION);
+        let any_continental_played = game.world.fixtures.iter().any(|fixture| {
+            fixture.season_start_year == season
+                && fixture.cup_id == Some(CONTINENTAL_CUP_ID)
+                && fixture.result.is_some()
+        });
+        if schedule_outdated && !any_continental_played {
+            redraw_continental_schedule(game);
+        }
         return;
     }
-    let pre_season = matches!(game.date.month(), 7 | 8);
     if !pre_season {
         // An old mid-season save keeps playing league football cleanly and gets
         // cups on the next rollover.
         return;
     }
     generate_cups_for_season(game, season);
+}
+
+/// Redraw unplayed continental group fixtures with the current schedule
+/// revision while keeping the existing groups and entrants intact.
+fn redraw_continental_schedule(game: &mut Game) {
+    let Some(mut continental) = game.cups.continental.clone() else {
+        return;
+    };
+    let season = continental.season_start_year;
+    let seed = game
+        .seed
+        .wrapping_mul(0x517C_C1B7_2722_0A95)
+        .wrapping_add(u64::from(season) * 977);
+    let group_dates = continental.group_dates.clone();
+    game.world.fixtures.retain(|fixture| {
+        !(fixture.cup_id == Some(CONTINENTAL_CUP_ID) && fixture.season_start_year == season)
+    });
+    let mut fixtures: Vec<Fixture> = Vec::new();
+    let mut next_id = next_fixture_id(game);
+    for (group_index, group) in continental.groups.iter_mut().enumerate() {
+        let group_seed = seed ^ (group_index as u64 + 1).wrapping_mul(0xD6E8_FEB8_6659_FD93);
+        let club_ids = group.club_ids.clone();
+        group.fixture_ids.clear();
+        for (round_index, round) in four_team_group_rounds(&club_ids, group_seed)
+            .into_iter()
+            .enumerate()
+        {
+            let date = group_dates[round_index.min(group_dates.len().saturating_sub(1))];
+            for (home, away) in round {
+                let fixture_id = create_fixture(
+                    &mut fixtures,
+                    &mut next_id,
+                    CONTINENTAL_CUP_ID,
+                    FixtureCompetition::ContinentalCup,
+                    CupStage::Group,
+                    (round_index + 1) as u16,
+                    date,
+                    season,
+                    home,
+                    away,
+                );
+                group.fixture_ids.push(fixture_id);
+            }
+        }
+    }
+    continental.schedule_revision = CONTINENTAL_SCHEDULE_REVISION;
+    game.world.fixtures.extend(fixtures);
+    game.cups.continental = Some(continental);
+}
+
+/// Seed the 16 continental qualifiers into four pots and four groups, keeping
+/// clubs from the same nation apart where the draw allows it.
+fn seed_continental_groups(game: &Game, qualifiers: &[ClubId], seed: u64) -> Vec<Vec<ClubId>> {
+    let mut seeded = qualifiers.to_vec();
+    seeded.sort_by(|first, second| {
+        let first_rep = game.world.club(*first).map_or(0, |club| club.reputation);
+        let second_rep = game.world.club(*second).map_or(0, |club| club.reputation);
+        second_rep.cmp(&first_rep).then_with(|| first.cmp(second))
+    });
+    let pots: Vec<Vec<ClubId>> = seeded.chunks(4).map(|chunk| chunk.to_vec()).collect();
+    let mut groups: Vec<Vec<ClubId>> = vec![Vec::new(); 4];
+    let mut permutations: Vec<[usize; 4]> = Vec::new();
+    for a in 0..4 {
+        for b in 0..4 {
+            if b == a {
+                continue;
+            }
+            for c in 0..4 {
+                if c == a || c == b {
+                    continue;
+                }
+                let d = 6usize.saturating_sub(a + b + c);
+                permutations.push([a, b, c, d]);
+            }
+        }
+    }
+    for (pot_index, pot) in pots.iter().enumerate() {
+        if pot.len() != 4 {
+            continue;
+        }
+        shuffle(
+            &mut permutations,
+            seed ^ ((pot_index as u64 + 1) * 0x9E37_79B9),
+        );
+        let mut best: Option<([usize; 4], usize)> = None;
+        for permutation in &permutations {
+            let mut conflicts = 0usize;
+            for (club_index, club_id) in pot.iter().enumerate() {
+                let group_index = permutation[club_index];
+                let Some(nation_id) = game.world.club(*club_id).map(|club| club.nation_id) else {
+                    continue;
+                };
+                conflicts += groups[group_index]
+                    .iter()
+                    .filter(|other| {
+                        game.world
+                            .club(**other)
+                            .is_some_and(|club| club.nation_id == nation_id)
+                    })
+                    .count();
+            }
+            if best.is_none_or(|(_, best_conflicts)| conflicts < best_conflicts) {
+                best = Some((*permutation, conflicts));
+            }
+        }
+        if let Some((permutation, _)) = best {
+            for (club_index, club_id) in pot.iter().enumerate() {
+                groups[permutation[club_index]].push(*club_id);
+            }
+        }
+    }
+    groups
+}
+
+/// Select the 16 continental entrants: top five in each Tier 1 league plus the
+/// reigning holder (or the best sixth-place Tier 1 club when the holder is
+/// already qualified, or in Season 1).
+fn select_continental_qualifiers(game: &Game, tier_one_leagues: &[u32]) -> Vec<ClubId> {
+    let use_reputation_seed = game.season_summaries.is_empty()
+        || tier_one_leagues.iter().all(|league_id| {
+            game.tables
+                .get(league_id)
+                .is_none_or(|table| table.rows.iter().all(|row| row.played == 0))
+        });
+    let mut qualifiers: Vec<ClubId> = Vec::new();
+    let mut sixth_candidates: Vec<ClubId> = Vec::new();
+    if use_reputation_seed {
+        for league_id in tier_one_leagues {
+            let mut clubs: Vec<Club> = game.world.clubs_in_league(*league_id).cloned().collect();
+            clubs.sort_by(|first, second| {
+                second
+                    .reputation
+                    .cmp(&first.reputation)
+                    .then_with(|| first.id.cmp(&second.id))
+            });
+            qualifiers.extend(clubs.iter().take(5).map(|club| club.id));
+            if let Some(club) = clubs.get(5) {
+                sixth_candidates.push(club.id);
+            }
+        }
+    } else {
+        for league_id in tier_one_leagues {
+            if let Some(table) = game.tables.get(league_id) {
+                qualifiers.extend(table.rows.iter().take(5).map(|row| row.club_id));
+                if let Some(row) = table.rows.get(5) {
+                    sixth_candidates.push(row.club_id);
+                }
+            } else {
+                let mut clubs: Vec<Club> =
+                    game.world.clubs_in_league(*league_id).cloned().collect();
+                clubs.sort_by(|first, second| {
+                    second
+                        .reputation
+                        .cmp(&first.reputation)
+                        .then_with(|| first.id.cmp(&second.id))
+                });
+                qualifiers.extend(clubs.iter().take(5).map(|club| club.id));
+                if let Some(club) = clubs.get(5) {
+                    sixth_candidates.push(club.id);
+                }
+            }
+        }
+    }
+    qualifiers.sort_unstable();
+    qualifiers.dedup();
+
+    if let Some(holder) = game.cups.continental.as_ref().and_then(|cup| cup.winner) {
+        if game.world.club(holder).is_some() && !qualifiers.contains(&holder) {
+            qualifiers.push(holder);
+        }
+    }
+    if qualifiers.len() < 16 {
+        if use_reputation_seed {
+            let mut ranked = sixth_candidates.clone();
+            ranked.sort_by(|first, second| {
+                let first_rep = game.world.club(*first).map_or(0, |club| club.reputation);
+                let second_rep = game.world.club(*second).map_or(0, |club| club.reputation);
+                second_rep.cmp(&first_rep).then_with(|| first.cmp(second))
+            });
+            if let Some(candidate) = ranked.into_iter().find(|club| !qualifiers.contains(club)) {
+                qualifiers.push(candidate);
+            }
+        } else {
+            let row_key = |club_id: ClubId| -> Option<(u16, i16, u16)> {
+                game.tables.values().find_map(|table| {
+                    table
+                        .row(club_id)
+                        .map(|row| (row.points, row.goal_difference, row.goals_for))
+                })
+            };
+            let mut ranked = sixth_candidates.clone();
+            ranked.sort_by(|first, second| {
+                let first_table = row_key(*first);
+                let second_table = row_key(*second);
+                let first_rep = game.world.club(*first).map_or(0, |club| club.reputation);
+                let second_rep = game.world.club(*second).map_or(0, |club| club.reputation);
+                second_table
+                    .cmp(&first_table)
+                    .then_with(|| second_rep.cmp(&first_rep))
+                    .then_with(|| first.cmp(second))
+            });
+            if let Some(candidate) = ranked.into_iter().find(|club| !qualifiers.contains(club)) {
+                qualifiers.push(candidate);
+            }
+        }
+    }
+    if qualifiers.len() < 16 {
+        let mut remaining: Vec<(u8, ClubId)> = game
+            .world
+            .clubs
+            .iter()
+            .filter(|club| {
+                tier_one_leagues.contains(&club.league_id) && !qualifiers.contains(&club.id)
+            })
+            .map(|club| (club.reputation, club.id))
+            .collect();
+        remaining
+            .sort_by(|first, second| second.0.cmp(&first.0).then_with(|| first.1.cmp(&second.1)));
+        for (_, club_id) in remaining {
+            if qualifiers.len() >= 16 {
+                break;
+            }
+            qualifiers.push(club_id);
+        }
+    }
+    qualifiers.sort_unstable();
+    qualifiers.dedup();
+    qualifiers
 }
 
 /// Build the full domestic and continental cup calendar for a season.
@@ -529,8 +884,8 @@ pub fn generate_cups_for_season(game: &mut Game, season_start_year: u16) {
         domestic_cups.push(cup);
     }
 
-    // Continental qualification: Season 1 uses top-four reputation in each Tier
-    // 1 league; later seasons use the previous season's Tier 1 table.
+    // Continental qualification: Season 1 uses reputation seeding; later
+    // seasons use the previous season's Tier 1 table and continental holder.
     let tier_one_leagues: Vec<u32> = game
         .world
         .leagues
@@ -538,49 +893,14 @@ pub fn generate_cups_for_season(game: &mut Game, season_start_year: u16) {
         .filter(|league| league.tier == 1)
         .map(|league| league.id)
         .collect();
-    let mut qualifiers: Vec<ClubId> = Vec::new();
-    let use_reputation_seed = game.season_summaries.is_empty()
-        || tier_one_leagues.iter().all(|league_id| {
-            game.tables
-                .get(league_id)
-                .is_none_or(|table| table.rows.iter().all(|row| row.played == 0))
-        });
-    if use_reputation_seed {
-        for league_id in &tier_one_leagues {
-            let mut clubs: Vec<Club> = game.world.clubs_in_league(*league_id).cloned().collect();
-            clubs.sort_by(|first, second| {
-                second
-                    .reputation
-                    .cmp(&first.reputation)
-                    .then_with(|| first.id.cmp(&second.id))
-            });
-            qualifiers.extend(clubs.into_iter().take(4).map(|club| club.id));
-        }
-    } else {
-        for league_id in &tier_one_leagues {
-            if let Some(table) = game.tables.get(league_id) {
-                qualifiers.extend(table.rows.iter().take(4).map(|row| row.club_id));
-            } else {
-                let mut clubs: Vec<Club> =
-                    game.world.clubs_in_league(*league_id).cloned().collect();
-                clubs.sort_by(|first, second| {
-                    second
-                        .reputation
-                        .cmp(&first.reputation)
-                        .then_with(|| first.id.cmp(&second.id))
-                });
-                qualifiers.extend(clubs.into_iter().take(4).map(|club| club.id));
-            }
-        }
-    }
-    qualifiers.sort_unstable();
-    qualifiers.dedup();
+    let qualifiers = select_continental_qualifiers(game, &tier_one_leagues);
 
     let group_dates = continental_group_dates(season_start_year);
     let mut continental = ContinentalCup {
         id: CONTINENTAL_CUP_ID,
         name: "Continental Cup".to_string(),
         season_start_year,
+        schedule_revision: CONTINENTAL_SCHEDULE_REVISION,
         entrants: qualifiers.clone(),
         groups: Vec::new(),
         group_dates: group_dates.clone(),
@@ -591,41 +911,43 @@ pub fn generate_cups_for_season(game: &mut Game, season_start_year: u16) {
         winner: None,
         runner_up: None,
     };
-    if qualifiers.len() == 12 {
-        let mut shuffled = qualifiers.clone();
+    if qualifiers.len() == 16 {
         let seed = game
             .seed
             .wrapping_mul(0x517C_C1B7_2722_0A95)
             .wrapping_add(u64::from(season_start_year) * 977);
-        shuffle(&mut shuffled, seed);
+        let groups = seed_continental_groups(game, &qualifiers, seed);
         let group_names = ["Group A", "Group B", "Group C", "Group D"];
-        for (group_index, chunk) in shuffled.chunks(3).enumerate() {
-            if chunk.len() < 3 {
+        for (group_index, club_ids) in groups.into_iter().enumerate() {
+            if club_ids.len() != 4 {
                 continue;
             }
-            let club_ids = chunk.to_vec();
+            let group_seed = seed ^ (group_index as u64 + 1).wrapping_mul(0xD6E8_FEB8_6659_FD93);
             let mut group = ContinentalGroup {
                 name: group_names[group_index].to_string(),
-                club_ids: club_ids.clone(),
+                club_ids,
                 fixture_ids: Vec::new(),
             };
-            let [a, b, c] = [club_ids[0], club_ids[1], club_ids[2]];
-            let patterns = [(a, b), (b, c), (c, a), (b, a), (c, b), (a, c)];
-            for (matchday, (home, away)) in patterns.into_iter().enumerate() {
-                let date = group_dates[matchday];
-                let fixture_id = create_fixture(
-                    &mut fixtures,
-                    &mut next_id,
-                    CONTINENTAL_CUP_ID,
-                    FixtureCompetition::ContinentalCup,
-                    CupStage::Group,
-                    (matchday + 1) as u16,
-                    date,
-                    season_start_year,
-                    home,
-                    away,
-                );
-                group.fixture_ids.push(fixture_id);
+            for (round_index, round) in four_team_group_rounds(&group.club_ids, group_seed)
+                .into_iter()
+                .enumerate()
+            {
+                let date = group_dates[round_index.min(group_dates.len() - 1)];
+                for (home, away) in round {
+                    let fixture_id = create_fixture(
+                        &mut fixtures,
+                        &mut next_id,
+                        CONTINENTAL_CUP_ID,
+                        FixtureCompetition::ContinentalCup,
+                        CupStage::Group,
+                        (round_index + 1) as u16,
+                        date,
+                        season_start_year,
+                        home,
+                        away,
+                    );
+                    group.fixture_ids.push(fixture_id);
+                }
             }
             continental.groups.push(group);
         }
@@ -686,7 +1008,7 @@ fn draw_domestic_round(game: &mut Game, cup: &mut DomesticCup, next_round_index:
         .wrapping_add(u64::from(cup.season_start_year) * 313)
         .wrapping_add(u64::from(cup.id) * 53)
         .wrapping_add(next_round_index as u64 * 17);
-    let pairs = pair_clubs(&mut qualifiers, seed);
+    let pairs = pair_clubs_for_cup(game, &mut qualifiers, cup.id, cup.season_start_year, seed);
     let mut new_fixtures: Vec<Fixture> = Vec::new();
     let mut next_id = next_fixture_id(game);
     let round_date = cup.rounds[next_round_index].date;
@@ -742,12 +1064,19 @@ fn draw_continental_knockout(
         .wrapping_mul(0xA5A5_5A5A_C3C3_3C3C)
         .wrapping_add(u64::from(cup.season_start_year) * 419)
         .wrapping_add(next_round_index as u64 * 29);
-    let pairs = pair_clubs(&mut qualifiers.clone(), seed);
+    let mut qualifiers = qualifiers;
+    let pairs = pair_clubs_for_cup(
+        game,
+        &mut qualifiers,
+        CONTINENTAL_CUP_ID,
+        cup.season_start_year,
+        seed,
+    );
     let mut new_fixtures = Vec::new();
     let mut next_id = next_fixture_id(game);
     let stage = cup.knockout[next_round_index].stage;
     let round_date = cup.knockout[next_round_index].date;
-    let matchday = (7 + next_round_index) as u16;
+    let matchday = (8 + next_round_index) as u16;
     let mut fixture_ids = Vec::new();
     for (home, away) in pairs {
         let fixture_id = create_fixture(
@@ -1114,14 +1443,164 @@ mod tests {
     fn continental_cup_has_groups_and_knockout_slots() {
         let game = game();
         let cup = game.cups.continental.as_ref().expect("continental cup");
-        assert_eq!(cup.entrants.len(), 12);
+        assert_eq!(cup.entrants.len(), 16);
         assert_eq!(cup.groups.len(), 4);
         for group in &cup.groups {
-            assert_eq!(group.club_ids.len(), 3);
-            assert_eq!(group.fixture_ids.len(), 6);
+            assert_eq!(group.club_ids.len(), 4);
+            assert_eq!(group.fixture_ids.len(), 12);
         }
+        let mut all_clubs: Vec<ClubId> = cup
+            .groups
+            .iter()
+            .flat_map(|group| group.club_ids.iter().copied())
+            .collect();
+        all_clubs.sort_unstable();
+        all_clubs.dedup();
+        assert_eq!(all_clubs.len(), 16);
         assert_eq!(cup.knockout.len(), 3);
         assert_eq!(cup.knockout[0].stage, CupStage::QuarterFinal);
+    }
+
+    #[test]
+    fn continental_groups_separate_nations_where_possible() {
+        let game = game();
+        let cup = game.cups.continental.as_ref().expect("continental cup");
+        for group in &cup.groups {
+            let mut counts: BTreeMap<u32, usize> = BTreeMap::new();
+            for club_id in &group.club_ids {
+                let nation = game.world.club(*club_id).expect("club").nation_id;
+                *counts.entry(nation).or_default() += 1;
+            }
+            assert!(
+                counts.values().all(|count| *count <= 2),
+                "group {} stacks one nation: {counts:?}",
+                group.name
+            );
+        }
+    }
+
+    #[test]
+    fn continental_group_fixtures_alternate_every_club() {
+        let game = game();
+        let cup = game.cups.continental.as_ref().expect("continental cup");
+        for group in &cup.groups {
+            let mut venues: BTreeMap<ClubId, Vec<char>> = group
+                .club_ids
+                .iter()
+                .map(|club_id| (*club_id, Vec::new()))
+                .collect();
+            let mut fixtures: Vec<&Fixture> = game
+                .world
+                .fixtures
+                .iter()
+                .filter(|fixture| group.fixture_ids.contains(&fixture.id))
+                .collect();
+            fixtures.sort_by_key(|fixture| (fixture.date, fixture.id));
+            assert_eq!(fixtures.len(), 12);
+            for fixture in fixtures {
+                venues
+                    .get_mut(&fixture.home_club_id)
+                    .expect("home club")
+                    .push('H');
+                venues
+                    .get_mut(&fixture.away_club_id)
+                    .expect("away club")
+                    .push('A');
+            }
+            for sequence in venues.values() {
+                assert_eq!(sequence.len(), 6);
+                assert_eq!(sequence.iter().filter(|venue| **venue == 'H').count(), 3);
+                assert_eq!(sequence.iter().filter(|venue| **venue == 'A').count(), 3);
+                assert!(
+                    sequence.windows(2).all(|pair| pair[0] != pair[1]),
+                    "club has consecutive same-venue games: {sequence:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn continental_qualifiers_include_top_five_and_best_sixth_or_holder() {
+        let mut game = game();
+        let league_ids: Vec<u32> = game
+            .world
+            .leagues
+            .iter()
+            .filter(|league| league.tier == 1)
+            .map(|league| league.id)
+            .collect();
+        let qualifiers = select_continental_qualifiers(&game, &league_ids);
+        assert_eq!(qualifiers.len(), 16);
+        // Season 1 has no holder, so the extra berth is the best sixth-place
+        // reputation side from the three Tier 1 leagues.
+        for league_id in &league_ids {
+            let mut clubs: Vec<Club> = game.world.clubs_in_league(*league_id).cloned().collect();
+            clubs.sort_by(|first, second| {
+                second
+                    .reputation
+                    .cmp(&first.reputation)
+                    .then_with(|| first.id.cmp(&second.id))
+            });
+            for club in clubs.iter().take(5) {
+                assert!(qualifiers.contains(&club.id));
+            }
+        }
+        let holder = game
+            .world
+            .clubs
+            .iter()
+            .find(|club| !qualifiers.contains(&club.id))
+            .expect("club outside qualifiers")
+            .id;
+        let mut cup = game.cups.continental.clone().expect("continental");
+        cup.winner = Some(holder);
+        game.cups.continental = Some(cup);
+        let with_holder = select_continental_qualifiers(&game, &league_ids);
+        assert_eq!(with_holder.len(), 16);
+        assert!(with_holder.contains(&holder));
+    }
+
+    #[test]
+    fn legacy_twelve_club_cup_regenerates_only_before_any_cup_match() {
+        let mut pre_season = game();
+        if let Some(cup) = pre_season.cups.continental.as_mut() {
+            cup.entrants.truncate(12);
+        }
+        ensure_current_season(&mut pre_season);
+        let cup = pre_season.cups.continental.as_ref().expect("continental");
+        assert_eq!(cup.entrants.len(), 16);
+        assert_eq!(cup.schedule_revision, CONTINENTAL_SCHEDULE_REVISION);
+        assert!(cup.groups.iter().all(|group| group.club_ids.len() == 4));
+
+        // A pre-season 16-club draw from an older scheduling revision also
+        // redraws once; an in-progress season keeps it until rollover.
+        let mut outdated = game();
+        if let Some(cup) = outdated.cups.continental.as_mut() {
+            cup.schedule_revision = 0;
+        }
+        ensure_current_season(&mut outdated);
+        assert_eq!(
+            outdated
+                .cups
+                .continental
+                .as_ref()
+                .expect("continental")
+                .schedule_revision,
+            CONTINENTAL_SCHEDULE_REVISION
+        );
+
+        let mut in_progress = game();
+        if let Some(cup) = in_progress.cups.continental.as_mut() {
+            cup.entrants.truncate(12);
+        }
+        in_progress.date = GameDate::new(2025, 9, 20).expect("date");
+        ensure_current_season(&mut in_progress);
+        let cup = in_progress.cups.continental.as_ref().expect("continental");
+        assert_eq!(
+            cup.entrants.len(),
+            12,
+            "mid-season 12-club cup stays intact"
+        );
     }
 
     #[test]
