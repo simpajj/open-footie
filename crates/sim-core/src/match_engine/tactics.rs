@@ -139,15 +139,15 @@ impl Formation {
     /// Small shape multipliers. They are deliberately gentle: shape should tilt
     /// a match, not decide it before kick-off.
     pub(crate) fn attack_factor(self) -> f32 {
-        0.90 + 0.05 * f32::from(self.forwards())
+        0.96 + 0.02 * f32::from(self.forwards())
     }
 
     pub(crate) fn midfield_factor(self) -> f32 {
-        0.88 + 0.04 * f32::from(self.midfielders())
+        0.95 + 0.0125 * f32::from(self.midfielders())
     }
 
     pub(crate) fn defence_factor(self) -> f32 {
-        0.92 + 0.03 * f32::from(self.defenders())
+        0.97 + 0.0075 * f32::from(self.defenders())
     }
 
     /// A rough width measure used when choosing a passing lane.
@@ -259,8 +259,8 @@ impl Mentality {
         match self {
             Self::Defensive => 0.85,
             Self::Balanced => 1.0,
-            Self::Attacking => 1.12,
-            Self::Overload => 1.22,
+            Self::Attacking => 1.06,
+            Self::Overload => 1.10,
         }
     }
 
@@ -268,8 +268,8 @@ impl Mentality {
         match self {
             Self::Defensive => 0.85,
             Self::Balanced => 1.0,
-            Self::Attacking => 1.12,
-            Self::Overload => 1.30,
+            Self::Attacking => 1.06,
+            Self::Overload => 1.14,
         }
     }
 
@@ -288,8 +288,8 @@ impl Mentality {
         match self {
             Self::Defensive => 0.90,
             Self::Balanced => 1.0,
-            Self::Attacking => 1.08,
-            Self::Overload => 1.18,
+            Self::Attacking => 1.02,
+            Self::Overload => 1.06,
         }
     }
 
@@ -343,7 +343,7 @@ impl PassingStyle {
         match self {
             Self::Short => 0.060,
             Self::Mixed => 0.0,
-            Self::Direct => -0.110,
+            Self::Direct => -0.100,
         }
     }
 
@@ -351,7 +351,7 @@ impl PassingStyle {
         match self {
             Self::Short => 0.98,
             Self::Mixed => 1.0,
-            Self::Direct => 1.06,
+            Self::Direct => 1.0,
         }
     }
 
@@ -391,9 +391,9 @@ impl Pressing {
     /// Extra pressure applied to the passer's completion probability.
     pub(crate) fn pass_pressure(self) -> f32 {
         match self {
-            Self::Low => 0.90,
+            Self::Low => 0.88,
             Self::Normal => 1.0,
-            Self::High => 1.12,
+            Self::High => 1.14,
         }
     }
 
@@ -401,7 +401,7 @@ impl Pressing {
         match self {
             Self::Low => 0.55,
             Self::Normal => 1.0,
-            Self::High => 1.85,
+            Self::High => 2.55,
         }
     }
 
@@ -417,9 +417,9 @@ impl Pressing {
     /// gives up territory but makes the chances that survive it worse.
     pub(crate) fn chance_quality(self) -> f32 {
         match self {
-            Self::Low => 0.92,
+            Self::Low => 0.88,
             Self::Normal => 1.0,
-            Self::High => 1.06,
+            Self::High => 1.07,
         }
     }
 
@@ -461,6 +461,26 @@ impl Tactics {
         }
     }
 
+    /// Relative chance-conversion tempo of this tactical plan. Matches apply
+    /// the product for both sides equally, so open/aggressive pairings do not
+    /// inflate league goal totals while relative tactical edges stay intact.
+    pub(crate) fn scoring_tempo(self) -> f32 {
+        let mentality = match self.mentality {
+            Mentality::Defensive | Mentality::Balanced => 1.0,
+            Mentality::Attacking => 0.97,
+            Mentality::Overload => 0.95,
+        };
+        let passing = match self.passing {
+            PassingStyle::Short | PassingStyle::Mixed => 1.0,
+            PassingStyle::Direct => 0.96,
+        };
+        let pressing = match self.pressing {
+            Pressing::Low | Pressing::Normal => 1.0,
+            Pressing::High => 0.97,
+        };
+        mentality * passing * pressing
+    }
+
     /// Aggressive high pressing wins the ball higher up the pitch.
     pub(crate) fn is_high_press_aggression(self) -> bool {
         self.pressing.is_high() && self.mentality.is_aggressive()
@@ -469,6 +489,21 @@ impl Tactics {
     /// Deep, direct sides are built to punish that pressure in behind.
     pub(crate) fn is_direct_counter(self) -> bool {
         self.passing.is_direct() && self.mentality.is_counter_ready()
+    }
+
+    /// Extra space conceded in behind when a high press is stacked with an
+    /// aggressive mentality. The press still wins the ball higher up the pitch,
+    /// but if the first line is broken the defence is exposed.
+    pub(crate) fn high_press_exposure(self) -> f32 {
+        if !self.pressing.is_high() {
+            return 1.0;
+        }
+        match self.mentality {
+            Mentality::Defensive => 1.0,
+            Mentality::Balanced => 1.0,
+            Mentality::Attacking => 1.10,
+            Mentality::Overload => 1.06,
+        }
     }
 }
 
