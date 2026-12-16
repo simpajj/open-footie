@@ -85,6 +85,23 @@ pub(crate) fn fill_minimum_squads(pack: &mut WorldPackFiles) -> usize {
         .iter()
         .map(|player| player.id.clone())
         .collect();
+    let player_clubs: std::collections::HashMap<String, Option<String>> = pack
+        .players
+        .iter()
+        .map(|player| (player.id.clone(), player.club_id.clone()))
+        .collect();
+    for club in &mut pack.clubs {
+        if club.captain_id.as_deref().is_some_and(|id| {
+            player_clubs.get(id).cloned().flatten().as_deref() != Some(club.id.as_str())
+        }) {
+            club.captain_id = None;
+        }
+        if club.vice_captain_id.as_deref().is_some_and(|id| {
+            player_clubs.get(id).cloned().flatten().as_deref() != Some(club.id.as_str())
+        }) {
+            club.vice_captain_id = None;
+        }
+    }
     let mut appended = 0usize;
 
     for club_index in 0..pack.clubs.len() {
@@ -147,6 +164,7 @@ pub(crate) fn fill_minimum_squads(pack: &mut WorldPackFiles) -> usize {
                 ),
                 archetype: Some(PlayerArchetype::AcademyGraduate.code().to_string()),
                 squad_tier: Some(sim_core::SquadTier::Senior.code().to_string()),
+                traits: Vec::new(),
             });
             appended += 1;
         }

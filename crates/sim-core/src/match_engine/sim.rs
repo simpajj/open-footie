@@ -8,8 +8,12 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::attributes::{Position, PositionGroup};
+use crate::attributes::{Attributes, Position, PositionGroup};
+use crate::personality::{hot_head_active, PlayerTrait};
 use crate::rng::SplitMix64;
+use crate::synergy::{
+    best_synergy_multiplier, evaluate_lineup_synergies, LineupSynergy, PairKey, SynergyKind,
+};
 use crate::{ClubId, PlayerId};
 
 use super::event::{
@@ -34,6 +38,9 @@ pub struct MatchConfig {
     pub away: MatchTeam,
     /// Knockout ties play extra time and penalties instead of finishing level.
     pub knockout: bool,
+    /// Derby, six-pointer, or cup knockout: activates Big Game Player and
+    /// Hot Head context modifiers.
+    pub high_stakes: bool,
 }
 
 impl MatchConfig {
@@ -43,11 +50,17 @@ impl MatchConfig {
             home,
             away,
             knockout: false,
+            high_stakes: false,
         }
     }
 
     pub fn with_knockout(mut self, knockout: bool) -> Self {
         self.knockout = knockout;
+        self
+    }
+
+    pub fn with_high_stakes(mut self, high_stakes: bool) -> Self {
+        self.high_stakes = high_stakes;
         self
     }
 }
@@ -96,8 +109,8 @@ pub struct MatchSession {
 
 impl MatchSession {
     pub fn new(config: MatchConfig) -> Result<Self, MatchError> {
-        let home = TeamRuntime::from_team(&config.home)?;
-        let away = TeamRuntime::from_team(&config.away)?;
+        let home = TeamRuntime::from_team(&config.home, config.high_stakes)?;
+        let away = TeamRuntime::from_team(&config.away, config.high_stakes)?;
         let mut rng = SplitMix64::new(config.seed);
         // Football is played by humans, not spreadsheets. A small "form of the
         // day" swing keeps favourites honest and makes giant-killings possible
@@ -116,6 +129,7 @@ impl MatchSession {
             score: (0, 0),
             finished: false,
             knockout: config.knockout,
+            high_stakes: config.high_stakes,
             extra_time: false,
             shootout: None,
             highlight_open: false,
@@ -291,6 +305,13 @@ impl MatchSession {
             team.lineup[lineup_index] = incoming;
             team.players[incoming].slot_position = slot_position;
             team.players[incoming].stamina = f32::from(team.players[incoming].fitness);
+            if minute >= 60
+                && team.players[incoming]
+                    .traits
+                    .contains(&PlayerTrait::SuperSub)
+            {
+                team.players[incoming].super_sub_active = true;
+            }
             team.substitutions_left -= 1;
             team.stats.substitutions += 1;
             team.recompute_ratings();
@@ -332,6 +353,7 @@ struct MatchCore {
     score: Score,
     finished: bool,
     knockout: bool,
+    high_stakes: bool,
     extra_time: bool,
     shootout: Option<ShootoutResult>,
     highlight_open: bool,
@@ -434,8 +456,7 @@ impl MatchCore {
                 .iter()
                 .find(|player| player.id == taker)
                 .map_or(0.55, |player| {
-                    (f32::from(player.attributes.finishing)
-                        + f32::from(player.attributes.composure))
+                    (player.effective_finishing() * 20.0 + player.effective_composure() * 20.0)
                         / 40.0
                 });
             let chance = (0.74 + 0.20 * taker_skill - 0.16 * keeper_skill).clamp(0.45, 0.93);
@@ -556,6 +577,7 @@ impl MatchCore {
                 carrier,
                 highlight_open,
                 counter_active,
+                self.high_stakes,
             ),
             TeamSide::Away => resolve_pass(
                 &mut self.rng,
@@ -566,6 +588,7 @@ impl MatchCore {
                 carrier,
                 highlight_open,
                 counter_active,
+                self.high_stakes,
             ),
         };
 
@@ -627,6 +650,7 @@ impl MatchCore {
                 carrier,
                 highlight_open,
                 counter_active,
+                self.high_stakes,
             ),
             TeamSide::Away => resolve_dribble(
                 &mut self.rng,
@@ -637,6 +661,7 @@ impl MatchCore {
                 carrier,
                 highlight_open,
                 counter_active,
+                self.high_stakes,
             ),
         };
 
@@ -1442,6 +1467,7 @@ fn resolve_pass(
     carrier: Option<PlayerId>,
     highlight_open: bool,
     counter_active: bool,
+    high_stakes: bool,
 ) -> PassResult {
     let style = team.tactics.passing;
     let mentality = team.tactics.mentality;
@@ -1530,6 +1556,20 @@ fn resolve_pass(
         completion -= 0.040 + 0.020 * f32::from(progress - 2);
     }
     completion += opponent_marking.pass_completion_bias(style, target_is_forward, target_strength);
+    if target_is_forward {
+        completion *= team.synergy_multiplier(SynergyKind::TelepathicLink);
+    }
+    if team.players[passer_index].position.group() == PositionGroup::Midfield || progress <= 2 {
+        completion *= team.synergy_multiplier(SynergyKind::MidfieldEngine);
+    }
+    if lane != 1
+        && matches!(
+            team.players[passer_index].position,
+            Position::LeftBack | Position::RightBack | Position::LeftWing | Position::RightWing
+        )
+    {
+        completion *= team.synergy_multiplier(SynergyKind::OverlappingFlank);
+    }
     let completed = rng.chance_f32(completion.clamp(0.40, 0.96));
 
     let mut tags = Vec::new();
@@ -1564,16 +1604,23 @@ fn resolve_pass(
         } else {
             1.0
         };
+        let hot_head = hot_head_active(
+            &opponent.players[defender_index].traits,
+            high_stakes,
+            opponent_pressing.is_high(),
+            opponent_marking == Marking::ManMarking,
+        );
         let foul_chance = 0.14
             * opponent_pressing.foul_bias()
             * opponent_marking.foul_bias()
             * marking_stretch
-            * (1.20 - defender_decisions * 0.40);
+            * (1.20 - defender_decisions * 0.40)
+            * if hot_head { 1.10 } else { 1.0 };
         if rng.chance_f32(foul_chance) {
             foul = true;
             tags.push(StatTag::Foul);
             opponent.stats.fouls += 1;
-            card = roll_card(rng, opponent, defender_index);
+            card = roll_card(rng, opponent, defender_index, hot_head);
             interceptor = Some(defender_id);
         } else {
             opponent.stats.interceptions += 1;
@@ -1620,6 +1667,7 @@ fn resolve_dribble(
     carrier: Option<PlayerId>,
     highlight_open: bool,
     counter_active: bool,
+    high_stakes: bool,
 ) -> DribbleResult {
     let dribbler_index =
         carrier_index(team, carrier).unwrap_or_else(|| select_actor(rng, team, progress, lane));
@@ -1667,6 +1715,14 @@ fn resolve_dribble(
     }
     if opponent.tactics.is_high_press_aggression() && progress >= 2 {
         success -= 0.070 + 0.015 * f32::from(progress - 2);
+    }
+    if lane != 1
+        && matches!(
+            team.players[dribbler_index].position,
+            Position::LeftBack | Position::RightBack | Position::LeftWing | Position::RightWing
+        )
+    {
+        success *= team.synergy_multiplier(SynergyKind::OverlappingFlank);
     }
     success = success.clamp(0.22, 0.88);
     let completed = rng.chance_f32(success);
@@ -1717,16 +1773,23 @@ fn resolve_dribble(
         } else {
             1.0
         };
+        let hot_head = hot_head_active(
+            &opponent.players[defender_index].traits,
+            high_stakes,
+            opponent_pressing.is_high(),
+            opponent_marking == Marking::ManMarking,
+        );
         let foul_chance = 0.16
             * opponent_pressing.foul_bias()
             * opponent_marking.foul_bias()
             * marking_stretch
-            * (1.20 - defender_decisions * 0.40);
+            * (1.20 - defender_decisions * 0.40)
+            * if hot_head { 1.10 } else { 1.0 };
         if rng.chance_f32(foul_chance) {
             foul = true;
             tags.push(StatTag::Foul);
             opponent.stats.fouls += 1;
-            card = roll_card(rng, opponent, defender_index);
+            card = roll_card(rng, opponent, defender_index, hot_head);
             tackler = Some(defender_id);
         } else {
             opponent.stats.tackles_won += 1;
@@ -1760,10 +1823,12 @@ fn roll_card(
     rng: &mut SplitMix64,
     team: &TeamRuntime,
     player_index: usize,
+    hot_head: bool,
 ) -> Option<CardDecision> {
     let already_booked = team.players[player_index].yellow > 0;
     let direct_red = rng.chance_f32(0.010);
-    let yellow = rng.chance_f32((0.17 * team.tactics.marking.card_bias()).min(0.50));
+    let card_risk = if hot_head { 1.08 } else { 1.0 };
+    let yellow = rng.chance_f32((0.17 * team.tactics.marking.card_bias() * card_risk).min(0.50));
     if direct_red {
         Some(CardDecision {
             player_index,
@@ -1832,7 +1897,7 @@ fn resolve_shot(
     );
     let shooter = &team.players[shooter_index];
     let shooter_id = shooter.id;
-    let finishing = shooter.effective(shooter.attributes.finishing);
+    let finishing = shooter.effective_finishing();
     let composure = shooter.effective_composure();
     let strength = shooter.effective(shooter.attributes.strength);
     let pace = shooter.effective_pace();
@@ -1882,6 +1947,22 @@ fn resolve_shot(
         1.0
     };
     let scoring_tempo = team.tactics.scoring_tempo() * opponent.tactics.scoring_tempo();
+    let shooter_role = shot_role(shooter.position);
+    let wide_synergy = if lane != 1 && shooter_role == Some(ShotRole::WideCreator) {
+        team.synergy_multiplier(SynergyKind::OverlappingFlank)
+    } else {
+        1.0
+    };
+    let strike_synergy = if shooter_role == Some(ShotRole::Striker) && progress >= 3 {
+        team.synergy_multiplier(SynergyKind::StrikePartnership)
+    } else {
+        1.0
+    };
+    let brick_wall = if progress >= 3 && lane == 1 {
+        opponent.synergy_multiplier(SynergyKind::BrickWall)
+    } else {
+        1.0
+    };
     let lone_striker = shot_role(shooter.position) == Some(ShotRole::Striker)
         && team
             .lineup
@@ -1904,7 +1985,10 @@ fn resolve_shot(
         * short_buildup_bonus
         * marking_xg_bias
         * broken_marking_bonus
-        * scoring_tempo)
+        * scoring_tempo
+        * wide_synergy
+        * strike_synergy
+        / brick_wall)
         .clamp(0.003, 0.80);
 
     let mut tags = Vec::new();
@@ -2110,6 +2194,9 @@ struct RuntimePlayer {
     morale: u8,
     fitness: u8,
     injury_proneness: u8,
+    traits: Vec<PlayerTrait>,
+    big_game_active: bool,
+    super_sub_active: bool,
     stamina: f32,
     yellow: u8,
     injured: bool,
@@ -2117,7 +2204,8 @@ struct RuntimePlayer {
 }
 
 impl RuntimePlayer {
-    fn from_match_player(player: &MatchPlayer) -> Self {
+    fn from_match_player(player: &MatchPlayer, high_stakes: bool) -> Self {
+        let big_game_active = high_stakes && player.traits.contains(&PlayerTrait::BigGamePlayer);
         Self {
             id: player.id,
             name: player.name.clone(),
@@ -2129,6 +2217,9 @@ impl RuntimePlayer {
             morale: player.morale,
             fitness: player.fitness,
             injury_proneness: player.injury_proneness,
+            traits: player.traits.clone(),
+            big_game_active,
+            super_sub_active: false,
             stamina: f32::from(player.fitness),
             yellow: 0,
             injured: false,
@@ -2192,7 +2283,13 @@ impl RuntimePlayer {
     }
 
     fn effective_pace(&self) -> f32 {
-        self.effective(self.attributes.pace) * self.clutch_factor()
+        let burst = if self.super_sub_active { 1.05 } else { 1.0 };
+        self.effective(self.attributes.pace) * self.clutch_factor() * burst
+    }
+
+    fn effective_finishing(&self) -> f32 {
+        let big_game = if self.big_game_active { 1.045 } else { 1.0 };
+        self.effective(self.attributes.finishing) * big_game
     }
 
     fn effective_decisions(&self) -> f32 {
@@ -2204,7 +2301,9 @@ impl RuntimePlayer {
     }
 
     fn effective_composure(&self) -> f32 {
-        self.effective(self.attributes.composure) * self.clutch_factor()
+        let big_game = if self.big_game_active { 1.045 } else { 1.0 };
+        let super_sub = if self.super_sub_active { 1.05 } else { 1.0 };
+        self.effective(self.attributes.composure) * self.clutch_factor() * big_game * super_sub
     }
 
     fn effectiveness(&self) -> f32 {
@@ -2220,13 +2319,15 @@ struct TeamRuntime {
     players: Vec<RuntimePlayer>,
     lineup: Vec<usize>,
     bench: Vec<usize>,
+    pair_starts: HashMap<PairKey, u16>,
+    synergies: Vec<LineupSynergy>,
     stats: TeamMatchStats,
     substitutions_left: u8,
     ratings: Ratings,
 }
 
 impl TeamRuntime {
-    fn from_team(team: &MatchTeam) -> Result<Self, MatchError> {
+    fn from_team(team: &MatchTeam, high_stakes: bool) -> Result<Self, MatchError> {
         if team.players.len() < 11 {
             return Err(MatchError::NotEnoughPlayers {
                 club_id: team.club_id,
@@ -2244,7 +2345,7 @@ impl TeamRuntime {
         let players: Vec<RuntimePlayer> = team
             .players
             .iter()
-            .map(RuntimePlayer::from_match_player)
+            .map(|player| RuntimePlayer::from_match_player(player, high_stakes))
             .collect();
         let by_id: HashMap<PlayerId, usize> = players
             .iter()
@@ -2283,6 +2384,8 @@ impl TeamRuntime {
             players,
             lineup,
             bench,
+            pair_starts: team.pair_starts.iter().copied().collect(),
+            synergies: Vec::new(),
             stats: TeamMatchStats::default(),
             substitutions_left: SUBSTITUTIONS_ALLOWED,
             ratings: Ratings::default(),
@@ -2324,7 +2427,12 @@ impl TeamRuntime {
     }
 
     fn recompute_ratings(&mut self) {
+        self.synergies = compute_team_synergies(self);
         self.ratings = Ratings::compute(self);
+    }
+
+    fn synergy_multiplier(&self, kind: SynergyKind) -> f32 {
+        best_synergy_multiplier(&self.synergies, kind)
     }
 
     fn fatigue_factor(&self) -> f32 {
@@ -2349,6 +2457,36 @@ impl TeamRuntime {
             .sum();
         sum / self.lineup.len() as f32
     }
+}
+
+fn compute_team_synergies(team: &TeamRuntime) -> Vec<LineupSynergy> {
+    let attributes: HashMap<PlayerId, Attributes> = team
+        .players
+        .iter()
+        .map(|player| (player.id, player.attributes))
+        .collect();
+    let slots = team.tactics.formation.slots();
+    let mut starters = vec![0 as PlayerId; slots.len()];
+    let mut remaining: Vec<&RuntimePlayer> = team
+        .lineup
+        .iter()
+        .map(|index| &team.players[*index])
+        .collect();
+    for (slot_index, slot) in slots.iter().enumerate() {
+        if let Some(position) = remaining
+            .iter()
+            .position(|player| player.slot_position == slot.position)
+        {
+            let player = remaining.remove(position);
+            starters[slot_index] = player.id;
+        }
+    }
+    evaluate_lineup_synergies(
+        team.tactics.formation,
+        &starters,
+        |player_id| attributes.get(&player_id).copied(),
+        &team.pair_starts,
+    )
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -2744,6 +2882,9 @@ mod tests {
             morale: 10,
             fitness: 100,
             injury_proneness: 10,
+            traits: Vec::new(),
+            big_game_active: false,
+            super_sub_active: false,
             stamina,
             yellow: 0,
             injured: false,
@@ -3405,5 +3546,69 @@ mod tests {
             paused.stats.home.average_stamina_end,
             replay.stats.home.average_stamina_end
         );
+    }
+
+    #[test]
+    fn trait_modifiers_stay_modest_and_super_sub_needs_late_minute() {
+        let tactics = Tactics::default();
+        let mut home = team(12, tactics, 1);
+        let bench_id = home.bench()[0];
+        let player_off = home.starters[5];
+        for player in &mut home.players {
+            if player.id == bench_id {
+                player.traits = vec![PlayerTrait::SuperSub];
+            }
+        }
+        let mut baseline = home.clone();
+        for player in &mut baseline.players {
+            if player.id == bench_id {
+                player.traits.clear();
+            }
+        }
+        let mut with_trait =
+            MatchSession::new(MatchConfig::new(404, home.clone(), team(12, tactics, 2)))
+                .expect("session");
+        with_trait.advance_to(60).expect("minute 60");
+        with_trait
+            .substitute(TeamSide::Home, player_off, bench_id)
+            .expect("late sub");
+        let mut plain = MatchSession::new(MatchConfig::new(404, baseline, team(12, tactics, 2)))
+            .expect("session");
+        plain.advance_to(60).expect("minute 60");
+        plain
+            .substitute(TeamSide::Home, player_off, bench_id)
+            .expect("late sub");
+        let pace_with = with_trait
+            .core
+            .home
+            .players
+            .iter()
+            .find(|player| player.id == bench_id)
+            .expect("incoming")
+            .effective_pace();
+        let pace_plain = plain
+            .core
+            .home
+            .players
+            .iter()
+            .find(|player| player.id == bench_id)
+            .expect("incoming")
+            .effective_pace();
+        let ratio = pace_with / pace_plain;
+        assert!(
+            (1.04..=1.06).contains(&ratio),
+            "SuperSub pace burst should be about 5%, got {ratio:.3}"
+        );
+
+        let mut big_game = runtime_player(100.0);
+        big_game.attributes.finishing = 14;
+        big_game.attributes.composure = 14;
+        let baseline_finishing = big_game.effective_finishing();
+        let baseline_composure = big_game.effective_composure();
+        big_game.big_game_active = true;
+        let finishing_ratio = big_game.effective_finishing() / baseline_finishing;
+        let composure_ratio = big_game.effective_composure() / baseline_composure;
+        assert!((1.04..=1.05).contains(&finishing_ratio));
+        assert!((1.04..=1.05).contains(&composure_ratio));
     }
 }

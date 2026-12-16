@@ -1094,6 +1094,24 @@ pub fn auto_pick_lineup(state: State<'_, Mutex<AppState>>) -> Result<TacticsView
     Ok(career_dto::tactics_view(&state.game))
 }
 
+/// Set the managed club's captain and vice-captain.
+#[tauri::command]
+pub fn set_club_captains(
+    state: State<'_, Mutex<AppState>>,
+    captain_id: Option<u32>,
+    vice_captain_id: Option<u32>,
+) -> Result<SquadView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state
+        .game
+        .set_club_captains(captain_id, vice_captain_id)
+        .map_err(|error| error.to_string())?;
+    persist_current_game(&mut state)?;
+    Ok(career_dto::squad_view(&state.game))
+}
+
 /// Set or clear one managed-club player's positional retraining target.
 #[tauri::command]
 pub fn set_player_retraining(

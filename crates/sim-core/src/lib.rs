@@ -32,11 +32,13 @@ pub mod interest;
 pub mod market;
 pub mod match_engine;
 pub mod operations;
+pub mod personality;
 mod rng;
 pub mod schedule;
 pub mod scouting;
 pub mod search;
 pub mod stats;
+pub mod synergy;
 pub mod visual;
 pub mod world;
 
@@ -136,6 +138,12 @@ pub use operations::{
     ClubFacilities, FacilityProject, FacilityTrack, SquadTier, Staff, StaffId, StaffRole,
     MAX_FACILITY_LEVEL, MAX_SCOUTING_LEVEL, MAX_STADIUM_CAPACITY,
 };
+pub use personality::{
+    active_match_leader, best_captain_for_club, club_has_cult_hero, compute_mentoring_assignments,
+    contradictory_traits, defeat_morale_dip_multiplier, ensure_world_club_captains,
+    ensure_world_personality, hot_head_active, maybe_inherit_mentored_trait, sanitize_traits,
+    seed_player_traits, validate_player_traits, PlayerTrait, MAX_TRAITS,
+};
 pub use schedule::{
     berger_schedule, berger_schedule_seeded, schedule_seed, verify_league_schedule, ScheduleError,
     ScheduledMatch, ScheduledRound,
@@ -155,6 +163,10 @@ pub use stats::{
     LeaguePlayerStatLine, LeagueTable, LeagueTableRow, MonthlyAwards, MonthlyManagerAward,
     MonthlyPlayerAward, PlayerCareerHonor, PlayerCareerSeason, PlayerMatchRating,
     PlayerSeasonStats, TopScorer,
+};
+pub use synergy::{
+    best_synergy_multiplier, canonical_pair, evaluate_lineup_synergies, pair_starts_for,
+    pair_starts_subset, record_pair_starts, LineupSynergy, PairKey, SynergyKind, SynergyTier,
 };
 pub use visual::{
     contrast_ratio, derive_club_visual_identity, derive_club_visual_identity_with_name,

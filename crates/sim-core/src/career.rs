@@ -49,6 +49,11 @@ use crate::operations::{
     youth_development_factor, ClubFacilities, FacilityProject, FacilityTrack, SquadTier, Staff,
     StaffId, StaffRole,
 };
+use crate::personality::{
+    active_match_leader, best_captain_for_club, club_has_cult_hero, compute_mentoring_assignments,
+    defeat_morale_dip_multiplier, deterministic_roll, ensure_world_club_captains,
+    ensure_world_personality, maybe_inherit_mentored_trait, PlayerTrait,
+};
 use crate::rng::SplitMix64;
 use crate::schedule::{berger_schedule_seeded, schedule_seed};
 use crate::scouting::{
@@ -60,6 +65,7 @@ use crate::stats::{
     MonthlyManagerAward, MonthlyPlayerAward, PlayerCareerHonor, PlayerCareerSeason,
     PlayerMatchRating, PlayerSeasonStats, TopScorer,
 };
+use crate::synergy::{record_pair_starts, PairKey};
 use crate::visual::{derive_club_visual_identity, ClubVisualIdentity};
 use crate::world::RivalryKind;
 use crate::{
@@ -618,6 +624,19 @@ pub struct Game {
     /// tick. Cleared after weekly retraining progress is applied.
     #[serde(default)]
     pub retraining_week_minutes: BTreeMap<PlayerId, u16>,
+    /// Pairwise competitive starts together, keyed by canonical `(min, max)`
+    /// player ids. Feeds pitch synergy tiers.
+    #[serde(default, with = "crate::synergy::pair_starts_serde")]
+    pub pair_starts: HashMap<PairKey, u16>,
+    /// Active passive mentor for each young player, rebuilt weekly.
+    #[serde(default)]
+    pub mentor_assignments: BTreeMap<PlayerId, PlayerId>,
+    /// Weekly mentoring progress counter (`0..4`) per mentee.
+    #[serde(default)]
+    mentoring_progress: BTreeMap<PlayerId, u8>,
+    /// Bounded mentoring development gains applied this season per mentee.
+    #[serde(default)]
+    mentoring_season_gains: BTreeMap<PlayerId, u8>,
     /// Replay-only legacy names kept so the original RNG stream stays stable
     /// across rollovers. Not shown anywhere in the UI.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -792,6 +811,10 @@ impl Game {
             season_attribute_baselines: BTreeMap::new(),
             deadline_day: None,
             retraining_week_minutes: BTreeMap::new(),
+            pair_starts: HashMap::new(),
+            mentor_assignments: BTreeMap::new(),
+            mentoring_progress: BTreeMap::new(),
+            mentoring_season_gains: BTreeMap::new(),
             legacy_player_names,
             rng: SplitMix64::new(seed ^ 0xC0DE_CAFE_1234_5678),
         };
@@ -1032,10 +1055,158 @@ impl Game {
         crate::finance::effective_sponsor_contract(self, self.user_club())
     }
 
+    /// Set the managed club's captain and vice-captain.
+    ///
+    /// Passing `None` for either role falls back to deterministic auto-selection.
+    pub fn set_club_captains(
+        &mut self,
+        captain_id: Option<PlayerId>,
+        vice_captain_id: Option<PlayerId>,
+    ) -> Result<(), CareerError> {
+        let user_club_id = self.user_club_id;
+        let validate_candidate =
+            |game: &Game, player_id: PlayerId, role: &str| -> Result<(), CareerError> {
+                let player = game.world.player(player_id).ok_or_else(|| {
+                    CareerError::InvalidState(format!("player {player_id} does not exist"))
+                })?;
+                if player.club_id != Some(user_club_id) {
+                    return Err(CareerError::InvalidState(format!(
+                        "player {player_id} is not in the user squad"
+                    )));
+                }
+                if player.squad_tier != SquadTier::Senior {
+                    return Err(CareerError::InvalidState(format!(
+                        "an academy player cannot be club {role}"
+                    )));
+                }
+                Ok(())
+            };
+
+        let old_captain_id = self.user_club().captain_id;
+        let captain = match captain_id {
+            Some(player_id) => {
+                validate_candidate(self, player_id, "captain")?;
+                player_id
+            }
+            None => best_captain_for_club(&self.world, user_club_id).ok_or_else(|| {
+                CareerError::InvalidState("the squad has no eligible captain".to_string())
+            })?,
+        };
+        let vice_captain = match vice_captain_id {
+            Some(player_id) => {
+                validate_candidate(self, player_id, "vice-captain")?;
+                if player_id == captain {
+                    return Err(CareerError::InvalidState(
+                        "captain and vice-captain must be different players".to_string(),
+                    ));
+                }
+                player_id
+            }
+            None => {
+                let mut candidates: Vec<&Player> = self
+                    .world
+                    .senior_players_of_club(user_club_id)
+                    .filter(|player| player.id != captain)
+                    .collect();
+                candidates.sort_by_key(|player| {
+                    (
+                        std::cmp::Reverse(
+                            i32::from(player.attributes.leadership) * 10
+                                + i32::from(player.age) * 2
+                                + i32::from(player.hidden.consistency) * 2,
+                        ),
+                        player.id,
+                    )
+                });
+                candidates.first().map(|player| player.id).ok_or_else(|| {
+                    CareerError::InvalidState("the squad has no eligible vice-captain".to_string())
+                })?
+            }
+        };
+
+        let old_captain = old_captain_id.and_then(|id| self.world.player(id).cloned());
+        let new_captain = self.world.player(captain).cloned();
+        let club_name = self.user_club().name.clone();
+        {
+            let club = self
+                .world
+                .clubs
+                .iter_mut()
+                .find(|club| club.id == user_club_id)
+                .ok_or(CareerError::UnknownClub {
+                    club_id: user_club_id,
+                })?;
+            club.captain_id = Some(captain);
+            club.vice_captain_id = Some(vice_captain);
+        }
+
+        if old_captain_id != Some(captain) {
+            if let (Some(old), Some(new)) = (old_captain, new_captain) {
+                if old.id != new.id {
+                    let old_apps = self
+                        .player_club_totals
+                        .get(&user_club_id)
+                        .and_then(|players| players.get(&old.id))
+                        .map_or(0, |total| total.apps);
+                    let long_serving = old.age >= 29 || old_apps >= 40;
+                    let young_graduate = new.age <= 22;
+                    if long_serving || young_graduate {
+                        let headline = if young_graduate {
+                            format!("New captain: {} takes the armband", new.name)
+                        } else {
+                            format!("Captaincy change: {} steps down", old.name)
+                        };
+                        let first = if young_graduate {
+                            format!(
+                                "{} hands the armband to {} ({}, {}), a young graduate trusted with the dressing room.",
+                                old.name, new.name, new.age, new.position.code()
+                            )
+                        } else {
+                            format!(
+                                "{} has served as {} captain with {} appearances and passes the armband on.",
+                                old.name, club_name, old_apps
+                            )
+                        };
+                        let second = if long_serving && young_graduate {
+                            format!(
+                                "The long-serving {} steps aside for academy graduate {} at {}.",
+                                old.name, new.name, club_name
+                            )
+                        } else if young_graduate {
+                            format!(
+                                "The homegrown {} will lead {} for the foreseeable future.",
+                                new.name, club_name
+                            )
+                        } else {
+                            format!(
+                                "{} ({}) now leads {} as the new club captain.",
+                                new.name, new.age, club_name
+                            )
+                        };
+                        let mut report = DayReport::new(self.date, self.date);
+                        self.push_inbox(
+                            &mut report,
+                            InboxKind::BoardUpdate,
+                            headline,
+                            vec![first, second],
+                            vec![
+                                InboxEntity::player(new.id, new.name.clone()),
+                                InboxEntity::player(old.id, old.name.clone()),
+                                InboxEntity::club(user_club_id, club_name.clone()),
+                            ],
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Backfill support data for a save or world created before Phase 9, and
     /// upgrade identity data when loading saves written before calibration.
     pub fn ensure_support_data(&mut self) {
         crate::generator::seed_world_support(&mut self.world);
+        ensure_world_personality(&mut self.world);
         crate::finance::backfill_world_fanbases(&mut self.world);
         for player in &mut self.world.players {
             if player.secondary_positions.is_empty()
@@ -1096,6 +1267,13 @@ impl Game {
                 }
             }
         }
+        let existing_players: HashSet<PlayerId> =
+            self.world.players.iter().map(|player| player.id).collect();
+        self.mentoring_progress
+            .retain(|player_id, _| existing_players.contains(player_id));
+        self.mentoring_season_gains
+            .retain(|player_id, _| existing_players.contains(player_id));
+        self.prune_mentor_assignments();
         self.ensure_attribute_baselines();
     }
 
@@ -1186,27 +1364,73 @@ impl Game {
             .potential
             .saturating_sub(player.hidden.current_ability);
 
-        if player.age >= 31 || deltas.physical_total() < 0 {
-            return Some(format!("Age-related physical decline — {support}"));
-        }
-        if total > 0 {
+        let base = if player.age >= 31 || deltas.physical_total() < 0 {
+            format!("Age-related physical decline — {support}")
+        } else if total > 0 {
             let label = if total >= 2 {
                 "Developing well"
             } else {
                 "Improving"
             };
-            return Some(format!("{label} — {support}"));
+            format!("{label} — {support}")
+        } else if total < 0 {
+            format!("Declining — {support}")
+        } else if player.age >= 28 || room == 0 {
+            format!("Peaking — {support}")
+        } else if player.age <= 24 {
+            format!("Developing — {support}")
+        } else {
+            format!("Steady — {support}")
+        };
+        match self.mentor_for_player(player) {
+            Some(mentor) => {
+                let club = self.user_club();
+                let badge = if club.captain_id == Some(mentor.id) {
+                    " (C)"
+                } else if club.vice_captain_id == Some(mentor.id) {
+                    " (VC)"
+                } else {
+                    ""
+                };
+                Some(format!("{base} · Mentored by {}{badge}", mentor.name))
+            }
+            None => Some(base),
         }
-        if total < 0 {
-            return Some(format!("Declining — {support}"));
+    }
+
+    /// The active mentor for a young player, if the weekly pass assigned one.
+    pub fn mentor_for_player(&self, player: &Player) -> Option<&Player> {
+        if player.age > 21 {
+            return None;
         }
-        if player.age >= 28 || room == 0 {
-            return Some(format!("Peaking — {support}"));
+        let mentor_id = self.mentor_assignments.get(&player.id).copied()?;
+        let mentor = self.world.player(mentor_id)?;
+        if player.club_id.is_none()
+            || mentor.club_id != player.club_id
+            || mentor.position.group() != player.position.group()
+        {
+            return None;
         }
-        if player.age <= 24 {
-            return Some(format!("Developing — {support}"));
-        }
-        Some(format!("Steady — {support}"))
+        Some(mentor)
+    }
+
+    /// Drop mentoring links that no longer match a same-club, same-group pair.
+    pub(crate) fn prune_mentor_assignments(&mut self) {
+        let world = &self.world;
+        self.mentor_assignments.retain(|mentee_id, mentor_id| {
+            world
+                .player(*mentee_id)
+                .zip(world.player(*mentor_id))
+                .is_some_and(|(mentee, mentor)| {
+                    mentee.club_id.is_some()
+                        && mentee.club_id == mentor.club_id
+                        && mentee.age <= 21
+                        && mentee.position.group() == mentor.position.group()
+                })
+        });
+        let active: HashSet<PlayerId> = self.mentor_assignments.keys().copied().collect();
+        self.mentoring_progress
+            .retain(|player_id, _| active.contains(player_id));
     }
 
     // ----- Monthly award accessors ----------------------------------------
@@ -2301,6 +2525,7 @@ impl Game {
             self.academy_stats.remove(&player_id);
             self.transfer_list.remove(&player_id);
         }
+        self.prune_mentor_assignments();
         Ok(())
     }
 
@@ -3088,7 +3313,9 @@ impl Game {
             home_visual,
             away_visual,
             user_side,
-            config: MatchConfig::new(seed, home_team, away_team).with_knockout(fixture.is_cup()),
+            config: MatchConfig::new(seed, home_team, away_team)
+                .with_knockout(fixture.is_cup())
+                .with_high_stakes(self.high_stakes_fixture(fixture)),
             rivalry_kind,
             user_goal_totals,
         })
@@ -3481,7 +3708,8 @@ impl Game {
         let seed = match_seed(self.seed, fixture.id, fixture.season_start_year);
         let report = simulate_match(
             MatchConfig::new(seed, home_team.clone(), away_team.clone())
-                .with_knockout(fixture.is_cup()),
+                .with_knockout(fixture.is_cup())
+                .with_high_stakes(self.high_stakes_fixture(&fixture)),
         )?;
 
         Ok(PlayedFixture {
@@ -3623,7 +3851,7 @@ impl Game {
             .map(|injury| injury.player_id)
             .collect();
 
-        let team = match MatchTeam::from_world_with_unavailable(
+        let mut team = match MatchTeam::from_world_with_unavailable(
             &self.world,
             club_id,
             formation,
@@ -3634,6 +3862,7 @@ impl Game {
             // back to the fit-enough squad is better than aborting the whole season.
             Err(_) => MatchTeam::from_world(&self.world, club_id, formation)?,
         };
+        team = team.with_pair_starts(&self.pair_starts);
 
         if club_id != self.user_club_id || self.user_lineup.len() != 11 {
             return Ok(team);
@@ -3648,6 +3877,7 @@ impl Game {
             // always a valid fallback and keeps a saved game playable.
             return Ok(team);
         }
+        let club = self.world.club(club_id);
         MatchTeam::new(
             team.club_id,
             team.name.clone(),
@@ -3655,7 +3885,52 @@ impl Game {
             team.players.clone(),
             self.user_lineup.clone(),
         )
+        .map(|team| {
+            team.with_captains(
+                club.and_then(|club| club.captain_id),
+                club.and_then(|club| club.vice_captain_id),
+            )
+            .with_pair_starts(&self.pair_starts)
+        })
         .map_err(CareerError::from)
+    }
+
+    /// Whether a fixture is a derby, six-pointer, or cup knockout.
+    fn high_stakes_fixture(&self, fixture: &Fixture) -> bool {
+        if fixture.is_cup() && fixture.stage != Some(crate::CupStage::Group) {
+            return true;
+        }
+        if self
+            .world
+            .rivalry_between(fixture.home_club_id, fixture.away_club_id)
+            .is_some_and(|rivalry| rivalry.kind == RivalryKind::Derby)
+        {
+            return true;
+        }
+        if fixture.competition == crate::FixtureCompetition::League {
+            if let Some(table) = self.tables.get(&fixture.league_id) {
+                if let (Some(home), Some(away)) = (
+                    table.row(fixture.home_club_id),
+                    table.row(fixture.away_club_id),
+                ) {
+                    let played = home.played.min(away.played);
+                    let position_gap = home.position.abs_diff(away.position);
+                    let points_gap = home.points.abs_diff(away.points);
+                    let club_count = table.rows.len() as u16;
+                    let battle_at_top = home.position <= 6 && away.position <= 6;
+                    let battle_at_bottom =
+                        home.position + 5 >= club_count && away.position + 5 >= club_count;
+                    if played >= 10
+                        && position_gap <= 4
+                        && points_gap <= 6
+                        && (battle_at_top || battle_at_bottom)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// The starting XI the engine would use for the user's next match.
@@ -4156,6 +4431,9 @@ impl Game {
         }
         let (milestones, record_changes) =
             self.record_club_memory_match(&played, &ratings, &fixture_snapshot);
+        record_pair_starts(&mut self.pair_starts, &played.home_team.starters);
+        record_pair_starts(&mut self.pair_starts, &played.away_team.starters);
+        self.apply_match_morale(&played, &ratings);
         self.apply_match_fitness(&ratings, player_index);
         if self.apply_match_injuries(&played, player_index, report) {
             report.injury_to_starter = true;
@@ -4226,6 +4504,114 @@ impl Game {
         for (player_id, minutes) in contributions {
             *self.retraining_week_minutes.entry(player_id).or_insert(0) += minutes;
         }
+    }
+
+    /// Losing streaks dent squad morale. A playing captain (or vice-captain)
+    /// cushions the dip through Leadership, and a Cult Hero slows it further.
+    fn apply_match_morale(&mut self, played: &PlayedFixture, ratings: &[PlayerMatchRating]) {
+        let home_goals = played.report.home_goals;
+        let away_goals = played.report.away_goals;
+        let fixture_date = self
+            .world
+            .fixtures
+            .iter()
+            .find(|fixture| fixture.id == played.fixture_id)
+            .map(|fixture| fixture.date)
+            .unwrap_or(self.date);
+        for (club_id, scored, conceded) in [
+            (played.home_club_id, home_goals, away_goals),
+            (played.away_club_id, away_goals, home_goals),
+        ] {
+            if scored >= conceded {
+                continue;
+            }
+            let previous_streak =
+                self.previous_loss_streak(club_id, played.fixture_id, fixture_date);
+            if previous_streak < 2 {
+                continue;
+            }
+            let streak = previous_streak.saturating_add(1);
+            let base_chance = (0.20 + 0.05 * f32::from(streak.saturating_sub(3))).min(0.45);
+            let appeared: HashSet<PlayerId> = ratings
+                .iter()
+                .filter(|rating| rating.club_id == club_id && rating.minutes > 0)
+                .map(|rating| rating.player_id)
+                .collect();
+            let leader_leadership = self
+                .world
+                .club(club_id)
+                .and_then(|club| active_match_leader(club, &appeared))
+                .and_then(|(leader_id, _)| self.world.player(leader_id))
+                .map_or(0, |player| player.attributes.leadership);
+            let cult_hero_active = appeared.iter().any(|player_id| {
+                self.world
+                    .player(*player_id)
+                    .is_some_and(|player| player.has_trait(PlayerTrait::CultHero))
+            });
+            let seed = self.seed;
+            let fixture_id = played.fixture_id;
+            for player in self.world.players.iter_mut().filter(|player| {
+                player.club_id == Some(club_id) && player.squad_tier == SquadTier::Senior
+            }) {
+                if player.morale <= 5 {
+                    continue;
+                }
+                let mut multiplier = defeat_morale_dip_multiplier(player, leader_leadership);
+                if cult_hero_active {
+                    multiplier *= 0.85;
+                }
+                let roll = deterministic_roll(
+                    seed ^ u64::from(fixture_id),
+                    u64::from(player.id),
+                    u64::from(club_id),
+                ) as f32
+                    / 10_000.0;
+                if roll < base_chance * multiplier {
+                    player.morale = player.morale.saturating_sub(1).max(1);
+                }
+            }
+        }
+    }
+
+    fn previous_loss_streak(
+        &self,
+        club_id: ClubId,
+        current_fixture_id: FixtureId,
+        current_date: crate::GameDate,
+    ) -> u16 {
+        let mut played: Vec<&Fixture> = self
+            .world
+            .fixtures
+            .iter()
+            .filter(|fixture| {
+                fixture.id != current_fixture_id
+                    && fixture.result.is_some()
+                    && fixture.date <= current_date
+                    && (fixture.home_club_id == club_id || fixture.away_club_id == club_id)
+            })
+            .collect();
+        played.sort_by(|first, second| {
+            second
+                .date
+                .cmp(&first.date)
+                .then_with(|| second.matchday.cmp(&first.matchday))
+                .then_with(|| second.id.cmp(&first.id))
+        });
+        let mut streak = 0u16;
+        for fixture in played {
+            let result = fixture.result.expect("filtered to played fixtures");
+            let (scored, conceded) = if fixture.home_club_id == club_id {
+                (result.home_goals, result.away_goals)
+            } else {
+                (result.away_goals, result.home_goals)
+            };
+            if scored < conceded {
+                streak = streak.saturating_add(1);
+            } else {
+                break;
+            }
+        }
+        streak
     }
 
     fn apply_match_fitness(
@@ -5267,6 +5653,8 @@ impl Game {
         }
         self.transfer_history.push(record.clone());
         self.record_player_transfer_stint(player_id, to_club_id, fee);
+        ensure_world_club_captains(&mut self.world);
+        self.prune_mentor_assignments();
         let changes = self.record_transfer_club_records(&record);
         Ok((record, changes))
     }
@@ -6026,6 +6414,14 @@ impl Game {
             if buyer_tier == 1 && (24..=29).contains(&player.age) {
                 score += 12;
             }
+            if player.has_trait(PlayerTrait::Mercenary) {
+                if seller_tier.is_some_and(|seller_tier| buyer_tier < seller_tier) {
+                    score += 6;
+                }
+                if buyer_tier == 1 && seller_tier.is_some_and(|seller_tier| seller_tier > 1) {
+                    score += 3;
+                }
+            }
             score -= (demand / 5_000) as i32;
             if score < best_score {
                 continue;
@@ -6123,6 +6519,8 @@ impl Game {
             entry.morale = entry.morale.min(10);
         }
         self.transfer_list.remove(&player.id);
+        ensure_world_club_captains(&mut self.world);
+        self.prune_mentor_assignments();
         true
     }
 
@@ -6301,6 +6699,7 @@ impl Game {
         self.season_facility_upkeep = self.season_facility_upkeep.saturating_add(total_upkeep);
         self.refresh_squad_sharpness();
         self.simulate_academy_week();
+        self.run_weekly_mentoring();
         self.advance_player_retraining(report);
     }
 
@@ -6351,15 +6750,105 @@ impl Game {
             if player.form < 12 && self.rng.chance(form_chance) {
                 player.form = player.form.saturating_add(1).min(20);
             }
-            let morale_cap = if perk { 15 } else { 14 };
+            let model_pro = player.has_trait(PlayerTrait::ModelPro);
+            let morale_cap = if model_pro {
+                16
+            } else if perk {
+                15
+            } else {
+                14
+            };
             let morale_chance = 10
                 + u32::from(assistant) * 3
                 + u32::from(assistant_morale_bonus(assistant))
-                + if perk { 10 } else { 0 };
+                + if perk { 10 } else { 0 }
+                + if model_pro { 12 } else { 0 };
             if player.morale < morale_cap && self.rng.chance(morale_chance) {
-                let step = if perk { 2 } else { 1 };
+                let step = if perk || model_pro { 2 } else { 1 };
                 player.morale = player.morale.saturating_add(step).min(20);
             }
+        }
+    }
+
+    /// Zero-click weekly mentoring. Senior professionals aged 28+ who play
+    /// regularly guide young team-mates in the same position group. It never
+    /// consumes the career RNG and growth is capped per season.
+    fn run_weekly_mentoring(&mut self) {
+        let starts_by_player: HashMap<PlayerId, u16> = self
+            .player_stats
+            .iter()
+            .map(|(player_id, stats)| (*player_id, stats.starts))
+            .collect();
+        let assignments = compute_mentoring_assignments(&self.world, &starts_by_player);
+        let mut next_assignments = BTreeMap::new();
+        let mut progress = std::mem::take(&mut self.mentoring_progress);
+        let mut gains = std::mem::take(&mut self.mentoring_season_gains);
+        let seed = self.seed;
+        let season = self.season_start_year;
+        for (mentee_id, mentor_id) in assignments {
+            next_assignments.insert(mentee_id, mentor_id);
+            let Some(player) = self
+                .world
+                .players
+                .iter_mut()
+                .find(|player| player.id == mentee_id)
+            else {
+                continue;
+            };
+            if player.age > 21 || player.hidden.current_ability >= player.hidden.potential {
+                continue;
+            }
+            let ticks = progress.entry(mentee_id).or_insert(0);
+            *ticks = ticks.saturating_add(1);
+            let season_gains = gains.entry(mentee_id).or_insert(0);
+            if *ticks >= 4 && *season_gains < 1 {
+                let current = player.hidden.current_ability;
+                let mut local_rng = SplitMix64::new(
+                    seed ^ (u64::from(mentee_id) << 32)
+                        ^ u64::from(season)
+                        ^ u64::from(*season_gains + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+                );
+                grow_towards(player, current.saturating_add(1), &mut local_rng);
+                *season_gains = season_gains.saturating_add(1);
+                *ticks = 0;
+            }
+        }
+        let existing: HashSet<PlayerId> =
+            self.world.players.iter().map(|player| player.id).collect();
+        progress.retain(|player_id, _| existing.contains(player_id));
+        gains.retain(|player_id, _| existing.contains(player_id));
+        self.mentor_assignments = next_assignments;
+        self.mentoring_progress = progress;
+        self.mentoring_season_gains = gains;
+    }
+
+    /// Low annual chance for mentored youth to inherit a positive mentor trait.
+    fn apply_mentoring_trait_inheritance(&mut self) {
+        let world_seed = self.seed;
+        let season = self.season_start_year;
+        let assignments: Vec<(PlayerId, PlayerId)> = self
+            .mentor_assignments
+            .iter()
+            .map(|(mentee, mentor)| (*mentee, *mentor))
+            .collect();
+        for (mentee_id, mentor_id) in assignments {
+            let Some(mentor) = self.world.player(mentor_id).cloned() else {
+                continue;
+            };
+            let Some(mentee) = self
+                .world
+                .players
+                .iter_mut()
+                .find(|player| player.id == mentee_id)
+            else {
+                continue;
+            };
+            if mentee.club_id != mentor.club_id
+                || mentee.position.group() != mentor.position.group()
+            {
+                continue;
+            }
+            maybe_inherit_mentored_trait(mentee, &mentor, world_seed, season);
         }
     }
 
@@ -7735,6 +8224,7 @@ impl Game {
             self.drift_club_fanbases(&old_tiers);
         }
         self.snapshot_attribute_baselines_before_development();
+        self.apply_mentoring_trait_inheritance();
         self.age_and_develop_players();
         let club_retirements = self.retire_players(report);
         self.promote_ai_academy_prospects();
@@ -7787,6 +8277,7 @@ impl Game {
         self.trim_squads(report);
         self.trim_ai_academies();
         self.ensure_roster_minimums();
+        ensure_world_personality(&mut self.world);
         self.generate_next_season_fixtures()?;
         crate::cup::generate_cups_for_season(self, self.season_start_year);
         self.ensure_attribute_baselines();
@@ -7813,6 +8304,9 @@ impl Game {
         self.transfer_list.clear();
         self.season_transfer_listed.clear();
         self.season_listed_moved.clear();
+        self.mentoring_progress.clear();
+        self.mentoring_season_gains.clear();
+        self.mentor_assignments.clear();
         for player in &mut self.world.players {
             player.fitness = player.fitness.max(90);
             player.form = 10;
@@ -8921,6 +9415,13 @@ impl Game {
                     .map(|league| (club.id, league.tier))
             })
             .collect();
+        let cult_hero_clubs: HashSet<ClubId> = self
+            .world
+            .clubs
+            .iter()
+            .filter(|club| club_has_cult_hero(&self.world, club.id))
+            .map(|club| club.id)
+            .collect();
         for club in &mut self.world.clubs {
             crate::finance::ensure_club_fanbase(
                 club,
@@ -8961,6 +9462,9 @@ impl Game {
             }
             if let Some(bonus) = trophy_bonus.get(&club.id) {
                 factor *= *bonus;
+            }
+            if factor < 1.0 && cult_hero_clubs.contains(&club.id) {
+                factor = 1.0 - (1.0 - factor) * 0.72;
             }
             let max_size = club.stadium.capacity.saturating_mul(3).max(1_000);
             club.fanbase_size = ((f64::from(club.fanbase_size) * factor).round() as u32)
@@ -9119,6 +9623,8 @@ impl Game {
         {
             self.user_lineup.clear();
         }
+        ensure_world_club_captains(&mut self.world);
+        self.prune_mentor_assignments();
         club_retirements
     }
 
@@ -9211,6 +9717,8 @@ impl Game {
                 entities,
             );
         }
+        ensure_world_club_captains(&mut self.world);
+        self.prune_mentor_assignments();
     }
 
     /// AI clubs give their very best teenagers a first-team path before 20.
@@ -10247,6 +10755,30 @@ impl Game {
                 return Err(CareerError::InvalidState(
                     "an archived identity season is not in the past".to_string(),
                 ));
+            }
+        }
+        for (first, second) in self.pair_starts.keys() {
+            if first >= second {
+                return Err(CareerError::InvalidState(format!(
+                    "pair starts key ({first}, {second}) is not canonical"
+                )));
+            }
+        }
+        for (mentee_id, mentor_id) in &self.mentor_assignments {
+            let mentee = self.world.player(*mentee_id).ok_or_else(|| {
+                CareerError::InvalidState(format!(
+                    "mentoring assignment references missing player {mentee_id}"
+                ))
+            })?;
+            let mentor = self.world.player(*mentor_id).ok_or_else(|| {
+                CareerError::InvalidState(format!(
+                    "mentoring assignment references missing mentor {mentor_id}"
+                ))
+            })?;
+            if mentee.club_id.is_none() || mentee.club_id != mentor.club_id {
+                return Err(CareerError::InvalidState(format!(
+                    "mentoring pair {mentee_id}->{mentor_id} is not at the same club"
+                )));
             }
         }
 
@@ -12808,5 +13340,325 @@ mod tests {
         assert_eq!(legacy_player.retraining_progress, 0);
         assert!(legacy_player.secondary_positions.is_empty());
         legacy.validate().expect("legacy save validates");
+    }
+
+    #[test]
+    fn captaincy_changes_emit_two_line_news_and_transfer_reassigns() {
+        let mut game = game();
+        let club_id = game.user_club_id;
+        let old_captain = game.user_club().captain_id.expect("initial captain");
+        let senior_ids: Vec<PlayerId> = game
+            .world
+            .senior_players_of_club(club_id)
+            .map(|player| player.id)
+            .collect();
+        let young_id = senior_ids
+            .iter()
+            .copied()
+            .find(|id| *id != old_captain)
+            .expect("second senior player");
+        let vice_id = senior_ids
+            .iter()
+            .copied()
+            .find(|id| *id != old_captain && *id != young_id)
+            .expect("third senior player");
+        if let Some(young) = game
+            .world
+            .players
+            .iter_mut()
+            .find(|player| player.id == young_id)
+        {
+            young.age = 21;
+            young.squad_tier = SquadTier::Senior;
+            young.archetype = PlayerArchetype::AcademyGraduate;
+        }
+        let inbox_before = game.inbox.len();
+        game.set_club_captains(Some(young_id), Some(vice_id))
+            .expect("set young captain");
+        assert_eq!(game.user_club().captain_id, Some(young_id));
+        assert_eq!(game.user_club().vice_captain_id, Some(vice_id));
+        let item = game
+            .inbox
+            .iter()
+            .skip(inbox_before)
+            .find(|item| item.kind == InboxKind::BoardUpdate)
+            .expect("captaincy inbox item");
+        assert_eq!(item.body.len(), 2);
+        assert!(item.headline.contains("New captain"), "{}", item.headline);
+
+        // Make the current captain a long-serving veteran, then strip him.
+        if let Some(old) = game
+            .world
+            .players
+            .iter_mut()
+            .find(|player| player.id == young_id)
+        {
+            old.age = 32;
+        }
+        let new_captain = senior_ids
+            .iter()
+            .copied()
+            .find(|id| *id != young_id && *id != vice_id)
+            .expect("another senior player");
+        let new_vice = senior_ids
+            .iter()
+            .copied()
+            .find(|id| *id != young_id && *id != new_captain)
+            .expect("another vice");
+        if let Some(player) = game
+            .world
+            .players
+            .iter_mut()
+            .find(|player| player.id == new_captain)
+        {
+            player.age = 29;
+        }
+        let inbox_before = game.inbox.len();
+        game.set_club_captains(Some(new_captain), Some(new_vice))
+            .expect("strip long-serving captain");
+        let item = game
+            .inbox
+            .iter()
+            .skip(inbox_before)
+            .find(|item| item.kind == InboxKind::BoardUpdate)
+            .expect("captaincy strip item");
+        assert_eq!(item.body.len(), 2);
+        assert!(
+            item.headline.contains("Captaincy change"),
+            "{}",
+            item.headline
+        );
+
+        // Selling the captain reassigns cleanly.
+        let captain = game.user_club().captain_id.expect("captain");
+        let other_club = game
+            .world
+            .clubs
+            .iter()
+            .find(|club| club.id != club_id)
+            .expect("other club")
+            .id;
+        game.complete_transfer(captain, other_club, 0, 1_500, 2, SquadRole::Rotation)
+            .expect("sell captain");
+        let new_captain = game.user_club().captain_id.expect("reassigned captain");
+        assert_ne!(new_captain, captain);
+        let assigned = game.world.player(new_captain).expect("new captain exists");
+        assert_eq!(assigned.club_id, Some(club_id));
+        assert_ne!(
+            game.user_club().captain_id,
+            game.user_club().vice_captain_id
+        );
+        game.validate().expect("captains valid after sale");
+    }
+
+    #[test]
+    fn zero_click_mentoring_progresses_a_youngster_and_notes_it() {
+        let mut game = game();
+        let club_id = game.user_club_id;
+        let senior_ids: Vec<PlayerId> = game
+            .world
+            .senior_players_of_club(club_id)
+            .map(|player| player.id)
+            .collect();
+        let (mentee_id, mentor_id, other_id) = (senior_ids[0], senior_ids[1], senior_ids[2]);
+        let mentee_position = game.world.player(mentee_id).unwrap().position;
+        {
+            let mentee = game
+                .world
+                .players
+                .iter_mut()
+                .find(|player| player.id == mentee_id)
+                .unwrap();
+            mentee.position = mentee_position;
+            mentee.age = 18;
+            mentee.squad_tier = SquadTier::Senior;
+            mentee.traits = Vec::new();
+            mentee.attributes = Attributes {
+                finishing: 10,
+                passing: 10,
+                dribbling: 10,
+                tackling: 10,
+                marking: 10,
+                crossing: 10,
+                goalkeeping: if mentee.position == crate::Position::Goalkeeper {
+                    12
+                } else {
+                    1
+                },
+                decisions: 10,
+                vision: 10,
+                composure: 10,
+                work_rate: 10,
+                leadership: 8,
+                pace: 10,
+                stamina: 10,
+                strength: 10,
+            };
+            mentee.hidden.current_ability = mentee.attributes.position_ability(mentee.position);
+            mentee.hidden.potential = mentee.hidden.current_ability.saturating_add(30).min(200);
+        }
+        let mentor_club_position = game.world.player(mentor_id).unwrap().position;
+        if mentor_club_position.group() != mentee_position.group() {
+            let mentor = game
+                .world
+                .players
+                .iter_mut()
+                .find(|player| player.id == mentor_id)
+                .unwrap();
+            mentor.position = mentee_position;
+        }
+        {
+            let mentor = game
+                .world
+                .players
+                .iter_mut()
+                .find(|player| player.id == mentor_id)
+                .unwrap();
+            mentor.age = 32;
+            mentor.squad_tier = SquadTier::Senior;
+            mentor.attributes.leadership = 16;
+            mentor.traits = vec![PlayerTrait::ModelPro];
+        }
+        // Make the mentor club captain so the note includes (C).
+        {
+            let club = game
+                .world
+                .clubs
+                .iter_mut()
+                .find(|club| club.id == club_id)
+                .unwrap();
+            club.captain_id = Some(mentor_id);
+            club.vice_captain_id = Some(other_id);
+        }
+        let mut mentor_stats = crate::stats::PlayerSeasonStats::new(mentor_id, Some(club_id));
+        mentor_stats.apps = 5;
+        mentor_stats.starts = 5;
+        mentor_stats.minutes = 450;
+        game.player_stats.insert(mentor_id, mentor_stats);
+        let before_ca = game.world.player(mentee_id).unwrap().hidden.current_ability;
+        let potential = game.world.player(mentee_id).unwrap().hidden.potential;
+        for _ in 0..4 {
+            game.run_weekly_mentoring();
+        }
+        assert_eq!(
+            game.mentor_assignments.get(&mentee_id).copied(),
+            Some(mentor_id)
+        );
+        let after_ca = game.world.player(mentee_id).unwrap().hidden.current_ability;
+        assert!(
+            after_ca > before_ca,
+            "mentored youth should make a bounded CA nudge"
+        );
+        let mentee = game.world.player(mentee_id).unwrap();
+        let note = game
+            .development_note_for_player(mentee)
+            .expect("managed development note");
+        let mentor_name = game.world.player(mentor_id).unwrap().name.clone();
+        assert!(
+            note.contains(&format!("Mentored by {mentor_name} (C)")),
+            "note was {note}"
+        );
+        for _ in 0..24 {
+            game.run_weekly_mentoring();
+        }
+        let mentee = game.world.player(mentee_id).unwrap();
+        assert!(mentee.hidden.current_ability <= potential);
+        assert!(
+            game.mentoring_season_gains
+                .get(&mentee_id)
+                .copied()
+                .unwrap_or(0)
+                <= 1,
+            "mentoring growth must stay bounded per season"
+        );
+        game.validate().expect("mentoring state valid");
+    }
+
+    #[test]
+    fn legacy_save_without_personality_fields_backfills_deterministically() {
+        let game = game();
+        let mut value = serde_json::to_value(&game).expect("serialize game");
+        let object = value.as_object_mut().expect("game object");
+        for key in [
+            "pair_starts",
+            "mentor_assignments",
+            "mentoring_progress",
+            "mentoring_season_gains",
+        ] {
+            object.remove(key);
+        }
+        if let Some(world) = value
+            .get_mut("world")
+            .and_then(|world| world.as_object_mut())
+        {
+            if let Some(players) = world.get_mut("players").and_then(|v| v.as_array_mut()) {
+                for player in players {
+                    if let Some(player) = player.as_object_mut() {
+                        player.remove("traits");
+                    }
+                }
+            }
+            if let Some(clubs) = world.get_mut("clubs").and_then(|v| v.as_array_mut()) {
+                for club in clubs {
+                    if let Some(club) = club.as_object_mut() {
+                        club.remove("captain_id");
+                        club.remove("vice_captain_id");
+                    }
+                }
+            }
+        }
+        let legacy_json = serde_json::to_string(&value).expect("legacy json");
+        let mut legacy: Game = serde_json::from_str(&legacy_json).expect("legacy save parses");
+        assert!(legacy.pair_starts.is_empty());
+        assert!(legacy.mentor_assignments.is_empty());
+        assert!(legacy
+            .world
+            .players
+            .iter()
+            .all(|player| player.traits.is_empty()));
+        assert!(legacy
+            .world
+            .clubs
+            .iter()
+            .all(|club| club.captain_id.is_none()));
+        legacy.ensure_support_data();
+        let traits_snapshot: Vec<(PlayerId, Vec<PlayerTrait>)> = legacy
+            .world
+            .players
+            .iter()
+            .map(|player| (player.id, player.traits.clone()))
+            .collect();
+        let captions_snapshot: Vec<(ClubId, Option<PlayerId>, Option<PlayerId>)> = legacy
+            .world
+            .clubs
+            .iter()
+            .map(|club| (club.id, club.captain_id, club.vice_captain_id))
+            .collect();
+        assert!(legacy
+            .world
+            .players
+            .iter()
+            .any(|player| !player.traits.is_empty()));
+        assert!(legacy
+            .world
+            .clubs
+            .iter()
+            .all(|club| club.captain_id.is_some() && club.vice_captain_id.is_some()));
+        legacy.validate().expect("legacy save backfilled");
+        legacy.ensure_support_data();
+        let traits_again: Vec<(PlayerId, Vec<PlayerTrait>)> = legacy
+            .world
+            .players
+            .iter()
+            .map(|player| (player.id, player.traits.clone()))
+            .collect();
+        let captions_again: Vec<(ClubId, Option<PlayerId>, Option<PlayerId>)> = legacy
+            .world
+            .clubs
+            .iter()
+            .map(|club| (club.id, club.captain_id, club.vice_captain_id))
+            .collect();
+        assert_eq!(traits_snapshot, traits_again);
+        assert_eq!(captions_snapshot, captions_again);
     }
 }

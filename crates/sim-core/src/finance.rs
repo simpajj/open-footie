@@ -1579,6 +1579,8 @@ mod tests {
             badge_established: None,
             badge_text: None,
             identity: None,
+            captain_id: None,
+            vice_captain_id: None,
         };
         let away = crate::Club {
             id: 2,

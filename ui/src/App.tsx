@@ -560,6 +560,21 @@ export default function App() {
     }
   };
 
+  const setCaptains = async (captainId: number | null, viceCaptainId: number | null) => {
+    setTacticsSaving(true);
+    try {
+      const nextSquad = await commands.setClubCaptains(captainId, viceCaptainId);
+      setSquad(nextSquad);
+      setTactics(await commands.getTactics());
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      throw cause;
+    } finally {
+      setTacticsSaving(false);
+    }
+  };
+
   if (!TAURI_AVAILABLE) {
     return (
       <div className="flex h-dvh items-center justify-center bg-ink-950 p-6">
@@ -725,6 +740,7 @@ export default function App() {
             onNavigate={push}
             onSetTactics={(change) => void setTacticsAndRefresh(change)}
             onAutoPick={() => void autoPick()}
+            onSetCaptains={(captainId, viceCaptainId) => setCaptains(captainId, viceCaptainId)}
             onSquadChanged={() =>
               refreshGame()
                 .then(() => undefined)
@@ -869,6 +885,7 @@ export default function App() {
               );
             }}
             onMarketChanged={setMarket}
+            onSetCaptains={setCaptains}
           />
         );
       case "club":
