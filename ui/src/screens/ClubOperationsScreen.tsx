@@ -312,6 +312,7 @@ export function ClubOperationsScreen({
           onRelease={release}
           onChanged={changed}
           onSaved={() => setSavedNotice(true)}
+          onNavigate={onNavigate}
         />
       ) : (
         <FacilitiesTab
@@ -743,6 +744,7 @@ function StaffTab({
   onRelease,
   onChanged,
   onSaved,
+  onNavigate,
 }: {
   operations: ClubOperations;
   editorEnabled: boolean;
@@ -751,6 +753,7 @@ function StaffTab({
   onRelease: (staffId: number) => void;
   onChanged: (next: ClubOperations) => void;
   onSaved: () => void;
+  onNavigate: Navigate;
 }) {
   const [query, setQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState<"all" | StaffRole>("all");
@@ -797,6 +800,7 @@ function StaffTab({
     onRelease: () => onRelease(member.id),
     onChanged,
     onSaved,
+    onNavigate,
   });
 
   return (
@@ -894,9 +898,26 @@ function StaffTab({
                   {member.rating}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-[13px] font-medium text-paper">{member.name}</p>
+                  <EntityLink
+                    kind="staff"
+                    id={member.id}
+                    label={member.name}
+                    onNavigate={onNavigate}
+                    className="block truncate text-[13px] font-medium text-paper"
+                  />
                   <p className="truncate text-[13px] text-faint">
-                    {member.roleLabel} · {member.clubName}
+                    {member.roleLabel} ·{" "}
+                    {member.clubId ? (
+                      <EntityLink
+                        kind="club"
+                        id={member.clubId}
+                        label={member.clubName}
+                        onNavigate={onNavigate}
+                        className="font-normal text-faint"
+                      />
+                    ) : (
+                      member.clubName
+                    )}
                     {member.clubId ? ` · compensation ${formatMoney(member.compensation)}` : ""}
                   </p>
                   <p className="truncate text-[13px] text-faint">
@@ -960,6 +981,7 @@ function StaffPanel({
   onRelease,
   onChanged,
   onSaved,
+  onNavigate,
 }: {
   member: StaffMember;
   roleLabel: string;
@@ -970,6 +992,7 @@ function StaffPanel({
   onRelease: () => void;
   onChanged: (next: ClubOperations) => void;
   onSaved: () => void;
+  onNavigate: Navigate;
 }) {
   const isScout = member.role === "scout";
   const description = isScout
@@ -988,7 +1011,13 @@ function StaffPanel({
       <div className="flex flex-col gap-2">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <p className="truncate text-[12px] font-medium text-paper">{member.name}</p>
+            <EntityLink
+              kind="staff"
+              id={member.id}
+              label={member.name}
+              onNavigate={onNavigate}
+              className="block truncate text-[12px] font-medium text-paper"
+            />
             <p className="text-[13px] text-faint">
               {member.nationality} · age {member.age} · {formatMoney(member.wageWeekly)}/wk · to{" "}
               {formatDate(member.contractExpiryIso)}

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 
 import { commands } from "../bindings";
 import { ClubBadge } from "../components/ClubBadge";
@@ -135,19 +136,53 @@ export function FixturesScreen({
       : scope === "club"
         ? "My club season"
         : "League matchdays";
-  const headerSubtitle = isContinentalCupSelection
+  const headerSubtitle: ReactNode = isContinentalCupSelection
     ? selectedContinentalCup
-      ? `${cupSeasonLabel} · 16 clubs · 4 groups of 4 · top two advance${
-          selectedContinentalCup.winnerName
-            ? ` · Holder: ${selectedContinentalCup.winnerName}`
-            : ""
-        }`
+      ? (
+          <>
+            {cupSeasonLabel} · 16 clubs · 4 groups of 4 · top two advance
+            {selectedContinentalCup.winnerName ? (
+              <>
+                {" "}· Holder:{" "}
+                {selectedContinentalCup.winnerClubId ? (
+                  <EntityLink
+                    kind="club"
+                    id={selectedContinentalCup.winnerClubId}
+                    label={selectedContinentalCup.winnerName}
+                    onNavigate={onNavigate}
+                    className="font-normal text-muted"
+                  />
+                ) : (
+                  selectedContinentalCup.winnerName
+                )}
+              </>
+            ) : null}
+          </>
+        )
       : "Loading cup format"
     : isDomesticCupSelection
       ? selectedDomesticCup
-        ? `${cupSeasonLabel} · 40 clubs · Tier 1 + Tier 2 knockout${
-            selectedDomesticCup.winnerName ? ` · Winner: ${selectedDomesticCup.winnerName}` : ""
-          }`
+        ? (
+            <>
+              {cupSeasonLabel} · 40 clubs · Tier 1 + Tier 2 knockout
+              {selectedDomesticCup.winnerName ? (
+                <>
+                  {" "}· Winner:{" "}
+                  {selectedDomesticCup.winnerClubId ? (
+                    <EntityLink
+                      kind="club"
+                      id={selectedDomesticCup.winnerClubId}
+                      label={selectedDomesticCup.winnerName}
+                      onNavigate={onNavigate}
+                      className="font-normal text-muted"
+                    />
+                  ) : (
+                    selectedDomesticCup.winnerName
+                  )}
+                </>
+              ) : null}
+            </>
+          )
         : "Loading cup format"
       : `${league?.name ?? "League"} · ${clubFixtures.length} club fixtures${
           nextFixture ? ` · next ${formatShortDate(nextFixture.dateIso)}` : " · season complete"

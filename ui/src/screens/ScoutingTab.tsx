@@ -125,7 +125,13 @@ export function ScoutingTab({
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <p className="truncate text-[13px] font-medium text-paper">{scout.scoutName}</p>
+                      <EntityLink
+                        kind="staff"
+                        id={scout.scoutId}
+                        label={scout.scoutName}
+                        onNavigate={onNavigate}
+                        className="truncate text-[13px] font-medium text-paper"
+                      />
                       <Badge tone="sky">{scout.regionSpecialtyName}</Badge>
                       {assignment?.paused ? <Badge tone="amber">Paused</Badge> : null}
                     </div>
@@ -474,7 +480,18 @@ function ReportCard({
               className="text-[13px] font-medium text-paper"
             />
             <span className="text-[13px] text-faint">
-              {report.clubName} · age {report.age} · {report.nation}
+              {report.clubId ? (
+                <EntityLink
+                  kind="club"
+                  id={report.clubId}
+                  label={report.clubName}
+                  onNavigate={onNavigate}
+                  className="font-normal text-faint"
+                />
+              ) : (
+                report.clubName
+              )}{" "}
+              · age {report.age} · {report.nation}
             </span>
             {report.dismissed ? <Badge tone="neutral">Dismissed</Badge> : null}
           </div>
@@ -484,7 +501,15 @@ function ReportCard({
               CA {rangeText(report.abilityLow, report.abilityHigh)}
             </span>
             <span className="text-faint">
-              Scout: {report.scoutName} · {formatDate(report.createdOnIso)}
+              Scout:{" "}
+              <EntityLink
+                kind="staff"
+                id={report.scoutId}
+                label={report.scoutName}
+                onNavigate={onNavigate}
+                className="font-normal text-faint"
+              />{" "}
+              · {formatDate(report.createdOnIso)}
             </span>
           </p>
         </div>

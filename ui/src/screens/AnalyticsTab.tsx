@@ -489,7 +489,7 @@ export function AnalyticsTab({
               <AgeProfileStrip profile={analytics.ageProfile} />
               <div className="flex flex-col gap-2.5">
                 {analytics.contractHorizon.map((group) => (
-                  <ContractYearGroup key={group.year} group={group} />
+                  <ContractYearGroup key={group.year} group={group} onNavigate={onNavigate} />
                 ))}
               </div>
             </div>
@@ -799,7 +799,13 @@ function AgeProfileStrip({ profile }: { profile: SquadAgeProfile }) {
   );
 }
 
-function ContractYearGroup({ group }: { group: ContractHorizonGroup }) {
+function ContractYearGroup({
+  group,
+  onNavigate,
+}: {
+  group: ContractHorizonGroup;
+  onNavigate: Navigate;
+}) {
   const urgent = group.starters > 0;
   return (
     <div
@@ -832,7 +838,13 @@ function ContractYearGroup({ group }: { group: ContractHorizonGroup }) {
             )}
           >
             {player.starter ? <span className="text-[10px]">XI</span> : null}
-            {player.name}
+            <EntityLink
+              kind="player"
+              id={player.playerId}
+              label={player.name}
+              onNavigate={onNavigate}
+              className="font-normal text-inherit"
+            />
             <span className="tabnum text-[11px] text-faint">{player.age}</span>
           </span>
         ))}
