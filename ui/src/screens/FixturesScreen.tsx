@@ -26,12 +26,20 @@ export function FixturesScreen({
   initialFixtures,
   userLeagueId,
   userClubId,
+  initialScope,
+  initialFilter,
+  onScopeChange,
+  onFilterChange,
   onNavigate,
 }: {
   leagues: LeagueSummary[];
   initialFixtures: Fixture[];
   userLeagueId: number;
   userClubId: number;
+  initialScope?: Scope;
+  initialFilter?: ResultFilter;
+  onScopeChange?: (scope: Scope) => void;
+  onFilterChange?: (filter: ResultFilter) => void;
   onNavigate: Navigate;
 }) {
   const [leagueId, setLeagueId] = useState(userLeagueId);
@@ -41,8 +49,16 @@ export function FixturesScreen({
   const [fixtures, setFixtures] = useState<Fixture[]>(initialFixtures);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [scope, setScope] = useState<Scope>("club");
-  const [filter, setFilter] = useState<ResultFilter>("all");
+  const [scope, setScope] = useState<Scope>(initialScope ?? "club");
+  const [filter, setFilter] = useState<ResultFilter>(initialFilter ?? "all");
+
+  useEffect(() => {
+    setScope(initialScope ?? "club");
+  }, [initialScope]);
+
+  useEffect(() => {
+    setFilter(initialFilter ?? "all");
+  }, [initialFilter]);
 
   useEffect(() => {
     if (leagueId === userLeagueId) {
@@ -206,7 +222,10 @@ export function FixturesScreen({
                 { value: "league", label: "League matchdays" },
               ]}
               value={scope}
-              onChange={setScope}
+              onChange={(next) => {
+                setScope(next);
+                onScopeChange?.(next);
+              }}
             />
           ) : null}
           <label className="flex items-center gap-2 text-[13px] text-faint">
@@ -262,7 +281,10 @@ export function FixturesScreen({
             { value: "upcoming", label: "Upcoming" },
           ]}
           value={filter}
-          onChange={setFilter}
+          onChange={(next) => {
+            setFilter(next);
+            onFilterChange?.(next);
+          }}
         />
         <span className="text-[13px] text-faint">
           {total} fixtures · {fixtures.filter((fixture) => fixture.played).length} played

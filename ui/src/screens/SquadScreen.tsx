@@ -134,6 +134,8 @@ export function SquadScreen({
   onAutoPick,
   onSquadChanged,
   editorEnabled,
+  initialView,
+  onViewChange,
 }: {
   squad: Squad | null;
   tactics: Tactics | null;
@@ -145,8 +147,10 @@ export function SquadScreen({
   onAutoPick: () => void;
   onSquadChanged: () => void | Promise<void>;
   editorEnabled: boolean;
+  initialView?: "first" | "academy";
+  onViewChange?: (view: "first" | "academy") => void;
 }) {
-  const [view, setView] = useState<"first" | "academy">("first");
+  const [view, setView] = useState<"first" | "academy">(initialView ?? "first");
   const [academy, setAcademy] = useState<AcademySquad | null>(null);
   const [academyError, setAcademyError] = useState<string | null>(null);
   const [academyBusy, setAcademyBusy] = useState<string | null>(null);
@@ -217,6 +221,10 @@ export function SquadScreen({
     },
     [],
   );
+
+  useEffect(() => {
+    setView(initialView ?? "first");
+  }, [initialView]);
 
   useEffect(() => {
     if (view === "academy" && academy === null) void refreshAcademy();
@@ -446,7 +454,10 @@ export function SquadScreen({
             { value: "academy", label: "Academy" },
           ]}
           value={view}
-          onChange={setView}
+          onChange={(next) => {
+            setView(next);
+            onViewChange?.(next);
+          }}
         />
         <span className="text-[13px] text-faint">
           {view === "first"

@@ -3,14 +3,14 @@ import { useCallback, useMemo, useState } from "react";
 export type Route =
   | { kind: "title" }
   | { kind: "inbox" }
-  | { kind: "squad" }
-  | { kind: "tactics" }
-  | { kind: "league"; leagueId?: number }
-  | { kind: "fixtures" }
+  | { kind: "squad"; view?: "first" | "academy" }
+  | { kind: "tactics"; view?: "first" | "academy" }
+  | { kind: "league"; leagueId?: number; view?: "standings" | "player_stats" | "club_stats" }
+  | { kind: "fixtures"; scope?: "club" | "league"; filter?: "all" | "results" | "upcoming" }
   | { kind: "search"; tab?: "search" | "shortlist" | "centre" | "scouting"; position?: string; fitsIdentity?: boolean }
   | { kind: "finances" }
-  | { kind: "club_ops"; tab?: "profile" | "identity" | "analytics" | "facilities" | "staff" | "finances" }
-  | { kind: "player"; playerId: number }
+  | { kind: "club_ops"; tab?: "profile" | "identity" | "analytics" | "facilities" | "staff" | "finances"; analyticsTab?: "depth" | "audit" | "contracts" }
+  | { kind: "player"; playerId: number; profileTab?: "overview" | "history" }
   | { kind: "club"; clubId: number }
   | { kind: "staff"; staffId: number }
   | { kind: "match"; fixtureId: number }
@@ -38,8 +38,17 @@ export function routeKey(route: Route): string {
       return `pre_match:${route.fixtureId}`;
     case "live":
       return `live:${route.fixtureId}`;
+    case "squad":
+    case "tactics":
+      return route.view === undefined ? route.kind : `${route.kind}:${route.view}`;
     case "league":
-      return route.leagueId === undefined ? "league" : `league:${route.leagueId}`;
+      return [
+        "league",
+        route.leagueId ?? "",
+        route.view ?? "standings",
+      ].join(":");
+    case "fixtures":
+      return `fixtures:${route.scope ?? "club"}:${route.filter ?? "all"}`;
     case "search":
       return [
         "search",
@@ -50,7 +59,13 @@ export function routeKey(route: Route): string {
     case "new_game":
       return route.mode === undefined ? "new_game" : `new_game:${route.mode}`;
     case "club_ops":
-      return route.tab === undefined ? "club_ops" : `club_ops:${route.tab}`;
+      return [
+        "club_ops",
+        route.tab ?? "profile",
+        route.analyticsTab ?? "depth",
+      ].join(":");
+    case "player":
+      return `player:${route.playerId}:${route.profileTab ?? "overview"}`;
     default:
       return route.kind;
   }
@@ -78,6 +93,16 @@ export function useRouteHistory(initial: Route) {
     });
   }, []);
 
+  /** Update the current history entry in place so Back restores UI state
+   * such as the active tab without adding a new navigation step. */
+  const replace = useCallback((route: Route) => {
+    setState((current) => {
+      const entries = current.entries.slice();
+      entries[current.index] = route;
+      return { ...current, entries };
+    });
+  }, []);
+
   const reset = useCallback((route: Route) => {
     setState({ entries: [route], index: 0 });
   }, []);
@@ -101,6 +126,7 @@ export function useRouteHistory(initial: Route) {
     () => ({
       route,
       push,
+      replace,
       reset,
       back,
       forward,
@@ -108,6 +134,6 @@ export function useRouteHistory(initial: Route) {
       canForward: state.index < state.entries.length - 1,
       depth: state.entries.length,
     }),
-    [route, push, reset, back, forward, state.entries.length, state.index],
+    [route, push, replace, reset, back, forward, state.entries.length, state.index],
   );
 }

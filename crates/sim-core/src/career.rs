@@ -31,6 +31,7 @@ use crate::inbox::{
     format_scorer_summary, group_goal_scorers, InboxEntity, InboxItem, InboxKind,
     MAX_INBOX_ENTITIES, MAX_INBOX_ITEMS,
 };
+use crate::interest::TransferInterest;
 use crate::market::{
     contract_demand, deadline_time_label, in_transfer_window, percentile_f64, percentile_i64,
     player_value, transfer_deadline_day, wage_bills, AwardWinner, DeadlineDayState,
@@ -2309,7 +2310,16 @@ impl Game {
         }
         self.world
             .player(player_id)
-            .and_then(|player| player.club_id)
+            .is_some_and(|player| self.is_player_fully_scouted_for(player))
+    }
+
+    /// Reference-based form of [`Self::is_player_fully_scouted`] for batch views.
+    pub fn is_player_fully_scouted_for(&self, player: &Player) -> bool {
+        if self.scouted_players.contains(&player.id) {
+            return true;
+        }
+        player
+            .club_id
             .and_then(|club_id| self.world.club(club_id))
             .is_some_and(|club| club.league_id == self.user_league_id())
     }
@@ -2319,7 +2329,13 @@ impl Game {
     /// scout's judging ability.
     pub fn player_knowledge(&self, player_id: PlayerId) -> Option<PlayerKnowledge> {
         let player = self.world.player(player_id)?;
-        let fully_scouted = self.is_player_fully_scouted(player_id);
+        Some(self.player_knowledge_for(player))
+    }
+
+    /// Reference-based knowledge lookup that avoids rescanning the world.
+    pub fn player_knowledge_for(&self, player: &Player) -> PlayerKnowledge {
+        let player_id = player.id;
+        let fully_scouted = self.is_player_fully_scouted_for(player);
         let assignment = self.scout_assignments.get(&player_id);
         let best_report = self.best_scouting_report_for_player(player_id);
         let (spread, attribute_spread) = if fully_scouted {
@@ -2335,7 +2351,7 @@ impl Game {
             player.attributes.narrowed(attribute_spread)
         };
         let ability = player.hidden.current_ability;
-        Some(PlayerKnowledge {
+        PlayerKnowledge {
             fully_scouted,
             days_remaining: assignment.map(|assignment| assignment.days_remaining),
             ability_low: if fully_scouted {
@@ -2350,7 +2366,7 @@ impl Game {
             },
             attributes_low,
             attributes_high,
-        })
+        }
     }
 
     /// The narrowest scouting report filed for a player (latest on ties).
@@ -4729,6 +4745,24 @@ impl Game {
                     player.name
                 );
             }
+        }
+
+        // Shared transfer-interest model: Keen/Open targets from Player Search
+        // always reach personal terms. Only a non-financial hard block (for
+        // example a prime starter unwilling to drop a tier) rejects outright;
+        // financial feasibility is still enforced against the actual bid/wage.
+        let interest = self.transfer_interest(self.user_club_id, player.id);
+        if interest.tier == TransferInterest::Uninterested
+            && !interest.reason.contains("Wage")
+            && !interest.reason.contains("Fee")
+            && !interest.reason.contains("budget")
+        {
+            return TransferVerdict::Reject(format!(
+                "{} is not interested in joining {}: {}",
+                player.name,
+                self.user_club().name,
+                interest.reason
+            ));
         }
 
         let base_demand = contract_demand(player, self.user_club(), terms.role);
