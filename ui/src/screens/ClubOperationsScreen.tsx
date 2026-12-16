@@ -16,6 +16,7 @@ import {
   Metric,
   MoraleMeter,
   Panel,
+  PencilButton,
   PositionBadge,
   SavedPill,
   Segmented,
@@ -103,6 +104,9 @@ export function ClubOperationsScreen({
   loading,
   editorEnabled,
   initialTab = "profile",
+  initialAnalyticsTab,
+  onTabChange,
+  onAnalyticsTabChange,
   onNavigate,
   onClubUpdated,
 }: {
@@ -110,6 +114,9 @@ export function ClubOperationsScreen({
   loading: boolean;
   editorEnabled: boolean;
   initialTab?: Tab;
+  initialAnalyticsTab?: "depth" | "audit" | "contracts";
+  onTabChange?: (tab: Tab) => void;
+  onAnalyticsTabChange?: (tab: "depth" | "audit" | "contracts") => void;
   onNavigate: Navigate;
   onClubUpdated: () => void;
 }) {
@@ -266,21 +273,15 @@ export function ClubOperationsScreen({
             onChange={(next) => {
               setTab(next);
               setLevelsEditorOpen(false);
+              onTabChange?.(next);
             }}
           />
           {editorEnabled && tab === "facilities" ? (
-            <button
-              type="button"
+            <PencilButton
+              label={levelsEditorOpen ? "Close editor" : "Edit facilities"}
+              active={levelsEditorOpen}
               onClick={() => setLevelsEditorOpen((value) => !value)}
-              className={cn(
-                "h-7 rounded-md border px-2.5 text-[13px] font-medium",
-                levelsEditorOpen
-                  ? "border-amber-400/50 bg-amber-400/15 text-amber-200"
-                  : "border-line bg-ink-850 text-muted hover:border-amber-400/40 hover:text-amber-300",
-              )}
-            >
-              {levelsEditorOpen ? "Close editor" : "Edit levels"}
-            </button>
+            />
           ) : null}
         </div>
       </div>
@@ -300,7 +301,12 @@ export function ClubOperationsScreen({
           onClubUpdated={onClubUpdated}
         />
       ) : tab === "analytics" ? (
-        <AnalyticsTab clubId={displayClub.id} onNavigate={onNavigate} />
+        <AnalyticsTab
+          clubId={displayClub.id}
+          initialSubView={initialAnalyticsTab}
+          onSubViewChange={onAnalyticsTabChange}
+          onNavigate={onNavigate}
+        />
       ) : tab === "finances" ? (
         <FinancesScreen club={displayClub} loading={loading} onNavigate={onNavigate} embedded />
       ) : tab === "staff" ? (
@@ -511,25 +517,44 @@ function FacilitiesTab({
 }) {
   const [trainingLevel, setTrainingLevel] = useState(operations.trainingLevel);
   const [youthLevel, setYouthLevel] = useState(operations.youthLevel);
+  const [scoutingLevel, setScoutingLevel] = useState(operations.scoutingLevel);
+  const [stadiumCapacity, setStadiumCapacity] = useState(operations.stadiumCapacity);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const trainingDirty = trainingLevel !== operations.trainingLevel;
   const youthDirty = youthLevel !== operations.youthLevel;
-  const dirty = trainingDirty || youthDirty;
+  const scoutingDirty = scoutingLevel !== operations.scoutingLevel;
+  const stadiumDirty = stadiumCapacity !== operations.stadiumCapacity;
+  const dirty = trainingDirty || youthDirty || scoutingDirty || stadiumDirty;
 
   useEffect(() => {
     setTrainingLevel(operations.trainingLevel);
     setYouthLevel(operations.youthLevel);
-  }, [operations.trainingLevel, operations.youthLevel]);
+    setScoutingLevel(operations.scoutingLevel);
+    setStadiumCapacity(operations.stadiumCapacity);
+  }, [
+    operations.trainingLevel,
+    operations.youthLevel,
+    operations.scoutingLevel,
+    operations.stadiumCapacity,
+  ]);
 
   useEffect(() => {
     if (editorOpen) return;
     setTrainingLevel(operations.trainingLevel);
     setYouthLevel(operations.youthLevel);
+    setScoutingLevel(operations.scoutingLevel);
+    setStadiumCapacity(operations.stadiumCapacity);
     setSaveError(null);
-  }, [editorOpen, operations.trainingLevel, operations.youthLevel]);
+  }, [
+    editorOpen,
+    operations.trainingLevel,
+    operations.youthLevel,
+    operations.scoutingLevel,
+    operations.stadiumCapacity,
+  ]);
 
   useEffect(() => {
     if (!saved) return;
@@ -546,11 +571,15 @@ function FacilitiesTab({
         clubId: operations.clubId,
         trainingLevel,
         youthLevel,
+        scoutingLevel,
+        stadiumCapacity,
       };
       const next = await commands.updateFacilityLevels(request);
       onChanged(next);
       setTrainingLevel(next.trainingLevel);
       setYouthLevel(next.youthLevel);
+      setScoutingLevel(next.scoutingLevel);
+      setStadiumCapacity(next.stadiumCapacity);
       setSaved(true);
       onSaved();
       if (closeAfter) onCloseEditor();
@@ -573,22 +602,11 @@ function FacilitiesTab({
         <Metric label="Staff wages" value={formatMoney(operations.staffWageWeekly)} hint="per week" className="border-b border-line" />
       </div>
 
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-        {operations.facilities.map((card) => (
-          <FacilityPanel
-            key={card.track}
-            card={card}
-            busy={busy === `upgrade-${card.track}`}
-            onUpgrade={() => onUpgrade(card.track)}
-          />
-        ))}
-      </div>
-
       {editorEnabled && editorOpen ? (
         <Panel title="Facility editor" bodyClassName="p-3.5">
           {saveError ? <ErrorBlock message={saveError} /> : null}
           <div className="flex flex-col gap-2">
-            <div className="flex flex-wrap items-end gap-3">
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
               <label className="flex flex-col gap-1 text-[13px] text-faint">
                 Training level (1–{operations.maxFacilityLevel})
                 <input
@@ -598,7 +616,7 @@ function FacilitiesTab({
                   value={trainingLevel}
                   onChange={(event) => setTrainingLevel(Number(event.target.value))}
                   className={cn(
-                    "h-7 w-24 rounded border px-2 text-[13px] text-paper outline-none focus:border-amber-400/50",
+                    "h-8 rounded-md border px-2 text-[13px] text-paper outline-none focus:border-amber-400/50",
                     dirtyFieldClass(trainingDirty),
                   )}
                 />
@@ -612,8 +630,36 @@ function FacilitiesTab({
                   value={youthLevel}
                   onChange={(event) => setYouthLevel(Number(event.target.value))}
                   className={cn(
-                    "h-7 w-24 rounded border px-2 text-[13px] text-paper outline-none focus:border-amber-400/50",
+                    "h-8 rounded-md border px-2 text-[13px] text-paper outline-none focus:border-amber-400/50",
                     dirtyFieldClass(youthDirty),
+                  )}
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-[13px] text-faint">
+                Scouting level (1–5)
+                <input
+                  type="number"
+                  min={1}
+                  max={5}
+                  value={scoutingLevel}
+                  onChange={(event) => setScoutingLevel(Number(event.target.value))}
+                  className={cn(
+                    "h-8 rounded-md border px-2 text-[13px] text-paper outline-none focus:border-amber-400/50",
+                    dirtyFieldClass(scoutingDirty),
+                  )}
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-[13px] text-faint">
+                Stadium capacity (1–100,000)
+                <input
+                  type="number"
+                  min={1}
+                  max={100000}
+                  value={stadiumCapacity}
+                  onChange={(event) => setStadiumCapacity(Number(event.target.value))}
+                  className={cn(
+                    "h-8 rounded-md border px-2 text-[13px] text-paper outline-none focus:border-amber-400/50",
+                    dirtyFieldClass(stadiumDirty),
                   )}
                 />
               </label>
@@ -622,7 +668,7 @@ function FacilitiesTab({
               dirty={dirty}
               saving={saving}
               saved={saved}
-              hint="Changes are saved with the career."
+              hint="Facility levels and stadium capacity are saved with the career."
               onSave={() => void saveLevels(false)}
               onSaveClose={() => void saveLevels(true)}
               onCancel={onCloseEditor}
@@ -630,6 +676,17 @@ function FacilitiesTab({
           </div>
         </Panel>
       ) : null}
+
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+        {operations.facilities.map((card) => (
+          <FacilityPanel
+            key={card.track}
+            card={card}
+            busy={busy === `upgrade-${card.track}`}
+            onUpgrade={() => onUpgrade(card.track)}
+          />
+        ))}
+      </div>
     </div>
   );
 }

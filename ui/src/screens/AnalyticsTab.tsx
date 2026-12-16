@@ -79,23 +79,30 @@ const SQUAD_FILTER_OPTIONS: Array<{ value: SquadFilter; label: string }> = [
 
 export function AnalyticsTab({
   clubId,
+  initialSubView,
+  onSubViewChange,
   onNavigate,
 }: {
   clubId: number;
+  initialSubView?: AnalyticsSubView;
+  onSubViewChange?: (view: AnalyticsSubView) => void;
   onNavigate: Navigate;
 }) {
   const [analytics, setAnalytics] = useState<ClubAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [subView, setSubView] = useState<AnalyticsSubView>("depth");
+  const [subView, setSubView] = useState<AnalyticsSubView>(initialSubView ?? "depth");
   const [squadFilter, setSquadFilter] = useState<SquadFilter>("starters");
+
+  useEffect(() => {
+    setSubView(initialSubView ?? "depth");
+  }, [clubId, initialSubView]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
     setAnalytics(null);
-    setSubView("depth");
     setSquadFilter("starters");
     void commands
       .getClubAnalytics(clubId)
@@ -187,7 +194,10 @@ export function AnalyticsTab({
             <button
               key={tab.value}
               type="button"
-              onClick={() => setSubView(tab.value)}
+              onClick={() => {
+                setSubView(tab.value);
+                onSubViewChange?.(tab.value);
+              }}
               className={cn(
                 "h-7 rounded-full px-3.5 text-[12px] font-semibold transition-colors",
                 subView === tab.value

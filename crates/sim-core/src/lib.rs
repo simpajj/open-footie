@@ -27,12 +27,14 @@ pub mod finance;
 pub mod generator;
 pub mod identity;
 pub mod inbox;
+pub mod interest;
 pub mod market;
 pub mod match_engine;
 pub mod operations;
 mod rng;
 pub mod schedule;
 pub mod scouting;
+pub mod search;
 pub mod stats;
 pub mod visual;
 pub mod world;
@@ -92,6 +94,11 @@ pub use inbox::{
     format_scorer_summary, group_goal_scorers, EntityKind, GroupedGoalScorer, InboxEntity,
     InboxItem, InboxKind, MAX_INBOX_ENTITIES, MAX_INBOX_ITEMS,
 };
+pub use interest::{
+    contract_expiry_status, evaluate_transfer_interest, ContractExpiryFilter, ContractExpiryStatus,
+    TransferInterest, TransferInterestAssessment, TransferInterestModel, ONE_YEAR_DAYS,
+    SIX_MONTHS_DAYS,
+};
 pub use market::{
     club_tier, contract_demand, deadline_time_label, in_transfer_window, percentile_f64,
     percentile_i64, player_value, transfer_deadline_day, AwardWinner, DeadlineDayState,
@@ -126,6 +133,9 @@ pub use scouting::{
     estimate_fee, potential_band_for, scout_grade, scout_pros_cons, PotentialBand, ReportInput,
     ScoutGrade, ScoutingAgeBracket, ScoutingAssignment, ScoutingPositionGroup, ScoutingReport,
     EXPIRING_CONTRACT_DAYS,
+};
+pub use search::{
+    scout_status_for_player, PlayerScoutStatus, PlayerSearchFilter, ScoutStatusFilter,
 };
 pub use stats::{
     league_club_stats, league_player_stats, match_attendance, ClubSeasonStats, LeagueClubStatLine,

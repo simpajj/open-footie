@@ -265,6 +265,8 @@ export function PlayerScreen({
   userClubId,
   market,
   onToggleShortlist,
+  initialProfileTab,
+  onProfileTabChange,
   onNavigate,
   onPlayerUpdated,
   onMarketChanged,
@@ -276,12 +278,16 @@ export function PlayerScreen({
   userClubId: number;
   market: TransferMarket | null;
   onToggleShortlist: (playerId: number) => void;
+  initialProfileTab?: "overview" | "history";
+  onProfileTabChange?: (tab: "overview" | "history") => void;
   onNavigate: Navigate;
   onPlayerUpdated: () => void;
   onMarketChanged: (market: TransferMarket) => void;
 }) {
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
-  const [profileTab, setProfileTab] = useState<"overview" | "history">("overview");
+  const [profileTab, setProfileTab] = useState<"overview" | "history">(
+    initialProfileTab ?? "overview",
+  );
   const [showAttributeDeltas, setShowAttributeDeltas] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -319,7 +325,6 @@ export function PlayerScreen({
     setEditorOpen(false);
     setEditorSaved(false);
     setForceOpen(false);
-    setProfileTab("overview");
     setMessage(null);
     void commands
       .getPlayer(playerId)
@@ -343,6 +348,10 @@ export function PlayerScreen({
       cancelled = true;
     };
   }, [playerId]);
+
+  useEffect(() => {
+    setProfileTab(initialProfileTab ?? "overview");
+  }, [playerId, initialProfileTab]);
 
   useEffect(() => {
     if (!editorEnabled) return;
@@ -558,7 +567,7 @@ export function PlayerScreen({
               {!player.injured && player.fitness < 60 ? <Badge tone="orange">Tired</Badge> : null}
               {player.scouted ? (
                 <Badge tone="emerald">Scouted</Badge>
-              ) : player.scoutStatus === "scouting" ? (
+              ) : player.scoutStatus === "in_progress" ? (
                 <Badge tone="sky">Scouting · {player.scoutingDaysRemaining ?? 0}d</Badge>
               ) : (
                 <Badge tone="amber">Ranges</Badge>
@@ -778,7 +787,10 @@ export function PlayerScreen({
             { value: "history", label: "History" },
           ]}
           value={profileTab}
-          onChange={setProfileTab}
+          onChange={(next) => {
+            setProfileTab(next);
+            onProfileTabChange?.(next);
+          }}
         />
         {profileTab === "history" && profile.history.length > 0 ? (
           <span className="text-[12px] text-faint">
