@@ -119,6 +119,10 @@ pub struct DepthChartCandidateView {
     pub retraining_position: Option<String>,
     pub retraining_progress: u8,
     pub starter_elsewhere: Option<String>,
+    pub apps: u16,
+    pub average_rating: f64,
+    pub form: u8,
+    pub potential: u8,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -126,6 +130,7 @@ pub struct DepthChartCandidateView {
 pub struct DepthChartSlotView {
     pub position: String,
     pub slot_count: u8,
+    pub slot_number: u8,
     pub options_count: u16,
     pub thin: bool,
     pub first: Option<DepthChartCandidateView>,
@@ -261,6 +266,10 @@ fn depth_candidate_view(candidate: sim_core::DepthChartCandidate) -> DepthChartC
         retraining_position: candidate.retraining_position.map(position_code),
         retraining_progress: candidate.retraining_progress,
         starter_elsewhere: candidate.starter_elsewhere.map(position_code),
+        apps: candidate.apps,
+        average_rating: candidate.average_rating,
+        form: candidate.form,
+        potential: candidate.potential,
     }
 }
 
@@ -391,6 +400,7 @@ impl From<ClubAnalytics> for ClubAnalyticsView {
                 .map(|slot| DepthChartSlotView {
                     position: position_code(slot.position),
                     slot_count: slot.slot_count,
+                    slot_number: slot.slot_number,
                     options_count: slot.options_count,
                     thin: slot.thin,
                     first: slot.first.map(depth_candidate_view),

@@ -76,12 +76,16 @@ pub use familiarity::{
 };
 pub use finance::{
     annual_broadcast, annual_commercial_baseline, annual_operations, attendance_for_fixture,
-    backfill_legacy_ledgers, base_ticket_price, build_tier_pnl, club_finance_snapshot,
-    club_star_draw_factor, cup_prize_for_round, effective_sponsor_contract,
-    gate_income_for_fixture, league_position_prize, matchday_cost_per_match, pnl_sanity_issues,
-    sponsor_anchor, ticket_price, ClubFinanceLedger, ClubFinanceSnapshot, FinanceState,
-    SponsorBonusResult, SponsorContract, SponsorDealKind, SponsorOffer, SponsorOffers,
-    TicketPricingPolicy, TierPnlBreakdown,
+    backfill_legacy_ledgers, backfill_world_fanbases, base_ticket_price,
+    baseline_attendance_for_fixture, build_tier_pnl, club_finance_snapshot, club_star_draw_factor,
+    cup_prize_for_round, effective_sponsor_contract, ensure_club_fanbase,
+    expected_ticket_projection, form_position_attendance_multiplier, gate_income_for_fixture,
+    league_position_prize, match_attendance_for_fixture, match_gate_income_for_fixture,
+    matchday_cost_per_match, pnl_sanity_issues, seed_fan_loyalty, seed_fanbase_size,
+    sponsor_anchor, stakes_attendance_multiplier, ticket_price, tier_fanbase_bias,
+    AttendanceContext, ClubFinanceLedger, ClubFinanceSnapshot, FinanceState, SponsorBonusResult,
+    SponsorContract, SponsorDealKind, SponsorOffer, SponsorOffers, TicketPricingPolicy,
+    TierPnlBreakdown,
 };
 pub use generator::{
     generate_world, generate_world_with_free_agents, WorldGenConfig, CLUBS_PER_DIVISION,

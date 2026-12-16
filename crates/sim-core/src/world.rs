@@ -142,6 +142,14 @@ pub struct Club {
     pub wage_budget: u32,
     pub stadium: Stadium,
     pub colors: ClubColors,
+    /// Estimated active supporter base used to model home attendance.
+    /// Zero on legacy payloads until deterministic backfill runs on load.
+    #[serde(default)]
+    pub fanbase_size: u32,
+    /// 1–20; how well attendance holds up during poor form and poor runs.
+    /// Zero on legacy payloads until deterministic backfill runs on load.
+    #[serde(default)]
+    pub fan_loyalty: u8,
     /// Deterministic badge and kit identity. Defaults are a legacy sentinel
     /// that is replaced deterministically on load for older saves and packs.
     #[serde(default)]

@@ -842,10 +842,48 @@ impl Database {
             .map_err(DbError::from)
     }
 
+    /// Delete one save slot and every mirrored row owned by it.
+    ///
+    /// Saves live as rows in the app database rather than loose files, so the
+    /// safety boundary is the save id: only rows with `owner_kind = 'save'` and
+    /// `owner_id = save_id` are touched, never world rows or other slots.
     pub fn delete_save(&self, save_id: i64) -> Result<bool, DbError> {
-        let removed = self
-            .connection()
-            .execute("DELETE FROM game_saves WHERE id = ?1", [save_id])?;
+        if save_id <= 0 {
+            return Ok(false);
+        }
+        let transaction = self.connection().unchecked_transaction()?;
+        let exists: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM game_saves WHERE id = ?1)",
+            [save_id],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Ok(false);
+        }
+        for table in [
+            "player_career_history",
+            "player_honors",
+            "club_season_stats",
+            "club_finance_ledgers",
+            "cup_competitions",
+            "cup_rounds",
+            "cup_groups",
+            "club_records",
+            "club_player_totals",
+            "club_rivalries",
+            "monthly_awards",
+            "player_attribute_baselines",
+            "club_identities",
+            "match_identity_pulses",
+            "club_identity_history",
+        ] {
+            transaction.execute(
+                &format!("DELETE FROM {table} WHERE owner_kind = 'save' AND owner_id = ?1"),
+                [save_id],
+            )?;
+        }
+        let removed = transaction.execute("DELETE FROM game_saves WHERE id = ?1", [save_id])?;
+        transaction.commit()?;
         Ok(removed > 0)
     }
 }
@@ -902,6 +940,54 @@ mod tests {
         assert_eq!(loaded.game, game);
         assert_eq!(loaded.summary, saved);
         loaded.game.validate().expect("loaded game valid");
+    }
+
+    #[test]
+    fn delete_save_is_path_safe_and_cleans_only_the_target_slot() {
+        // Save ids are database keys rather than filesystem paths, so traversal
+        // cannot address another slot or world row. Cleanup is strictly scoped
+        // to owner_kind = 'save' AND owner_id = save_id.
+        let game = fresh_game();
+        let mut database = Database::open_in_memory().expect("database");
+        let keep = database.save_game("Keep", &game).expect("keep save");
+        let target = database.save_game("Delete me", &game).expect("target save");
+        let kept_rows: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM club_identities WHERE owner_kind = 'save' AND owner_id = ?1",
+                [keep.id],
+                |row| row.get(0),
+            )
+            .expect("kept mirror rows");
+        assert!(kept_rows > 0);
+
+        assert!(database.delete_save(target.id).expect("delete target"));
+        let remaining = database.list_saves().expect("list saves");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, keep.id);
+        let target_rows: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM club_identities WHERE owner_kind = 'save' AND owner_id = ?1",
+                [target.id],
+                |row| row.get(0),
+            )
+            .expect("target mirror rows");
+        assert_eq!(target_rows, 0);
+        let kept_rows_after: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM club_identities WHERE owner_kind = 'save' AND owner_id = ?1",
+                [keep.id],
+                |row| row.get(0),
+            )
+            .expect("kept mirror rows after");
+        assert_eq!(kept_rows_after, kept_rows);
+
+        assert!(!database.delete_save(target.id).expect("already gone"));
+        assert!(!database.delete_save(0).expect("zero id"));
+        assert!(!database.delete_save(-5).expect("negative id"));
+        assert!(!database.delete_save(9_999).expect("unknown id"));
     }
 
     #[test]

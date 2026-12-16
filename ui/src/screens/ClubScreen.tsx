@@ -319,6 +319,31 @@ export function ClubScreen({
         <Metric label="STADIUM" value={club.stadiumCapacity.toLocaleString("en-GB")} hint={club.stadiumName} className="border-b border-line-soft" />
       </div>
 
+      <div className="grid grid-cols-1 border border-line bg-ink-900 md:grid-cols-3">
+        <Metric
+          label="FANBASE"
+          value={club.fanbaseSize.toLocaleString("en-GB")}
+          hint="Active supporter base"
+          className="border-b border-r border-line-soft md:border-b-0"
+        />
+        <Metric
+          label="FAN LOYALTY"
+          value={`${club.fanLoyalty}/20`}
+          hint="How well crowds hold up in poor form"
+          className="border-b border-r border-line-soft md:border-b-0"
+        />
+        <Metric
+          label="AVG ATTENDANCE (FILL)"
+          value={
+            (club.averageAttendance ?? 0) > 0
+              ? `${Math.round(club.averageAttendance ?? 0).toLocaleString("en-GB")} (${(club.capacityFillPercent ?? 0).toFixed(0)}%)`
+              : "—"
+          }
+          hint="Home league matches this season"
+          className="border-line-soft"
+        />
+      </div>
+
       <ClubRecordsPanel club={club} onNavigate={onNavigate} />
 
       {editorEnabled && editor && editorOpen ? (
