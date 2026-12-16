@@ -181,6 +181,16 @@ pub struct Player {
     pub name: String,
     pub age: u8,
     pub position: Position,
+    /// Extra positions the player can cover competently. Empty on legacy saves
+    /// missing the field; `ensure_support_data` backfills deterministic defaults.
+    #[serde(default)]
+    pub secondary_positions: Vec<Position>,
+    /// Active positional retraining target, if any.
+    #[serde(default)]
+    pub retraining_position: Option<Position>,
+    /// Retraining completion percentage, `0..=100`.
+    #[serde(default)]
+    pub retraining_progress: u8,
     /// Shirt number inside the current club.
     pub squad_number: Option<u8>,
     pub attributes: Attributes,

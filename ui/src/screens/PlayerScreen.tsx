@@ -45,6 +45,7 @@ import type {
   AttributeDeltas,
   Attributes,
   PlayerProfile,
+  PositionCode,
   Squad,
   TransferMarket,
   WorldOptions,
@@ -303,6 +304,7 @@ export function PlayerScreen({
   const [bidRole, setBidRole] = useState("rotation");
   const [saving, setSaving] = useState(false);
   const [quickBusy, setQuickBusy] = useState<string | null>(null);
+  const [retrainingBusy, setRetrainingBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [worldOptions, setWorldOptions] = useState<WorldOptions | null>(null);
@@ -467,6 +469,32 @@ export function PlayerScreen({
       setSaveError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const setRetrainingTarget = async (target: string | null) => {
+    if (retrainingBusy) return;
+    setRetrainingBusy(true);
+    setSaveError(null);
+    setMessage(null);
+    try {
+      const next = await commands.setPlayerRetraining(
+        playerId,
+        target === null ? null : (target as PositionCode),
+      );
+      setProfile(next);
+      setEditor(editorState(next));
+      setBaseline(editorState(next));
+      setMessage(
+        target === null
+          ? "Position retraining cleared."
+          : `Position retraining set to ${target}.`,
+      );
+      onPlayerUpdated();
+    } catch (cause) {
+      setSaveError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setRetrainingBusy(false);
     }
   };
 
@@ -831,6 +859,65 @@ export function PlayerScreen({
             <InfoRow label="Squad number" value={player.squadNumber === null ? "—" : String(player.squadNumber)} />
             <InfoRow label="Nationality" value={player.nation} />
             <InfoRow label="Archetype" value={profile.archetype.replaceAll("_", " ")} last />
+          </Panel>
+
+          <Panel title="Position Retraining" bodyClassName="p-3">
+            {isOwn ? (
+              <div className="flex flex-col gap-2">
+                <select
+                  value={profile.retraining.targetPosition ?? ""}
+                  disabled={retrainingBusy || saving || profile.retraining.options.length === 0}
+                  onChange={(event) =>
+                    void setRetrainingTarget(event.target.value === "" ? null : event.target.value)
+                  }
+                  className="h-8 w-full rounded-md border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-sky-400/40 disabled:opacity-50"
+                >
+                  <option value="" className="bg-ink-900">
+                    No retraining
+                  </option>
+                  {profile.retraining.options.map((option) => (
+                    <option key={option.position} value={option.position} className="bg-ink-900">
+                      {option.position} · {option.positionLabel} · {option.tierLabel} (
+                      {Math.round((option.multiplier ?? 1) * 100)}%) · ~{option.estimatedWeeks}w
+                    </option>
+                  ))}
+                </select>
+                {profile.retraining.targetPosition ? (
+                  <>
+                    <div className="flex items-center justify-between gap-2 text-[12px] text-muted">
+                      <span>
+                        → {profile.retraining.targetPosition} (
+                        {profile.retraining.targetPositionLabel})
+                      </span>
+                      <span className="tabnum font-semibold text-sky-300">
+                        {profile.retraining.progress}%
+                      </span>
+                    </div>
+                    <div className="h-2 overflow-hidden rounded-full bg-ink-800">
+                      <div
+                        className="h-full rounded-full bg-sky-400/80"
+                        style={{ width: `${Math.max(2, profile.retraining.progress)}%` }}
+                      />
+                    </div>
+                    <p className="text-[12px] text-faint">
+                      Est. {profile.retraining.estimatedWeeksRemaining ?? "—"} week
+                      {profile.retraining.estimatedWeeksRemaining === 1 ? "" : "s"} remaining.
+                      Match minutes in this role accelerate progress.
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-[12px] text-faint">
+                    {profile.retraining.options.length > 0
+                      ? "Pick a target position to add a permanent secondary role over time."
+                      : "This player has no eligible retraining targets."}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="text-[12px] text-faint">
+                Position retraining is managed by the player's club.
+              </p>
+            )}
           </Panel>
 
           <Panel title="Last 5 ratings" bodyClassName="p-3">

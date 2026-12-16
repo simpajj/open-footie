@@ -23,6 +23,7 @@ pub mod career;
 pub mod club_memory;
 pub mod cup;
 pub mod editor;
+pub mod familiarity;
 pub mod finance;
 pub mod generator;
 pub mod identity;
@@ -66,6 +67,13 @@ pub use editor::{
     available_squad_numbers, BulkSquadAction, BulkSquadScope, ClubEdit, FacilityEdit,
     ForceTransfer, LeagueEdit, PlayerEdit, StaffEdit,
 };
+pub use familiarity::{
+    adjacent_positions, default_secondary_positions, positional_familiarity,
+    positional_familiarity_for, retraining_estimated_weeks, retraining_weekly_gain,
+    seeded_secondary_positions, PositionalFamiliarity, PositionalFamiliarityTier,
+    ADJACENT_MULTIPLIER, GOALKEEPER_MISMATCH_MULTIPLIER, NATURAL_MULTIPLIER, SECONDARY_MULTIPLIER,
+    UNFAMILIAR_MULTIPLIER,
+};
 pub use finance::{
     annual_broadcast, annual_commercial_baseline, annual_operations, attendance_for_fixture,
     backfill_legacy_ledgers, base_ticket_price, build_tier_pnl, club_finance_snapshot,
@@ -106,12 +114,12 @@ pub use market::{
     SquadShape, TierBalance, TransferKind, TransferRecord, DEADLINE_BEATS, DEADLINE_CLOSED_BEAT,
 };
 pub use match_engine::{
-    season_soak, simulate_match, CardReason, Commentary, EventContext, Formation, FormationLine,
-    FormationSlot, InjurySeverity, MatchConfig, MatchError, MatchEvent, MatchPlayer,
-    MatchPlayerState, MatchReport, MatchSession, MatchStats, MatchTeam, Mentality, PassingStyle,
-    PositionalGoalShare, Pressing, Score, ScorerTally, SeasonSoakReport, ShootoutKick,
-    ShootoutResult, ShotRoleShare, StatTag, TacticalMatrixReport, Tactics, TeamMatchStats,
-    TeamSide, Zone, LENGTH_ZONES, WIDTH_LANES,
+    balanced_bench_order, role_attribute_score, season_soak, simulate_match, CardReason,
+    Commentary, EventContext, Formation, FormationLine, FormationSlot, InjurySeverity, MatchConfig,
+    MatchError, MatchEvent, MatchPlayer, MatchPlayerState, MatchReport, MatchSession, MatchStats,
+    MatchTeam, Mentality, PassingStyle, PositionalGoalShare, Pressing, Score, ScorerTally,
+    SeasonSoakReport, ShootoutKick, ShootoutResult, ShotRoleShare, StatTag, TacticalMatrixReport,
+    Tactics, TeamMatchStats, TeamSide, Zone, LENGTH_ZONES, WIDTH_LANES,
 };
 pub use operations::{
     assistant_morale_bonus, assistant_recovery_bonus, best_scout_for_club, default_club_facilities,

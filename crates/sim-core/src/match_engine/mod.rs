@@ -33,7 +33,7 @@ pub use soak::{
 pub use tactics::{
     Formation, FormationLine, FormationSlot, Mentality, PassingStyle, Pressing, Tactics,
 };
-pub use team::{MatchPlayer, MatchTeam};
+pub use team::{balanced_bench_order, role_attribute_score, MatchPlayer, MatchTeam};
 pub use zone::{Zone, LENGTH_ZONES, WIDTH_LANES};
 
 /// Errors raised while building or running a match.

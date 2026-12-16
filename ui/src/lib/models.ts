@@ -55,7 +55,11 @@ import type {
   SimProgressView,
   PlayerIdentityAuditView_Serialize,
   PlayerProfileView_Serialize,
+  PlayerRetrainingView_Serialize,
+  PlayerRetrainingOptionView,
   PlayerSummaryView_Serialize,
+  PositionFamiliarityView,
+  PositionView,
   RecruitmentPriorityView,
   SaveSummaryView,
   ScoutFocusView_Serialize,
@@ -85,6 +89,10 @@ import type {
 export type AppStatus = AppStatus_Serialize;
 export type PlayerSummary = PlayerSummaryView_Serialize;
 export type PlayerProfile = PlayerProfileView_Serialize;
+export type PlayerRetraining = PlayerRetrainingView_Serialize;
+export type PlayerRetrainingOption = PlayerRetrainingOptionView;
+export type PositionFamiliarity = PositionFamiliarityView;
+export type PositionCode = PositionView;
 export type Squad = SquadView_Serialize;
 export type Tactics = TacticsView_Serialize;
 export type TacticsSlot = TacticsSlotView_Serialize;

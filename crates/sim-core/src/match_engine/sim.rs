@@ -244,6 +244,7 @@ impl MatchSession {
         }
         let team = self.core.team_mut(side);
         team.tactics = tactics;
+        team.reassign_slots();
         team.recompute_ratings();
         Ok(())
     }
@@ -284,8 +285,10 @@ impl MatchSession {
                 return Err(MatchError::PlayerNotOnBench(player_on));
             };
 
+            let slot_position = team.players[team.lineup[lineup_index]].slot_position;
             let incoming = team.bench.remove(bench_index);
             team.lineup[lineup_index] = incoming;
+            team.players[incoming].slot_position = slot_position;
             team.players[incoming].stamina = f32::from(team.players[incoming].fitness);
             team.substitutions_left -= 1;
             team.stats.substitutions += 1;
@@ -1993,6 +1996,9 @@ struct RuntimePlayer {
     id: PlayerId,
     name: String,
     position: Position,
+    /// The formation slot currently occupied by this player.
+    slot_position: Position,
+    secondary_positions: Vec<Position>,
     attributes: crate::attributes::Attributes,
     form: u8,
     morale: u8,
@@ -2010,6 +2016,8 @@ impl RuntimePlayer {
             id: player.id,
             name: player.name.clone(),
             position: player.position,
+            slot_position: player.position,
+            secondary_positions: player.secondary_positions.clone(),
             attributes: player.attributes,
             form: player.form,
             morale: player.morale,
@@ -2022,11 +2030,20 @@ impl RuntimePlayer {
         }
     }
 
+    fn familiarity_multiplier(&self) -> f32 {
+        crate::familiarity::positional_familiarity_for(
+            self.position,
+            &self.secondary_positions,
+            self.slot_position,
+        )
+        .multiplier
+    }
+
     fn engine_quality(&self) -> f32 {
         let ability = f32::from(self.attributes.position_ability(self.position)) / 200.0;
         let form = 0.90 + f32::from(self.form) / 100.0 + (f32::from(self.morale) - 10.0) / 200.0;
         let fitness = 0.85 + f32::from(self.fitness) / 100.0 * 0.15;
-        (ability * form * fitness).clamp(0.02, 1.15)
+        (ability * form * fitness * self.familiarity_multiplier()).clamp(0.02, 1.15)
     }
 
     /// Non-linear stamina curve.
@@ -2063,9 +2080,9 @@ impl RuntimePlayer {
         }
     }
 
-    /// A generic, fatigue-adjusted attribute on the 0..1 scale.
+    /// A generic, fatigue- and familiarity-adjusted attribute on the 0..1 scale.
     fn effective(&self, value: u8) -> f32 {
-        f32::from(value) / 20.0 * self.fatigue_factor()
+        f32::from(value) / 20.0 * self.fatigue_factor() * self.familiarity_multiplier()
     }
 
     fn effective_pace(&self) -> f32 {
@@ -2164,8 +2181,18 @@ impl TeamRuntime {
             substitutions_left: SUBSTITUTIONS_ALLOWED,
             ratings: Ratings::default(),
         };
+        runtime.reassign_slots();
         runtime.recompute_ratings();
         Ok(runtime)
+    }
+
+    fn reassign_slots(&mut self) {
+        let slots = self.tactics.formation.slots();
+        for (index, player_index) in self.lineup.iter().copied().enumerate() {
+            if let Some(slot) = slots.get(index) {
+                self.players[player_index].slot_position = slot.position;
+            }
+        }
     }
 
     fn drain_stamina(&mut self, rng: &mut SplitMix64, in_possession: bool) {
@@ -2234,7 +2261,7 @@ impl Ratings {
             let player = &team.players[*index];
             let quality = player.engine_quality();
             all.push(quality);
-            match player.position.group() {
+            match player.slot_position.group() {
                 PositionGroup::Goalkeeper => {}
                 PositionGroup::Defence => defence.push(quality),
                 PositionGroup::Midfield => midfield.push(quality),
@@ -2262,7 +2289,7 @@ impl Ratings {
             .lineup
             .iter()
             .map(|index| &team.players[*index])
-            .filter(|player| player.position.group() == PositionGroup::Attack)
+            .filter(|player| player.slot_position.group() == PositionGroup::Attack)
             .collect();
         let pace = if attackers.is_empty() {
             average_attribute(&team.players, &team.lineup, |player| player.attributes.pace)
@@ -2549,6 +2576,8 @@ mod tests {
             id: 1,
             name: "Test Player".to_string(),
             position: Position::Striker,
+            slot_position: Position::Striker,
+            secondary_positions: Vec::new(),
             attributes: test_attributes(14),
             form: 10,
             morale: 10,
@@ -2559,6 +2588,27 @@ mod tests {
             injured: false,
             sent_off: false,
         }
+    }
+
+    #[test]
+    fn out_of_position_players_receive_familiarity_penalties() {
+        let natural = runtime_player(100.0);
+        let mut unfamiliar = natural.clone();
+        unfamiliar.slot_position = Position::CentreBack;
+        let mut goalkeeper = natural.clone();
+        goalkeeper.slot_position = Position::Goalkeeper;
+
+        let natural_effective = natural.effective(natural.attributes.decisions);
+        let unfamiliar_effective = unfamiliar.effective(unfamiliar.attributes.decisions);
+        let goalkeeper_effective = goalkeeper.effective(goalkeeper.attributes.decisions);
+        assert!((unfamiliar_effective / natural_effective - 0.65).abs() < 0.001);
+        assert!((goalkeeper_effective / natural_effective - 0.40).abs() < 0.001);
+        assert!(unfamiliar.effective_marking() < natural.effective_marking());
+        assert!(
+            (goalkeeper.engine_quality() / natural.engine_quality() - 0.40).abs() < 0.001,
+            "outfield player in goal must take the 0.40 quality penalty"
+        );
+        assert!(unfamiliar.engine_quality() < natural.engine_quality());
     }
 
     #[test]
@@ -2631,18 +2681,32 @@ mod tests {
                 .unwrap()
         });
 
-        let outgoing: Vec<(PlayerId, f32)> = tired
+        let mut used_tired = std::collections::HashSet::new();
+        let mut pairs: Vec<(usize, usize)> = Vec::new();
+        for bench_index in &fresh {
+            let bench_position = session.core.home.players[*bench_index].position;
+            if let Some((starter_index, _)) = tired.iter().find(|(index, _)| {
+                !used_tired.contains(index)
+                    && session.core.home.players[*index].slot_position == bench_position
+            }) {
+                used_tired.insert(*starter_index);
+                pairs.push((*starter_index, *bench_index));
+                if pairs.len() == 3 {
+                    break;
+                }
+            }
+        }
+        assert_eq!(pairs.len(), 3, "bench cover should match three slots");
+        let outgoing: Vec<(PlayerId, f32)> = pairs
             .iter()
-            .take(3)
             .map(|(index, _)| {
                 let player = &session.core.home.players[*index];
                 (player.id, player.effective_pace())
             })
             .collect();
-        let incoming: Vec<PlayerId> = fresh
+        let incoming: Vec<PlayerId> = pairs
             .iter()
-            .take(3)
-            .map(|index| session.core.home.players[*index].id)
+            .map(|(_, index)| session.core.home.players[*index].id)
             .collect();
         let stamina_before = session.core.home.average_stamina();
 

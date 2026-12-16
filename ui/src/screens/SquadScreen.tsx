@@ -20,10 +20,11 @@ import { cn, formatCompactMoney, formatDate, formatMoney, ratingClass } from "..
 import type { AcademySquad, Club, PlayerSummary, Squad, Tactics } from "../lib/models";
 import {
   compatibilityScore,
-  familiarity,
-  familiarityRing,
+  familiarityForSlot,
+  familiarityRingForTier,
   squadRole,
 } from "../lib/player";
+import { SquadDepthTab } from "./SquadDepthTab";
 
 type TacticsChange = {
   formation: string;
@@ -34,6 +35,7 @@ type TacticsChange = {
 };
 
 type ColumnView = "readiness" | "contracts";
+type SquadViewTab = "first" | "depth" | "academy";
 type GroupFilter = "ALL" | "GK" | "DEF" | "MID" | "ATT";
 type DragSource =
   | { kind: "slot"; index: number }
@@ -91,22 +93,19 @@ function pitchPositions(tactics: Tactics): Map<number, { x: number; y: number }>
 }
 
 function PlayerShirt({
-  player,
   club,
   selected,
-  slotPosition,
+  familiarityTier,
 }: {
-  player: PlayerSummary | null;
   club: Club | null;
   selected: boolean;
-  slotPosition: string;
+  familiarityTier: string | null;
 }) {
-  const fit = player ? familiarity(slotPosition, player.position) : null;
   return (
     <span
       className={cn(
         "relative flex h-[34px] w-[34px] items-center justify-center rounded-full border-[3px] bg-ink-900 shadow-[0_2px_10px_rgba(0,0,0,0.45)]",
-        fit ? familiarityRing(fit) : "border-white/10",
+        familiarityTier ? familiarityRingForTier(familiarityTier) : "border-white/10",
         selected && "outline outline-2 outline-white/80 outline-offset-1",
       )}
     >
@@ -147,10 +146,10 @@ export function SquadScreen({
   onAutoPick: () => void;
   onSquadChanged: () => void | Promise<void>;
   editorEnabled: boolean;
-  initialView?: "first" | "academy";
-  onViewChange?: (view: "first" | "academy") => void;
+  initialView?: SquadViewTab;
+  onViewChange?: (view: SquadViewTab) => void;
 }) {
-  const [view, setView] = useState<"first" | "academy">(initialView ?? "first");
+  const [view, setView] = useState<SquadViewTab>(initialView ?? "first");
   const [academy, setAcademy] = useState<AcademySquad | null>(null);
   const [academyError, setAcademyError] = useState<string | null>(null);
   const [academyBusy, setAcademyBusy] = useState<string | null>(null);
@@ -394,11 +393,11 @@ export function SquadScreen({
     if (selectedSlotDefinition === null) return new Set<number>();
     return new Set(
       squad.players
-        .filter(
-          (player) =>
-            !player.injured &&
-            familiarity(selectedSlotDefinition.position, player.position) !== "out",
-        )
+        .filter((player) => {
+          if (player.injured) return false;
+          const familiarity = familiarityForSlot(player, selectedSlotDefinition.position);
+          return familiarity?.tier !== "unfamiliar";
+        })
         .map((player) => player.id),
     );
   }, [selectedSlotDefinition, squad.players]);
@@ -414,6 +413,51 @@ export function SquadScreen({
       )
       .slice(0, 4);
   }, [selectedSlotDefinition, squad.players]);
+
+  const starterSlotByPlayerId = useMemo(
+    () =>
+      new Map(
+        tactics.slots
+          .filter((slot) => slot.playerId !== null)
+          .map((slot) => [slot.playerId as number, slot]),
+      ),
+    [tactics.slots],
+  );
+
+  const outOfPositionStarters = useMemo(
+    () =>
+      tactics.slots
+        .filter(
+          (slot) =>
+            slot.playerId !== null &&
+            slot.familiarityTier !== null &&
+            slot.familiarityTier !== "natural" &&
+            slot.familiarityTier !== "secondary",
+        )
+        .map((slot) => {
+          const player = slot.playerId === null ? null : playerMap.get(slot.playerId);
+          const natural = slot.playerPosition ?? player?.position ?? "—";
+          const percent = Math.round((slot.familiarityMultiplier ?? 1) * 100);
+          return `${player?.name ?? "Player"} (${natural} at ${slot.position} · ${percent}%)`;
+        }),
+    [playerMap, tactics.slots],
+  );
+
+  const starterAlerts = useMemo(() => {
+    const injured: string[] = [];
+    const tired: string[] = [];
+    for (const slot of tactics.slots) {
+      if (slot.playerId === null) continue;
+      const player = playerMap.get(slot.playerId);
+      if (!player) continue;
+      if (player.injured) {
+        injured.push(player.name);
+      } else if (player.fitness < 70) {
+        tired.push(`${player.name} (${player.fitness}%)`);
+      }
+    }
+    return { injured, tired };
+  }, [playerMap, tactics.slots]);
 
   const conditionLabel =
     selectedSlotDefinition !== null ? (
@@ -451,6 +495,7 @@ export function SquadScreen({
         <Segmented
           options={[
             { value: "first", label: "First Team" },
+            { value: "depth", label: "Squad Depth" },
             { value: "academy", label: "Academy" },
           ]}
           value={view}
@@ -459,52 +504,52 @@ export function SquadScreen({
             onViewChange?.(next);
           }}
         />
-        <span className="text-[13px] text-faint">
-          {view === "first"
-            ? `${squad.players.length} senior players`
-            : `${academy?.players.length ?? 0} prospects · ${academy?.matches ?? 0} youth matches`}
-        </span>
-      </div>
-
-      {editorEnabled ? (
-        <div className="flex flex-wrap items-center gap-2 rounded-md border border-amber-400/20 bg-amber-400/[0.04] px-2.5 py-1.5">
-          <span className="text-[12px] font-semibold uppercase tracking-[0.14em] text-amber-300/90">
-            Bulk editor
-          </span>
+        <div className="flex flex-wrap items-center gap-2">
+          {editorEnabled ? (
+            <div className="inline-flex items-center gap-1 rounded-md border border-amber-400/20 bg-amber-400/[0.04] px-1 py-0.5">
+              <span className="px-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-amber-300/80">
+                Editor
+              </span>
+              <button
+                type="button"
+                disabled={bulkBusy !== null}
+                onClick={() => void runBulkAction("restore_stamina", "Restore stamina")}
+                className="h-6 rounded border border-emerald-400/35 bg-emerald-400/10 px-1.5 text-[12px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-40"
+              >
+                {bulkBusy === "restore_stamina" ? "Restoring…" : "Restore Stamina"}
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy !== null}
+                onClick={() => void runBulkAction("max_morale", "Max morale")}
+                className="h-6 rounded border border-amber-400/35 bg-amber-400/10 px-1.5 text-[12px] font-medium text-amber-300 hover:bg-amber-400/18 disabled:opacity-40"
+              >
+                {bulkBusy === "max_morale" ? "Applying…" : "Max Morale"}
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy !== null}
+                onClick={() => void runBulkAction("heal_injuries", "Heal all injuries")}
+                className="h-6 rounded border border-sky-400/35 bg-sky-400/10 px-1.5 text-[12px] font-medium text-sky-300 hover:bg-sky-400/18 disabled:opacity-40"
+              >
+                {bulkBusy === "heal_injuries" ? "Healing…" : "Heal Injuries"}
+              </button>
+            </div>
+          ) : null}
           <span className="text-[13px] text-faint">
-            {view === "academy" ? "Academy squad" : "First team"}
+            {view === "first"
+              ? `${squad.players.length} senior players`
+              : view === "depth"
+                ? `${squad.formation} shape · positional cover`
+                : `${academy?.players.length ?? 0} prospects · ${academy?.matches ?? 0} youth matches`}
           </span>
-          <div className="ml-auto flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              disabled={bulkBusy !== null}
-              onClick={() => void runBulkAction("restore_stamina", "Restore stamina")}
-              className="h-6 rounded border border-emerald-400/35 bg-emerald-400/10 px-2 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-40"
-            >
-              {bulkBusy === "restore_stamina" ? "Restoring…" : "Restore Stamina (100%)"}
-            </button>
-            <button
-              type="button"
-              disabled={bulkBusy !== null}
-              onClick={() => void runBulkAction("max_morale", "Max morale")}
-              className="h-6 rounded border border-amber-400/35 bg-amber-400/10 px-2 text-[13px] font-medium text-amber-300 hover:bg-amber-400/18 disabled:opacity-40"
-            >
-              {bulkBusy === "max_morale" ? "Applying…" : "Max Morale"}
-            </button>
-            <button
-              type="button"
-              disabled={bulkBusy !== null}
-              onClick={() => void runBulkAction("heal_injuries", "Heal all injuries")}
-              className="h-6 rounded border border-sky-400/35 bg-sky-400/10 px-2 text-[13px] font-medium text-sky-300 hover:bg-sky-400/18 disabled:opacity-40"
-            >
-              {bulkBusy === "heal_injuries" ? "Healing…" : "Heal All Injuries"}
-            </button>
-          </div>
         </div>
-      ) : null}
+      </div>
       {bulkError ? <ErrorBlock message={bulkError} /> : null}
 
-      {view === "academy" ? (
+      {view === "depth" ? (
+        <SquadDepthTab clubId={squad.clubId} onNavigate={onNavigate} />
+      ) : view === "academy" ? (
         <AcademyView
           academy={academy}
           loading={academy === null && academyError === null}
@@ -602,7 +647,16 @@ export function SquadScreen({
                   const player = slotPlayer(slot.index);
                   const isSelected = selectedSlot === slot.index;
                   const isDropTarget = dropSlot === slot.index;
-                  const fit = player ? familiarity(slot.position, player.position) : null;
+                  const familiarityTier = player ? slot.familiarityTier : null;
+                  const naturalPosition = slot.playerPosition ?? player?.position ?? null;
+                  const secondaryText = slot.secondaryPositions.length
+                    ? slot.secondaryPositions.join(", ")
+                    : "None";
+                  const familiarityPercent = Math.round((slot.familiarityMultiplier ?? 1) * 100);
+                  const needsBadge =
+                    Boolean(player) &&
+                    familiarityTier !== null &&
+                    familiarityTier !== "natural";
                   return (
                     <div
                       key={slot.index}
@@ -635,7 +689,7 @@ export function SquadScreen({
                       }}
                       onClick={() => onSlotClick(slot.index)}
                       className={cn(
-                        "absolute z-10 flex w-[88px] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-0.5 rounded-lg border px-1 py-1.5 text-center transition-colors",
+                        "absolute z-10 flex w-[108px] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-0.5 rounded-lg border px-1.5 py-1.5 text-center transition-colors",
                         isDropTarget
                           ? "border-white/60 bg-white/10"
                           : isSelected
@@ -645,27 +699,24 @@ export function SquadScreen({
                       style={{ left: `${position.x}%`, top: `${position.y}%` }}
                       title={
                         player
-                          ? `${player.name} · ${player.positionLabel} · ${fit ?? "natural"}`
+                          ? `${player.name} · Natural ${naturalPosition ?? player.position} · Secondary ${secondaryText} · ${slot.familiarityTierLabel ?? "Natural"} (${familiarityPercent}%)`
                           : `${slot.positionLabel} · empty`
                       }
                     >
-                      <span className="flex items-center gap-1">
-                        <PlayerShirt
-                          player={player}
-                          club={club}
-                          selected={isSelected}
-                          slotPosition={slot.position}
-                        />
-                        {!player ? (
-                          <span className="absolute inset-0 flex items-center justify-center rounded-full text-[13px] text-faint">
-                            +
-                          </span>
-                        ) : null}
-                      </span>
-                      <span className="flex w-full items-center justify-center gap-1">
+                      <PlayerShirt
+                        club={club}
+                        selected={isSelected}
+                        familiarityTier={familiarityTier}
+                      />
+                      {!player ? (
+                        <span className="absolute inset-0 flex items-center justify-center rounded-full text-[13px] text-faint">
+                          +
+                        </span>
+                      ) : null}
+                      <span className="flex w-full min-w-0 items-center justify-center gap-1">
                         <PositionBadge
                           code={slot.position}
-                          className="h-[18px] min-w-[26px] rounded-sm px-1 text-[12px]"
+                          className="h-[18px] min-w-[26px] shrink-0 rounded-sm px-1 text-[12px]"
                         />
                         {player ? (
                           <EntityLink
@@ -673,14 +724,29 @@ export function SquadScreen({
                             id={player.id}
                             label={player.name.split(" ").slice(-1)[0] ?? player.name}
                             onNavigate={onNavigate}
-                            className="max-w-[54px] truncate text-[13px] font-medium text-paper"
+                            className="min-w-0 flex-1 truncate text-[12px] font-medium text-paper"
                           />
                         ) : (
-                          <span className="max-w-[54px] truncate text-[13px] font-medium text-paper">
+                          <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-paper">
                             Empty
                           </span>
                         )}
                       </span>
+                      {needsBadge ? (
+                        <span
+                          title={`Natural ${naturalPosition ?? "—"} · Secondary ${secondaryText} · ${slot.familiarityTierLabel ?? "Unfamiliar"} (${familiarityPercent}%)`}
+                          className={cn(
+                            "inline-flex h-[16px] max-w-full items-center justify-center rounded border px-1 text-[10px] font-semibold leading-none",
+                            familiarityTier === "unfamiliar"
+                              ? "border-red-400/35 bg-red-400/12 text-red-300"
+                              : "border-amber-400/35 bg-amber-400/12 text-amber-300",
+                          )}
+                        >
+                          {familiarityTier === "unfamiliar"
+                            ? "Out of pos"
+                            : `${naturalPosition ?? "—"} → ${slot.position}`}
+                        </span>
+                      ) : null}
                       {player ? (
                         <>
                           <span className="flex w-full items-center gap-1">
@@ -699,10 +765,14 @@ export function SquadScreen({
                                 style={{ width: `${Math.max(3, player.fitness)}%` }}
                               />
                             </span>
-                            <span className="text-[12px] tabnum text-faint">{player.fitness}</span>
+                            <span className="text-[11px] tabnum text-faint">
+                              {player.fitness}%
+                            </span>
                           </span>
                           <span className="flex items-center gap-1">
+                            <span className="text-[11px] text-faint">Form</span>
                             <span
+                              title={`Form ${player.form}/20`}
                               className={cn(
                                 "inline-flex h-[18px] min-w-[20px] items-center justify-center rounded-sm border px-1 text-[12px] font-semibold tabnum",
                                 player.form >= 15
@@ -759,6 +829,48 @@ export function SquadScreen({
               ) : null}
             </div>
           </div>
+
+          <Panel title="Lineup Summary & Alerts" bodyClassName="px-2.5 py-2">
+            <div className="flex flex-col gap-1.5 text-[12px]">
+              {outOfPositionStarters.length > 0 ? (
+                <p className="text-amber-300">
+                  <span className="font-semibold">
+                    {outOfPositionStarters.length} out of position:
+                  </span>{" "}
+                  {outOfPositionStarters.join(", ")}
+                </p>
+              ) : (
+                <p className="text-emerald-300">Every starter is natural or comfortable in their slot.</p>
+              )}
+              {starterAlerts.injured.length > 0 ? (
+                <p className="text-red-300">
+                  <span className="font-semibold">Injured starter:</span>{" "}
+                  {starterAlerts.injured.join(", ")}
+                </p>
+              ) : null}
+              {starterAlerts.tired.length > 0 ? (
+                <p className="text-amber-300">
+                  <span className="font-semibold">Low condition:</span>{" "}
+                  {starterAlerts.tired.join(", ")}
+                </p>
+              ) : null}
+              {starterAlerts.injured.length === 0 && starterAlerts.tired.length === 0 ? (
+                <p className="text-muted">No injury or condition alerts in the starting XI.</p>
+              ) : null}
+              <p
+                className={cn(
+                  "border-t border-line pt-1.5 font-medium",
+                  tactics.tacticalFitScore >= 75
+                    ? "text-emerald-300"
+                    : tactics.tacticalFitScore >= 58
+                      ? "text-amber-300"
+                      : "text-red-300",
+                )}
+              >
+                Tactical fit: {tactics.tacticalFitScore}% · {tactics.tacticalFitLabel}
+              </p>
+            </div>
+          </Panel>
         </section>
 
         <section className="panel flex min-h-0 flex-col overflow-hidden">
@@ -791,13 +903,13 @@ export function SquadScreen({
             <table className="w-full min-w-[500px] border-collapse text-left text-[13px]">
               <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
                 <tr>
-                  <th className="h-8 w-9 px-2 text-center text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
-                    #
+                  <th className="h-8 w-[52px] px-1 text-center text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
+                    Slot
                   </th>
                   <th className="h-8 min-w-[130px] px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                     Player
                   </th>
-                  <th className="h-8 w-10 px-1 text-center text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
+                  <th className="h-8 w-[92px] px-1 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                     Pos
                   </th>
                   {columnView === "readiness" ? (
@@ -845,6 +957,7 @@ export function SquadScreen({
                   return (
                     <GroupRows
                       key={group.key}
+                      groupKey={group.key as "starters" | "subs" | "reserves"}
                       label={group.label}
                       count={filtered.length}
                       tone={group.tone}
@@ -853,6 +966,7 @@ export function SquadScreen({
                       selectedSlot={selectedSlotDefinition}
                       selectedPlayerId={selectedPlayerId}
                       compatibleIds={compatibleIds}
+                      starterSlots={starterSlotByPlayerId}
                       roleById={roleById}
                       form={squad.formation}
                       onNavigate={onNavigate}
@@ -1086,6 +1200,7 @@ function AcademyView({
 }
 
 function GroupRows({
+  groupKey,
   label,
   count,
   tone,
@@ -1094,6 +1209,7 @@ function GroupRows({
   selectedSlot,
   selectedPlayerId,
   compatibleIds,
+  starterSlots,
   roleById,
   form,
   onNavigate,
@@ -1102,6 +1218,7 @@ function GroupRows({
   onDragEnd,
   emptyMessage,
 }: {
+  groupKey: "starters" | "subs" | "reserves";
   label: string;
   count: number;
   tone: string;
@@ -1110,6 +1227,7 @@ function GroupRows({
   selectedSlot: Tactics["slots"][number] | null;
   selectedPlayerId: number | null;
   compatibleIds: Set<number>;
+  starterSlots: Map<number, Tactics["slots"][number]>;
   roleById: Map<number, string>;
   form: string;
   onNavigate: Navigate;
@@ -1152,11 +1270,38 @@ function GroupRows({
         </tr>
       ) : (
         players.map((player) => {
+          const selectedSlotFamiliarity = selectedSlot
+            ? familiarityForSlot(player, selectedSlot.position)
+            : null;
           const compatible = selectedSlot ? compatibleIds.has(player.id) : false;
-          const outOfPosition = selectedSlot
-            ? familiarity(selectedSlot.position, player.position) === "out"
-            : false;
           const selected = selectedPlayerId === player.id;
+          const starterSlot = starterSlots.get(player.id);
+          const playedTier = starterSlot?.familiarityTier ?? null;
+          const outOfPositionStarter =
+            groupKey === "starters" &&
+            playedTier !== null &&
+            playedTier !== "natural" &&
+            playedTier !== "secondary";
+          const unfamiliarStarter = outOfPositionStarter && playedTier === "unfamiliar";
+          const playedSlotCode =
+            groupKey === "starters"
+              ? starterSlot?.position ?? "—"
+              : groupKey === "subs"
+                ? "SUB"
+                : "RES";
+          const rowTone = selected
+            ? "bg-emerald-400/12"
+            : selectedSlotFamiliarity?.tier === "natural"
+              ? "bg-emerald-400/[0.08] hover:bg-emerald-400/[0.12]"
+              : selectedSlotFamiliarity?.tier === "secondary"
+                ? "bg-amber-400/[0.075] hover:bg-amber-400/[0.11]"
+                : unfamiliarStarter
+                  ? "bg-red-400/[0.065] hover:bg-red-400/[0.10]"
+                  : outOfPositionStarter
+                    ? "bg-amber-400/[0.05] hover:bg-amber-400/[0.085]"
+                    : compatible
+                      ? "bg-emerald-400/[0.04] hover:bg-emerald-400/[0.075]"
+                      : "hover:bg-ink-800/60";
           return (
             <tr
               key={player.id}
@@ -1166,22 +1311,30 @@ function GroupRows({
               onClick={() => onPlayerClick(player)}
               className={cn(
                 "h-[30px] cursor-pointer border-b border-line-soft/60 transition-colors",
-                selected
-                  ? "bg-emerald-400/12"
-                  : compatible
-                    ? "bg-emerald-400/[0.055] hover:bg-emerald-400/[0.09]"
-                    : "hover:bg-ink-800/60",
-                outOfPosition && "opacity-55",
-                player.injured && "opacity-50",
+                rowTone,
+                player.injured && "opacity-55",
               )}
             >
-              <td
-                className={cn(
-                  "px-2 text-center text-[13px] tabnum",
-                  player.starter ? "border-l-2 border-l-emerald-400 text-emerald-300" : "text-faint",
+              <td className="px-1 text-center">
+                {groupKey === "starters" ? (
+                  <PositionBadge
+                    code={playedSlotCode}
+                    className="h-[20px] min-w-[30px] px-1 text-[11px]"
+                    title={`Played slot ${playedSlotCode}`}
+                  />
+                ) : (
+                  <span
+                    title={groupKey === "subs" ? "Substitute" : "Reserve"}
+                    className={cn(
+                      "inline-flex h-[20px] min-w-[30px] items-center justify-center rounded border px-1 text-[11px] font-semibold",
+                      groupKey === "subs"
+                        ? "border-amber-400/30 bg-amber-400/10 text-amber-300"
+                        : "border-line bg-ink-800 text-faint",
+                    )}
+                  >
+                    {playedSlotCode}
+                  </span>
                 )}
-              >
-                {player.squadNumber ?? "—"}
               </td>
               <td className="max-w-[190px] px-2">
                 <div className="flex min-w-0 items-center gap-1.5">
@@ -1198,17 +1351,43 @@ function GroupRows({
                       INJ
                     </span>
                   ) : null}
+                  {player.retrainingPosition ? (
+                    <span
+                      title={`Retraining to ${player.retrainingPosition} · ${player.retrainingProgress}%`}
+                      className="inline-flex h-[18px] shrink-0 items-center rounded border border-sky-400/30 bg-sky-400/10 px-1 text-[11px] font-semibold tabnum text-sky-300"
+                    >
+                      → {player.retrainingPosition} {player.retrainingProgress}%
+                    </span>
+                  ) : null}
                   {compatible ? (
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" title="Fits this slot" />
+                    <span
+                      className={cn(
+                        "h-1.5 w-1.5 shrink-0 rounded-full",
+                        selectedSlotFamiliarity?.tier === "natural"
+                          ? "bg-emerald-400"
+                          : selectedSlotFamiliarity?.tier === "secondary"
+                            ? "bg-amber-400"
+                            : "bg-emerald-400/60",
+                      )}
+                      title="Fits this slot"
+                    />
                   ) : null}
                 </div>
               </td>
-              <td className="px-1 text-center">
-                <PositionBadge
-                  code={player.position}
-                  group={player.positionGroup}
-                  className="h-[21px] min-w-[28px] px-1 text-[12px]"
-                />
+              <td className="px-1">
+                <div className="flex min-w-0 flex-wrap items-center gap-1">
+                  <PositionBadge
+                    code={player.position}
+                    group={player.positionGroup}
+                    className="h-[21px] min-w-[28px] shrink-0 px-1 text-[12px]"
+                    title={`Natural ${player.position}`}
+                  />
+                  {player.secondaryPositions.length > 0 ? (
+                    <span className="truncate text-[11px] text-faint">
+                      {player.secondaryPositions.join(", ")}
+                    </span>
+                  ) : null}
+                </div>
               </td>
               {columnView === "readiness" ? (
                 <>
