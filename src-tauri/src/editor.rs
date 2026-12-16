@@ -11,7 +11,7 @@ use db::Database;
 use serde::{Deserialize, Serialize};
 use sim_core::{
     BulkSquadAction, BulkSquadScope, CareerError, ClubEdit, Color, FacilityEdit, ForceTransfer,
-    Game, GameDate, LeagueEdit, PlayerArchetype, PlayerEdit, Position, StaffEdit,
+    Game, GameDate, LeagueEdit, PlayerArchetype, PlayerEdit, PlayerTrait, Position, StaffEdit,
 };
 use specta::Type;
 use tauri::State;
@@ -44,6 +44,9 @@ pub struct PlayerEditorRequest {
     pub injury_proneness: u8,
     /// Stable archetype slug.
     pub archetype: String,
+    /// Stable personality trait codes. Capped at two; contradictory pairs are rejected.
+    #[serde(default)]
+    pub traits: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -257,6 +260,13 @@ fn player_request(edit: &PlayerEditorRequest) -> Result<PlayerEdit, String> {
         consistency: edit.consistency,
         injury_proneness: edit.injury_proneness,
         archetype: parse_archetype(&edit.archetype)?,
+        traits: edit
+            .traits
+            .iter()
+            .map(|code| {
+                PlayerTrait::from_code(code).ok_or_else(|| format!("unknown player trait '{code}'"))
+            })
+            .collect::<Result<Vec<_>, _>>()?,
     })
 }
 

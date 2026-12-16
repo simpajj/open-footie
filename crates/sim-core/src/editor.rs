@@ -13,6 +13,7 @@ use std::collections::HashSet;
 use crate::attributes::{Attributes, MAX_ABILITY, MAX_ATTRIBUTE, MIN_ATTRIBUTE};
 use crate::market::{player_value, TransferKind, TransferRecord};
 use crate::operations::StaffRole;
+use crate::personality::{validate_player_traits, PlayerTrait};
 use crate::visual::{BadgeMotif, BadgePattern, BadgeShape, KitPattern};
 use crate::{CareerError, ClubId, Color, Game, GameDate, PlayerArchetype, PlayerId, Position};
 
@@ -36,6 +37,8 @@ pub struct PlayerEdit {
     pub consistency: u8,
     pub injury_proneness: u8,
     pub archetype: PlayerArchetype,
+    /// Visible personality traits; full replacement, capped at two.
+    pub traits: Vec<PlayerTrait>,
 }
 
 /// A force-transfer request. `to_club_id: None` releases the player.
@@ -201,6 +204,8 @@ impl Game {
                 edit.nation_id
             )));
         }
+        validate_player_traits(&edit.traits)
+            .map_err(|message| CareerError::InvalidState(format!("player traits: {message}")))?;
 
         let index = self
             .world
@@ -263,6 +268,7 @@ impl Game {
         player.hidden.consistency = edit.consistency;
         player.hidden.injury_proneness = edit.injury_proneness;
         player.archetype = edit.archetype;
+        player.traits = edit.traits;
         Ok(())
     }
 
@@ -557,6 +563,8 @@ impl Game {
         if let Some((to_club_id, _, _)) = &to_club {
             self.record_player_transfer_stint(request.player_id, *to_club_id, request.fee);
         }
+        crate::personality::ensure_world_club_captains(&mut self.world);
+        self.prune_mentor_assignments();
         Ok(())
     }
 
@@ -921,6 +929,7 @@ mod tests {
             consistency: 20,
             injury_proneness: 1,
             archetype: PlayerArchetype::Star,
+            traits: vec![PlayerTrait::ModelPro, PlayerTrait::BigGamePlayer],
         };
         game.edit_player(edit.clone()).expect("valid edit");
         let edited = game.world.player(player.id).expect("edited player");
@@ -928,12 +937,34 @@ mod tests {
         assert_eq!(edited.attributes.finishing, 20);
         assert_eq!(edited.hidden.current_ability, 200);
         assert_eq!(edited.fitness, 100);
+        assert_eq!(
+            edited.traits,
+            vec![PlayerTrait::ModelPro, PlayerTrait::BigGamePlayer]
+        );
 
         let duplicate = PlayerEdit {
             squad_number: squad[1].squad_number,
-            ..edit
+            ..edit.clone()
         };
         assert!(game.edit_player(duplicate).is_err());
+        let contradictory = PlayerEdit {
+            traits: vec![PlayerTrait::ModelPro, PlayerTrait::Mercenary],
+            ..edit.clone()
+        };
+        assert!(game.edit_player(contradictory).is_err());
+        let too_many = PlayerEdit {
+            traits: vec![
+                PlayerTrait::BigGamePlayer,
+                PlayerTrait::SuperSub,
+                PlayerTrait::HotHead,
+            ],
+            ..edit
+        };
+        assert!(game.edit_player(too_many).is_err());
+        assert_eq!(
+            game.world.player(player.id).expect("player").traits,
+            vec![PlayerTrait::ModelPro, PlayerTrait::BigGamePlayer]
+        );
     }
 
     #[test]

@@ -158,6 +158,12 @@ pub fn validate_world_pack(
     validate_leagues(&pack.leagues, &nations, &leagues, &mut issues);
     validate_clubs(&pack.clubs, &nations, &leagues, &mut issues);
     validate_players(&pack.players, &nations, &clubs, &mut issues);
+    validate_club_captains(
+        &pack.clubs,
+        &pack.players,
+        options.allow_autofill,
+        &mut issues,
+    );
     validate_league_structure(&pack.leagues, &pack.clubs, &mut issues);
     if !options.allow_autofill {
         validate_squads(&pack.leagues, &pack.clubs, &pack.players, &mut issues);
@@ -736,6 +742,64 @@ fn validate_clubs(
     }
 }
 
+fn validate_club_captains(
+    clubs: &[PackClub],
+    players: &[PackPlayer],
+    allow_autofill: bool,
+    issues: &mut PackValidationError,
+) {
+    let by_slug: HashMap<&str, &PackPlayer> = players
+        .iter()
+        .map(|player| (player.id.as_str(), player))
+        .collect();
+    for club in clubs {
+        if let Some(captain) = club.captain_id.as_deref() {
+            match by_slug.get(captain) {
+                None if !allow_autofill => issues.entity_issue(
+                    PackFile::Clubs,
+                    &club.id,
+                    Some("captain_id"),
+                    format!("references missing player '{captain}'"),
+                ),
+                Some(player) if player.club_id.as_deref() != Some(club.id.as_str()) => issues
+                    .entity_issue(
+                        PackFile::Clubs,
+                        &club.id,
+                        Some("captain_id"),
+                        format!("player '{captain}' does not belong to this club"),
+                    ),
+                _ => {}
+            }
+        }
+        if let Some(vice) = club.vice_captain_id.as_deref() {
+            match by_slug.get(vice) {
+                None if !allow_autofill => issues.entity_issue(
+                    PackFile::Clubs,
+                    &club.id,
+                    Some("vice_captain_id"),
+                    format!("references missing player '{vice}'"),
+                ),
+                Some(player) if player.club_id.as_deref() != Some(club.id.as_str()) => issues
+                    .entity_issue(
+                        PackFile::Clubs,
+                        &club.id,
+                        Some("vice_captain_id"),
+                        format!("player '{vice}' does not belong to this club"),
+                    ),
+                _ => {}
+            }
+        }
+        if club.captain_id.is_some() && club.captain_id == club.vice_captain_id {
+            issues.entity_issue(
+                PackFile::Clubs,
+                &club.id,
+                Some("vice_captain_id"),
+                "captain and vice-captain must be different players",
+            );
+        }
+    }
+}
+
 fn validate_players(
     players: &[PackPlayer],
     nations: &HashMap<&str, &PackNation>,
@@ -802,6 +866,32 @@ fn validate_players(
                 99,
                 issues,
             );
+        }
+
+        if player.traits.len() > 2 {
+            issues.entity_issue(
+                PackFile::Players,
+                &player.id,
+                Some("traits"),
+                format!("carries {} traits; the cap is 2", player.traits.len()),
+            );
+        }
+        let mut parsed_traits = Vec::new();
+        for code in &player.traits {
+            match sim_core::PlayerTrait::from_code(code) {
+                Some(trait_kind) => parsed_traits.push(trait_kind),
+                None => issues.entity_issue(
+                    PackFile::Players,
+                    &player.id,
+                    Some("traits"),
+                    format!("unknown trait '{code}'"),
+                ),
+            }
+        }
+        if parsed_traits.len() == player.traits.len() {
+            if let Err(message) = sim_core::validate_player_traits(&parsed_traits) {
+                issues.entity_issue(PackFile::Players, &player.id, Some("traits"), message);
+            }
         }
 
         let mut attributes_valid = true;

@@ -117,10 +117,12 @@ impl Database {
                      balance, wage_budget, stadium_name, stadium_capacity,
                      primary_color, secondary_color, badge_shape, badge_pattern,
                      badge_motif, home_kit_pattern, away_primary_color,
-                     away_secondary_color, away_kit_pattern, badge_established, badge_text
+                     away_secondary_color, away_kit_pattern, badge_established, badge_text,
+                     captain_id, vice_captain_id
                  ) VALUES (
                      ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-                     ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22
+                     ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
+                     ?23, ?24
                  )",
             )?;
             for club in &world.clubs {
@@ -146,7 +148,9 @@ impl Database {
                     club.away_secondary_color.to_hex(),
                     club.away_kit_pattern.code(),
                     club.badge_established.map(i64::from),
-                    club.badge_text.as_deref()
+                    club.badge_text.as_deref(),
+                    club.captain_id.map(i64::from),
+                    club.vice_captain_id.map(i64::from)
                 ])?;
             }
         }
@@ -190,13 +194,13 @@ impl Database {
                      finishing, passing, dribbling, tackling, marking, crossing, goalkeeping,
                      decisions, vision, composure, work_rate, leadership, pace, stamina, strength,
                      current_ability, potential, consistency, injury_proneness,
-                     morale, form, fitness, wage, contract_expires, archetype, squad_tier
+                     morale, form, fitness, wage, contract_expires, archetype, squad_tier, traits
                  ) VALUES (
                      ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                      ?9, ?10, ?11, ?12, ?13, ?14, ?15,
                      ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23,
                      ?24, ?25, ?26, ?27,
-                     ?28, ?29, ?30, ?31, ?32, ?33, ?34
+                     ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35
                  )",
             )?;
             for player in &world.players {
@@ -236,7 +240,8 @@ impl Database {
                     i64::from(player.wage),
                     player.contract_expires.to_iso(),
                     player.archetype.code(),
-                    player.squad_tier.code()
+                    player.squad_tier.code(),
+                    traits_to_db(&player.traits)
                 ])?;
             }
         }
@@ -503,7 +508,7 @@ impl Database {
                         wage_budget, stadium_name, stadium_capacity, primary_color, secondary_color,
                         badge_shape, badge_pattern, badge_motif, home_kit_pattern,
                         away_primary_color, away_secondary_color, away_kit_pattern,
-                        badge_established, badge_text
+                        badge_established, badge_text, captain_id, vice_captain_id
                  FROM clubs WHERE world_id = ?1 ORDER BY id",
             )?;
             let mut rows = statement.query([world_id])?;
@@ -586,6 +591,8 @@ impl Database {
                     badge_established,
                     badge_text,
                     identity: None,
+                    captain_id: optional_u32_column(row, 21)?,
+                    vice_captain_id: optional_u32_column(row, 22)?,
                 });
             }
         }
@@ -640,7 +647,7 @@ impl Database {
                         finishing, passing, dribbling, tackling, marking, crossing, goalkeeping,
                         decisions, vision, composure, work_rate, leadership, pace, stamina,
                         strength, current_ability, potential, consistency, injury_proneness,
-                        morale, form, fitness, wage, contract_expires, archetype, squad_tier
+                        morale, form, fitness, wage, contract_expires, archetype, squad_tier, traits
                  FROM players WHERE world_id = ?1 ORDER BY id",
             )?;
             let mut rows = statement.query([world_id])?;
@@ -669,6 +676,8 @@ impl Database {
                     })?;
 
                 let age = u8_column(row, 5)?;
+                let traits_text: String = row.get(33)?;
+                let traits = traits_from_db(&traits_text, id)?;
                 players.push(Player {
                     id,
                     club_id: optional_u32_column(row, 1)?,
@@ -710,6 +719,7 @@ impl Database {
                     contract_expires,
                     archetype,
                     squad_tier,
+                    traits,
                 });
             }
         }
@@ -850,6 +860,7 @@ impl Database {
         ensure_world_identities(&mut world);
         sim_core::club_memory::ensure_world_rivalries(&mut world);
         sim_core::backfill_world_fanbases(&mut world);
+        sim_core::personality::ensure_world_personality(&mut world);
         world
             .validate()
             .map_err(|error| DbError::CorruptWorld(error.to_string()))?;
@@ -912,6 +923,29 @@ fn parse_date(row: &Row<'_>, index: usize) -> Result<sim_core::GameDate, DbError
     sim_core::GameDate::parse_iso(&raw).map_err(|error| {
         DbError::CorruptWorld(format!("column {index} has invalid date {raw}: {error}"))
     })
+}
+
+fn traits_to_db(traits: &[sim_core::PlayerTrait]) -> String {
+    traits
+        .iter()
+        .map(|trait_kind| trait_kind.code())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn traits_from_db(raw: &str, player_id: u32) -> Result<Vec<sim_core::PlayerTrait>, DbError> {
+    let mut traits = Vec::new();
+    for code in raw
+        .split(',')
+        .map(str::trim)
+        .filter(|code| !code.is_empty())
+    {
+        let trait_kind = sim_core::PlayerTrait::from_code(code).ok_or_else(|| {
+            DbError::CorruptWorld(format!("player {player_id} has unknown trait '{code}'"))
+        })?;
+        traits.push(trait_kind);
+    }
+    Ok(traits)
 }
 
 fn color(raw: &str, club_id: u32) -> Result<Color, DbError> {

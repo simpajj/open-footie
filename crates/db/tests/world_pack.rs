@@ -512,6 +512,7 @@ fn a_minimal_hand_written_pack_imports_with_defaults_and_simulates() {
                 contract_expires: None,
                 archetype: None,
                 squad_tier: None,
+                traits: Vec::new(),
             });
         }
         assert!(
@@ -639,6 +640,8 @@ fn minimal_club(id: &str, name: &str, short: &str, reputation: i64) -> PackClub 
         badge_established: None,
         badge_text: None,
         identity: None,
+        captain_id: None,
+        vice_captain_id: None,
     }
 }
 
@@ -660,4 +663,63 @@ fn minimal_attributes(value: i64) -> db::PackAttributes {
         stamina: value,
         strength: value,
     }
+}
+
+#[test]
+fn legacy_v1_pack_without_traits_and_captains_gets_deterministic_personality() {
+    let exported = exported_pack("legacy-personality");
+    let pack_dir = exported.pack.path();
+
+    let mut clubs: Vec<PackClub> = read_json(pack_dir, PackFile::Clubs);
+    for club in &mut clubs {
+        club.captain_id = None;
+        club.vice_captain_id = None;
+    }
+    write_json(pack_dir, PackFile::Clubs, &clubs);
+
+    let mut players: Vec<PackPlayer> = read_json(pack_dir, PackFile::Players);
+    for player in &mut players {
+        player.traits.clear();
+    }
+    write_json(pack_dir, PackFile::Players, &players);
+
+    let first_db = TempDir::new("legacy-personality-first");
+    let second_db = TempDir::new("legacy-personality-second");
+    let first = import_world_pack(
+        pack_dir,
+        first_db.path().join("world.db"),
+        ImportOptions::default(),
+    )
+    .expect("first legacy pack import");
+    let second = import_world_pack(
+        pack_dir,
+        second_db.path().join("world.db"),
+        ImportOptions::default(),
+    )
+    .expect("second legacy pack import");
+
+    let first_world = db::Database::open(first_db.path().join("world.db"))
+        .expect("open first db")
+        .load_world(first.world_id)
+        .expect("load first world");
+    let second_world = db::Database::open(second_db.path().join("world.db"))
+        .expect("open second db")
+        .load_world(second.world_id)
+        .expect("load second world");
+
+    assert_eq!(first_world.players, second_world.players);
+    assert_eq!(first_world.clubs, second_world.clubs);
+    assert!(
+        first_world
+            .players
+            .iter()
+            .any(|player| !player.traits.is_empty()),
+        "legacy pack players should receive deterministic traits"
+    );
+    assert!(first_world.clubs.iter().all(|club| {
+        club.captain_id.is_some()
+            && club.vice_captain_id.is_some()
+            && club.captain_id != club.vice_captain_id
+    }));
+    first_world.validate().expect("seeded legacy pack is valid");
 }

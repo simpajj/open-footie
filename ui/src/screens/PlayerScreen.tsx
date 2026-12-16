@@ -106,6 +106,59 @@ const ARCHETYPES: Array<[string, string]> = [
   ["squad_player", "Squad player"],
 ];
 
+const TRAIT_OPTIONS: Array<{ code: string; label: string; description: string }> = [
+  {
+    code: "big_game_player",
+    label: "Big Game Player",
+    description:
+      "Raises composure and finishing by about 4–5% in derbies, six-pointers, and cup knockouts.",
+  },
+  {
+    code: "super_sub",
+    label: "Super Sub",
+    description:
+      "Raises pace and composure by about 5% when coming off the bench from minute 60.",
+  },
+  {
+    code: "hot_head",
+    label: "Hot Head",
+    description:
+      "Slightly raises foul and yellow-card risk in big matches or under high press and man-marking.",
+  },
+  {
+    code: "model_pro",
+    label: "Model Pro",
+    description:
+      "More resilient morale in poor form and unlocks passive youth mentoring.",
+  },
+  {
+    code: "cult_hero",
+    label: "Cult Hero",
+    description:
+      "Cushions fan morale and slows team morale drops after defeats.",
+  },
+  {
+    code: "mercenary",
+    label: "Mercenary",
+    description:
+      "Expects about 8% higher wages and pushes harder for moves to bigger clubs.",
+  },
+];
+
+const TRAIT_CONFLICTS: Array<[string, string]> = [
+  ["model_pro", "mercenary"],
+  ["model_pro", "hot_head"],
+  ["cult_hero", "mercenary"],
+];
+
+function traitsConflict(first: string, second: string): boolean {
+  if (first === second) return false;
+  return TRAIT_CONFLICTS.some(
+    ([left, right]) =>
+      (left === first && right === second) || (left === second && right === first),
+  );
+}
+
 const ROLES: Array<[string, string]> = [
   ["key_player", "Key player"],
   ["first_team", "First team"],
@@ -131,6 +184,7 @@ type EditorState = {
   morale: number;
   form: number;
   fitness: number;
+  traits: string[];
 };
 
 function editorState(profile: PlayerProfile): EditorState {
@@ -151,6 +205,7 @@ function editorState(profile: PlayerProfile): EditorState {
     morale: profile.player.morale,
     form: profile.player.form,
     fitness: profile.player.fitness,
+    traits: profile.player.traits.map((trait) => trait.code),
   };
 }
 
@@ -271,6 +326,7 @@ export function PlayerScreen({
   onNavigate,
   onPlayerUpdated,
   onMarketChanged,
+  onSetCaptains,
 }: {
   playerId: number;
   editorEnabled: boolean;
@@ -284,6 +340,7 @@ export function PlayerScreen({
   onNavigate: Navigate;
   onPlayerUpdated: () => void;
   onMarketChanged: (market: TransferMarket) => void;
+  onSetCaptains: (captainId: number | null, viceCaptainId: number | null) => Promise<void>;
 }) {
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
   const [profileTab, setProfileTab] = useState<"overview" | "history">(
@@ -305,6 +362,7 @@ export function PlayerScreen({
   const [saving, setSaving] = useState(false);
   const [quickBusy, setQuickBusy] = useState<string | null>(null);
   const [retrainingBusy, setRetrainingBusy] = useState(false);
+  const [captainBusy, setCaptainBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [worldOptions, setWorldOptions] = useState<WorldOptions | null>(null);
@@ -427,6 +485,20 @@ export function PlayerScreen({
   const dirty =
     editor !== null && baseline !== null && JSON.stringify(editor) !== JSON.stringify(baseline);
 
+  const toggleEditorTrait = (code: string) => {
+    setEditor((current) => {
+      if (!current) return current;
+      const selected = current.traits.includes(code);
+      const next = selected
+        ? current.traits.filter((trait) => trait !== code)
+        : [...current.traits, code];
+      const ordered = TRAIT_OPTIONS.map((option) => option.code).filter((trait) =>
+        next.includes(trait),
+      );
+      return { ...current, traits: ordered };
+    });
+  };
+
   const closeEditor = () => {
     if (baseline) setEditor(baseline);
     setSaveError(null);
@@ -456,6 +528,7 @@ export function PlayerScreen({
         consistency: editor.consistency,
         injuryProneness: editor.injuryProneness,
         archetype: editor.archetype,
+        traits: editor.traits,
       };
       const next = await commands.updatePlayer(request);
       setProfile(next);
@@ -495,6 +568,35 @@ export function PlayerScreen({
       setSaveError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setRetrainingBusy(false);
+    }
+  };
+
+  const assignCaptaincy = async (role: "captain" | "vice") => {
+    if (captainBusy || saving || !squad) return;
+    setCaptainBusy(true);
+    setSaveError(null);
+    setMessage(null);
+    const currentCaptain = squad.captainId ?? null;
+    const currentVice = squad.viceCaptainId ?? null;
+    try {
+      if (role === "captain") {
+        if (currentCaptain === playerId) return;
+        const nextVice = currentVice === playerId ? currentCaptain : currentVice;
+        await onSetCaptains(playerId, nextVice);
+        await refreshProfile();
+        setMessage(`${player.name} is now club captain.`);
+      } else {
+        if (currentVice === playerId) return;
+        const nextCaptain = currentCaptain === playerId ? currentVice : currentCaptain;
+        await onSetCaptains(nextCaptain, playerId);
+        await refreshProfile();
+        setMessage(`${player.name} is now vice-captain.`);
+      }
+      onPlayerUpdated();
+    } catch (cause) {
+      setSaveError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setCaptainBusy(false);
     }
   };
 
@@ -609,6 +711,24 @@ export function PlayerScreen({
                   {profile.monthlyAwardCount}× Player of the Month
                 </Badge>
               ) : null}
+              {player.traits.map((trait) => (
+                <span
+                  key={trait.code}
+                  title={trait.description}
+                  className={cn(
+                    "inline-flex h-[22px] items-center rounded border px-2 text-[12px] font-semibold",
+                    trait.code === "model_pro" || trait.code === "big_game_player"
+                      ? "border-emerald-400/35 bg-emerald-400/10 text-emerald-300"
+                      : trait.code === "hot_head" || trait.code === "mercenary"
+                        ? "border-red-400/35 bg-red-400/10 text-red-300"
+                        : trait.code === "cult_hero"
+                          ? "border-amber-400/35 bg-amber-400/10 text-amber-300"
+                          : "border-sky-400/35 bg-sky-400/10 text-sky-300",
+                  )}
+                >
+                  {trait.label}
+                </span>
+              ))}
             </div>
             <p className="mt-1 text-[13px] text-muted">
               {player.positionLabel} · {player.age} years · {player.nation}
@@ -668,6 +788,42 @@ export function PlayerScreen({
             <StarIcon size={13} filled={isShortlisted} />
             {isShortlisted ? "Shortlisted" : "Shortlist"}
           </button>
+          {isOwn ? (
+            <>
+              <button
+                type="button"
+                onClick={() => void assignCaptaincy("captain")}
+                disabled={captainBusy || player.isCaptain}
+                title={player.isCaptain ? "Current club captain" : "Make club captain"}
+                className={cn(
+                  "inline-flex h-8 items-center gap-1 rounded-md border px-2.5 text-[13px] font-semibold",
+                  player.isCaptain
+                    ? "border-amber-400/55 bg-amber-400/15 text-amber-300"
+                    : "border-line bg-ink-850 text-muted hover:border-amber-400/35 hover:text-amber-300 disabled:opacity-45",
+                )}
+              >
+                (C)
+              </button>
+              <button
+                type="button"
+                onClick={() => void assignCaptaincy("vice")}
+                disabled={captainBusy || player.isViceCaptain}
+                title={player.isViceCaptain ? "Current vice-captain" : "Make vice-captain"}
+                className={cn(
+                  "inline-flex h-8 items-center gap-1 rounded-md border px-2.5 text-[13px] font-semibold",
+                  player.isViceCaptain
+                    ? "border-sky-400/55 bg-sky-400/15 text-sky-300"
+                    : "border-line bg-ink-850 text-muted hover:border-sky-400/35 hover:text-sky-300 disabled:opacity-45",
+                )}
+              >
+                (VC)
+              </button>
+            </>
+          ) : player.isCaptain || player.isViceCaptain ? (
+            <Badge tone={player.isCaptain ? "amber" : "sky"}>
+              {player.isCaptain ? "Captain" : "Vice-captain"}
+            </Badge>
+          ) : null}
           {!player.scouted && player.scoutStatus !== "scouting" ? (
             <button
               type="button"
@@ -1209,6 +1365,67 @@ export function PlayerScreen({
                 ))}
               </select>
             </label>
+          </div>
+
+          <div
+            className={cn(
+              "rounded border bg-ink-950 px-2.5 py-2",
+              dirtyFieldClass(
+                Boolean(
+                  baseline &&
+                    JSON.stringify(editor.traits) !== JSON.stringify(baseline.traits),
+                ),
+              ),
+            )}
+          >
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <p className="text-[13px] font-medium text-muted">Personality traits</p>
+              <span className="text-[12px] tabnum text-faint">{editor.traits.length}/2</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {TRAIT_OPTIONS.map((trait) => {
+                const selected = editor.traits.includes(trait.code);
+                const conflictingCode = editor.traits.find((existing) =>
+                  traitsConflict(existing, trait.code),
+                );
+                const atCap = !selected && editor.traits.length >= 2;
+                const disabled = !selected && (conflictingCode !== undefined || atCap);
+                const conflictingLabel = conflictingCode
+                  ? TRAIT_OPTIONS.find((option) => option.code === conflictingCode)?.label ??
+                    conflictingCode
+                  : null;
+                return (
+                  <button
+                    key={trait.code}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => toggleEditorTrait(trait.code)}
+                    title={
+                      selected
+                        ? "Click to remove this trait"
+                        : conflictingLabel
+                          ? `Conflicts with ${conflictingLabel}`
+                          : atCap
+                            ? "Maximum of two traits"
+                            : trait.description
+                    }
+                    className={cn(
+                      "inline-flex h-7 items-center rounded-md border px-2 text-[12px] font-semibold transition-colors",
+                      selected
+                        ? "border-amber-400/55 bg-amber-400/15 text-amber-300"
+                        : disabled
+                          ? "cursor-not-allowed border-line bg-ink-900 text-faint opacity-45"
+                          : "border-line bg-ink-900 text-muted hover:border-amber-400/35 hover:text-paper",
+                    )}
+                  >
+                    {trait.label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-1.5 text-[12px] text-faint">
+              Choose up to two. Contradictory pairings are blocked.
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 border-y border-line py-2">

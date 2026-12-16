@@ -1,11 +1,13 @@
 //! From a world squad to a match-day team sheet.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::attributes::{Attributes, Position, PositionGroup};
 use crate::familiarity::positional_familiarity_for;
+use crate::personality::PlayerTrait;
+use crate::synergy::{pair_starts_subset, PairKey};
 use crate::{ClubId, PlayerId, World};
 
 use super::tactics::{FormationSlot, Tactics};
@@ -30,6 +32,9 @@ pub struct MatchPlayer {
     pub fitness: u8,
     /// 1–20. High values mean more knocks.
     pub injury_proneness: u8,
+    /// Visible personality traits copied from the world player.
+    #[serde(default)]
+    pub traits: Vec<PlayerTrait>,
 }
 
 impl MatchPlayer {
@@ -74,6 +79,14 @@ pub struct MatchTeam {
     pub players: Vec<MatchPlayer>,
     /// The eleven players that start the match.
     pub starters: Vec<PlayerId>,
+    /// Club captain and vice-captain, ready for in-match leadership hooks.
+    #[serde(default)]
+    pub captain_id: Option<PlayerId>,
+    #[serde(default)]
+    pub vice_captain_id: Option<PlayerId>,
+    /// Pair-start counts filtered to this squad's players.
+    #[serde(default)]
+    pub pair_starts: Vec<(PairKey, u16)>,
 }
 
 impl MatchTeam {
@@ -113,6 +126,7 @@ impl MatchTeam {
                 morale: player.morale,
                 fitness: player.fitness,
                 injury_proneness: player.hidden.injury_proneness,
+                traits: player.traits.clone(),
             })
             .collect();
 
@@ -181,7 +195,28 @@ impl MatchTeam {
             .map(|index| players[index].clone())
             .collect();
 
-        Self::new(club_id, club.name.clone(), tactics, players, starters)
+        let mut team = Self::new(club_id, club.name.clone(), tactics, players, starters)?;
+        team.captain_id = club.captain_id;
+        team.vice_captain_id = club.vice_captain_id;
+        Ok(team)
+    }
+
+    /// Attach pair-start continuity for the current squad.
+    pub fn with_pair_starts(mut self, pair_starts: &HashMap<PairKey, u16>) -> Self {
+        let ids: Vec<PlayerId> = self.players.iter().map(|player| player.id).collect();
+        self.pair_starts = pair_starts_subset(pair_starts, &ids);
+        self
+    }
+
+    /// Attach club captaincy metadata to an explicit team sheet.
+    pub fn with_captains(
+        mut self,
+        captain_id: Option<PlayerId>,
+        vice_captain_id: Option<PlayerId>,
+    ) -> Self {
+        self.captain_id = captain_id;
+        self.vice_captain_id = vice_captain_id;
+        self
     }
 
     /// Build a team from an explicit squad and starting XI. Useful for tests,
@@ -230,6 +265,9 @@ impl MatchTeam {
             tactics,
             players,
             starters,
+            captain_id: None,
+            vice_captain_id: None,
+            pair_starts: Vec::new(),
         })
     }
 
@@ -273,6 +311,7 @@ impl MatchTeam {
                 morale: 14,
                 fitness: 100,
                 injury_proneness: 10,
+                traits: Vec::new(),
             });
             starters.push(id);
         }
@@ -289,6 +328,7 @@ impl MatchTeam {
                 morale: 14,
                 fitness: 100,
                 injury_proneness: 10,
+                traits: Vec::new(),
             });
         }
 
@@ -649,6 +689,7 @@ mod tests {
             morale: 10,
             fitness: 100,
             injury_proneness: 10,
+            traits: Vec::new(),
         };
         let zonal = Tactics::default().marking(Marking::Zonal);
         let mixed = Tactics::default();

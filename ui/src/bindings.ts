@@ -108,6 +108,8 @@ export const commands = {
 	toggleStarter: (playerId: number, options?: InvokeOptions) => __TAURI_INVOKE<TacticsView_Serialize>("toggle_starter", { playerId }, options),
 	/** Restore engine auto-selection for the starting XI. */
 	autoPickLineup: (options?: InvokeOptions) => __TAURI_INVOKE<TacticsView_Serialize>("auto_pick_lineup", undefined, options),
+	/** Set the managed club's captain and vice-captain. */
+	setClubCaptains: (captainId: number | null, viceCaptainId: number | null, options?: InvokeOptions) => __TAURI_INVOKE<SquadView_Serialize>("set_club_captains", { captainId, viceCaptainId }, options),
 	/** Set or clear one managed-club player's positional retraining target. */
 	setPlayerRetraining: (playerId: number, targetPosition: PositionView | null, options?: InvokeOptions) => __TAURI_INVOKE<PlayerProfileView_Serialize>("set_player_retraining", { playerId, targetPosition }, options),
 	/** Every loaded league, for the table and fixture switchers. */
@@ -1969,6 +1971,22 @@ export type LeagueTableView_Serialize = {
 	rows: LeagueTableRowView_Serialize[],
 };
 
+export type LineupSynergyView = {
+	kind: string,
+	name: string,
+	effect: string,
+	tier: string,
+	tierLabel: string,
+	bonusPercent: number | null,
+	startsTogether: number,
+	slotA: number,
+	slotB: number,
+	playerA: number,
+	playerB: number,
+	playerAName: string,
+	playerBName: string,
+};
+
 export type LiveBallView = {
 	/**  0 is the home goal line, 4 is the away goal line. */
 	zoneLength: number,
@@ -2723,6 +2741,8 @@ export type PlayerEditorRequest_Deserialize = {
 	injuryProneness: number,
 	/**  Stable archetype slug. */
 	archetype: string,
+	/**  Stable personality trait codes. Capped at two; contradictory pairs are rejected. */
+	traits?: string[],
 };
 
 export type PlayerEditorRequest_Serialize = {
@@ -2746,6 +2766,8 @@ export type PlayerEditorRequest_Serialize = {
 	injuryProneness: number,
 	/**  Stable archetype slug. */
 	archetype: string,
+	/**  Stable personality trait codes. Capped at two; contradictory pairs are rejected. */
+	traits: string[],
 };
 
 export type PlayerIdentityAuditView = PlayerIdentityAuditView_Serialize | PlayerIdentityAuditView_Deserialize;
@@ -2971,6 +2993,10 @@ export type PlayerSummaryView_Deserialize = {
 	interestReason: string,
 	/**  Contract expiry bucket relative to the current game date. */
 	contractExpiry: ContractExpiryStatusView,
+	/**  Visible personality traits. */
+	traits: PlayerTraitView[],
+	isCaptain: boolean,
+	isViceCaptain: boolean,
 };
 
 export type PlayerSummaryView_Serialize = {
@@ -3040,6 +3066,16 @@ export type PlayerSummaryView_Serialize = {
 	interestReason: string,
 	/**  Contract expiry bucket relative to the current game date. */
 	contractExpiry: ContractExpiryStatusView,
+	/**  Visible personality traits. */
+	traits: PlayerTraitView[],
+	isCaptain: boolean,
+	isViceCaptain: boolean,
+};
+
+export type PlayerTraitView = {
+	code: string,
+	label: string,
+	description: string,
 };
 
 export type PositionFamiliarityView = {
@@ -3368,6 +3404,8 @@ export type SquadView_Deserialize = {
 	pressing: string,
 	marking: string,
 	starters: number[],
+	captainId?: number | null,
+	viceCaptainId?: number | null,
 	players: PlayerSummaryView_Deserialize[],
 };
 
@@ -3389,6 +3427,8 @@ export type SquadView_Serialize = {
 	pressing: string,
 	marking: string,
 	starters: number[],
+	captainId: number | null,
+	viceCaptainId: number | null,
 	players: PlayerSummaryView_Serialize[],
 };
 
@@ -3576,6 +3616,9 @@ export type TacticsView_Deserialize = {
 	identityPresetLabel: string,
 	tacticalFitScore: number,
 	tacticalFitLabel: string,
+	captainId?: number | null,
+	viceCaptainId?: number | null,
+	synergies: LineupSynergyView[],
 };
 
 export type TacticsView_Serialize = {
@@ -3590,6 +3633,9 @@ export type TacticsView_Serialize = {
 	identityPresetLabel: string,
 	tacticalFitScore: number,
 	tacticalFitLabel: string,
+	captainId: number | null,
+	viceCaptainId: number | null,
+	synergies: LineupSynergyView[],
 };
 
 export type TicketPolicyImpactView = {
