@@ -118,6 +118,9 @@ pub struct DepthChartCandidate {
     pub is_natural: bool,
     pub is_secondary: bool,
     pub out_of_position: bool,
+    /// Active retraining target and progress, when this player is converting.
+    pub retraining_position: Option<Position>,
+    pub retraining_progress: u8,
     /// Set when a fallback option is already the first-choice starter elsewhere.
     pub starter_elsewhere: Option<Position>,
 }
@@ -398,31 +401,17 @@ enum SlotMatch {
     Out,
 }
 
-/// Positions a player can genuinely cover as a secondary role. Mirrors the
-/// player-profile secondary position map so depth counts stay honest.
-fn secondary_positions(position: Position) -> &'static [Position] {
-    use Position::*;
-    match position {
-        Goalkeeper => &[],
-        CentreBack => &[DefensiveMidfielder],
-        LeftBack => &[LeftWing, CentreMidfielder],
-        RightBack => &[RightWing, CentreMidfielder],
-        DefensiveMidfielder => &[CentreBack, CentreMidfielder],
-        CentreMidfielder => &[DefensiveMidfielder, AttackingMidfielder],
-        AttackingMidfielder => &[CentreMidfielder, Striker],
-        LeftWing => &[CentreMidfielder, Striker],
-        RightWing => &[CentreMidfielder, Striker],
-        Striker => &[AttackingMidfielder],
-    }
-}
-
 fn slot_match(player: &Player, slot_position: Position) -> SlotMatch {
-    if player.position == slot_position {
-        SlotMatch::Natural
-    } else if secondary_positions(player.position).contains(&slot_position) {
-        SlotMatch::Secondary
-    } else {
-        SlotMatch::Out
+    match crate::positional_familiarity_for(
+        player.position,
+        &player.secondary_positions,
+        slot_position,
+    )
+    .tier
+    {
+        crate::PositionalFamiliarityTier::Natural => SlotMatch::Natural,
+        crate::PositionalFamiliarityTier::Secondary => SlotMatch::Secondary,
+        _ => SlotMatch::Out,
     }
 }
 
@@ -465,6 +454,8 @@ fn depth_candidate(
         is_natural: match_kind == SlotMatch::Natural,
         is_secondary: match_kind == SlotMatch::Secondary,
         out_of_position: match_kind == SlotMatch::Out,
+        retraining_position: player.retraining_position,
+        retraining_progress: player.retraining_progress,
         starter_elsewhere,
     }
 }
@@ -1398,11 +1389,18 @@ mod tests {
     fn depth_chart_only_counts_real_primary_and_secondary_positions() {
         assert_eq!(required_depth_options(1), 2);
         assert_eq!(required_depth_options(2), 3);
-        assert!(secondary_positions(Position::LeftBack).contains(&Position::LeftWing));
-        assert!(!secondary_positions(Position::CentreBack).contains(&Position::LeftBack));
-        assert!(!secondary_positions(Position::CentreBack).contains(&Position::CentreMidfielder));
-        assert!(secondary_positions(Position::CentreMidfielder)
-            .contains(&Position::DefensiveMidfielder));
+        assert!(
+            crate::default_secondary_positions(Position::LeftBack).contains(&Position::LeftWing)
+        );
+        assert!(
+            !crate::default_secondary_positions(Position::CentreBack).contains(&Position::LeftBack)
+        );
+        assert!(!crate::default_secondary_positions(Position::CentreBack)
+            .contains(&Position::CentreMidfielder));
+        assert!(
+            crate::default_secondary_positions(Position::CentreMidfielder)
+                .contains(&Position::DefensiveMidfielder)
+        );
         let world = crate::generate_world(&crate::WorldGenConfig::default());
         let centre_back = world
             .players

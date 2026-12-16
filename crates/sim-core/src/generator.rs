@@ -378,6 +378,9 @@ fn build_player(
         name: name.unwrap_or_else(|| generate_name(blueprint, used_names, rng)),
         age,
         position,
+        secondary_positions: crate::seeded_secondary_positions(position, age),
+        retraining_position: None,
+        retraining_progress: 0,
         squad_number,
         attributes,
         hidden: HiddenAttributes {
@@ -725,6 +728,9 @@ pub fn seed_world_support(world: &mut World) {
                 name,
                 age,
                 position,
+                secondary_positions: crate::seeded_secondary_positions(position, age),
+                retraining_position: None,
+                retraining_progress: 0,
                 squad_number: None,
                 attributes,
                 hidden: HiddenAttributes {
@@ -921,6 +927,9 @@ pub(crate) fn generate_youth_intake(
             name,
             age,
             position,
+            secondary_positions: crate::seeded_secondary_positions(position, age),
+            retraining_position: None,
+            retraining_progress: 0,
             squad_number,
             attributes,
             hidden: HiddenAttributes {
@@ -1084,6 +1093,9 @@ pub(crate) fn generate_emergency_player(
         name,
         age,
         position,
+        secondary_positions: crate::seeded_secondary_positions(position, age),
+        retraining_position: None,
+        retraining_progress: 0,
         squad_number,
         attributes,
         hidden: HiddenAttributes {
