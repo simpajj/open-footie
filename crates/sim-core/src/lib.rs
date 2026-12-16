@@ -96,11 +96,12 @@ pub use identity::{
     default_formation_for_club, ensure_world_identities, ethos_alignment, evaluate_identity_fit,
     evaluate_identity_fit_with_baseline, identity_fit_profile, identity_fit_score,
     identity_fit_score_with_baseline, identity_fit_tactical_score, identity_fit_tier,
-    identity_fit_tier_with_baseline, measure_intent_axes, measure_match_axes, measure_outcome_axes,
-    player_axis_affinity, season_style_profile, seed_ai_identity, ActualStyleProfile, ClubIdentity,
-    ClubIdentityHistoryEntry, IdentityAxis, IdentityFit, IdentityFitAttribute, IdentityFitBaseline,
-    IdentityFitTier, IdentityPreset, IdentityTag, IdentityVerdict, MatchIdentityPulse,
-    SeasonStyleAccumulator, SquadEthos, TacticalAxes,
+    identity_fit_tier_with_baseline, marking_fit_penalty, measure_intent_axes, measure_match_axes,
+    measure_outcome_axes, player_axis_affinity, season_style_profile, seed_ai_identity,
+    tactical_fit_score, ActualStyleProfile, ClubIdentity, ClubIdentityHistoryEntry, IdentityAxis,
+    IdentityFit, IdentityFitAttribute, IdentityFitBaseline, IdentityFitTier, IdentityPreset,
+    IdentityTag, IdentityVerdict, MatchIdentityPulse, SeasonStyleAccumulator, SquadEthos,
+    TacticalAxes,
 };
 pub use inbox::{
     format_scorer_summary, group_goal_scorers, EntityKind, GroupedGoalScorer, InboxEntity,
@@ -119,11 +120,11 @@ pub use market::{
 };
 pub use match_engine::{
     balanced_bench_order, role_attribute_score, season_soak, simulate_match, CardReason,
-    Commentary, EventContext, Formation, FormationLine, FormationSlot, InjurySeverity, MatchConfig,
-    MatchError, MatchEvent, MatchPlayer, MatchPlayerState, MatchReport, MatchSession, MatchStats,
-    MatchTeam, Mentality, PassingStyle, PositionalGoalShare, Pressing, Score, ScorerTally,
-    SeasonSoakReport, ShootoutKick, ShootoutResult, ShotRoleShare, StatTag, TacticalMatrixReport,
-    Tactics, TeamMatchStats, TeamSide, Zone, LENGTH_ZONES, WIDTH_LANES,
+    Commentary, EventContext, Formation, FormationLine, FormationSlot, InjurySeverity, Marking,
+    MatchConfig, MatchError, MatchEvent, MatchPlayer, MatchPlayerState, MatchReport, MatchSession,
+    MatchStats, MatchTeam, Mentality, PassingStyle, PositionalGoalShare, Pressing, Score,
+    ScorerTally, SeasonSoakReport, ShootoutKick, ShootoutResult, ShotRoleShare, StatTag,
+    TacticalMatrixReport, Tactics, TeamMatchStats, TeamSide, Zone, LENGTH_ZONES, WIDTH_LANES,
 };
 pub use operations::{
     assistant_morale_bonus, assistant_recovery_bonus, best_scout_for_club, default_club_facilities,

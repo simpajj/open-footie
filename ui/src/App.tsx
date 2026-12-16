@@ -76,6 +76,7 @@ type TacticsChange = {
   mentality: string;
   passing: string;
   pressing: string;
+  marking: string;
   lineup: number[] | null;
 };
 

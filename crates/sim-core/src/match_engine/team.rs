@@ -411,6 +411,25 @@ pub fn role_attribute_score(player: &MatchPlayer, slot: Position, tactics: &Tact
         }
         super::Mentality::Balanced => {}
     }
+    if matches!(
+        slot.group(),
+        PositionGroup::Defence | PositionGroup::Midfield
+    ) {
+        match tactics.marking {
+            super::Marking::Zonal => {
+                weights[7] *= 1.25;
+                weights[9] *= 1.20;
+                weights[10] *= 1.20;
+            }
+            super::Marking::ManMarking => {
+                weights[4] *= 1.25;
+                weights[3] *= 1.20;
+                weights[12] *= 1.15;
+                weights[13] *= 1.15;
+            }
+            super::Marking::Mixed => {}
+        }
+    }
     let values = [
         player.attributes.finishing,
         player.attributes.passing,
@@ -597,6 +616,77 @@ mod tests {
     use super::*;
     use crate::generate_world;
     use crate::{Formation, Mentality, WorldGenConfig};
+
+    #[test]
+    fn marking_changes_slot_weighting_for_defenders_and_midfielders() {
+        use crate::attributes::Attributes;
+        use crate::match_engine::Marking;
+
+        let mut attributes = Attributes {
+            finishing: 10,
+            passing: 10,
+            dribbling: 10,
+            tackling: 10,
+            marking: 10,
+            crossing: 10,
+            goalkeeping: 1,
+            decisions: 10,
+            composure: 10,
+            vision: 10,
+            work_rate: 10,
+            leadership: 10,
+            pace: 10,
+            stamina: 10,
+            strength: 10,
+        };
+        let base = MatchPlayer {
+            id: 1,
+            name: "Test".to_string(),
+            position: Position::CentreBack,
+            secondary_positions: Vec::new(),
+            attributes,
+            form: 10,
+            morale: 10,
+            fitness: 100,
+            injury_proneness: 10,
+        };
+        let zonal = Tactics::default().marking(Marking::Zonal);
+        let mixed = Tactics::default();
+        let man = Tactics::default().marking(Marking::ManMarking);
+        let baseline = role_attribute_score(&base, Position::CentreBack, &mixed);
+
+        attributes.decisions = 20;
+        attributes.composure = 20;
+        attributes.work_rate = 20;
+        let mental_player = MatchPlayer {
+            attributes,
+            ..base.clone()
+        };
+        assert!(role_attribute_score(&mental_player, Position::CentreBack, &zonal) > baseline);
+        assert!(
+            role_attribute_score(&mental_player, Position::CentreBack, &zonal)
+                > role_attribute_score(&mental_player, Position::CentreBack, &man)
+        );
+
+        let mut attributes = base.attributes;
+        attributes.marking = 20;
+        attributes.tackling = 20;
+        attributes.pace = 20;
+        attributes.stamina = 20;
+        let physical_player = MatchPlayer {
+            attributes,
+            ..base.clone()
+        };
+        assert!(role_attribute_score(&physical_player, Position::CentreBack, &man) > baseline);
+        assert!(
+            role_attribute_score(&physical_player, Position::CentreBack, &man)
+                > role_attribute_score(&physical_player, Position::CentreBack, &zonal)
+        );
+        assert_eq!(
+            role_attribute_score(&base, Position::CentreBack, &mixed),
+            baseline
+        );
+    }
 
     #[test]
     fn world_squad_produces_a_full_lineup_and_bench() {

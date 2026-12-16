@@ -29,6 +29,7 @@ type JitTactics = {
   mentality: string;
   passing: string;
   pressing: string;
+  marking: string;
 };
 
 type SwapSelection = {
@@ -52,6 +53,11 @@ const PRESSING = [
   { value: "low", label: "Low" },
   { value: "normal", label: "Normal" },
   { value: "high", label: "High" },
+];
+const MARKING = [
+  { value: "zonal", label: "Zonal" },
+  { value: "mixed", label: "Mixed" },
+  { value: "man_marking", label: "Man-Marking" },
 ];
 
 /**
@@ -122,6 +128,7 @@ export function PreMatchScreen({
             mentality: previewSide.mentality,
             passing: previewSide.passing,
             pressing: previewSide.pressing,
+            marking: previewSide.marking,
           }
         : null,
     [previewSide],
@@ -178,7 +185,8 @@ export function PreMatchScreen({
     effectiveTactics.formation !== defaultTactics.formation ||
     effectiveTactics.mentality !== defaultTactics.mentality ||
     effectiveTactics.passing !== defaultTactics.passing ||
-    effectiveTactics.pressing !== defaultTactics.pressing;
+    effectiveTactics.pressing !== defaultTactics.pressing ||
+    effectiveTactics.marking !== defaultTactics.marking;
   const modified = lineupModified || tacticsModified;
 
   const starters = effectiveLineup
@@ -720,7 +728,7 @@ function UserXiPanel({
       }
       bodyClassName="p-0"
     >
-      <div className="grid gap-2 border-b border-line-soft bg-ink-900/40 p-2 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-2 border-b border-line-soft bg-ink-900/40 p-2 sm:grid-cols-2 xl:grid-cols-5">
         <JitSelect
           label="Formation"
           value={tactics.formation}
@@ -744,6 +752,13 @@ function UserXiPanel({
           value={tactics.pressing}
           options={PRESSING}
           onChange={(value) => onTacticsChange({ pressing: value })}
+        />
+        <JitSelect
+          label="Marking"
+          title="Zonal: holds shape vs. Short passing · Mixed: balanced zonal base with key-runner tracking · Man-Marking: disrupts Direct play & runners, higher stamina & card risk"
+          value={tactics.marking}
+          options={MARKING}
+          onChange={(value) => onTacticsChange({ marking: value })}
         />
       </div>
 
@@ -826,17 +841,19 @@ function UserXiPanel({
 
 function JitSelect({
   label,
+  title,
   value,
   options,
   onChange,
 }: {
   label: string;
+  title?: string;
   value: string;
   options: Array<{ value: string; label: string }>;
   onChange: (value: string) => void;
 }) {
   return (
-    <label className="flex min-w-0 flex-col gap-1 text-[12px] text-faint">
+    <label title={title} className="flex min-w-0 flex-col gap-1 text-[12px] text-faint">
       <span className="uppercase tracking-[0.08em]">{label}</span>
       <select
         value={value}

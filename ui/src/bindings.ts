@@ -49,10 +49,10 @@ export const commands = {
 	 */
 	advanceLiveMatch: (minutes: number, options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize>("advance_live_match", { minutes }, options),
 	/**
-	 * Change formation, mentality, passing, or pressing. Instructions apply from
+	 * Change formation, mentality, passing, pressing, or marking. Instructions apply from
 	 * the next simulated minute, so the match can keep running.
 	 */
-	setLiveTactics: (request: LiveTacticsRequest, options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize>("set_live_tactics", { request }, options),
+	setLiveTactics: (request: LiveTacticsRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize>("set_live_tactics", { request }, options),
 	/**
 	 * Make one of the five allowed substitutions while paused. The UI pauses
 	 * automatically when the manager opens the substitution picker.
@@ -2056,7 +2056,7 @@ export type LiveMatchView_Deserialize = {
 	stats: LiveStatsView,
 	ball: LiveBallView,
 	events: LiveEventView_Deserialize[],
-	userTactics: LiveTacticsView,
+	userTactics: LiveTacticsView_Deserialize,
 };
 
 export type LiveMatchView_Serialize = {
@@ -2085,7 +2085,7 @@ export type LiveMatchView_Serialize = {
 	stats: LiveStatsView,
 	ball: LiveBallView,
 	events: LiveEventView_Serialize[],
-	userTactics: LiveTacticsView,
+	userTactics: LiveTacticsView_Serialize,
 };
 
 export type LiveMilestoneNoteView = {
@@ -2142,18 +2142,40 @@ export type LiveSubstitutionRequest = {
 	playerOn: number,
 };
 
-export type LiveTacticsRequest = {
+export type LiveTacticsRequest = LiveTacticsRequest_Serialize | LiveTacticsRequest_Deserialize;
+
+export type LiveTacticsRequest_Deserialize = {
 	formation: string,
 	mentality: string,
 	passing: string,
 	pressing: string,
+	marking?: string,
 };
 
-export type LiveTacticsView = {
+export type LiveTacticsRequest_Serialize = {
 	formation: string,
 	mentality: string,
 	passing: string,
 	pressing: string,
+	marking: string,
+};
+
+export type LiveTacticsView = LiveTacticsView_Serialize | LiveTacticsView_Deserialize;
+
+export type LiveTacticsView_Deserialize = {
+	formation: string,
+	mentality: string,
+	passing: string,
+	pressing: string,
+	marking?: string,
+};
+
+export type LiveTacticsView_Serialize = {
+	formation: string,
+	mentality: string,
+	passing: string,
+	pressing: string,
+	marking: string,
 };
 
 export type LiveTeamStatsView = {
@@ -2266,6 +2288,7 @@ export type MatchPreviewSideView_Deserialize = {
 	mentality: string,
 	passing: string,
 	pressing: string,
+	marking?: string,
 	xi: MatchPreviewPlayerView[],
 	bench: MatchPreviewPlayerView[],
 };
@@ -2291,6 +2314,7 @@ export type MatchPreviewSideView_Serialize = {
 	mentality: string,
 	passing: string,
 	pressing: string,
+	marking: string,
 	xi: MatchPreviewPlayerView[],
 	bench: MatchPreviewPlayerView[],
 };
@@ -3342,6 +3366,7 @@ export type SquadView_Deserialize = {
 	mentality: string,
 	passing: string,
 	pressing: string,
+	marking: string,
 	starters: number[],
 	players: PlayerSummaryView_Deserialize[],
 };
@@ -3362,6 +3387,7 @@ export type SquadView_Serialize = {
 	mentality: string,
 	passing: string,
 	pressing: string,
+	marking: string,
 	starters: number[],
 	players: PlayerSummaryView_Serialize[],
 };
@@ -3456,14 +3482,14 @@ export type StartLiveMatchRequest = StartLiveMatchRequest_Serialize | StartLiveM
 /**  Optional pre-match edits that apply to this live match only. */
 export type StartLiveMatchRequest_Deserialize = {
 	fixtureId: number,
-	tactics?: LiveTacticsRequest | null,
+	tactics?: LiveTacticsRequest_Deserialize | null,
 	lineup?: number[] | null,
 };
 
 /**  Optional pre-match edits that apply to this live match only. */
 export type StartLiveMatchRequest_Serialize = {
 	fixtureId: number,
-	tactics: LiveTacticsRequest | null,
+	tactics: LiveTacticsRequest_Serialize | null,
 	lineup: number[] | null,
 };
 
@@ -3483,6 +3509,7 @@ export type TacticsRequest_Deserialize = {
 	mentality: string,
 	passing: string,
 	pressing: string,
+	marking?: string,
 	lineup?: number[] | null,
 };
 
@@ -3491,6 +3518,7 @@ export type TacticsRequest_Serialize = {
 	mentality: string,
 	passing: string,
 	pressing: string,
+	marking: string,
 	lineup: number[] | null,
 };
 
@@ -3541,6 +3569,7 @@ export type TacticsView_Deserialize = {
 	mentality: string,
 	passing: string,
 	pressing: string,
+	marking: string,
 	starters: number[],
 	slots: TacticsSlotView_Deserialize[],
 	bench: number[],
@@ -3554,6 +3583,7 @@ export type TacticsView_Serialize = {
 	mentality: string,
 	passing: string,
 	pressing: string,
+	marking: string,
 	starters: number[],
 	slots: TacticsSlotView_Serialize[],
 	bench: number[],
