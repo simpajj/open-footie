@@ -31,12 +31,14 @@ use crate::inbox::{
     format_scorer_summary, group_goal_scorers, InboxEntity, InboxItem, InboxKind,
     MAX_INBOX_ENTITIES, MAX_INBOX_ITEMS,
 };
-use crate::interest::TransferInterest;
+use crate::interest::{TransferInterest, TransferInterestModel};
 use crate::market::{
     contract_demand, deadline_time_label, in_transfer_window, percentile_f64, percentile_i64,
-    player_value, transfer_deadline_day, wage_bills, AwardWinner, DeadlineDayState,
-    DeadlineFeedEntry, DeadlineFeedKind, DealLine, SeasonAwards, SeasonEconomyReport, SquadRole,
-    SquadShape, TierBalance, TransferKind, TransferRecord, DEADLINE_BEATS, DEADLINE_CLOSED_BEAT,
+    player_value, required_release_clause, sell_on_fee_credit, transfer_deadline_day,
+    within_six_months, AwardWinner, DeadlineDayState, DeadlineFeedEntry, DeadlineFeedKind,
+    DealLine, LoanAgreement, LoanOffer, PendingTransfer, SeasonAwards, SeasonEconomyReport,
+    SquadRole, SquadShape, TierBalance, TransferKind, TransferRecord, DEADLINE_BEATS,
+    DEADLINE_CLOSED_BEAT, LOAN_WAGE_SHARE_OPTIONS, MAX_INCOMING_LOANS_PER_CLUB, SELL_ON_OPTIONS,
 };
 use crate::match_engine::{
     simulate_match, InjurySeverity, MatchConfig, MatchError, MatchEvent, MatchReport, MatchTeam,
@@ -119,6 +121,10 @@ fn default_editor_enabled() -> bool {
 }
 
 fn default_next_scouting_report_id() -> u64 {
+    1
+}
+
+fn default_next_loan_offer_id() -> u64 {
     1
 }
 
@@ -323,13 +329,18 @@ impl TransferOffer {
     }
 }
 
-/// The terms on the single contract screen: fee, wage, length, and role.
+/// The terms on the single contract screen: fee, wage, length, role, and the
+/// two compact clause controls (sell-on and release clause).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TransferTerms {
     pub fee: i64,
     pub wage: u32,
     pub contract_years: u8,
     pub role: SquadRole,
+    #[serde(default)]
+    pub sell_on_pct: u8,
+    #[serde(default)]
+    pub release_clause: Option<i64>,
 }
 
 /// Where a user-initiated negotiation stands.
@@ -369,6 +380,9 @@ pub struct TransferNegotiation {
     pub terms: TransferTerms,
     pub counter_terms: Option<TransferTerms>,
     pub message: String,
+    /// True for a Bosman pre-contract approach inside the final six months.
+    #[serde(default)]
+    pub pre_contract: bool,
 }
 
 impl TransferNegotiation {
@@ -526,6 +540,26 @@ pub struct Game {
     pub next_transfer_negotiation_id: u64,
     #[serde(default)]
     pub transfer_history: Vec<TransferRecord>,
+    /// Active season-long loans.
+    #[serde(default)]
+    pub loans: Vec<LoanAgreement>,
+    /// Players the user has listed for loan.
+    #[serde(default)]
+    pub loan_list: BTreeSet<PlayerId>,
+    /// Incoming loan offers for the user's loan-listed players.
+    #[serde(default)]
+    pub loan_offers: Vec<LoanOffer>,
+    #[serde(default = "default_next_loan_offer_id")]
+    pub next_loan_offer_id: u64,
+    /// Users already nudged about a May/June optional loan buy.
+    #[serde(default)]
+    pub loan_option_prompted: BTreeSet<PlayerId>,
+    /// Users who already declined an optional loan buy this season.
+    #[serde(default)]
+    pub loan_option_declined: BTreeSet<PlayerId>,
+    /// Bosman moves agreed for the summer rollover.
+    #[serde(default)]
+    pub pending_transfers: Vec<PendingTransfer>,
     #[serde(default)]
     pub scout_assignments: BTreeMap<PlayerId, ScoutAssignment>,
     #[serde(default)]
@@ -776,6 +810,13 @@ impl Game {
             transfer_negotiations: Vec::new(),
             next_transfer_negotiation_id: 1,
             transfer_history: Vec::new(),
+            loans: Vec::new(),
+            loan_list: BTreeSet::new(),
+            loan_offers: Vec::new(),
+            next_loan_offer_id: 1,
+            loan_option_prompted: BTreeSet::new(),
+            loan_option_declined: BTreeSet::new(),
+            pending_transfers: Vec::new(),
             scout_assignments: BTreeMap::new(),
             scouted_players: BTreeSet::new(),
             scouting_assignments: BTreeMap::new(),
@@ -1273,6 +1314,53 @@ impl Game {
             .retain(|player_id, _| existing_players.contains(player_id));
         self.mentoring_season_gains
             .retain(|player_id, _| existing_players.contains(player_id));
+        let valid_clubs: HashSet<ClubId> = self.world.clubs.iter().map(|club| club.id).collect();
+        self.loans.retain(|loan| {
+            existing_players.contains(&loan.player_id)
+                && valid_clubs.contains(&loan.parent_club_id)
+                && valid_clubs.contains(&loan.borrowing_club_id)
+                && loan.parent_club_id != loan.borrowing_club_id
+                && self
+                    .world
+                    .player(loan.player_id)
+                    .is_some_and(|player| player.club_id == Some(loan.borrowing_club_id))
+        });
+        let active_loan_ids: HashSet<PlayerId> =
+            self.loans.iter().map(|loan| loan.player_id).collect();
+        self.loan_list.retain(|player_id| {
+            !active_loan_ids.contains(player_id)
+                && self
+                    .world
+                    .player(*player_id)
+                    .is_some_and(|player| player.club_id == Some(user_club_id))
+        });
+        self.loan_offers.retain(|offer| {
+            existing_players.contains(&offer.player_id)
+                && valid_clubs.contains(&offer.from_club_id)
+                && valid_clubs.contains(&offer.to_club_id)
+                && !active_loan_ids.contains(&offer.player_id)
+        });
+        let max_loan_offer_id = self
+            .loan_offers
+            .iter()
+            .map(|offer| offer.id)
+            .max()
+            .unwrap_or(0);
+        if self.next_loan_offer_id <= max_loan_offer_id {
+            self.next_loan_offer_id = max_loan_offer_id.saturating_add(1);
+        }
+        if self.next_loan_offer_id == 0 {
+            self.next_loan_offer_id = 1;
+        }
+        self.pending_transfers.retain(|transfer| {
+            existing_players.contains(&transfer.player_id)
+                && valid_clubs.contains(&transfer.from_club_id)
+                && valid_clubs.contains(&transfer.to_club_id)
+                && transfer.from_club_id != transfer.to_club_id
+                && !active_loan_ids.contains(&transfer.player_id)
+                && (1..=5).contains(&transfer.contract_years)
+                && transfer.wage > 0
+        });
         self.prune_mentor_assignments();
         self.ensure_attribute_baselines();
     }
@@ -2840,6 +2928,100 @@ impl Game {
         Ok(duration)
     }
 
+    // ----- Transfer mechanics helpers: loans, clauses, pre-contracts ----
+
+    pub fn active_loan(&self, player_id: PlayerId) -> Option<&LoanAgreement> {
+        self.loans.iter().find(|loan| loan.player_id == player_id)
+    }
+
+    pub fn incoming_loan_count(&self, club_id: ClubId) -> u32 {
+        self.loans
+            .iter()
+            .filter(|loan| loan.borrowing_club_id == club_id)
+            .count() as u32
+    }
+
+    pub fn outgoing_loan_count(&self, club_id: ClubId) -> u32 {
+        self.loans
+            .iter()
+            .filter(|loan| loan.parent_club_id == club_id)
+            .count() as u32
+    }
+
+    /// The club that owns a player's registration. A loaned player belongs to
+    /// the parent club even though his active club is the borrower.
+    pub fn player_owner_club_id(&self, player_id: PlayerId) -> Option<ClubId> {
+        if let Some(loan) = self.active_loan(player_id) {
+            return Some(loan.parent_club_id);
+        }
+        self.world
+            .player(player_id)
+            .and_then(|player| player.club_id)
+    }
+
+    pub fn pending_transfer_for(&self, player_id: PlayerId) -> Option<&PendingTransfer> {
+        self.pending_transfers
+            .iter()
+            .find(|transfer| transfer.player_id == player_id)
+    }
+
+    pub fn is_pre_contract_eligible(&self, player_id: PlayerId) -> bool {
+        let Some(player) = self.world.player(player_id) else {
+            return false;
+        };
+        player.club_id.is_some()
+            && player.squad_tier == SquadTier::Senior
+            && within_six_months(player.contract_expires, self.date)
+            && self.pending_transfer_for(player_id).is_none()
+    }
+
+    /// Actual committed weekly player wage bill for a club, including both
+    /// sides of active loan wage shares.
+    pub fn senior_player_wage_bill(&self, club_id: ClubId) -> u32 {
+        let mut bill = 0u32;
+        for player in self.world.senior_players_of_club(club_id) {
+            let wage = if let Some(loan) = self
+                .active_loan(player.id)
+                .filter(|loan| loan.borrowing_club_id == club_id)
+            {
+                crate::finance::loan_wage_shares(player.wage, loan.wage_share_pct).0
+            } else {
+                player.wage
+            };
+            bill = bill.saturating_add(wage);
+        }
+        for loan in &self.loans {
+            if loan.parent_club_id != club_id || loan.borrowing_club_id == club_id {
+                continue;
+            }
+            if let Some(player) = self.world.player(loan.player_id) {
+                if player.club_id == Some(loan.borrowing_club_id) {
+                    bill = bill.saturating_add(
+                        crate::finance::loan_wage_shares(player.wage, loan.wage_share_pct).1,
+                    );
+                }
+            }
+        }
+        bill
+    }
+
+    /// A loan with a buy option is actionable for the borrowing user in May
+    /// and June, unless he already declined it or the loan is gone.
+    pub fn loan_option_pending(&self, loan: &LoanAgreement) -> bool {
+        loan.borrowing_club_id == self.user_club_id
+            && loan.optional_buy_fee.is_some()
+            && matches!(self.date.month(), 5 | 6)
+            && !self.loan_option_declined.contains(&loan.player_id)
+    }
+
+    fn next_squad_number(&self, club_id: ClubId) -> Option<u8> {
+        (1..=99u8).find(|number| {
+            !self.world.players.iter().any(|candidate| {
+                candidate.club_id == Some(club_id) && candidate.squad_number == Some(*number)
+            })
+        })
+    }
+
     /// Transfer-list or unlist one of the user's players.
     pub fn set_transfer_listed(
         &mut self,
@@ -2854,12 +3036,740 @@ impl Game {
                 "only your own players can be transfer-listed".to_string(),
             ));
         }
+        if self
+            .active_loan(player_id)
+            .is_some_and(|loan| loan.borrowing_club_id == self.user_club_id)
+        {
+            return Err(CareerError::InvalidState(
+                "loaned-in players cannot be transfer-listed by the borrowing club".to_string(),
+            ));
+        }
+        if self.active_loan(player_id).is_some() {
+            return Err(CareerError::InvalidState(
+                "a player who is out on loan cannot be transfer-listed".to_string(),
+            ));
+        }
         if listed {
             self.transfer_list.insert(player_id);
             self.season_transfer_listed.insert(player_id);
         } else {
             self.transfer_list.remove(&player_id);
         }
+        Ok(())
+    }
+
+    /// List or unlist one of the user's players for loan. First-team and
+    /// academy players are both eligible.
+    pub fn set_loan_listed(
+        &mut self,
+        player_id: PlayerId,
+        listed: bool,
+    ) -> Result<(), CareerError> {
+        let player = self.world.player(player_id).ok_or_else(|| {
+            CareerError::InvalidState(format!("player {player_id} does not exist"))
+        })?;
+        if player.club_id != Some(self.user_club_id) {
+            return Err(CareerError::InvalidState(
+                "only your own players can be listed for loan".to_string(),
+            ));
+        }
+        if self.active_loan(player_id).is_some() {
+            return Err(CareerError::InvalidState(
+                "a player who is already on loan cannot be listed again".to_string(),
+            ));
+        }
+        if listed && self.pending_transfer_for(player_id).is_some() {
+            return Err(CareerError::InvalidState(
+                "a player who agreed a pre-contract move cannot be listed for loan".to_string(),
+            ));
+        }
+        if listed {
+            self.loan_list.insert(player_id);
+        } else {
+            self.loan_list.remove(&player_id);
+        }
+        Ok(())
+    }
+
+    pub fn list_for_loan(&mut self, player_id: PlayerId, listed: bool) -> Result<(), CareerError> {
+        self.set_loan_listed(player_id, listed)
+    }
+
+    /// Move a player onto the borrowing club's active squad and record the
+    /// loan. Callers have already validated eligibility, budgets, and caps.
+    fn create_loan_agreement(
+        &mut self,
+        player_id: PlayerId,
+        parent_club_id: ClubId,
+        borrowing_club_id: ClubId,
+        wage_share_pct: u8,
+        optional_buy_fee: Option<i64>,
+        can_recall: bool,
+    ) -> Result<LoanAgreement, CareerError> {
+        if parent_club_id == borrowing_club_id {
+            return Err(CareerError::InvalidState(
+                "a club cannot loan a player to itself".to_string(),
+            ));
+        }
+        if !LOAN_WAGE_SHARE_OPTIONS.contains(&wage_share_pct) {
+            return Err(CareerError::InvalidState(
+                "wage share must be 50%, 75%, or 100%".to_string(),
+            ));
+        }
+        if optional_buy_fee.is_some_and(|fee| fee <= 0) {
+            return Err(CareerError::InvalidState(
+                "an optional buy fee must be positive".to_string(),
+            ));
+        }
+        if self.incoming_loan_count(borrowing_club_id) >= MAX_INCOMING_LOANS_PER_CLUB {
+            return Err(CareerError::InvalidState(format!(
+                "the {} incoming-loan cap has been reached",
+                MAX_INCOMING_LOANS_PER_CLUB
+            )));
+        }
+        let index = self
+            .world
+            .players
+            .iter()
+            .position(|player| player.id == player_id)
+            .ok_or_else(|| {
+                CareerError::InvalidState(format!("player {player_id} does not exist"))
+            })?;
+        if self.world.player(player_id).is_some_and(|player| {
+            self.active_loan(player.id).is_some()
+                || player.club_id != Some(parent_club_id)
+                || self.pending_transfer_for(player.id).is_some()
+        }) {
+            return Err(CareerError::InvalidState(
+                "that player is not available to loan".to_string(),
+            ));
+        }
+
+        if self
+            .world
+            .senior_players_of_club(borrowing_club_id)
+            .filter(|player| player.id != player_id)
+            .count()
+            >= 30
+        {
+            return Err(CareerError::InvalidState(
+                "the borrowing club already has a full squad".to_string(),
+            ));
+        }
+        if let (Some(borrower), Some(player)) = (
+            self.world.club(borrowing_club_id),
+            self.world.player(player_id),
+        ) {
+            if borrower.balance < 0 {
+                return Err(CareerError::InvalidState(
+                    "the borrowing club cannot afford to take on wages".to_string(),
+                ));
+            }
+            let share = crate::finance::loan_wage_shares(player.wage, wage_share_pct).0;
+            if self
+                .senior_player_wage_bill(borrowing_club_id)
+                .saturating_add(share)
+                > borrower.wage_budget
+            {
+                return Err(CareerError::InvalidState(
+                    "the borrowing club cannot fit that wage share into its budget".to_string(),
+                ));
+            }
+        }
+        let squad_number = self.next_squad_number(borrowing_club_id);
+        let season_start_year = self.season_start_year;
+        let end_date = GameDate::new(season_start_year.saturating_add(1), 6, 30)
+            .map_err(|error| CareerError::InvalidState(error.to_string()))?;
+        {
+            let player = &mut self.world.players[index];
+            player.club_id = Some(borrowing_club_id);
+            player.squad_tier = SquadTier::Senior;
+            player.squad_number = squad_number;
+            player.morale = player.morale.max(10);
+        }
+        self.transfer_list.remove(&player_id);
+        self.loan_list.remove(&player_id);
+        self.loan_offers
+            .retain(|offer| offer.player_id != player_id);
+        let agreement = LoanAgreement {
+            player_id,
+            parent_club_id,
+            borrowing_club_id,
+            wage_share_pct,
+            optional_buy_fee,
+            end_date,
+            can_recall,
+        };
+        self.loans.push(agreement.clone());
+        self.record_player_transfer_stint(player_id, borrowing_club_id, 0);
+        ensure_world_club_captains(&mut self.world);
+        self.prune_mentor_assignments();
+        Ok(agreement)
+    }
+
+    /// Offer to take an AI player on loan. Young fringe and loan-listed
+    /// players accept readily when promised regular first-team football.
+    pub fn submit_loan_offer(
+        &mut self,
+        player_id: PlayerId,
+        wage_share_pct: u8,
+        optional_buy_fee: Option<i64>,
+        can_recall: bool,
+        playing_time: SquadRole,
+    ) -> Result<LoanAgreement, CareerError> {
+        if !self.transfer_window_open() {
+            return Err(CareerError::InvalidState(
+                "the transfer window is closed".to_string(),
+            ));
+        }
+        let player = self.world.player(player_id).cloned().ok_or_else(|| {
+            CareerError::InvalidState(format!("player {player_id} does not exist"))
+        })?;
+        let parent_club_id = player.club_id.ok_or_else(|| {
+            CareerError::InvalidState("a free agent cannot be loaned".to_string())
+        })?;
+        if parent_club_id == self.user_club_id {
+            return Err(CareerError::InvalidState(
+                "this player already plays for your club".to_string(),
+            ));
+        }
+        if self.active_loan(player_id).is_some() {
+            return Err(CareerError::InvalidState(
+                "this player is already out on loan".to_string(),
+            ));
+        }
+        if self.pending_transfer_for(player_id).is_some() {
+            return Err(CareerError::InvalidState(
+                "this player has already agreed a pre-contract move".to_string(),
+            ));
+        }
+        if !LOAN_WAGE_SHARE_OPTIONS.contains(&wage_share_pct) {
+            return Err(CareerError::InvalidState(
+                "wage share must be 50%, 75%, or 100%".to_string(),
+            ));
+        }
+        if optional_buy_fee.is_some_and(|fee| fee <= 0) {
+            return Err(CareerError::InvalidState(
+                "an optional buy fee must be positive".to_string(),
+            ));
+        }
+        if self.incoming_loan_count(self.user_club_id) >= MAX_INCOMING_LOANS_PER_CLUB {
+            return Err(CareerError::InvalidState(format!(
+                "the {} incoming-loan cap has been reached",
+                MAX_INCOMING_LOANS_PER_CLUB
+            )));
+        }
+        let share = crate::finance::loan_wage_shares(player.wage, wage_share_pct).0;
+        if self
+            .senior_player_wage_bill(self.user_club_id)
+            .saturating_add(share)
+            > self.user_club().wage_budget
+        {
+            return Err(CareerError::InvalidState(format!(
+                "the wage budget cannot absorb {} per week",
+                money(i64::from(share))
+            )));
+        }
+        let parent_shape = SquadShape::from_world(&self.world, parent_club_id);
+        let listed = self.loan_list.contains(&player_id);
+        let better = self
+            .world
+            .senior_players_of_club(parent_club_id)
+            .filter(|candidate| candidate.hidden.current_ability > player.hidden.current_ability)
+            .count();
+        let fringe = better >= 3;
+        let promising = player.hidden.potential >= player.hidden.current_ability.saturating_add(10);
+        let young = player.age <= 22;
+        let parent_willing = listed
+            || (young && (promising || parent_shape.size >= 19))
+            || (player.age <= 24 && fringe && parent_shape.size >= 21);
+        if !parent_willing {
+            return Err(CareerError::InvalidState(format!(
+                "{} are not willing to loan {} out.",
+                self.club_name(parent_club_id),
+                player.name
+            )));
+        }
+        let regular_time = matches!(playing_time, SquadRole::KeyPlayer | SquadRole::FirstTeam);
+        let interest = self.transfer_interest(self.user_club_id, player_id);
+        if !regular_time && !listed && matches!(interest.tier, TransferInterest::Uninterested) {
+            return Err(CareerError::InvalidState(format!(
+                "{} would only consider a loan with regular first-team football.",
+                player.name
+            )));
+        }
+        if player.age > 30 && !listed {
+            return Err(CareerError::InvalidState(format!(
+                "{} are not willing to loan out a senior player.",
+                self.club_name(parent_club_id)
+            )));
+        }
+        let parent_name = self.club_name(parent_club_id);
+        let player_name = player.name.clone();
+        let agreement = self.create_loan_agreement(
+            player_id,
+            parent_club_id,
+            self.user_club_id,
+            wage_share_pct,
+            optional_buy_fee,
+            can_recall,
+        )?;
+        self.push_inbox_direct(
+            InboxKind::TransferNews,
+            format!("Loan agreed: {player_name}"),
+            vec![
+                format!(
+                    "{player_name} joins on loan from {parent_name} for the season.",
+                    player_name = player_name,
+                    parent_name = parent_name
+                ),
+                format!(
+                    "Wage split: {}% paid by your club, {}% by {}.",
+                    wage_share_pct,
+                    100 - wage_share_pct,
+                    parent_name
+                ),
+            ],
+            vec![
+                InboxEntity::player(player_id, player_name),
+                InboxEntity::club(parent_club_id, parent_name),
+                InboxEntity::club(self.user_club_id, self.user_club().name.clone()),
+            ],
+        );
+        Ok(agreement)
+    }
+
+    /// Convenience wrapper for a loan offer with a first-team promise.
+    pub fn offer_loan(
+        &mut self,
+        player_id: PlayerId,
+        wage_share_pct: u8,
+        optional_buy_fee: Option<i64>,
+        can_recall: bool,
+    ) -> Result<LoanAgreement, CareerError> {
+        self.submit_loan_offer(
+            player_id,
+            wage_share_pct,
+            optional_buy_fee,
+            can_recall,
+            SquadRole::FirstTeam,
+        )
+    }
+
+    /// Accept or reject an AI loan offer for a managed player.
+    pub fn respond_to_loan_offer(
+        &mut self,
+        offer_id: u64,
+        accept: bool,
+    ) -> Result<bool, CareerError> {
+        let offer = self
+            .loan_offers
+            .iter()
+            .find(|offer| offer.id == offer_id && offer.is_active_on(self.date))
+            .cloned()
+            .ok_or_else(|| {
+                CareerError::InvalidState(format!("loan offer {offer_id} is no longer active"))
+            })?;
+        self.loan_offers.retain(|item| item.id != offer_id);
+        let player_name = self.player_name(offer.player_id);
+        if !accept {
+            self.push_inbox_direct(
+                InboxKind::TransferNews,
+                format!("Loan offer rejected: {player_name}"),
+                vec![format!(
+                    "{} will not take {player_name} on loan.",
+                    self.club_name(offer.to_club_id)
+                )],
+                vec![
+                    InboxEntity::player(offer.player_id, player_name),
+                    InboxEntity::club(offer.to_club_id, self.club_name(offer.to_club_id)),
+                ],
+            );
+            return Ok(false);
+        }
+        let parent_club_id = offer.from_club_id;
+        if self.world.player(offer.player_id).and_then(|p| p.club_id) != Some(parent_club_id) {
+            return Err(CareerError::InvalidState(
+                "the player is no longer at your club".to_string(),
+            ));
+        }
+        let borrowing_name = self.club_name(offer.to_club_id);
+        self.create_loan_agreement(
+            offer.player_id,
+            parent_club_id,
+            offer.to_club_id,
+            offer.wage_share_pct,
+            offer.optional_buy_fee,
+            offer.can_recall,
+        )?;
+        self.push_inbox_direct(
+            InboxKind::TransferNews,
+            format!("Player loaned out: {player_name}"),
+            vec![
+                format!(
+                    "{player_name} joins {borrowing_name} on loan for the season.",
+                    player_name = player_name,
+                    borrowing_name = borrowing_name
+                ),
+                format!(
+                    "{} will pay {}% of his wages.",
+                    borrowing_name, offer.wage_share_pct
+                ),
+            ],
+            vec![
+                InboxEntity::player(offer.player_id, player_name),
+                InboxEntity::club(offer.to_club_id, borrowing_name),
+                InboxEntity::club(parent_club_id, self.club_name(parent_club_id)),
+            ],
+        );
+        Ok(true)
+    }
+
+    /// Trigger or decline an optional permanent buy on a managed incoming loan.
+    pub fn resolve_loan_option(
+        &mut self,
+        player_id: PlayerId,
+        trigger: bool,
+    ) -> Result<(), CareerError> {
+        let loan = self
+            .loans
+            .iter()
+            .find(|loan| {
+                loan.player_id == player_id
+                    && loan.borrowing_club_id == self.user_club_id
+                    && loan.optional_buy_fee.is_some()
+            })
+            .cloned()
+            .ok_or_else(|| {
+                CareerError::InvalidState(
+                    "this loan has no optional buy clause to decide".to_string(),
+                )
+            })?;
+        let fee = loan.optional_buy_fee.unwrap_or(0);
+        let player = self.world.player(player_id).cloned().ok_or_else(|| {
+            CareerError::InvalidState("the loaned player no longer exists".to_string())
+        })?;
+        let player_name = player.name.clone();
+        let parent_name = self.club_name(loan.parent_club_id);
+        if !trigger {
+            self.loan_option_declined.insert(player_id);
+            self.loan_option_prompted.insert(player_id);
+            self.push_inbox_direct(
+                InboxKind::TransferNews,
+                format!("Loan option declined: {player_name}"),
+                vec![format!(
+                    "{player_name} will return to {parent_name} at the end of the season."
+                )],
+                vec![
+                    InboxEntity::player(player_id, player_name),
+                    InboxEntity::club(loan.parent_club_id, parent_name),
+                ],
+            );
+            return Ok(());
+        }
+        if fee > self.user_club().balance {
+            return Err(CareerError::InvalidState(format!(
+                "the club cannot afford the {} option fee",
+                money(fee)
+            )));
+        }
+        self.loans.retain(|item| item.player_id != player_id);
+        // A permanent move is recorded from the parent club to the borrowing
+        // club. Temporarily restore registration so complete_transfer records
+        // the right seller and contract.
+        if let Some(entry) = self
+            .world
+            .players
+            .iter_mut()
+            .find(|entry| entry.id == player_id)
+        {
+            entry.club_id = Some(loan.parent_club_id);
+        }
+        let role = if player.hidden.current_ability >= 120 {
+            SquadRole::FirstTeam
+        } else {
+            SquadRole::Rotation
+        };
+        let wage = player.wage.max(500);
+        if let Err(error) = self.complete_transfer_with_terms(
+            player_id,
+            self.user_club_id,
+            fee,
+            wage,
+            3,
+            role,
+            None,
+            0,
+        ) {
+            if let Some(entry) = self
+                .world
+                .players
+                .iter_mut()
+                .find(|entry| entry.id == player_id)
+            {
+                entry.club_id = Some(loan.borrowing_club_id);
+            }
+            self.loans.push(loan);
+            return Err(error);
+        }
+        self.loan_option_prompted.remove(&player_id);
+        self.push_inbox_direct(
+            InboxKind::TransferNews,
+            format!("Loan option triggered: {player_name}"),
+            vec![format!(
+                "{player_name} signs permanently from {parent_name} for {}.",
+                money(fee)
+            )],
+            vec![
+                InboxEntity::player(player_id, player_name),
+                InboxEntity::club(loan.parent_club_id, parent_name),
+                InboxEntity::club(self.user_club_id, self.user_club().name.clone()),
+            ],
+        );
+        Ok(())
+    }
+
+    /// Recall a loaned-out player when the agreement includes a recall clause.
+    pub fn recall_loan(&mut self, player_id: PlayerId) -> Result<(), CareerError> {
+        let loan = self
+            .loans
+            .iter()
+            .find(|loan| loan.player_id == player_id && loan.parent_club_id == self.user_club_id)
+            .cloned()
+            .ok_or_else(|| {
+                CareerError::InvalidState("that player is not on loan from your club".to_string())
+            })?;
+        if !loan.can_recall {
+            return Err(CareerError::InvalidState(
+                "this loan agreement does not include a recall clause".to_string(),
+            ));
+        }
+        self.loans.retain(|item| item.player_id != player_id);
+        self.return_loan_to_parent(&loan);
+        let player_name = self.player_name(player_id);
+        let borrower_name = self.club_name(loan.borrowing_club_id);
+        self.push_inbox_direct(
+            InboxKind::TransferNews,
+            format!("Loan recalled: {player_name}"),
+            vec![format!(
+                "{player_name} returns to your squad from {borrower_name}."
+            )],
+            vec![
+                InboxEntity::player(player_id, player_name),
+                InboxEntity::club(loan.borrowing_club_id, borrower_name),
+            ],
+        );
+        Ok(())
+    }
+
+    fn return_loan_to_parent(&mut self, loan: &LoanAgreement) {
+        let player = self.world.player(loan.player_id).cloned();
+        let Some(player) = player else {
+            return;
+        };
+        if player.club_id != Some(loan.borrowing_club_id) {
+            return;
+        }
+        let squad_number = self.next_squad_number(loan.parent_club_id);
+        if let Some(entry) = self
+            .world
+            .players
+            .iter_mut()
+            .find(|entry| entry.id == loan.player_id)
+        {
+            entry.club_id = Some(loan.parent_club_id);
+            entry.squad_number = squad_number;
+        }
+        ensure_world_club_captains(&mut self.world);
+        self.prune_mentor_assignments();
+    }
+
+    /// Bosman approach for any senior player inside the final six months of
+    /// his contract. Uses the same one-screen contract terms and interest
+    /// model as a normal transfer, with no transfer fee.
+    pub fn submit_pre_contract_offer(
+        &mut self,
+        player_id: PlayerId,
+        wage: u32,
+        contract_years: u8,
+        role: SquadRole,
+        release_clause: Option<i64>,
+    ) -> Result<u64, CareerError> {
+        let player = self.world.player(player_id).cloned().ok_or_else(|| {
+            CareerError::InvalidState(format!("player {player_id} does not exist"))
+        })?;
+        if player.club_id == Some(self.user_club_id) {
+            return Err(CareerError::InvalidState(
+                "this player already plays for your club".to_string(),
+            ));
+        }
+        let Some(from_club_id) = player.club_id else {
+            return Err(CareerError::InvalidState(
+                "free agents sign immediately; no pre-contract is needed".to_string(),
+            ));
+        };
+        if player.squad_tier != SquadTier::Senior {
+            return Err(CareerError::InvalidState(
+                "academy players are not eligible for pre-contracts".to_string(),
+            ));
+        }
+        if !within_six_months(player.contract_expires, self.date) {
+            return Err(CareerError::InvalidState(
+                "a pre-contract can only be offered inside the final six months of a contract"
+                    .to_string(),
+            ));
+        }
+        if self.pending_transfer_for(player_id).is_some()
+            || self.transfer_negotiations.iter().any(|negotiation| {
+                negotiation.pre_contract
+                    && negotiation.player_id == player_id
+                    && negotiation.is_open()
+            })
+        {
+            return Err(CareerError::InvalidState(
+                "this player has already been approached on a pre-contract".to_string(),
+            ));
+        }
+        if wage == 0 || !(1..=5).contains(&contract_years) {
+            return Err(CareerError::InvalidState(
+                "contract terms must include a wage and 1–5 contract years".to_string(),
+            ));
+        }
+        if release_clause.is_some_and(|clause| clause <= 0) {
+            return Err(CareerError::InvalidState(
+                "a release clause must be positive".to_string(),
+            ));
+        }
+        let terms = TransferTerms {
+            fee: 0,
+            wage,
+            contract_years,
+            role,
+            sell_on_pct: 0,
+            release_clause,
+        };
+        self.check_user_signing_affordable(terms)?;
+        let from_club_name = self.club_name(from_club_id);
+        let player_name = player.name.clone();
+        let decision_on = self.date.add_days(self.rng.range_u32(1, 2));
+        let id = self.next_transfer_negotiation_id.max(1);
+        self.next_transfer_negotiation_id = id.saturating_add(1);
+        self.transfer_negotiations.push(TransferNegotiation {
+            id,
+            player_id,
+            player_name: player_name.clone(),
+            from_club_id: Some(from_club_id),
+            from_club_name,
+            to_club_id: self.user_club_id,
+            submitted_on: self.date,
+            decision_on,
+            status: TransferNegotiationStatus::Pending,
+            terms,
+            counter_terms: None,
+            message: format!("Pre-contract approach sent. A decision is due by {decision_on}."),
+            pre_contract: true,
+        });
+        self.push_inbox_direct(
+            InboxKind::TransferNews,
+            format!("Pre-contract approach: {player_name}"),
+            vec![
+                format!(
+                    "You have offered a pre-contract at {} per week for {} year(s).",
+                    money(i64::from(wage)),
+                    contract_years
+                ),
+                "No transfer fee is due if he agrees to join at the end of the season.".to_string(),
+            ],
+            vec![
+                InboxEntity::player(player_id, player_name),
+                InboxEntity::club(from_club_id, self.club_name(from_club_id)),
+                InboxEntity::club(self.user_club_id, self.user_club().name.clone()),
+            ],
+        );
+        Ok(id)
+    }
+
+    pub fn submit_bosman_approach(
+        &mut self,
+        player_id: PlayerId,
+        wage: u32,
+        contract_years: u8,
+        role: SquadRole,
+        release_clause: Option<i64>,
+    ) -> Result<u64, CareerError> {
+        self.submit_pre_contract_offer(player_id, wage, contract_years, role, release_clause)
+    }
+
+    pub fn approach_to_sign_pre_contract(
+        &mut self,
+        player_id: PlayerId,
+        wage: u32,
+        contract_years: u8,
+        role: SquadRole,
+        release_clause: Option<i64>,
+    ) -> Result<u64, CareerError> {
+        self.submit_pre_contract_offer(player_id, wage, contract_years, role, release_clause)
+    }
+
+    fn agree_pre_contract(
+        &mut self,
+        negotiation: &TransferNegotiation,
+        report: &mut DayReport,
+    ) -> Result<(), CareerError> {
+        let player = self
+            .world
+            .player(negotiation.player_id)
+            .cloned()
+            .ok_or_else(|| CareerError::InvalidState("the player no longer exists".to_string()))?;
+        let from_club_id = negotiation
+            .from_club_id
+            .ok_or_else(|| CareerError::InvalidState("the selling club is missing".to_string()))?;
+        if player.club_id != Some(from_club_id) {
+            return Err(CareerError::InvalidState(
+                "the player has moved since the approach".to_string(),
+            ));
+        }
+        if self.pending_transfer_for(negotiation.player_id).is_some() {
+            return Err(CareerError::InvalidState(
+                "the player has already agreed a pre-contract move".to_string(),
+            ));
+        }
+        let effective_date = GameDate::new(self.season_start_year.saturating_add(1), 7, 1)
+            .map_err(|error| CareerError::InvalidState(error.to_string()))?;
+        let transfer = PendingTransfer {
+            player_id: negotiation.player_id,
+            from_club_id,
+            to_club_id: negotiation.to_club_id,
+            wage: negotiation.terms.wage,
+            contract_years: negotiation.terms.contract_years,
+            squad_role: negotiation.terms.role,
+            release_clause: negotiation.terms.release_clause,
+            effective_date,
+        };
+        self.pending_transfers.push(transfer);
+        let from_name = self.club_name(from_club_id);
+        self.push_inbox(
+            report,
+            InboxKind::TransferNews,
+            format!("Pre-contract agreed: {}", negotiation.player_name),
+            vec![
+                format!(
+                    "{} will join on {} when his {} contract expires.",
+                    negotiation.player_name, effective_date, from_name
+                ),
+                format!(
+                    "{} per week · {} years · {}.",
+                    money(i64::from(negotiation.terms.wage)),
+                    negotiation.terms.contract_years,
+                    negotiation.terms.role.label()
+                ),
+            ],
+            vec![
+                InboxEntity::player(negotiation.player_id, negotiation.player_name.clone()),
+                InboxEntity::club(from_club_id, from_name),
+                InboxEntity::club(self.user_club_id, self.user_club().name.clone()),
+            ],
+        );
         Ok(())
     }
 
@@ -2873,12 +3783,36 @@ impl Game {
         contract_years: u8,
         role: SquadRole,
     ) -> Result<u64, CareerError> {
+        self.submit_transfer_bid_with_options(player_id, fee, wage, contract_years, role, 0, None)
+    }
+
+    /// Extended one-screen bid with compact sell-on and release-clause fields.
+    pub fn submit_transfer_bid_with_options(
+        &mut self,
+        player_id: PlayerId,
+        fee: i64,
+        wage: u32,
+        contract_years: u8,
+        role: SquadRole,
+        sell_on_pct: u8,
+        release_clause: Option<i64>,
+    ) -> Result<u64, CareerError> {
         let player = self.world.player(player_id).ok_or_else(|| {
             CareerError::InvalidState(format!("player {player_id} does not exist"))
         })?;
         if player.club_id == Some(self.user_club_id) {
             return Err(CareerError::InvalidState(
                 "this player already plays for your club".to_string(),
+            ));
+        }
+        if self.active_loan(player_id).is_some() {
+            return Err(CareerError::InvalidState(
+                "a player who is on loan cannot be signed until he returns".to_string(),
+            ));
+        }
+        if self.pending_transfer_for(player_id).is_some() {
+            return Err(CareerError::InvalidState(
+                "this player has already agreed a pre-contract move".to_string(),
             ));
         }
         let free_agent = player.club_id.is_none();
@@ -2898,18 +3832,27 @@ impl Game {
                     .to_string(),
             ));
         }
+        if !SELL_ON_OPTIONS.contains(&sell_on_pct) {
+            return Err(CareerError::InvalidState(
+                "sell-on percentage must be 0, 10, 15, 20, or 25".to_string(),
+            ));
+        }
+        if release_clause.is_some_and(|clause| clause <= 0) {
+            return Err(CareerError::InvalidState(
+                "a release clause must be positive".to_string(),
+            ));
+        }
         if fee > self.user_club().balance {
             return Err(CareerError::InvalidState(format!(
                 "the club cannot afford a {} fee",
                 money(fee)
             )));
         }
-        let wage_bill: u32 = self
-            .world
-            .senior_players_of_club(self.user_club_id)
-            .map(|player| player.wage)
-            .sum();
-        if wage_bill.saturating_add(wage) > self.user_club().wage_budget {
+        if self
+            .senior_player_wage_bill(self.user_club_id)
+            .saturating_add(wage)
+            > self.user_club().wage_budget
+        {
             return Err(CareerError::InvalidState(format!(
                 "the wage budget cannot absorb {} per week",
                 money(i64::from(wage))
@@ -2944,6 +3887,8 @@ impl Game {
                 wage,
                 contract_years,
                 role,
+                sell_on_pct,
+                release_clause,
             },
             counter_terms: None,
             message: if on_deadline {
@@ -2953,26 +3898,32 @@ impl Game {
             } else {
                 format!("Bid sent to {from_club_name}. A decision is due by {decision_on}.")
             },
+            pre_contract: false,
         });
         let mut report = DayReport::new(self.date, self.date);
+        let mut body = vec![format!(
+            "{} fee · {} per week · {} year contract · {}.",
+            money(fee),
+            money(i64::from(wage)),
+            contract_years,
+            role.label()
+        )];
+        if sell_on_pct > 0 {
+            body.push(format!("{sell_on_pct}% sell-on clause included."));
+        }
+        if let Some(clause) = release_clause {
+            body.push(format!("Release clause set at {}.", money(clause)));
+        }
+        body.push(if on_deadline {
+            "A response is expected at the next deadline beat.".to_string()
+        } else {
+            "A response is expected within 1–2 days.".to_string()
+        });
         self.push_inbox(
             &mut report,
             InboxKind::TransferNews,
             format!("Bid submitted: {player_name}"),
-            vec![
-                format!(
-                    "{} fee · {} per week · {} year contract · {}.",
-                    money(fee),
-                    money(i64::from(wage)),
-                    contract_years,
-                    role.label()
-                ),
-                if on_deadline {
-                    "A response is expected at the next deadline beat.".to_string()
-                } else {
-                    "A response is expected within 1–2 days.".to_string()
-                },
-            ],
+            body,
             {
                 let mut entities = vec![
                     InboxEntity::player(player_id, player_name),
@@ -3025,13 +3976,15 @@ impl Game {
                 ));
             }
         }
-        let (_, record_changes) = self.complete_transfer(
+        let (_, record_changes) = self.complete_transfer_with_terms(
             negotiation.player_id,
             self.user_club_id,
             terms.fee,
             terms.wage,
             terms.contract_years,
             terms.role,
+            terms.release_clause,
+            terms.sell_on_pct,
         )?;
         if let Some(item) = self
             .transfer_negotiations
@@ -3042,19 +3995,29 @@ impl Game {
             item.message = "Counter-offer accepted. The player has signed.".to_string();
         }
         let mut report = DayReport::new(self.date, self.date);
+        let mut body = vec![
+            format!("The counter-offer was accepted at {}.", money(terms.fee)),
+            format!(
+                "{} per week · {} years · {}.",
+                money(i64::from(terms.wage)),
+                terms.contract_years,
+                terms.role.label()
+            ),
+        ];
+        if terms.sell_on_pct > 0 {
+            body.push(format!(
+                "{}-percent sell-on clause included.",
+                terms.sell_on_pct
+            ));
+        }
+        if let Some(clause) = terms.release_clause {
+            body.push(format!("Release clause set at {}.", money(clause)));
+        }
         self.push_inbox(
             &mut report,
             InboxKind::TransferNews,
             format!("Deal agreed: {}", negotiation.player_name),
-            vec![
-                format!("The counter-offer was accepted at {}.", money(terms.fee)),
-                format!(
-                    "{} per week · {} years · {}.",
-                    money(i64::from(terms.wage)),
-                    terms.contract_years,
-                    terms.role.label()
-                ),
-            ],
+            body,
             vec![InboxEntity::player(
                 negotiation.player_id,
                 negotiation.player_name,
@@ -3125,6 +4088,16 @@ impl Game {
                 ));
             }
         }
+        if self.active_loan(offer.player_id).is_some() {
+            return Err(CareerError::InvalidState(
+                "a loaned player cannot be sold permanently".to_string(),
+            ));
+        }
+        if self.pending_transfer_for(offer.player_id).is_some() {
+            return Err(CareerError::InvalidState(
+                "a player who agreed a pre-contract move cannot be sold".to_string(),
+            ));
+        }
         let role = SquadRole::Rotation;
         let buyer = self.world.club(offer.from_club_id).ok_or_else(|| {
             CareerError::InvalidState("the bidding club has disappeared".to_string())
@@ -3168,11 +4141,7 @@ impl Game {
                 money(terms.fee)
             )));
         }
-        let wage_bill: u32 = self
-            .world
-            .senior_players_of_club(self.user_club_id)
-            .map(|player| player.wage)
-            .sum();
+        let wage_bill = self.senior_player_wage_bill(self.user_club_id);
         if wage_bill.saturating_add(terms.wage) > self.user_club().wage_budget {
             return Err(CareerError::InvalidState(format!(
                 "the wage budget cannot absorb {} per week",
@@ -3524,6 +4493,7 @@ impl Game {
         if self.process_pending_transfer_negotiations(&mut report) {
             report.transfer_offer_received = true;
         }
+        self.process_loan_option_prompts(&mut report);
         self.pay_weekly_wages(&mut report);
         if self.finance.sponsor_offers.is_some() && !self.finance.sponsor_offer_prompted {
             self.finance.sponsor_offer_prompted = true;
@@ -3531,6 +4501,7 @@ impl Game {
         }
         self.advance_facility_projects();
         self.run_ai_transfer_market(&mut report);
+        self.run_ai_pre_contract_market(&mut report);
         // Safety net: no AI sale may leave a club unable to field a keeper.
         self.ensure_roster_minimums();
 
@@ -3844,12 +4815,19 @@ impl Game {
         opponent_id: Option<ClubId>,
     ) -> Result<MatchTeam, CareerError> {
         let formation = self.tactics_for_club(club_id, opponent_id);
-        let unavailable: HashSet<PlayerId> = self
+        let mut unavailable: HashSet<PlayerId> = self
             .injuries
             .values()
             .filter(|injury| injury.club_id == club_id && injury.days_remaining > 0)
             .map(|injury| injury.player_id)
             .collect();
+        if let Some(opponent_id) = opponent_id {
+            for loan in &self.loans {
+                if loan.borrowing_club_id == club_id && loan.parent_club_id == opponent_id {
+                    unavailable.insert(loan.player_id);
+                }
+            }
+        }
 
         let mut team = match MatchTeam::from_world_with_unavailable(
             &self.world,
@@ -5183,13 +6161,28 @@ impl Game {
                         self.reject_negotiation(&negotiation, &error.to_string(), report);
                         continue;
                     }
-                    let record_changes = match self.complete_transfer(
+                    if negotiation.pre_contract {
+                        if let Err(error) = self.agree_pre_contract(&negotiation, report) {
+                            self.reject_negotiation(&negotiation, &error.to_string(), report);
+                            continue;
+                        }
+                        self.set_negotiation_status(
+                            negotiation.id,
+                            TransferNegotiationStatus::Accepted,
+                            None,
+                            "Pre-contract agreed. The player joins at season end.".to_string(),
+                        );
+                        continue;
+                    }
+                    let record_changes = match self.complete_transfer_with_terms(
                         negotiation.player_id,
                         self.user_club_id,
                         negotiation.terms.fee,
                         negotiation.terms.wage,
                         negotiation.terms.contract_years,
                         negotiation.terms.role,
+                        negotiation.terms.release_clause,
+                        negotiation.terms.sell_on_pct,
                     ) {
                         Ok((_, changes)) => changes,
                         Err(error) => {
@@ -5203,20 +6196,30 @@ impl Game {
                         None,
                         "Bid accepted. The player has signed.".to_string(),
                     );
+                    let mut body = vec![
+                        format!(
+                            "{} · {} per week · {} years · {}.",
+                            money(negotiation.terms.fee),
+                            money(i64::from(negotiation.terms.wage)),
+                            negotiation.terms.contract_years,
+                            negotiation.terms.role.label()
+                        ),
+                        "The player is available for the next match.".to_string(),
+                    ];
+                    if negotiation.terms.sell_on_pct > 0 {
+                        body.push(format!(
+                            "{}-percent sell-on clause included.",
+                            negotiation.terms.sell_on_pct
+                        ));
+                    }
+                    if let Some(clause) = negotiation.terms.release_clause {
+                        body.push(format!("Release clause set at {}.", money(clause)));
+                    }
                     self.push_inbox(
                         report,
                         InboxKind::TransferNews,
                         format!("Transfer agreed: {}", negotiation.player_name),
-                        vec![
-                            format!(
-                                "{} · {} per week · {} years · {}.",
-                                money(negotiation.terms.fee),
-                                money(i64::from(negotiation.terms.wage)),
-                                negotiation.terms.contract_years,
-                                negotiation.terms.role.label()
-                            ),
-                            "The player is available for the next match.".to_string(),
-                        ],
+                        body,
                         vec![
                             InboxEntity::player(
                                 negotiation.player_id,
@@ -5234,19 +6237,29 @@ impl Game {
                         Some(terms),
                         message.clone(),
                     );
+                    let mut body = vec![
+                        message,
+                        format!(
+                            "{} fee · {} per week · {} years.",
+                            money(terms.fee),
+                            money(i64::from(terms.wage)),
+                            terms.contract_years
+                        ),
+                    ];
+                    if terms.sell_on_pct > 0 {
+                        body.push(format!(
+                            "{}-percent sell-on clause requested.",
+                            terms.sell_on_pct
+                        ));
+                    }
+                    if let Some(clause) = terms.release_clause {
+                        body.push(format!("Release clause requested: {}.", money(clause)));
+                    }
                     self.push_inbox(
                         report,
                         InboxKind::TransferNews,
                         format!("Counter-offer: {}", negotiation.player_name),
-                        vec![
-                            message,
-                            format!(
-                                "{} fee · {} per week · {} years.",
-                                money(terms.fee),
-                                money(i64::from(terms.wage)),
-                                terms.contract_years
-                            ),
-                        ],
+                        body,
                         {
                             let mut entities = vec![
                                 InboxEntity::player(
@@ -5322,6 +6335,39 @@ impl Game {
         }
     }
 
+    fn should_demand_release_clause(&self, player: &Player) -> bool {
+        let buyer = self.user_club();
+        let buyer_tier = self
+            .world
+            .league(buyer.league_id)
+            .map_or(2, |league| league.tier);
+        let buyer_midtable_or_tier2 = buyer_tier >= 2 || buyer.reputation <= 12;
+        if !buyer_midtable_or_tier2 {
+            return false;
+        }
+        let high_potential = player.age <= 24
+            && player.hidden.potential >= 135
+            && player.hidden.potential > player.hidden.current_ability.saturating_add(10);
+        let buyer_prestige = i32::from(buyer.reputation)
+            + i32::from(
+                self.world
+                    .league(buyer.league_id)
+                    .map_or(8, |league| league.reputation),
+            );
+        let seller_prestige = player
+            .club_id
+            .and_then(|club_id| self.world.club(club_id))
+            .map_or(0, |seller| {
+                i32::from(seller.reputation)
+                    + i32::from(
+                        self.world
+                            .league(seller.league_id)
+                            .map_or(8, |league| league.reputation),
+                    )
+            });
+        high_potential || seller_prestige > buyer_prestige + 2
+    }
+
     fn evaluate_transfer_request(
         &self,
         negotiation: &TransferNegotiation,
@@ -5331,61 +6377,120 @@ impl Game {
         let mut needs_counter = false;
         let mut reason = String::new();
 
-        if let Some(from_club_id) = negotiation.from_club_id {
+        if negotiation.pre_contract {
+            let Some(from_club_id) = negotiation.from_club_id else {
+                return TransferVerdict::Reject("A pre-contract needs a current club.".to_string());
+            };
+            if player.club_id != Some(from_club_id) {
+                return TransferVerdict::Reject(
+                    "The player has already left his club.".to_string(),
+                );
+            }
+            if player.squad_tier != SquadTier::Senior
+                || !within_six_months(player.contract_expires, self.date)
+            {
+                return TransferVerdict::Reject(
+                    "The player is not eligible for a pre-contract.".to_string(),
+                );
+            }
+            if self.pending_transfer_for(player.id).is_some() {
+                return TransferVerdict::Reject(
+                    "The player has already agreed a pre-contract move.".to_string(),
+                );
+            }
+        } else if let Some(from_club_id) = negotiation.from_club_id {
             let Some(seller) = self.world.club(from_club_id) else {
                 return TransferVerdict::Reject("The selling club no longer exists.".to_string());
             };
-            let shape = SquadShape::from_world(&self.world, from_club_id);
-            let group = player.position.group();
-            let group_count = shape.count_for_group(group);
-            let minimum = SquadShape::minimum_for_group(group);
-            let listed = self.transfer_list.contains(&player.id);
-            let deadline_discount = self.deadline_bargain_discount(player.id);
-            let top_three = self
-                .world
-                .senior_players_of_club(from_club_id)
-                .map(|candidate| candidate.hidden.current_ability)
-                .filter(|ability| *ability >= player.hidden.current_ability)
-                .count()
-                <= 3;
-            let willing = listed
-                || (shape.size >= 19
-                    && group_count > minimum
-                    && (!top_three || player.hidden.current_ability < shape.average_ability as u8));
-            if !willing || group_count <= minimum && shape.size <= 17 {
-                return TransferVerdict::Reject(format!(
-                    "{} have no interest in selling {}.",
-                    seller.name, player.name
-                ));
-            }
-            let value = player_value(player).max(1) as f64;
-            let ratio = terms.fee as f64 / value;
-            let mut threshold = if listed {
-                0.82
-            } else if top_three {
-                1.18
-            } else {
-                0.96
-            };
-            if let Some(discount) = deadline_discount {
-                threshold *= 1.0 - f64::from(discount) / 100.0;
-            }
-            if ratio < threshold * 0.70 {
-                return TransferVerdict::Reject(format!(
-                    "{} dismissed the bid as far below their valuation.",
-                    seller.name
-                ));
-            }
-            if ratio < threshold {
-                let fee = round_fee(value * (threshold + 0.05));
-                terms.fee = fee.max(terms.fee.saturating_add(100_000));
-                needs_counter = true;
-                reason = format!(
-                    "{} want {} for {}.",
-                    seller.name,
-                    money(terms.fee),
-                    player.name
-                );
+            let release_triggered = player
+                .release_clause
+                .is_some_and(|clause| clause > 0 && terms.fee >= clause);
+            if !release_triggered {
+                let shape = SquadShape::from_world(&self.world, from_club_id);
+                let group = player.position.group();
+                let group_count = shape.count_for_group(group);
+                let minimum = SquadShape::minimum_for_group(group);
+                let listed = self.transfer_list.contains(&player.id);
+                let deadline_discount = self.deadline_bargain_discount(player.id);
+                let top_three = self
+                    .world
+                    .senior_players_of_club(from_club_id)
+                    .map(|candidate| candidate.hidden.current_ability)
+                    .filter(|ability| *ability >= player.hidden.current_ability)
+                    .count()
+                    <= 3;
+                let willing = listed
+                    || (shape.size >= 19
+                        && group_count > minimum
+                        && (!top_three
+                            || player.hidden.current_ability < shape.average_ability as u8));
+                if !willing || group_count <= minimum && shape.size <= 17 {
+                    return TransferVerdict::Reject(format!(
+                        "{} have no interest in selling {}.",
+                        seller.name, player.name
+                    ));
+                }
+                let value = player_value(player).max(1) as f64;
+                let sell_on_pct = if SELL_ON_OPTIONS.contains(&terms.sell_on_pct) {
+                    terms.sell_on_pct
+                } else {
+                    0
+                };
+                let credit = sell_on_fee_credit(terms.fee, sell_on_pct);
+                let ratio = (terms.fee.saturating_add(credit)) as f64 / value;
+                let mut threshold = if listed {
+                    0.82
+                } else if top_three {
+                    1.18
+                } else {
+                    0.96
+                };
+                if let Some(discount) = deadline_discount {
+                    threshold *= 1.0 - f64::from(discount) / 100.0;
+                }
+                let wanted_sell_on = if player.age <= 21
+                    && player.hidden.potential > player.hidden.current_ability.saturating_add(8)
+                {
+                    15
+                } else if player.age <= 23
+                    && player.hidden.potential >= player.hidden.current_ability.saturating_add(12)
+                {
+                    10
+                } else {
+                    0
+                };
+                if ratio < threshold * 0.70 {
+                    return TransferVerdict::Reject(format!(
+                        "{} dismissed the bid as far below their valuation.",
+                        seller.name
+                    ));
+                }
+                if ratio < threshold {
+                    let target_total = value * (threshold + 0.05);
+                    let credit_on_target = target_total * f64::from(sell_on_pct) / 100.0 * 0.35;
+                    let fee = round_fee((target_total - credit_on_target).max(target_total * 0.70));
+                    terms.fee = fee.max(terms.fee.saturating_add(100_000));
+                    needs_counter = true;
+                    reason = format!(
+                        "{} want {} for {}.",
+                        seller.name,
+                        money(terms.fee),
+                        player.name
+                    );
+                }
+                if wanted_sell_on > terms.sell_on_pct {
+                    terms.sell_on_pct = wanted_sell_on;
+                    needs_counter = true;
+                    if reason.is_empty() {
+                        reason = format!(
+                            "{} want a {}% sell-on clause for {}.",
+                            seller.name, wanted_sell_on, player.name
+                        );
+                    } else {
+                        reason =
+                            format!("{reason} They also want a {wanted_sell_on}% sell-on clause.");
+                    }
+                }
             }
         }
 
@@ -5441,6 +6546,22 @@ impl Game {
                 money(i64::from(demand)),
                 terms.role.label().to_lowercase()
             );
+        }
+
+        if self.should_demand_release_clause(player) {
+            let required = required_release_clause(player);
+            let offered_ok = terms
+                .release_clause
+                .is_some_and(|clause| clause >= required);
+            if !offered_ok {
+                terms.release_clause = Some(required);
+                needs_counter = true;
+                reason = format!(
+                    "{} insists on a {} release clause.",
+                    player.name,
+                    money(required)
+                );
+            }
         }
 
         if needs_counter {
@@ -5505,9 +6626,38 @@ impl Game {
         contract_years: u8,
         role: SquadRole,
     ) -> Result<(TransferRecord, Vec<ClubRecordChange>), CareerError> {
+        self.complete_transfer_with_terms(
+            player_id,
+            to_club_id,
+            fee,
+            wage,
+            contract_years,
+            role,
+            None,
+            0,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn complete_transfer_with_terms(
+        &mut self,
+        player_id: PlayerId,
+        to_club_id: ClubId,
+        fee: i64,
+        wage: u32,
+        contract_years: u8,
+        role: SquadRole,
+        release_clause: Option<i64>,
+        sell_on_pct: u8,
+    ) -> Result<(TransferRecord, Vec<ClubRecordChange>), CareerError> {
         if !(1..=5).contains(&contract_years) {
             return Err(CareerError::InvalidState(
                 "a contract must be between one and five years".to_string(),
+            ));
+        }
+        if self.active_loan(player_id).is_some() {
+            return Err(CareerError::InvalidState(
+                "a player who is on loan cannot be transferred permanently".to_string(),
             ));
         }
         let index = self
@@ -5549,6 +6699,7 @@ impl Game {
             .map_or(0, |league| league.tier);
         let was_listed = self.transfer_list.contains(&player_id);
         let value = player_value(player);
+        let old_sell_on = player.sell_on_clause.clone();
         let kind = if from_club_id.is_none() || fee <= 0 {
             TransferKind::Free
         } else {
@@ -5563,7 +6714,7 @@ impl Game {
             season_start_year: self.season_start_year,
             date: self.date,
             from_club_id,
-            from_club_name,
+            from_club_name: from_club_name.clone(),
             from_tier,
             to_club_id,
             to_club_name: to_club.name.clone(),
@@ -5585,12 +6736,22 @@ impl Game {
         let contract_expires = GameDate::new(expiry_year.max(1), 6, 30)
             .map_err(|error| CareerError::InvalidState(error.to_string()))?;
 
+        let new_sell_on = from_club_id.and_then(|seller_id| {
+            (sell_on_pct > 0 && SELL_ON_OPTIONS.contains(&sell_on_pct)).then_some(
+                crate::SellOnClause {
+                    beneficiary_club_id: seller_id,
+                    percentage: sell_on_pct,
+                },
+            )
+        });
         {
             let player = &mut self.world.players[index];
             player.club_id = Some(to_club_id);
             player.squad_number = squad_number;
             player.wage = wage.max(1);
             player.contract_expires = contract_expires;
+            player.release_clause = release_clause.filter(|clause| *clause > 0);
+            player.sell_on_clause = new_sell_on;
             let morale_floor = match role {
                 SquadRole::KeyPlayer => 15,
                 SquadRole::FirstTeam => 13,
@@ -5600,6 +6761,63 @@ impl Game {
             };
             player.morale = player.morale.max(morale_floor);
             player.form = player.form.max(9);
+        }
+
+        let mut seller_net = fee;
+        let mut sell_on_payout = 0i64;
+        if fee > 0 {
+            if let Some(from_club_id) = from_club_id {
+                if let Some(clause) = &old_sell_on {
+                    if clause.beneficiary_club_id != from_club_id && clause.percentage > 0 {
+                        let payout = ((fee as i128) * i128::from(clause.percentage) / 100)
+                            .clamp(0, i128::from(fee)) as i64;
+                        sell_on_payout = payout;
+                        seller_net = fee.saturating_sub(payout);
+                        if self.world.club(clause.beneficiary_club_id).is_some() && payout > 0 {
+                            if let Some(club) = self
+                                .world
+                                .clubs
+                                .iter_mut()
+                                .find(|club| club.id == clause.beneficiary_club_id)
+                            {
+                                club.balance = club.balance.saturating_add(payout);
+                            }
+                            let ledger = self.ledger_entry(clause.beneficiary_club_id);
+                            ledger.transfer_income = ledger.transfer_income.saturating_add(payout);
+                            if clause.beneficiary_club_id == self.user_club_id {
+                                let beneficiary_name = self.club_name(clause.beneficiary_club_id);
+                                let to_name = self.club_name(to_club_id);
+                                self.push_inbox_direct(
+                                    InboxKind::TransferNews,
+                                    format!("Sell-on windfall: {}", record.player_name),
+                                    vec![
+                                        format!(
+                                            "{} have sold {} to {} for {}.",
+                                            from_club_name,
+                                            record.player_name,
+                                            to_name,
+                                            money(fee)
+                                        ),
+                                        format!(
+                                            "Your {}% sell-on clause adds {} to the balance.",
+                                            clause.percentage,
+                                            money(payout)
+                                        ),
+                                    ],
+                                    vec![
+                                        InboxEntity::player(player_id, record.player_name.clone()),
+                                        InboxEntity::club(
+                                            clause.beneficiary_club_id,
+                                            beneficiary_name,
+                                        ),
+                                        InboxEntity::club(to_club_id, to_name),
+                                    ],
+                                );
+                            }
+                        }
+                    }
+                }
+            }
         }
         if fee > 0 {
             if let Some(club) = self
@@ -5619,10 +6837,10 @@ impl Game {
                     .iter_mut()
                     .find(|club| club.id == from_club_id)
                 {
-                    club.balance = club.balance.saturating_add(fee);
+                    club.balance = club.balance.saturating_add(seller_net);
                 }
                 let ledger = self.ledger_entry(from_club_id);
-                ledger.transfer_income = ledger.transfer_income.saturating_add(fee);
+                ledger.transfer_income = ledger.transfer_income.saturating_add(seller_net);
             }
         } else {
             if let Some(club) = self
@@ -5644,7 +6862,13 @@ impl Game {
                 }
             }
         }
+        let _ = sell_on_payout;
         self.transfer_list.remove(&player_id);
+        self.loan_list.remove(&player_id);
+        self.loan_offers
+            .retain(|offer| offer.player_id != player_id);
+        self.pending_transfers
+            .retain(|pending| pending.player_id != player_id);
         if was_listed {
             self.season_listed_moved.insert(player_id);
         }
@@ -6121,6 +7345,7 @@ impl Game {
                 }
             }
         }
+        self.run_ai_loan_market(report);
     }
 
     fn ai_list_surplus(&mut self, club_id: ClubId) {
@@ -6154,7 +7379,10 @@ impl Game {
             shape.forwards,
         ];
         for player in candidates {
-            if self.transfer_list.contains(&player.id) {
+            if self.transfer_list.contains(&player.id)
+                || self.active_loan(player.id).is_some()
+                || self.pending_transfer_for(player.id).is_some()
+            {
                 continue;
             }
             let group_index = match player.position.group() {
@@ -6295,7 +7523,14 @@ impl Game {
         let mut best_score = i32::MIN;
         let mut best_fit_rank = 0u8;
         for player in &self.world.players {
-            if player.club_id == Some(club_id) || recently_moved.contains(&player.id) {
+            if player.club_id == Some(club_id)
+                || recently_moved.contains(&player.id)
+                || self.loans.iter().any(|loan| loan.player_id == player.id)
+                || self
+                    .pending_transfers
+                    .iter()
+                    .any(|pending| pending.player_id == player.id)
+            {
                 continue;
             }
             let group = player.position.group();
@@ -6328,13 +7563,43 @@ impl Game {
             {
                 continue;
             }
+            let mut trigger_release_clause = false;
             let fee = match target_club_id {
                 None => 0,
                 Some(seller_id) => {
                     if seller_id == self.user_club_id {
-                        // The user decides on incoming bids, never the AI.
-                        if value > budget.saturating_mul(2) {
-                            continue;
+                        let clause = player.release_clause.filter(|clause| *clause > 0);
+                        let clause_affordable = clause.is_some_and(|clause| {
+                            clause <= available_cash.max(budget) && clause <= club.balance
+                        });
+                        let wants_clause = clause_affordable
+                            && ((player.id.wrapping_mul(17)
+                                + u32::from(self.date.day())
+                                + u32::from(self.date.month()) * 7)
+                                % 100)
+                                < 35;
+                        if wants_clause {
+                            trigger_release_clause = true;
+                            clause.unwrap_or(0)
+                        } else {
+                            // The user decides on incoming bids, never the AI.
+                            if value > budget.saturating_mul(2) {
+                                continue;
+                            }
+                            let factor = 0.90
+                                + f64::from(
+                                    (player.id.wrapping_mul(37) + u32::from(self.date.day())) % 29,
+                                ) / 100.0;
+                            let fee = round_fee(value as f64 * factor);
+                            if fee > budget {
+                                continue;
+                            }
+                            if clause.is_some_and(|clause| clause > 0 && fee >= clause) {
+                                trigger_release_clause = true;
+                                fee.max(clause.unwrap_or(fee))
+                            } else {
+                                fee
+                            }
                         }
                     } else {
                         let shape = shapes.get(&seller_id).copied();
@@ -6344,32 +7609,36 @@ impl Game {
                             crate::PositionGroup::Midfield => 1,
                             crate::PositionGroup::Attack => 1,
                         };
+                        let release_clause = player.release_clause.filter(|clause| *clause > 0);
                         let willing = shape.is_some_and(|shape| {
                             shape.size >= 19 && shape.count_for_group(group) > sale_floor
-                        });
+                        }) || release_clause.is_some_and(|clause| clause <= budget);
                         if !willing {
                             continue;
                         }
+                        let upward_elite = seller_tier.is_some_and(|seller_tier| {
+                            buyer_tier < seller_tier
+                                && player.age <= 27
+                                && player.hidden.current_ability >= 125
+                        });
+                        let factor = if upward_elite {
+                            1.10 + f64::from(
+                                (player.id.wrapping_mul(37) + u32::from(self.date.day())) % 13,
+                            ) / 100.0
+                        } else {
+                            0.90 + f64::from(
+                                (player.id.wrapping_mul(37) + u32::from(self.date.day())) % 29,
+                            ) / 100.0
+                        };
+                        let fee = round_fee(value as f64 * factor);
+                        if fee > budget {
+                            continue;
+                        }
+                        if release_clause.is_some_and(|clause| clause <= fee) {
+                            trigger_release_clause = true;
+                        }
+                        fee
                     }
-                    let upward_elite = seller_tier.is_some_and(|seller_tier| {
-                        buyer_tier < seller_tier
-                            && player.age <= 27
-                            && player.hidden.current_ability >= 125
-                    });
-                    let factor = if upward_elite {
-                        1.10 + f64::from(
-                            (player.id.wrapping_mul(37) + u32::from(self.date.day())) % 13,
-                        ) / 100.0
-                    } else {
-                        0.90 + f64::from(
-                            (player.id.wrapping_mul(37) + u32::from(self.date.day())) % 29,
-                        ) / 100.0
-                    };
-                    let fee = round_fee(value as f64 * factor);
-                    if fee > budget {
-                        continue;
-                    }
-                    fee
                 }
             };
             let role = role_for_ai_target(&shape, player);
@@ -6450,25 +7719,66 @@ impl Game {
                 wage: demand.min(wage_room),
                 years: 3,
                 role,
+                trigger_release_clause,
             });
         }
         let Some(target) = best else {
             return None;
         };
         if target.seller_id == Some(self.user_club_id) {
+            if target.trigger_release_clause {
+                let player_name = self.player_name(target.player_id);
+                let buyer_name = self.club_name(club_id);
+                let user_name = self.user_club().name.clone();
+                return match self.complete_transfer_with_terms(
+                    target.player_id,
+                    club_id,
+                    target.fee,
+                    target.wage,
+                    target.years,
+                    target.role,
+                    None,
+                    0,
+                ) {
+                    Ok((_record, changes)) => {
+                        self.push_inbox(
+                            report,
+                            InboxKind::TransferBid,
+                            format!("Release clause triggered: {player_name}"),
+                            vec![
+                                format!(
+                                    "{buyer_name} have activated {player_name}'s {} release clause.",
+                                    money(target.fee)
+                                ),
+                                "The transfer is automatic under the contract.".to_string(),
+                            ],
+                            vec![
+                                InboxEntity::player(target.player_id, player_name),
+                                InboxEntity::club(club_id, buyer_name),
+                                InboxEntity::club(self.user_club_id, user_name),
+                            ],
+                        );
+                        self.add_record_changes(&changes, report);
+                        Some(target.player_id)
+                    }
+                    Err(_) => None,
+                };
+            }
             self.create_incoming_offer(club_id, target.player_id, target.fee, report);
             return None;
         }
         if at_capacity && !self.release_surplus_for_signing(club_id) {
             return None;
         }
-        self.complete_transfer(
+        self.complete_transfer_with_terms(
             target.player_id,
             club_id,
             target.fee,
             target.wage,
             target.years,
             target.role,
+            None,
+            0,
         )
         .ok()
         .map(|_| target.player_id)
@@ -6498,6 +7808,9 @@ impl Game {
             shape.forwards,
         ];
         let candidate = squad.into_iter().find(|player| {
+            if self.loans.iter().any(|loan| loan.player_id == player.id) {
+                return false;
+            }
             let index = group_index(player.position.group());
             if counts[index] <= minimum_for_group_index(index) {
                 return false;
@@ -6584,6 +7897,13 @@ impl Game {
             .filter(|player| player.club_id == Some(self.user_club_id))
             .filter(|player| !self.injuries.contains_key(&player.id))
             .filter(|player| {
+                !self.loans.iter().any(|loan| loan.player_id == player.id)
+                    && !self
+                        .pending_transfers
+                        .iter()
+                        .any(|pending| pending.player_id == player.id)
+            })
+            .filter(|player| {
                 !self
                     .transfer_offers
                     .iter()
@@ -6615,11 +7935,668 @@ impl Game {
         self.create_incoming_offer(bidder_id, player_id, fee, report)
     }
 
+    // ----- AI loans and Bosman pre-contract market ------------------------
+
+    fn run_ai_loan_market(&mut self, report: &mut DayReport) {
+        if !in_transfer_window(self.date) {
+            return;
+        }
+        if side_activity_chance(self.seed, self.date, 1, 35) {
+            self.try_ai_loan_out();
+        }
+        if side_activity_chance(self.seed, self.date, 2, 30)
+            && self.try_ai_loan_offer_for_user(report)
+        {
+            report.transfer_offer_received = true;
+        }
+    }
+
+    fn try_ai_loan_out(&mut self) {
+        let candidates: Vec<(PlayerId, ClubId)> = self
+            .world
+            .players
+            .iter()
+            .filter(|player| {
+                player.squad_tier == SquadTier::Senior
+                    && player
+                        .club_id
+                        .is_some_and(|club_id| club_id != self.user_club_id)
+                    && (18..=21).contains(&player.age)
+                    && player.hidden.potential >= player.hidden.current_ability.saturating_add(8)
+                    && self.loans.iter().all(|loan| loan.player_id != player.id)
+                    && self
+                        .pending_transfers
+                        .iter()
+                        .all(|pending| pending.player_id != player.id)
+            })
+            .filter_map(|player| player.club_id.map(|club_id| (player.id, club_id)))
+            .collect();
+        if candidates.is_empty() {
+            return;
+        }
+        let start = side_activity_index(self.seed, self.date, 3, candidates.len());
+        let attempts = candidates.len().min(8);
+        for offset in 0..attempts {
+            let (player_id, parent_id) = candidates[(start + offset) % candidates.len()];
+            let Some(player) = self.world.player(player_id).cloned() else {
+                continue;
+            };
+            let parent_shape = SquadShape::from_world(&self.world, parent_id);
+            if parent_shape.size < 19 {
+                continue;
+            }
+            let better = self
+                .world
+                .senior_players_of_club(parent_id)
+                .filter(|candidate| {
+                    candidate.hidden.current_ability > player.hidden.current_ability
+                })
+                .count();
+            if better < 2 && parent_shape.size < 23 {
+                continue;
+            }
+            let group = player.position.group();
+            let parent_club = self.world.club(parent_id).cloned();
+            let parent_tier = parent_club
+                .as_ref()
+                .and_then(|club| self.world.league(club.league_id))
+                .map_or(2, |league| league.tier);
+            let parent_reputation = parent_club.as_ref().map_or(10, |club| club.reputation);
+            let mut clubs: Vec<ClubId> = self
+                .world
+                .clubs
+                .iter()
+                .map(|club| club.id)
+                .filter(|club_id| *club_id != parent_id && *club_id != self.user_club_id)
+                .collect();
+            for club_attempt in 0..16 {
+                if clubs.is_empty() {
+                    break;
+                }
+                let index = side_activity_index(
+                    self.seed,
+                    self.date,
+                    10 + (offset as u64) * 20 + club_attempt as u64,
+                    clubs.len(),
+                );
+                let borrower_id = clubs.swap_remove(index);
+                if self.incoming_loan_count(borrower_id) >= MAX_INCOMING_LOANS_PER_CLUB {
+                    continue;
+                }
+                let Some(borrower_club) = self.world.club(borrower_id).cloned() else {
+                    continue;
+                };
+                let borrower_tier = self
+                    .world
+                    .league(borrower_club.league_id)
+                    .map_or(2, |league| league.tier);
+                if borrower_tier < parent_tier && borrower_club.reputation > parent_reputation {
+                    continue;
+                }
+                if borrower_club.balance < 2_000_000 {
+                    continue;
+                }
+                let shape = SquadShape::from_world(&self.world, borrower_id);
+                if shape.size >= 25 {
+                    continue;
+                }
+                let group_count = shape.count_for_group(group);
+                if group_count >= SquadShape::maximum_for_group(group) {
+                    continue;
+                }
+                let minimum = SquadShape::minimum_for_group(group);
+                if group_count > minimum + 2 && shape.size >= 22 {
+                    continue;
+                }
+                let mut chosen_share = None;
+                for share in [50u8, 75, 100] {
+                    let borrower_share = crate::finance::loan_wage_shares(player.wage, share).0;
+                    if self
+                        .senior_player_wage_bill(borrower_id)
+                        .saturating_add(borrower_share)
+                        <= u32::from(borrower_club.wage_budget) * 95 / 100
+                    {
+                        chosen_share = Some(share);
+                        break;
+                    }
+                }
+                let Some(share) = chosen_share else {
+                    continue;
+                };
+                if self
+                    .create_loan_agreement(player_id, parent_id, borrower_id, share, None, false)
+                    .is_ok()
+                {
+                    return;
+                }
+            }
+        }
+    }
+
+    fn try_ai_loan_offer_for_user(&mut self, report: &mut DayReport) -> bool {
+        let candidates: Vec<PlayerId> = self
+            .loan_list
+            .iter()
+            .copied()
+            .filter(|player_id| {
+                self.world.player(*player_id).is_some_and(|player| {
+                    player.club_id == Some(self.user_club_id)
+                        && self.active_loan(*player_id).is_none()
+                        && self.pending_transfer_for(*player_id).is_none()
+                })
+            })
+            .collect();
+        if candidates.is_empty() {
+            return false;
+        }
+        let player_id = candidates[side_activity_index(self.seed, self.date, 4, candidates.len())];
+        if self
+            .loan_offers
+            .iter()
+            .any(|offer| offer.player_id == player_id && offer.is_active_on(self.date))
+        {
+            return false;
+        }
+        let Some(player) = self.world.player(player_id).cloned() else {
+            return false;
+        };
+        let value = player_value(&player);
+        let user_tier = self
+            .world
+            .league(self.user_league_id())
+            .map_or(1, |league| league.tier);
+        let promising = (18..=21).contains(&player.age)
+            && player.hidden.potential >= player.hidden.current_ability.saturating_add(10);
+        let all_clubs: Vec<ClubId> = self
+            .world
+            .clubs
+            .iter()
+            .map(|club| club.id)
+            .filter(|club_id| *club_id != self.user_club_id)
+            .collect();
+        let mut pool: Vec<ClubId> = if promising && user_tier == 1 {
+            self.world
+                .clubs
+                .iter()
+                .filter(|club| {
+                    club.id != self.user_club_id
+                        && self
+                            .world
+                            .league(club.league_id)
+                            .is_some_and(|league| league.tier == 2)
+                })
+                .map(|club| club.id)
+                .collect()
+        } else {
+            self.world
+                .clubs
+                .iter()
+                .filter(|club| {
+                    if club.id == self.user_club_id {
+                        return false;
+                    }
+                    let tier = self
+                        .world
+                        .league(club.league_id)
+                        .map_or(2, |league| league.tier);
+                    tier >= user_tier
+                })
+                .map(|club| club.id)
+                .collect()
+        };
+        if pool.is_empty() {
+            pool = all_clubs;
+        }
+        let group = player.position.group();
+        for offer_attempt in 0..12 {
+            if pool.is_empty() {
+                break;
+            }
+            let index =
+                side_activity_index(self.seed, self.date, 20 + offer_attempt as u64, pool.len());
+            let borrower_id = pool.swap_remove(index);
+            if self.incoming_loan_count(borrower_id) >= MAX_INCOMING_LOANS_PER_CLUB {
+                continue;
+            }
+            let Some(borrower_club) = self.world.club(borrower_id).cloned() else {
+                continue;
+            };
+            let shape = SquadShape::from_world(&self.world, borrower_id);
+            if shape.size >= 25
+                || shape.count_for_group(group) >= SquadShape::maximum_for_group(group)
+            {
+                continue;
+            }
+            let mut chosen_share = None;
+            for share in [50u8, 75, 100] {
+                let borrower_share = crate::finance::loan_wage_shares(player.wage, share).0;
+                if self
+                    .senior_player_wage_bill(borrower_id)
+                    .saturating_add(borrower_share)
+                    <= u32::from(borrower_club.wage_budget) * 95 / 100
+                {
+                    chosen_share = Some(share);
+                    break;
+                }
+            }
+            let Some(share) = chosen_share else {
+                continue;
+            };
+            let playing_time = if promising {
+                SquadRole::FirstTeam
+            } else {
+                SquadRole::Rotation
+            };
+            let optional_buy_fee = if promising && player.id % 3 == 0 {
+                Some(round_fee(value as f64 * 0.9).max(5_000))
+            } else {
+                None
+            };
+            let offer_id = self.next_loan_offer_id.max(1);
+            self.next_loan_offer_id = offer_id.saturating_add(1);
+            let expires_on = self.date.add_days(7);
+            self.loan_offers.push(LoanOffer {
+                id: offer_id,
+                player_id,
+                from_club_id: self.user_club_id,
+                to_club_id: borrower_id,
+                wage_share_pct: share,
+                optional_buy_fee,
+                can_recall: false,
+                playing_time,
+                received_on: self.date,
+                expires_on,
+            });
+            let player_name = player.name.clone();
+            let borrower_name = borrower_club.name.clone();
+            let user_name = self.user_club().name.clone();
+            self.push_inbox(
+                report,
+                InboxKind::TransferBid,
+                format!("Loan offer received: {player_name}"),
+                vec![
+                    format!("{borrower_name} want {player_name} on loan for the season.",),
+                    format!(
+                        "They will pay {share}% of his wages and promise {} football.",
+                        playing_time.label().to_lowercase()
+                    ),
+                ],
+                vec![
+                    InboxEntity::player(player_id, player_name),
+                    InboxEntity::club(borrower_id, borrower_name),
+                    InboxEntity::club(self.user_club_id, user_name),
+                ],
+            );
+            return true;
+        }
+        false
+    }
+
+    fn run_ai_pre_contract_market(&mut self, report: &mut DayReport) {
+        if !(1..=6).contains(&self.date.month()) {
+            return;
+        }
+        if !side_activity_chance(self.seed, self.date, 5, 8) {
+            return;
+        }
+        if self.pending_transfers.len() >= 4 {
+            return;
+        }
+        let eligible: Vec<(PlayerId, ClubId)> = self
+            .world
+            .players
+            .iter()
+            .filter(|player| {
+                player.squad_tier == SquadTier::Senior
+                    && player.club_id.is_some()
+                    && within_six_months(player.contract_expires, self.date)
+                    && player.age <= 32
+                    && self.loans.iter().all(|loan| loan.player_id != player.id)
+                    && self
+                        .pending_transfers
+                        .iter()
+                        .all(|pending| pending.player_id != player.id)
+            })
+            .filter_map(|player| player.club_id.map(|club_id| (player.id, club_id)))
+            .collect();
+        if eligible.is_empty() {
+            return;
+        }
+        let effective_date = match GameDate::new(self.season_start_year.saturating_add(1), 7, 1) {
+            Ok(date) => date,
+            Err(_) => return,
+        };
+        for pre_contract_attempt in 0..1 {
+            let mut clubs: Vec<ClubId> = self
+                .world
+                .clubs
+                .iter()
+                .map(|club| club.id)
+                .filter(|club_id| {
+                    *club_id != self.user_club_id
+                        && self
+                            .pending_transfers
+                            .iter()
+                            .filter(|pending| pending.to_club_id == *club_id)
+                            .count()
+                            < 2
+                })
+                .collect();
+            if clubs.is_empty() {
+                break;
+            }
+            let index = side_activity_index(
+                self.seed,
+                self.date,
+                30 + pre_contract_attempt as u64,
+                clubs.len(),
+            );
+            let club_id = clubs.swap_remove(index);
+            let Some(club) = self.world.club(club_id).cloned() else {
+                continue;
+            };
+            let pending_wages: u32 = self
+                .pending_transfers
+                .iter()
+                .filter(|pending| pending.to_club_id == club_id)
+                .map(|pending| pending.wage)
+                .sum();
+            let wage_bill = self
+                .senior_player_wage_bill(club_id)
+                .saturating_add(pending_wages);
+            let room = u64::from(club.wage_budget).saturating_sub(u64::from(wage_bill)) as u32;
+            if room == 0 {
+                continue;
+            }
+            let Some(model) = TransferInterestModel::for_game(self, club_id) else {
+                continue;
+            };
+            let shape = SquadShape::from_world(&self.world, club_id);
+            let pending_incoming: Vec<&PendingTransfer> = self
+                .pending_transfers
+                .iter()
+                .filter(|pending| pending.to_club_id == club_id)
+                .collect();
+            if shape.size.saturating_add(pending_incoming.len() as u32) >= 28 {
+                continue;
+            }
+            let pending_group = |group: crate::PositionGroup| -> u32 {
+                pending_incoming
+                    .iter()
+                    .filter_map(|pending| self.world.player(pending.player_id))
+                    .filter(|player| player.position.group() == group)
+                    .count() as u32
+            };
+            let mut best: Option<(PlayerId, u32, SquadRole, i32)> = None;
+            for (player_id, from_club_id) in &eligible {
+                if *from_club_id == club_id
+                    || self
+                        .pending_transfers
+                        .iter()
+                        .any(|pending| pending.player_id == *player_id)
+                {
+                    continue;
+                }
+                let Some(player) = self.world.player(*player_id) else {
+                    continue;
+                };
+                let group = player.position.group();
+                if shape
+                    .count_for_group(group)
+                    .saturating_add(pending_group(group))
+                    >= SquadShape::maximum_for_group(group)
+                {
+                    continue;
+                }
+                let assessment = model.evaluate_id(&self.world, *player_id);
+                if !matches!(
+                    assessment.tier,
+                    TransferInterest::Keen | TransferInterest::Open
+                ) {
+                    continue;
+                }
+                let role = role_for_ai_target(&shape, player);
+                let demand = contract_demand(player, &club, role);
+                if demand > room {
+                    continue;
+                }
+                let mut score = i32::from(player.hidden.current_ability);
+                if assessment.tier == TransferInterest::Keen {
+                    score += 15;
+                }
+                if player.age <= 24 {
+                    score += 10;
+                } else if player.age >= 30 {
+                    score -= 15;
+                }
+                if best.is_none_or(|(_, _, _, best_score)| score > best_score) {
+                    best = Some((*player_id, demand, role, score));
+                }
+            }
+            let Some((player_id, wage, role, _)) = best else {
+                continue;
+            };
+            let Some(from_club_id) = self
+                .world
+                .player(player_id)
+                .and_then(|player| player.club_id)
+            else {
+                continue;
+            };
+            self.pending_transfers.push(PendingTransfer {
+                player_id,
+                from_club_id,
+                to_club_id: club_id,
+                wage,
+                contract_years: 3,
+                squad_role: role,
+                release_clause: None,
+                effective_date,
+            });
+            if from_club_id == self.user_club_id {
+                let player_name = self.player_name(player_id);
+                let from_name = self.club_name(from_club_id);
+                let to_name = club.name.clone();
+                self.push_inbox(
+                    report,
+                    InboxKind::TransferNews,
+                    format!("Pre-contract agreed: {player_name}"),
+                    vec![format!(
+                        "{player_name} has agreed to join {to_name} on {effective_date} when his {from_name} contract expires."
+                    )],
+                    vec![
+                        InboxEntity::player(player_id, player_name),
+                        InboxEntity::club(from_club_id, from_name),
+                        InboxEntity::club(club_id, to_name),
+                    ],
+                );
+            }
+        }
+    }
+
+    fn process_loan_option_prompts(&mut self, report: &mut DayReport) {
+        if !matches!(self.date.month(), 5 | 6) {
+            return;
+        }
+        let pending: Vec<LoanAgreement> = self
+            .loans
+            .iter()
+            .filter(|loan| {
+                self.loan_option_pending(loan)
+                    && !self.loan_option_prompted.contains(&loan.player_id)
+            })
+            .cloned()
+            .collect();
+        for loan in pending {
+            self.loan_option_prompted.insert(loan.player_id);
+            let player_name = self.player_name(loan.player_id);
+            let fee = loan.optional_buy_fee.unwrap_or(0);
+            let parent_name = self.club_name(loan.parent_club_id);
+            let user_name = self.user_club().name.clone();
+            self.push_inbox(
+                report,
+                InboxKind::TransferNews,
+                format!("Loan buy option: {player_name}"),
+                vec![
+                    format!(
+                        "{player_name}'s loan includes a {} permanent option.",
+                        money(fee)
+                    ),
+                    format!(
+                        "Trigger the move or return him to {parent_name} from the Transfer Centre before the season rolls over."
+                    ),
+                ],
+                vec![
+                    InboxEntity::player(loan.player_id, player_name),
+                    InboxEntity::club(loan.parent_club_id, parent_name),
+                    InboxEntity::club(self.user_club_id, user_name),
+                ],
+            );
+        }
+    }
+
+    fn return_expired_loans(&mut self, report: &mut DayReport) {
+        let due: Vec<LoanAgreement> = self
+            .loans
+            .iter()
+            .filter(|loan| loan.end_date < self.date)
+            .cloned()
+            .collect();
+        if due.is_empty() {
+            return;
+        }
+        let due_ids: HashSet<PlayerId> = due.iter().map(|loan| loan.player_id).collect();
+        self.loans.retain(|loan| !due_ids.contains(&loan.player_id));
+        let mut notices = Vec::new();
+        for loan in due {
+            let Some(player) = self.world.player(loan.player_id).cloned() else {
+                continue;
+            };
+            if player.club_id != Some(loan.borrowing_club_id) {
+                continue;
+            }
+            let squad_number = self.next_squad_number(loan.parent_club_id);
+            if let Some(entry) = self
+                .world
+                .players
+                .iter_mut()
+                .find(|entry| entry.id == loan.player_id)
+            {
+                entry.club_id = Some(loan.parent_club_id);
+                entry.squad_number = squad_number;
+            }
+            if loan.parent_club_id == self.user_club_id
+                || loan.borrowing_club_id == self.user_club_id
+            {
+                notices.push((loan, player.name));
+            }
+        }
+        ensure_world_club_captains(&mut self.world);
+        self.prune_mentor_assignments();
+        for (loan, player_name) in notices {
+            let parent_name = self.club_name(loan.parent_club_id);
+            let borrowing_name = self.club_name(loan.borrowing_club_id);
+            self.push_inbox(
+                report,
+                InboxKind::TransferNews,
+                format!("Loan return: {player_name}"),
+                vec![format!(
+                    "{player_name} has returned to {parent_name} after his loan at {borrowing_name}."
+                )],
+                vec![
+                    InboxEntity::player(loan.player_id, player_name),
+                    InboxEntity::club(loan.parent_club_id, parent_name),
+                    InboxEntity::club(loan.borrowing_club_id, borrowing_name),
+                ],
+            );
+        }
+    }
+
+    fn execute_pending_transfers(&mut self, report: &mut DayReport) -> Result<(), CareerError> {
+        let pending = std::mem::take(&mut self.pending_transfers);
+        for transfer in pending {
+            if transfer.effective_date > self.date {
+                self.pending_transfers.push(transfer);
+                continue;
+            }
+            let Some(player) = self.world.player(transfer.player_id).cloned() else {
+                continue;
+            };
+            if player.club_id != Some(transfer.from_club_id) {
+                continue;
+            }
+            while self
+                .world
+                .senior_players_of_club(transfer.to_club_id)
+                .count()
+                >= 30
+            {
+                if !self.release_surplus_for_signing(transfer.to_club_id) {
+                    break;
+                }
+            }
+            let player_name = player.name.clone();
+            let from_name = self.club_name(transfer.from_club_id);
+            let to_name = self.club_name(transfer.to_club_id);
+            match self.complete_transfer_with_terms(
+                transfer.player_id,
+                transfer.to_club_id,
+                0,
+                transfer.wage,
+                transfer.contract_years,
+                transfer.squad_role,
+                transfer.release_clause,
+                0,
+            ) {
+                Ok((_record, changes)) => {
+                    if transfer.to_club_id == self.user_club_id {
+                        self.push_inbox(
+                            report,
+                            InboxKind::TransferNews,
+                            format!("Pre-contract completed: {player_name}"),
+                            vec![format!(
+                                "{player_name} has joined on a free transfer from {from_name}."
+                            )],
+                            vec![
+                                InboxEntity::player(transfer.player_id, player_name),
+                                InboxEntity::club(transfer.from_club_id, from_name),
+                                InboxEntity::club(self.user_club_id, to_name),
+                            ],
+                        );
+                    }
+                    self.add_record_changes(&changes, report);
+                }
+                Err(_) => continue,
+            }
+        }
+        Ok(())
+    }
+
     fn pay_weekly_wages(&mut self, report: &mut DayReport) {
         if !self.days_simulated.is_multiple_of(7) {
             return;
         }
-        let player_bills = wage_bills(&self.world);
+        let mut player_bills: HashMap<ClubId, u32> = HashMap::new();
+        for player in &self.world.players {
+            let Some(club_id) = player.club_id else {
+                continue;
+            };
+            if let Some(loan) = self
+                .loans
+                .iter()
+                .find(|loan| loan.player_id == player.id && loan.borrowing_club_id == club_id)
+            {
+                let (borrower_share, parent_share) =
+                    crate::finance::loan_wage_shares(player.wage, loan.wage_share_pct);
+                let borrower_entry = player_bills.entry(club_id).or_insert(0);
+                *borrower_entry = borrower_entry.saturating_add(borrower_share);
+                let parent_entry = player_bills.entry(loan.parent_club_id).or_insert(0);
+                *parent_entry = parent_entry.saturating_add(parent_share);
+            } else {
+                let entry = player_bills.entry(club_id).or_insert(0);
+                *entry = entry.saturating_add(player.wage);
+            }
+        }
         let staff_bills: HashMap<ClubId, u32> =
             self.world
                 .staff
@@ -7186,6 +9163,17 @@ impl Game {
         body: Vec<String>,
         entities: Vec<InboxEntity>,
     ) {
+        let item = self.push_inbox_direct(kind, headline, body, entities);
+        report.new_inbox.push(item);
+    }
+
+    fn push_inbox_direct(
+        &mut self,
+        kind: InboxKind,
+        headline: impl Into<String>,
+        body: Vec<String>,
+        entities: Vec<InboxEntity>,
+    ) -> InboxItem {
         let item = InboxItem::new(
             self.next_inbox_id,
             self.date,
@@ -7200,7 +9188,7 @@ impl Game {
             let overflow = self.inbox.len() - MAX_INBOX_ITEMS;
             self.inbox.drain(0..overflow);
         }
-        report.new_inbox.push(item);
+        item
     }
 
     fn add_user_match_report(
@@ -8209,6 +10197,7 @@ impl Game {
             self.season_summaries.push(summary);
             self.economy_reports.push(economy);
         }
+        self.return_expired_loans(report);
         let old_tiers: HashMap<ClubId, u8> = self
             .world
             .clubs
@@ -8231,6 +10220,7 @@ impl Game {
         self.process_academy_graduates(report);
         self.season_start_year = self.season_start_year.saturating_add(1);
         self.world.season_start_year = self.season_start_year;
+        self.execute_pending_transfers(report)?;
         self.prepare_new_season_finance(report);
         self.refresh_contracts();
         let next_year = self.season_start_year;
@@ -8302,6 +10292,12 @@ impl Game {
         self.season_draws = 0;
         self.season_away_wins = 0;
         self.transfer_list.clear();
+        self.loan_list.clear();
+        self.loan_offers.clear();
+        self.loan_option_prompted.clear();
+        self.loan_option_declined.clear();
+        self.pending_transfers
+            .retain(|pending| pending.effective_date > self.date);
         self.season_transfer_listed.clear();
         self.season_listed_moved.clear();
         self.mentoring_progress.clear();
@@ -8482,9 +10478,7 @@ impl Game {
         let (club_name, league_id, league_name) = self.club_league_details(Some(to_club_id));
         let rows = self.player_season_stints.entry(player_id).or_default();
         if rows.last().is_some_and(|row| {
-            row.season_start_year == season_start_year
-                && row.club_id == Some(to_club_id)
-                && row.apps == 0
+            row.season_start_year == season_start_year && row.club_id == Some(to_club_id)
         }) {
             return;
         }
@@ -9616,6 +11610,14 @@ impl Game {
             .retain(|report| !retired_set.contains(&report.player_id));
         self.transfer_list
             .retain(|player_id| !retired_set.contains(player_id));
+        self.loan_list
+            .retain(|player_id| !retired_set.contains(player_id));
+        self.loans
+            .retain(|loan| !retired_set.contains(&loan.player_id));
+        self.loan_offers
+            .retain(|offer| !retired_set.contains(&offer.player_id));
+        self.pending_transfers
+            .retain(|pending| !retired_set.contains(&pending.player_id));
         if self
             .user_lineup
             .iter()
@@ -9638,7 +11640,12 @@ impl Game {
                 .senior_players_of_club(club_id)
                 .cloned()
                 .collect();
-            if squad.len() <= target {
+            let gk_excess = squad
+                .iter()
+                .filter(|player| player.position.group() == crate::PositionGroup::Goalkeeper)
+                .count()
+                > 4;
+            if squad.len() <= target && !gk_excess {
                 continue;
             }
             squad.sort_by_key(|player| {
@@ -9655,6 +11662,9 @@ impl Game {
             }
             let mut size = squad.len();
             for player in squad {
+                if self.loans.iter().any(|loan| loan.player_id == player.id) {
+                    continue;
+                }
                 let index = group_index(player.position.group());
                 let squad_excess = size > target;
                 let gk_excess = index == 0 && counts[0] > 4;
@@ -10722,6 +12732,114 @@ impl Game {
                 )));
             }
         }
+        let mut loaned_players: HashSet<PlayerId> = HashSet::new();
+        let mut incoming_loans: HashMap<ClubId, u32> = HashMap::new();
+        for loan in &self.loans {
+            if !loaned_players.insert(loan.player_id) {
+                return Err(CareerError::InvalidState(format!(
+                    "player {} is loaned twice",
+                    loan.player_id
+                )));
+            }
+            let Some(player) = self.world.player(loan.player_id) else {
+                return Err(CareerError::InvalidState(format!(
+                    "loan references missing player {}",
+                    loan.player_id
+                )));
+            };
+            if self.world.club(loan.parent_club_id).is_none()
+                || self.world.club(loan.borrowing_club_id).is_none()
+                || loan.parent_club_id == loan.borrowing_club_id
+            {
+                return Err(CareerError::InvalidState(format!(
+                    "loan for player {} has invalid clubs",
+                    loan.player_id
+                )));
+            }
+            if player.club_id != Some(loan.borrowing_club_id) {
+                return Err(CareerError::InvalidState(format!(
+                    "loaned player {} is not at the borrowing club",
+                    loan.player_id
+                )));
+            }
+            if !LOAN_WAGE_SHARE_OPTIONS.contains(&loan.wage_share_pct) {
+                return Err(CareerError::InvalidState(format!(
+                    "loan for player {} has an invalid wage share",
+                    loan.player_id
+                )));
+            }
+            if loan.optional_buy_fee.is_some_and(|fee| fee <= 0) {
+                return Err(CareerError::InvalidState(format!(
+                    "loan for player {} has an invalid buy option",
+                    loan.player_id
+                )));
+            }
+            let count = incoming_loans.entry(loan.borrowing_club_id).or_insert(0);
+            *count += 1;
+            if *count > MAX_INCOMING_LOANS_PER_CLUB {
+                return Err(CareerError::InvalidState(format!(
+                    "club {} exceeds the incoming loan cap",
+                    loan.borrowing_club_id
+                )));
+            }
+        }
+        for offer in &self.loan_offers {
+            if offer.id == 0 || offer.id >= self.next_loan_offer_id.max(1) {
+                return Err(CareerError::InvalidState(format!(
+                    "loan offer {} is newer than the next id",
+                    offer.id
+                )));
+            }
+            if self.world.player(offer.player_id).is_none()
+                || self.world.club(offer.from_club_id).is_none()
+                || self.world.club(offer.to_club_id).is_none()
+                || !LOAN_WAGE_SHARE_OPTIONS.contains(&offer.wage_share_pct)
+            {
+                return Err(CareerError::InvalidState(format!(
+                    "loan offer {} is malformed",
+                    offer.id
+                )));
+            }
+        }
+        let mut pending_players: HashSet<PlayerId> = HashSet::new();
+        for transfer in &self.pending_transfers {
+            if !pending_players.insert(transfer.player_id) {
+                return Err(CareerError::InvalidState(format!(
+                    "player {} has two pending pre-contracts",
+                    transfer.player_id
+                )));
+            }
+            let Some(player) = self.world.player(transfer.player_id) else {
+                return Err(CareerError::InvalidState(format!(
+                    "pending transfer references missing player {}",
+                    transfer.player_id
+                )));
+            };
+            if self.world.club(transfer.from_club_id).is_none()
+                || self.world.club(transfer.to_club_id).is_none()
+                || transfer.from_club_id == transfer.to_club_id
+                || player.club_id != Some(transfer.from_club_id)
+                || !(1..=5).contains(&transfer.contract_years)
+                || transfer.wage == 0
+            {
+                return Err(CareerError::InvalidState(format!(
+                    "pending transfer for player {} is malformed",
+                    transfer.player_id
+                )));
+            }
+        }
+        for player_id in &self.loan_list {
+            let Some(player) = self.world.player(*player_id) else {
+                return Err(CareerError::InvalidState(format!(
+                    "loan list references missing player {player_id}"
+                )));
+            };
+            if player.club_id.is_none() || loaned_players.contains(player_id) {
+                return Err(CareerError::InvalidState(format!(
+                    "player {player_id} cannot be on the loan list"
+                )));
+            }
+        }
         for record in &self.transfer_history {
             if record.fee < 0 || record.value <= 0 || record.player_id == 0 {
                 return Err(CareerError::InvalidState(
@@ -10799,6 +12917,7 @@ struct AiTarget {
     wage: u32,
     years: u8,
     role: SquadRole,
+    trigger_release_clause: bool,
 }
 
 fn role_for_ai_target(shape: &SquadShape, player: &Player) -> SquadRole {
@@ -10823,6 +12942,27 @@ fn validate_manager_name(name: &str) -> Result<&str, CareerError> {
 
 fn round_fee(value: f64) -> i64 {
     ((value / 5_000.0).round() as i64) * 5_000
+}
+
+/// Deterministic roll for non-core side activity (loans, Bosman hunting). It
+/// never consumes the career RNG stream, so these extra markets cannot shift
+/// match simulation, youth intake, or the main transfer market.
+fn side_activity_hash(seed: u64, date: GameDate, salt: u64) -> u64 {
+    let day_salt =
+        (u64::from(date.year()) << 32) ^ (u64::from(date.month()) << 16) ^ u64::from(date.day());
+    deadline_mix(seed ^ day_salt, date.day(), salt)
+}
+
+fn side_activity_chance(seed: u64, date: GameDate, salt: u64, percent: u64) -> bool {
+    side_activity_hash(seed, date, salt) % 100 < percent
+}
+
+fn side_activity_index(seed: u64, date: GameDate, salt: u64, len: usize) -> usize {
+    if len == 0 {
+        0
+    } else {
+        (side_activity_hash(seed, date, salt) % len as u64) as usize
+    }
 }
 
 /// Deterministic hash for deadline-day presentation and panic bids. It never
@@ -13660,5 +15800,497 @@ mod tests {
             .collect();
         assert_eq!(traits_snapshot, traits_again);
         assert_eq!(captions_snapshot, captions_again);
+    }
+
+    fn cheap_young_ai_player(game: &Game, exclude: &HashSet<PlayerId>) -> PlayerId {
+        let user_club = game.user_club_id;
+        game.world
+            .players
+            .iter()
+            .filter(|player| {
+                player.squad_tier == SquadTier::Senior
+                    && player.club_id.is_some_and(|club_id| club_id != user_club)
+                    && (18..=21).contains(&player.age)
+                    && player.hidden.potential >= player.hidden.current_ability.saturating_add(8)
+                    && !exclude.contains(&player.id)
+            })
+            .min_by_key(|player| (player.wage, player.id))
+            .expect("a cheap young AI player")
+            .id
+    }
+
+    #[test]
+    fn loan_lifecycle_splits_wages_enforces_cap_and_triggers_option() {
+        let mut game = game();
+        let user_club = game.user_club_id;
+        if let Some(club) = game
+            .world
+            .clubs
+            .iter_mut()
+            .find(|club| club.id == user_club)
+        {
+            club.wage_budget = 2_000_000;
+            club.balance = 50_000_000;
+        }
+        let mut used = HashSet::new();
+        let player_id = cheap_young_ai_player(&game, &used);
+        used.insert(player_id);
+        game.loan_list.insert(player_id);
+        let player = game.world.player(player_id).cloned().expect("player");
+        let parent_club = player.club_id.expect("parent club");
+        let wage = player.wage;
+        let agreement = game
+            .submit_loan_offer(player_id, 50, Some(250_000), true, SquadRole::FirstTeam)
+            .expect("loan accepted");
+        assert_eq!(agreement.parent_club_id, parent_club);
+        assert_eq!(agreement.borrowing_club_id, user_club);
+        assert_eq!(agreement.wage_share_pct, 50);
+        assert_eq!(agreement.optional_buy_fee, Some(250_000));
+        assert_eq!(game.incoming_loan_count(user_club), 1);
+        assert_eq!(
+            game.world.player(player_id).and_then(|p| p.club_id),
+            Some(user_club)
+        );
+        assert_eq!(game.player_owner_club_id(player_id), Some(parent_club));
+
+        // Parent pays (100 - share)%, borrowing club pays share% in the ledger.
+        let (share, parent_share) = crate::finance::loan_wage_shares(wage, 50);
+        assert_eq!(share + parent_share, wage);
+        let user_other: u32 = game
+            .world
+            .players
+            .iter()
+            .filter(|p| p.club_id == Some(user_club) && p.id != player_id)
+            .map(|p| p.wage)
+            .sum();
+        let parent_other: u32 = game
+            .world
+            .players
+            .iter()
+            .filter(|p| p.club_id == Some(parent_club))
+            .map(|p| p.wage)
+            .sum();
+        let user_senior_other: u32 = game
+            .world
+            .senior_players_of_club(user_club)
+            .filter(|p| p.id != player_id)
+            .map(|p| p.wage)
+            .sum();
+        let parent_senior_other: u32 = game
+            .world
+            .senior_players_of_club(parent_club)
+            .map(|p| p.wage)
+            .sum();
+        assert_eq!(
+            game.senior_player_wage_bill(user_club),
+            user_senior_other + share
+        );
+        assert_eq!(
+            game.senior_player_wage_bill(parent_club),
+            parent_senior_other + parent_share
+        );
+        game.days_simulated = 7;
+        let mut report = DayReport::new(game.date, game.date);
+        game.pay_weekly_wages(&mut report);
+        let user_ledger = game.finance.ledgers.get(&user_club).expect("user ledger");
+        let parent_ledger = game
+            .finance
+            .ledgers
+            .get(&parent_club)
+            .expect("parent ledger");
+        assert_eq!(user_ledger.player_wages, i64::from(user_other + share));
+        assert_eq!(
+            parent_ledger.player_wages,
+            i64::from(parent_other + parent_share)
+        );
+
+        // Triggering the option converts the loan into a permanent transfer.
+        let parent_before = game.world.club(parent_club).expect("club").balance;
+        game.resolve_loan_option(player_id, true)
+            .expect("option triggers");
+        assert!(game.active_loan(player_id).is_none());
+        assert_eq!(
+            game.world.player(player_id).and_then(|p| p.club_id),
+            Some(user_club)
+        );
+        assert_eq!(
+            game.world.club(parent_club).expect("club").balance,
+            parent_before + 250_000
+        );
+        assert!(game.transfer_history.iter().any(|record| {
+            record.player_id == player_id && record.to_club_id == user_club && record.fee == 250_000
+        }));
+        game.validate().expect("loan option state valid");
+
+        // Cap: four incoming loans are allowed, a fifth is rejected.
+        for _ in 0..4 {
+            let next_id = cheap_young_ai_player(&game, &used);
+            used.insert(next_id);
+            game.loan_list.insert(next_id);
+            game.submit_loan_offer(next_id, 50, None, false, SquadRole::FirstTeam)
+                .expect("loan within cap");
+        }
+        assert_eq!(game.incoming_loan_count(user_club), 4);
+        let fifth = cheap_young_ai_player(&game, &used);
+        game.loan_list.insert(fifth);
+        let error = game
+            .submit_loan_offer(fifth, 50, None, false, SquadRole::FirstTeam)
+            .expect_err("fifth loan rejected");
+        assert!(error.to_string().contains("cap"), "{error}");
+        game.validate().expect("loan cap state valid");
+    }
+
+    #[test]
+    fn expired_loans_return_to_parent_club_on_rollover() {
+        let mut game = game();
+        let user_club = game.user_club_id;
+        let player_id = cheap_young_ai_player(&game, &HashSet::new());
+        game.loan_list.insert(player_id);
+        let parent_club = game
+            .world
+            .player(player_id)
+            .and_then(|p| p.club_id)
+            .expect("parent");
+        let potential = game
+            .world
+            .player(player_id)
+            .expect("player")
+            .hidden
+            .potential;
+        game.submit_loan_offer(player_id, 50, None, false, SquadRole::FirstTeam)
+            .expect("loan");
+        assert_eq!(
+            game.world.player(player_id).and_then(|p| p.club_id),
+            Some(user_club)
+        );
+        game.advance_days(365).expect("season rollover");
+        let returned = game.world.player(player_id).expect("player preserved");
+        assert_eq!(returned.club_id, Some(parent_club));
+        assert_eq!(returned.hidden.potential, potential);
+        assert!(game.active_loan(player_id).is_none());
+        game.validate().expect("post-rollover state valid");
+    }
+
+    #[test]
+    fn release_clause_auto_accepts_and_sell_on_pays_windfall() {
+        let mut game = game();
+        let user_club = game.user_club_id;
+        if let Some(club) = game
+            .world
+            .clubs
+            .iter_mut()
+            .find(|club| club.id == user_club)
+        {
+            club.balance = 100_000_000;
+            club.wage_budget = 2_000_000;
+        }
+        let (player_id, parent_club) = game
+            .world
+            .players
+            .iter()
+            .filter(|player| {
+                player.squad_tier == SquadTier::Senior
+                    && player.club_id.is_some_and(|club_id| club_id != user_club)
+                    && player.age >= 26
+                    && player.hidden.potential < player.hidden.current_ability.saturating_add(10)
+            })
+            .find(|player| !game.should_demand_release_clause(player))
+            .map(|player| (player.id, player.club_id.expect("club")))
+            .expect("low-profile target");
+        let clause = 100_000;
+        {
+            let player = game
+                .world
+                .players
+                .iter_mut()
+                .find(|player| player.id == player_id)
+                .expect("player");
+            player.release_clause = Some(clause);
+        }
+        let demand = contract_demand(
+            game.world.player(player_id).expect("player"),
+            game.user_club(),
+            SquadRole::Rotation,
+        );
+        let negotiation_id = game
+            .submit_transfer_bid_with_options(
+                player_id,
+                clause,
+                demand,
+                3,
+                SquadRole::Rotation,
+                0,
+                None,
+            )
+            .expect("bid submitted");
+        if let Some(negotiation) = game
+            .transfer_negotiations
+            .iter_mut()
+            .find(|item| item.id == negotiation_id)
+        {
+            negotiation.decision_on = game.date;
+        }
+        let mut report = DayReport::new(game.date, game.date);
+        game.process_pending_transfer_negotiations(&mut report);
+        let negotiation = game
+            .transfer_negotiations
+            .iter()
+            .find(|item| item.id == negotiation_id)
+            .expect("negotiation");
+        assert_eq!(
+            negotiation.status,
+            TransferNegotiationStatus::Accepted,
+            "{}",
+            negotiation.message
+        );
+        assert_eq!(
+            game.world.player(player_id).and_then(|p| p.club_id),
+            Some(user_club)
+        );
+        assert_eq!(
+            game.world.club(parent_club).expect("seller").balance > 0,
+            true
+        );
+
+        // Sell-on clause: user is beneficiary, then the player is sold on.
+        let (sold_player_id, seller_club) = game
+            .world
+            .players
+            .iter()
+            .filter(|player| {
+                player.squad_tier == SquadTier::Senior
+                    && player
+                        .club_id
+                        .is_some_and(|club_id| club_id != user_club && club_id != parent_club)
+                    && player.age >= 24
+            })
+            .map(|player| (player.id, player.club_id.expect("club")))
+            .next()
+            .expect("second player");
+        {
+            let player = game
+                .world
+                .players
+                .iter_mut()
+                .find(|player| player.id == sold_player_id)
+                .expect("player");
+            player.sell_on_clause = Some(crate::SellOnClause {
+                beneficiary_club_id: user_club,
+                percentage: 20,
+            });
+        }
+        let fee = 1_000_000;
+        let payout = fee * 20 / 100;
+        let seller_before = game.world.club(seller_club).expect("seller").balance;
+        let buyer_before = game.world.club(user_club).expect("buyer").balance;
+        let user_income_before = game
+            .finance
+            .ledgers
+            .get(&user_club)
+            .map_or(0, |ledger| ledger.transfer_income);
+        let seller_income_before = game
+            .finance
+            .ledgers
+            .get(&seller_club)
+            .map_or(0, |ledger| ledger.transfer_income);
+        let wage = 5_000;
+        game.complete_transfer_with_terms(
+            sold_player_id,
+            user_club,
+            fee,
+            wage,
+            3,
+            SquadRole::Rotation,
+            None,
+            0,
+        )
+        .expect("paid transfer");
+        assert_eq!(
+            game.world.club(seller_club).expect("seller").balance,
+            seller_before + fee - payout
+        );
+        assert_eq!(
+            game.world.club(user_club).expect("buyer").balance,
+            buyer_before - fee + payout
+        );
+        assert_eq!(
+            game.finance
+                .ledgers
+                .get(&user_club)
+                .map_or(0, |ledger| ledger.transfer_income),
+            user_income_before + payout
+        );
+        assert_eq!(
+            game.finance
+                .ledgers
+                .get(&seller_club)
+                .map_or(0, |ledger| ledger.transfer_income),
+            seller_income_before + fee - payout
+        );
+        assert!(game
+            .world
+            .player(sold_player_id)
+            .is_some_and(|player| player.sell_on_clause.is_none()));
+        assert!(game
+            .inbox
+            .iter()
+            .any(|item| item.headline.starts_with("Sell-on windfall")));
+        game.validate().expect("clause state valid");
+    }
+
+    #[test]
+    fn bosman_pre_contract_window_rollover_and_duplicate_guard() {
+        let mut game = game();
+        let user_club = game.user_club_id;
+        if let Some(club) = game
+            .world
+            .clubs
+            .iter_mut()
+            .find(|club| club.id == user_club)
+        {
+            club.balance = 100_000_000;
+            club.wage_budget = 2_000_000;
+        }
+        let (player_id, old_club) = game
+            .world
+            .players
+            .iter()
+            .filter(|player| {
+                player.squad_tier == SquadTier::Senior
+                    && player.club_id.is_some_and(|club_id| club_id != user_club)
+                    && player.age >= 25
+                    && player.hidden.potential < player.hidden.current_ability.saturating_add(10)
+            })
+            .find(|player| !game.should_demand_release_clause(player))
+            .map(|player| (player.id, player.club_id.expect("club")))
+            .expect("target");
+        {
+            let player = game
+                .world
+                .players
+                .iter_mut()
+                .find(|player| player.id == player_id)
+                .expect("player");
+            player.contract_expires = GameDate::new(2026, 6, 30).expect("date");
+        }
+        game.date = GameDate::new(2025, 12, 15).expect("date");
+        assert!(!game.is_pre_contract_eligible(player_id));
+        let wage = contract_demand(
+            game.world.player(player_id).expect("player"),
+            game.user_club(),
+            SquadRole::Rotation,
+        );
+        assert!(game
+            .submit_pre_contract_offer(player_id, wage, 3, SquadRole::Rotation, None)
+            .is_err());
+        game.date = GameDate::new(2026, 1, 1).expect("date");
+        assert!(game.is_pre_contract_eligible(player_id));
+        let negotiation_id = game
+            .submit_pre_contract_offer(player_id, wage, 3, SquadRole::Rotation, None)
+            .expect("pre-contract offer");
+        let duplicate = game
+            .submit_pre_contract_offer(player_id, wage, 3, SquadRole::Rotation, None)
+            .expect_err("duplicate approach blocked");
+        assert!(duplicate.to_string().contains("already"), "{duplicate}");
+        if let Some(negotiation) = game
+            .transfer_negotiations
+            .iter_mut()
+            .find(|item| item.id == negotiation_id)
+        {
+            negotiation.decision_on = game.date;
+        }
+        let mut report = DayReport::new(game.date, game.date);
+        game.process_pending_transfer_negotiations(&mut report);
+        let negotiation = game
+            .transfer_negotiations
+            .iter()
+            .find(|item| item.id == negotiation_id)
+            .expect("negotiation");
+        assert_eq!(
+            negotiation.status,
+            TransferNegotiationStatus::Accepted,
+            "{}",
+            negotiation.message
+        );
+        assert_eq!(game.pending_transfers.len(), 1);
+        let pending = &game.pending_transfers[0];
+        assert_eq!(pending.player_id, player_id);
+        assert_eq!(pending.from_club_id, old_club);
+        assert_eq!(pending.to_club_id, user_club);
+        assert_eq!(
+            pending.effective_date,
+            GameDate::new(2026, 7, 1).expect("date")
+        );
+        assert_eq!(
+            game.world.player(player_id).and_then(|p| p.club_id),
+            Some(old_club)
+        );
+        let duplicate_pending = game
+            .submit_pre_contract_offer(player_id, wage, 3, SquadRole::Rotation, None)
+            .expect_err("pending move blocks another approach");
+        assert!(
+            duplicate_pending.to_string().contains("already"),
+            "{duplicate_pending}"
+        );
+
+        // Rollover executes the agreed move for no fee.
+        game.date = GameDate::new(2026, 6, 30).expect("date");
+        game.advance_days(1).expect("rollover");
+        assert_eq!(
+            game.world.player(player_id).and_then(|p| p.club_id),
+            Some(user_club)
+        );
+        assert!(game.pending_transfers.is_empty());
+        assert!(game.transfer_history.iter().any(|record| {
+            record.player_id == player_id && record.to_club_id == user_club && record.fee == 0
+        }));
+        game.validate().expect("bosman state valid");
+    }
+
+    #[test]
+    fn legacy_save_without_transfer_mechanics_fields_loads_with_defaults() {
+        let game = game();
+        let mut value = serde_json::to_value(&game).expect("serialize game");
+        let object = value.as_object_mut().expect("game object");
+        for key in [
+            "loans",
+            "loan_list",
+            "loan_offers",
+            "next_loan_offer_id",
+            "loan_option_prompted",
+            "loan_option_declined",
+            "pending_transfers",
+        ] {
+            object.remove(key);
+        }
+        if let Some(players) = value
+            .get_mut("world")
+            .and_then(|world| world.get_mut("players"))
+            .and_then(|players| players.as_array_mut())
+        {
+            for player in players {
+                if let Some(player) = player.as_object_mut() {
+                    player.remove("release_clause");
+                    player.remove("sell_on_clause");
+                }
+            }
+        }
+        let legacy_json = serde_json::to_string(&value).expect("legacy json");
+        let mut legacy: Game = serde_json::from_str(&legacy_json).expect("legacy game parses");
+        assert!(legacy.loans.is_empty());
+        assert!(legacy.loan_list.is_empty());
+        assert!(legacy.pending_transfers.is_empty());
+        assert!(legacy
+            .world
+            .players
+            .iter()
+            .all(|player| player.release_clause.is_none() && player.sell_on_clause.is_none()));
+        legacy.ensure_support_data();
+        legacy.validate().expect("legacy game valid");
+        let old_terms: TransferTerms =
+            serde_json::from_str(r#"{"fee":1000,"wage":500,"contract_years":3,"role":"rotation"}"#)
+                .expect("old terms parse");
+        assert_eq!(old_terms.sell_on_pct, 0);
+        assert_eq!(old_terms.release_clause, None);
     }
 }

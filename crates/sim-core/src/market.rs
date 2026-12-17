@@ -569,6 +569,110 @@ pub fn club_label(world: &World, club_id: Option<ClubId>) -> String {
         .map_or_else(|| "Free agent".to_string(), |club| club.name.clone())
 }
 
+/// Hard cap on simultaneous incoming loans at one club. Stops the market from
+/// turning into a loan farm while still allowing a realistic matchday squad.
+pub const MAX_INCOMING_LOANS_PER_CLUB: u32 = 4;
+
+/// Legal weekly wage-share choices for a loan.
+pub const LOAN_WAGE_SHARE_OPTIONS: [u8; 3] = [50, 75, 100];
+
+/// Legal sell-on percentages for a transfer.
+pub const SELL_ON_OPTIONS: [u8; 5] = [0, 10, 15, 20, 25];
+
+/// A temporary move. The parent club keeps the registration while the
+/// borrowing club uses the player as part of its active senior squad.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoanAgreement {
+    pub player_id: PlayerId,
+    pub parent_club_id: ClubId,
+    pub borrowing_club_id: ClubId,
+    /// Borrowing club's share of the weekly wage: 50, 75, or 100 percent.
+    pub wage_share_pct: u8,
+    /// Optional pre-agreed permanent fee the borrowing club may trigger.
+    pub optional_buy_fee: Option<i64>,
+    pub end_date: GameDate,
+    pub can_recall: bool,
+}
+
+/// An AI offer to take a managed club's loan-listed player for a season.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoanOffer {
+    pub id: u64,
+    pub player_id: PlayerId,
+    pub from_club_id: ClubId,
+    pub to_club_id: ClubId,
+    pub wage_share_pct: u8,
+    pub optional_buy_fee: Option<i64>,
+    pub can_recall: bool,
+    pub playing_time: SquadRole,
+    pub received_on: GameDate,
+    pub expires_on: GameDate,
+}
+
+impl LoanOffer {
+    pub fn is_active_on(&self, date: GameDate) -> bool {
+        self.expires_on >= date
+    }
+}
+
+/// A Bosman move agreed during the final six months of a contract. It is
+/// executed on the summer rollover with no transfer fee.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingTransfer {
+    pub player_id: PlayerId,
+    pub from_club_id: ClubId,
+    pub to_club_id: ClubId,
+    pub wage: u32,
+    pub contract_years: u8,
+    pub squad_role: SquadRole,
+    pub release_clause: Option<i64>,
+    pub effective_date: GameDate,
+}
+
+/// The release-clause multiplier a demanding target insists on. Kept between
+/// 1.4x and 2.2x market value so clauses are expensive but not absurd.
+pub fn release_clause_multiplier(player_id: PlayerId) -> f64 {
+    1.4 + f64::from(player_id % 9) * 0.1
+}
+
+/// The release clause a club would need to offer to satisfy a reluctant star.
+pub fn required_release_clause(player: &Player) -> i64 {
+    round_to_5k(player_value(player) as f64 * release_clause_multiplier(player.id))
+}
+
+/// Value of a sell-on promise to the selling club. A higher sell-on percentage
+/// lets the buying club shade the upfront cash fee down slightly.
+pub fn sell_on_fee_credit(fee: i64, sell_on_pct: u8) -> i64 {
+    let pct = u64::from(sell_on_pct.min(25));
+    (fee as u128 * pct as u128 * 35 / 10_000).min(i64::MAX as u128) as i64
+}
+
+/// True when a contract expires inside the next six calendar months, which is
+/// the Bosman pre-contract window.
+pub fn within_six_months(expiry: GameDate, date: GameDate) -> bool {
+    if expiry <= date {
+        return true;
+    }
+    let mut year = date.year();
+    let mut month = date.month() + 6;
+    if month > 12 {
+        month -= 12;
+        year = year.saturating_add(1);
+    }
+    let mut day = date.day();
+    let limit = loop {
+        if let Ok(limit) = GameDate::new(year, month, day) {
+            break limit;
+        }
+        if day <= 1 {
+            break expiry;
+        }
+        day -= 1;
+    };
+    expiry <= limit
+}
+
 /// League ids in one nation, lowest tier first.
 pub fn nation_leagues(world: &World, nation_id: u32) -> Vec<LeagueId> {
     let mut leagues: Vec<LeagueId> = world

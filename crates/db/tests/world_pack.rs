@@ -723,3 +723,24 @@ fn legacy_v1_pack_without_traits_and_captains_gets_deterministic_personality() {
     }));
     first_world.validate().expect("seeded legacy pack is valid");
 }
+
+#[test]
+fn v1_world_pack_without_transfer_mechanics_fields_gets_default_clauses() {
+    let exported = exported_pack("legacy-transfer-mechanics");
+    let import_db = TempDir::new("legacy-transfer-mechanics-import");
+    let report = import_world_pack(
+        exported.pack.path(),
+        import_db.path().join("world.db"),
+        ImportOptions::default(),
+    )
+    .expect("v1 pack imports");
+    let world = db::Database::open(import_db.path().join("world.db"))
+        .expect("open imported db")
+        .load_world(report.world_id)
+        .expect("load imported world");
+    assert!(world
+        .players
+        .iter()
+        .all(|player| { player.release_clause.is_none() && player.sell_on_clause.is_none() }));
+    world.validate().expect("imported v1 world valid");
+}

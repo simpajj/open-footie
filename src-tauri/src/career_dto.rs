@@ -471,6 +471,37 @@ pub struct PlayerSummaryView {
     pub traits: Vec<PlayerTraitView>,
     pub is_captain: bool,
     pub is_vice_captain: bool,
+    /// Contract release clause, if one is written into the deal.
+    pub release_clause: Option<i64>,
+    pub sell_on_percentage: Option<u8>,
+    pub sell_on_beneficiary_club_name: Option<String>,
+    pub loan_info: Option<PlayerLoanView>,
+    pub pending_transfer: Option<PlayerPendingTransferView>,
+    pub pre_contract_eligible: bool,
+    pub on_loan_list: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerLoanView {
+    pub parent_club_id: u32,
+    pub parent_club_name: String,
+    pub borrowing_club_id: u32,
+    pub borrowing_club_name: String,
+    pub wage_share_pct: u8,
+    pub optional_buy_fee: Option<i64>,
+    pub end_date: String,
+    pub can_recall: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerPendingTransferView {
+    pub from_club_id: u32,
+    pub from_club_name: String,
+    pub to_club_id: u32,
+    pub to_club_name: String,
+    pub effective_date: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -563,6 +594,9 @@ pub struct ContractView {
     pub expires: String,
     pub expires_iso: String,
     pub squad_number: Option<u8>,
+    pub release_clause: Option<i64>,
+    pub sell_on_percentage: Option<u8>,
+    pub sell_on_beneficiary_club_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -1170,6 +1204,25 @@ fn summary_with_model(
         .unwrap_or_else(|| {
             TransferInterestAssessment::new(TransferInterest::Uninterested, "Unknown buying club")
         });
+    let loan_info = game.active_loan(player.id).map(|loan| PlayerLoanView {
+        parent_club_id: loan.parent_club_id,
+        parent_club_name: club_name(game, Some(loan.parent_club_id)),
+        borrowing_club_id: loan.borrowing_club_id,
+        borrowing_club_name: club_name(game, Some(loan.borrowing_club_id)),
+        wage_share_pct: loan.wage_share_pct,
+        optional_buy_fee: loan.optional_buy_fee,
+        end_date: loan.end_date.to_iso(),
+        can_recall: loan.can_recall,
+    });
+    let pending_transfer =
+        game.pending_transfer_for(player.id)
+            .map(|transfer| PlayerPendingTransferView {
+                from_club_id: transfer.from_club_id,
+                from_club_name: club_name(game, Some(transfer.from_club_id)),
+                to_club_id: transfer.to_club_id,
+                to_club_name: club_name(game, Some(transfer.to_club_id)),
+                effective_date: transfer.effective_date.to_iso(),
+            });
     PlayerSummaryView {
         id: player.id,
         name: player.name.clone(),
@@ -1254,6 +1307,19 @@ fn summary_with_model(
             .club_id
             .and_then(|club_id| game.world.club(club_id))
             .is_some_and(|club| club.vice_captain_id == Some(player.id)),
+        release_clause: player.release_clause,
+        sell_on_percentage: player
+            .sell_on_clause
+            .as_ref()
+            .map(|clause| clause.percentage),
+        sell_on_beneficiary_club_name: player
+            .sell_on_clause
+            .as_ref()
+            .map(|clause| club_name(game, Some(clause.beneficiary_club_id))),
+        loan_info,
+        pending_transfer,
+        pre_contract_eligible: game.is_pre_contract_eligible(player.id),
+        on_loan_list: game.loan_list.contains(&player.id),
     }
 }
 
@@ -1407,6 +1473,15 @@ pub fn player_profile(game: &Game, player_id: u32) -> Result<PlayerProfileView, 
             expires: player.contract_expires.to_string(),
             expires_iso: player.contract_expires.to_iso(),
             squad_number: player.squad_number,
+            release_clause: player.release_clause,
+            sell_on_percentage: player
+                .sell_on_clause
+                .as_ref()
+                .map(|clause| clause.percentage),
+            sell_on_beneficiary_club_name: player
+                .sell_on_clause
+                .as_ref()
+                .map(|clause| club_name(game, Some(clause.beneficiary_club_id))),
         },
         identity_fit: identity_dto::identity_fit_view_with_baseline(game, player, &fit_baseline),
         history,

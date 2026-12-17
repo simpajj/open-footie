@@ -549,6 +549,8 @@ fn build_player(
         archetype,
         squad_tier,
         traits,
+        release_clause: None,
+        sell_on_clause: None,
     })
 }
 
