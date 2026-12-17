@@ -11,6 +11,7 @@ use sim_core::{
 };
 use specta::Type;
 
+use crate::federation_dto::{self, FederationDirectiveView};
 use crate::status::SeasonPhase;
 use crate::visual_dto::{
     BadgeMotifView, BadgePatternView, BadgeShapeView, ClubVisualView, KitPatternView,
@@ -259,6 +260,8 @@ pub enum InboxKindView {
     WorldNews,
     IconicNumber,
     JobOffer,
+    TacticalTrend,
+    FederationDirective,
 }
 
 impl From<InboxKind> for InboxKindView {
@@ -289,6 +292,8 @@ impl From<InboxKind> for InboxKindView {
             InboxKind::WorldNews => Self::WorldNews,
             InboxKind::IconicNumber => Self::IconicNumber,
             InboxKind::JobOffer => Self::JobOffer,
+            InboxKind::TacticalTrend => Self::TacticalTrend,
+            InboxKind::FederationDirective => Self::FederationDirective,
         }
     }
 }
@@ -428,6 +433,8 @@ pub struct LeagueTableView {
     pub league_name: String,
     pub season_label: String,
     pub rows: Vec<LeagueTableRowView>,
+    #[serde(default)]
+    pub active_directive: Option<FederationDirectiveView>,
 }
 
 impl LeagueTableView {
@@ -436,6 +443,7 @@ impl LeagueTableView {
             league_id: table.league_id,
             league_name: table.league_name.clone(),
             season_label: table.season_label.clone(),
+            active_directive: federation_dto::active_directive_view(game),
             rows: table
                 .rows
                 .iter()
@@ -499,6 +507,7 @@ impl From<&LeagueTable> for LeagueTableView {
             league_id: table.league_id,
             league_name: table.league_name.clone(),
             season_label: table.season_label.clone(),
+            active_directive: None,
             rows: table
                 .rows
                 .iter()

@@ -695,6 +695,18 @@ pub struct Game {
     /// Persistent rare world-event log used for caps and cooldowns.
     #[serde(default)]
     pub world_event_history: Vec<WorldEventRecord>,
+    /// Season-by-season tactical meta snapshots for every Tier 1 division.
+    #[serde(default)]
+    pub league_meta_history: Vec<crate::tactical_contagion::LeagueMetaSnapshot>,
+    /// Summer identity shifts for the current pre-season, used by UI and notes.
+    #[serde(default)]
+    pub league_tactical_shifts: Vec<crate::tactical_contagion::LeagueTacticalShift>,
+    /// Optional active world-wide officiating directive.
+    #[serde(default)]
+    pub active_directive: Option<crate::federation::FederationDirective>,
+    /// All announced directives, oldest first, for cadence and history.
+    #[serde(default)]
+    pub directive_history: Vec<crate::federation::FederationDirective>,
     /// Completed Season Wrapped recaps for the managed club.
     #[serde(default)]
     pub season_wrapped_summaries: Vec<SeasonWrappedSummary>,
@@ -818,6 +830,7 @@ impl Game {
         legacy_player_names: BTreeMap<PlayerId, String>,
     ) -> Result<Self, CareerError> {
         crate::generator::seed_world_support(&mut world);
+        crate::identity::balance_world_identity_diversity(&mut world);
         world
             .validate()
             .map_err(|error| CareerError::InvalidState(error.to_string()))?;
@@ -926,6 +939,10 @@ impl Game {
             manager_h2h: HashMap::new(),
             manager_sacking_log: Vec::new(),
             world_event_history: Vec::new(),
+            league_meta_history: Vec::new(),
+            league_tactical_shifts: Vec::new(),
+            active_directive: None,
+            directive_history: Vec::new(),
             season_wrapped_summaries: Vec::new(),
             user_managed_clubs: vec![user_club_id],
             former_club_players: Vec::new(),
@@ -4419,7 +4436,8 @@ impl Game {
             user_side,
             config: MatchConfig::new(seed, home_team, away_team)
                 .with_knockout(fixture.is_cup())
-                .with_high_stakes(self.high_stakes_fixture(fixture)),
+                .with_high_stakes(self.high_stakes_fixture(fixture))
+                .with_directive(self.current_directive_kind()),
             rivalry_kind,
             user_goal_totals,
         })
@@ -4825,7 +4843,8 @@ impl Game {
         let report = simulate_match(
             MatchConfig::new(seed, home_team.clone(), away_team.clone())
                 .with_knockout(fixture.is_cup())
-                .with_high_stakes(self.high_stakes_fixture(&fixture)),
+                .with_high_stakes(self.high_stakes_fixture(&fixture))
+                .with_directive(self.current_directive_kind()),
         )?;
 
         Ok(PlayedFixture {
@@ -10379,6 +10398,10 @@ impl Game {
         }
         let old_tables = self.tables.clone();
         let relegated_clubs = crate::managers::relegated_clubs_from_tables(self, &old_tables);
+        self.league_tactical_shifts.clear();
+        if season_had_matches {
+            self.record_league_meta_snapshots(&old_tables, old_season);
+        }
         self.run_rollover_manager_lifecycle(&old_tables, &relegated_clubs, report);
 
         // End-of-season revenue is paid against the table that just finished,
@@ -10406,6 +10429,7 @@ impl Game {
             .collect();
         self.apply_promotion_relegation(report);
         if season_had_matches {
+            self.run_tactical_contagion(&old_tables, old_season, report);
             self.drift_club_fanbases(&old_tiers);
         }
         self.snapshot_attribute_baselines_before_development();
@@ -10466,6 +10490,8 @@ impl Game {
         ensure_world_personality(&mut self.world);
         self.generate_next_season_fixtures()?;
         crate::cup::generate_cups_for_season(self, self.season_start_year);
+        self.tick_federation_directive(report);
+        self.push_tactical_trend_note(report);
         self.ensure_attribute_baselines();
         let season_label = self.season_label();
         self.tables = build_tables(&self.world, &season_label);
@@ -15119,6 +15145,61 @@ mod tests {
         assert!(game.match_identity_pulses.is_empty());
         assert!(game.season_style.is_empty());
         game.validate().expect("rolled game remains valid");
+    }
+
+    #[test]
+    fn tactical_contagion_and_directive_rollover_are_deterministic() {
+        let mut first = game();
+        advance_until_user_match(&mut first);
+        let mut second = first.clone();
+        let mut first_report = DayReport::new(first.date, first.date);
+        let mut second_report = DayReport::new(second.date, second.date);
+        first.rollover_season(&mut first_report).expect("rollover");
+        second
+            .rollover_season(&mut second_report)
+            .expect("rollover");
+        assert_eq!(first.league_meta_history, second.league_meta_history);
+        assert_eq!(first.league_tactical_shifts, second.league_tactical_shifts);
+        assert_eq!(first.active_directive, second.active_directive);
+        assert_eq!(first.directive_history, second.directive_history);
+        assert_eq!(first.world.clubs, second.world.clubs);
+        assert!(!first.league_meta_history.is_empty());
+        for snapshot in &first.league_meta_history {
+            assert_eq!(snapshot.season, 2025);
+            assert_eq!(snapshot.preset_counts.values().sum::<u32>(), 20);
+            assert_eq!(
+                snapshot
+                    .preset_counts
+                    .get(&snapshot.champion_preset)
+                    .copied(),
+                Some(
+                    snapshot
+                        .preset_counts
+                        .get(&snapshot.champion_preset)
+                        .copied()
+                        .unwrap_or(0)
+                )
+            );
+        }
+        assert!(first.active_directive.is_none(), "season 2 stays neutral");
+        for league in first.world.leagues.iter().filter(|league| league.tier == 1) {
+            let shifts = first
+                .league_tactical_shifts
+                .iter()
+                .filter(|shift| shift.league_id == league.id)
+                .count();
+            assert!(shifts <= crate::MAX_SHIFTS_PER_LEAGUE_PER_SUMMER);
+            let counts = first.current_preset_counts(league.id);
+            for (preset, count) in counts {
+                assert!(
+                    count <= 8,
+                    "preset {preset:?} exceeded 40% in league {}: {:?}",
+                    league.id,
+                    first.current_preset_counts(league.id)
+                );
+            }
+        }
+        first.validate().expect("rolled game valid");
     }
 
     #[test]

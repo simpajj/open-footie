@@ -1016,7 +1016,33 @@ impl Game {
             return;
         }
         let current = self.club_identity(club_id);
-        let target = preferred.axes();
+        let mut resolved = preferred;
+        if preferred != current.preset && preferred != IdentityPreset::Custom {
+            if let Some(league_id) = self.world.club(club_id).map(|club| club.league_id) {
+                let total = self
+                    .world
+                    .clubs
+                    .iter()
+                    .filter(|club| club.league_id == league_id)
+                    .count() as u32;
+                let ceiling =
+                    ((total * crate::tactical_contagion::PRESET_DIVERSITY_CEILING_PERCENT) / 100)
+                        .max(1);
+                let target_count = self
+                    .world
+                    .clubs
+                    .iter()
+                    .filter(|club| {
+                        club.league_id == league_id
+                            && self.club_identity(club.id).preset == preferred
+                    })
+                    .count() as u32;
+                if target_count >= ceiling {
+                    resolved = current.preset;
+                }
+            }
+        }
+        let target = resolved.axes();
         let blend = |old: u8, new: u8| -> u8 {
             ((f32::from(old) * (1.0 - fraction) + f32::from(new) * fraction).round() as u8)
                 .clamp(0, 100)
@@ -1027,7 +1053,7 @@ impl Game {
             blend(current.axes.tempo, target.tempo),
             blend(current.axes.attacking_risk, target.attacking_risk),
         );
-        let identity = ClubIdentity::new(preferred, axes, current.squad_ethos);
+        let identity = ClubIdentity::new(resolved, axes, current.squad_ethos);
         if let Some(club) = self.world.clubs.iter_mut().find(|club| club.id == club_id) {
             club.identity = Some(identity);
         }

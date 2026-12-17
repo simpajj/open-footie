@@ -153,6 +153,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "storyline_heritage",
         sql: include_str!("../migrations/0023_storyline_heritage.sql"),
     },
+    Migration {
+        version: 24,
+        name: "tactical_contagion",
+        sql: include_str!("../migrations/0024_tactical_contagion.sql"),
+    },
 ];
 
 /// Highest schema version this build of the app understands.
@@ -415,6 +420,9 @@ mod tests {
         assert!(table_exists(&database, "manager_head_to_head"));
         assert!(table_exists(&database, "world_event_history"));
         assert!(table_exists(&database, "season_wrapped_summaries"));
+        assert!(table_exists(&database, "league_meta_history"));
+        assert!(table_exists(&database, "league_tactical_shifts"));
+        assert!(table_exists(&database, "federation_directives"));
 
         let history: i64 = database
             .connection()

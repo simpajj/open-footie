@@ -16,7 +16,7 @@ use crate::match_engine::{
 use crate::world::{ClubId, NationId, Player, World};
 
 /// The six coherent club styles plus the custom bucket.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IdentityPreset {
     FullPitchDomination,
@@ -912,6 +912,78 @@ fn formation_code_index(formation: Formation) -> usize {
 /// The deterministic default formation already used for AI clubs.
 pub fn default_formation_for_club(club_id: ClubId) -> Formation {
     Formation::ALL[(club_id as usize) % Formation::ALL.len()]
+}
+
+/// Keep every division's modelled identity presets within the 40% diversity
+/// ceiling. Newly generated worlds start inside this bound; later summer drift
+/// is capped by Tactical Contagion.
+pub fn balance_world_identity_diversity(world: &mut World) -> usize {
+    let mut league_ids: Vec<crate::LeagueId> =
+        world.leagues.iter().map(|league| league.id).collect();
+    league_ids.sort_unstable();
+    let mut changed = 0usize;
+    for league_id in league_ids {
+        let mut club_indices: Vec<usize> = world
+            .clubs
+            .iter()
+            .enumerate()
+            .filter(|(_, club)| club.league_id == league_id)
+            .map(|(index, _)| index)
+            .collect();
+        club_indices.sort_by_key(|index| world.clubs[*index].id);
+        let total = club_indices.len() as u32;
+        if total == 0 {
+            continue;
+        }
+        let ceiling = ((total * 2) / 5).max(1);
+        loop {
+            let mut counts: HashMap<IdentityPreset, u32> = HashMap::new();
+            for index in &club_indices {
+                let preset = world.clubs[*index]
+                    .identity
+                    .as_ref()
+                    .map_or(IdentityPreset::PragmaticGrind, |identity| identity.preset);
+                if preset != IdentityPreset::Custom {
+                    *counts.entry(preset).or_insert(0) += 1;
+                }
+            }
+            let over = IdentityPreset::ALL
+                .into_iter()
+                .filter(|preset| counts.get(preset).copied().unwrap_or(0) > ceiling)
+                .max_by_key(|preset| {
+                    (
+                        counts.get(preset).copied().unwrap_or(0),
+                        std::cmp::Reverse(*preset),
+                    )
+                });
+            let Some(over) = over else {
+                break;
+            };
+            let target = IdentityPreset::ALL
+                .into_iter()
+                .filter(|preset| *preset != over)
+                .filter(|preset| counts.get(preset).copied().unwrap_or(0) < ceiling)
+                .min_by_key(|preset| (counts.get(preset).copied().unwrap_or(0), *preset));
+            let Some(target) = target else {
+                break;
+            };
+            let Some(club_index) = club_indices.iter().copied().rev().find(|index| {
+                world.clubs[*index]
+                    .identity
+                    .as_ref()
+                    .is_some_and(|identity| identity.preset == over)
+            }) else {
+                break;
+            };
+            let ethos = world.clubs[club_index]
+                .identity
+                .as_ref()
+                .map_or(SquadEthos::BalancedCore, |identity| identity.squad_ethos);
+            world.clubs[club_index].identity = Some(ClubIdentity::from_preset(target, ethos));
+            changed += 1;
+        }
+    }
+    changed
 }
 
 /// Fill every club that lacks an identity with its deterministic default.

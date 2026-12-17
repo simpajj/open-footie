@@ -563,6 +563,17 @@ fn a_minimal_hand_written_pack_imports_with_defaults_and_simulates() {
         .iter()
         .any(|player| player.squad_tier == sim_core::SquadTier::Academy));
 
+    // Starting a career from a v1 pack leaves the new tactical-meta and
+    // federation fields at their neutral defaults.
+    let career =
+        Game::from_world(world.clone(), "Pack Manager", 1, true).expect("v1 pack starts a career");
+    assert!(career.league_meta_history.is_empty());
+    assert!(career.league_tactical_shifts.is_empty());
+    assert!(career.active_directive.is_none());
+    assert!(career.directive_history.is_empty());
+    assert_eq!(career.current_directive_kind(), None);
+    career.validate().expect("career from v1 pack valid");
+
     let fixture = &world.fixtures[0];
     let home =
         MatchTeam::from_world(&world, fixture.home_club_id, Tactics::default()).expect("home team");
@@ -722,6 +733,46 @@ fn legacy_v1_pack_without_traits_and_captains_gets_deterministic_personality() {
             && club.captain_id != club.vice_captain_id
     }));
     first_world.validate().expect("seeded legacy pack is valid");
+}
+
+#[test]
+fn legacy_v1_pack_world_starts_career_with_default_tactical_and_directive_state() {
+    let exported = exported_pack("legacy-tactical");
+    let pack_dir = exported.pack.path();
+
+    let mut clubs: Vec<PackClub> = read_json(pack_dir, PackFile::Clubs);
+    for club in &mut clubs {
+        club.identity = None;
+    }
+    write_json(pack_dir, PackFile::Clubs, &clubs);
+
+    let pack = read_world_pack(pack_dir).expect("legacy v1 pack parses");
+    validate_world_pack(&pack, &ImportOptions::default()).expect("legacy v1 pack validates");
+
+    let import_db = TempDir::new("legacy-tactical-import");
+    let report = import_world_pack(
+        pack_dir,
+        import_db.path().join("world.db"),
+        ImportOptions::default(),
+    )
+    .expect("legacy v1 pack imports");
+    let database = db::Database::open(import_db.path().join("world.db")).expect("open import db");
+    let world = database.load_world(report.world_id).expect("load world");
+    assert!(world.clubs.iter().all(|club| club.identity.is_some()));
+
+    let career = Game::from_world(world, "Pack Manager", 1, true)
+        .expect("career starts from legacy v1 pack");
+    assert!(career.league_meta_history.is_empty());
+    assert!(career.league_tactical_shifts.is_empty());
+    assert!(career.active_directive.is_none());
+    assert!(career.directive_history.is_empty());
+    assert_eq!(career.current_directive_kind(), None);
+    for league in &career.world.leagues {
+        let counts = career.current_preset_counts(league.id);
+        let ceiling = (counts.values().sum::<u32>() * 2 / 5).max(1);
+        assert!(counts.values().all(|count| *count <= ceiling));
+    }
+    career.validate().expect("career from legacy v1 pack valid");
 }
 
 #[test]

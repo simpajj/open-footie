@@ -121,6 +121,7 @@ impl Database {
         self.sync_game_monthly_awards_and_baselines(summary.id, game)?;
         self.sync_game_transfer_mechanics_rows(summary.id, game)?;
         self.sync_game_living_world_rows(summary.id, game)?;
+        self.sync_game_tactical_meta_rows(summary.id, game)?;
         Ok(summary)
     }
 
@@ -815,6 +816,100 @@ impl Database {
         Ok(())
     }
 
+    /// Mirror tactical meta history, summer identity shifts, and federation
+    /// directives into SQLite for audits and queries.
+    fn sync_game_tactical_meta_rows(&self, save_id: i64, game: &Game) -> Result<(), DbError> {
+        let connection = self.connection();
+        for table in [
+            "league_meta_history",
+            "league_tactical_shifts",
+            "federation_directives",
+        ] {
+            connection.execute(
+                &format!("DELETE FROM {table} WHERE owner_kind = 'save' AND owner_id = ?1"),
+                [save_id],
+            )?;
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO league_meta_history (
+                     owner_kind, owner_id, season, league_id, champion_club_id,
+                     champion_preset, preset_counts_json
+                 ) VALUES ('save', ?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+            for snapshot in &game.league_meta_history {
+                let preset_counts_json = serde_json::to_string(&snapshot.preset_counts)
+                    .map_err(|error| DbError::CorruptSave(error.to_string()))?;
+                insert.execute(params![
+                    save_id,
+                    i64::from(snapshot.season),
+                    i64::from(snapshot.league_id),
+                    i64::from(snapshot.champion_club_id),
+                    snapshot.champion_preset.code(),
+                    preset_counts_json
+                ])?;
+            }
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO league_tactical_shifts (
+                     owner_kind, owner_id, season, league_id, club_id,
+                     from_preset, to_preset, dominant_preset, shift_kind
+                 ) VALUES ('save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?;
+            for shift in &game.league_tactical_shifts {
+                insert.execute(params![
+                    save_id,
+                    i64::from(shift.season),
+                    i64::from(shift.league_id),
+                    i64::from(shift.club_id),
+                    shift.from_preset.code(),
+                    shift.to_preset.code(),
+                    shift.dominant_preset.code(),
+                    shift.kind.code()
+                ])?;
+            }
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO federation_directives (
+                     owner_kind, owner_id, directive_index, kind, start_season,
+                     end_season, headline, effect_summary, active
+                 ) VALUES ('save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?;
+            let mut index = 0i64;
+            for directive in &game.directive_history {
+                let active = game.active_directive.as_ref() == Some(directive);
+                insert.execute(params![
+                    save_id,
+                    index,
+                    directive.kind.code(),
+                    i64::from(directive.start_season),
+                    i64::from(directive.end_season),
+                    &directive.headline,
+                    &directive.effect_summary,
+                    i64::from(active)
+                ])?;
+                index += 1;
+            }
+            if let Some(directive) = &game.active_directive {
+                if !game.directive_history.contains(directive) {
+                    insert.execute(params![
+                        save_id,
+                        index,
+                        directive.kind.code(),
+                        i64::from(directive.start_season),
+                        i64::from(directive.end_season),
+                        &directive.headline,
+                        &directive.effect_summary,
+                        1i64
+                    ])?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn sync_game_identity_rows(&self, save_id: i64, game: &Game) -> Result<(), DbError> {
         let connection = self.connection();
         for table in [
@@ -1030,6 +1125,7 @@ impl Database {
         self.sync_game_monthly_awards_and_baselines(save_id, &game)?;
         self.sync_game_transfer_mechanics_rows(save_id, &game)?;
         self.sync_game_living_world_rows(save_id, &game)?;
+        self.sync_game_tactical_meta_rows(save_id, &game)?;
         let mut summary = self.save_summary(save_id)?;
         if !summary.editor_enabled {
             game.editor_enabled = false;
@@ -1132,6 +1228,9 @@ impl Database {
             "iconic_numbers",
             "former_club_players",
             "job_offers",
+            "league_meta_history",
+            "league_tactical_shifts",
+            "federation_directives",
         ] {
             transaction.execute(
                 &format!("DELETE FROM {table} WHERE owner_kind = 'save' AND owner_id = ?1"),
@@ -2345,6 +2444,142 @@ mod tests {
                 )
                 .expect("remaining count");
             assert_eq!(count, 0, "{table} cleaned up");
+        }
+    }
+
+    #[test]
+    fn tactical_meta_and_directives_round_trip_mirror_and_legacy_defaults() {
+        use sim_core::{
+            FederationDirective, FederationDirectiveKind, IdentityPreset, LeagueMetaSnapshot,
+            LeagueTacticalShift, TacticalShiftKind,
+        };
+        let mut game = fresh_game();
+        let mut database = Database::open_in_memory().expect("database");
+
+        // A legacy payload missing the new fields loads with neutral defaults.
+        let mut value = serde_json::to_value(&game).expect("serialize game");
+        let object = value.as_object_mut().expect("game object");
+        for key in [
+            "league_meta_history",
+            "league_tactical_shifts",
+            "active_directive",
+            "directive_history",
+        ] {
+            object.remove(key);
+        }
+        let legacy_json = serde_json::to_string(&value).expect("legacy json");
+        database
+            .connection()
+            .execute(
+                "INSERT INTO game_saves (
+                     name, manager_name, club_id, club_name, season_label, game_date,
+                     format_version, is_auto, editor_enabled, state_json
+                 ) VALUES ('Legacy meta', 'Old Manager', 1, 'Old Club', '2025/26',
+                           '2025-07-01', 1, 0, 1, ?1)",
+                [&legacy_json],
+            )
+            .expect("insert legacy save");
+        let legacy = database.load_game(1).expect("legacy save loads");
+        assert!(legacy.game.league_meta_history.is_empty());
+        assert!(legacy.game.league_tactical_shifts.is_empty());
+        assert!(legacy.game.active_directive.is_none());
+        assert!(legacy.game.directive_history.is_empty());
+        legacy.game.validate().expect("legacy game valid");
+        for table in [
+            "league_meta_history",
+            "league_tactical_shifts",
+            "federation_directives",
+        ] {
+            let count: i64 = database
+                .connection()
+                .query_row(
+                    &format!(
+                        "SELECT COUNT(*) FROM {table} WHERE owner_kind = 'save' AND owner_id = 1"
+                    ),
+                    [],
+                    |row| row.get(0),
+                )
+                .expect("mirror count");
+            assert_eq!(count, 0, "{table} should be empty for legacy save");
+        }
+
+        // Populated state round-trips through JSON and mirrors its audit rows.
+        let league_id = game.user_league_id();
+        let club_id = game
+            .world
+            .clubs_in_league(league_id)
+            .map(|club| club.id)
+            .next()
+            .expect("club");
+        let mut preset_counts = std::collections::BTreeMap::new();
+        preset_counts.insert(IdentityPreset::PragmaticGrind, 20);
+        game.league_meta_history.push(LeagueMetaSnapshot {
+            season: 2025,
+            league_id,
+            champion_club_id: club_id,
+            champion_preset: IdentityPreset::PragmaticGrind,
+            preset_counts,
+        });
+        game.league_tactical_shifts.push(LeagueTacticalShift {
+            season: 2026,
+            league_id,
+            club_id,
+            from_preset: IdentityPreset::PragmaticGrind,
+            to_preset: IdentityPreset::VerticalGegenpress,
+            dominant_preset: IdentityPreset::PragmaticGrind,
+            kind: TacticalShiftKind::Copycat,
+        });
+        let directive =
+            FederationDirective::new(FederationDirectiveKind::StrictTacklingDirective, 2026);
+        game.directive_history.push(directive.clone());
+        game.active_directive = Some(directive);
+
+        let saved = database
+            .save_game("Tactical meta", &game)
+            .expect("save game");
+        let loaded = database.load_game(saved.id).expect("load game");
+        assert_eq!(loaded.game.league_meta_history, game.league_meta_history);
+        assert_eq!(
+            loaded.game.league_tactical_shifts,
+            game.league_tactical_shifts
+        );
+        assert_eq!(loaded.game.active_directive, game.active_directive);
+        assert_eq!(loaded.game.directive_history, game.directive_history);
+        loaded.game.validate().expect("loaded game valid");
+        for (table, expected) in [
+            ("league_meta_history", 1i64),
+            ("league_tactical_shifts", 1i64),
+            ("federation_directives", 1i64),
+        ] {
+            let count: i64 = database
+                .connection()
+                .query_row(
+                    &format!(
+                        "SELECT COUNT(*) FROM {table} WHERE owner_kind = 'save' AND owner_id = ?1"
+                    ),
+                    [saved.id],
+                    |row| row.get(0),
+                )
+                .expect("mirror count");
+            assert_eq!(count, expected, "{table}");
+        }
+        assert!(database.delete_save(saved.id).expect("delete save"));
+        for table in [
+            "league_meta_history",
+            "league_tactical_shifts",
+            "federation_directives",
+        ] {
+            let count: i64 = database
+                .connection()
+                .query_row(
+                    &format!(
+                        "SELECT COUNT(*) FROM {table} WHERE owner_kind = 'save' AND owner_id = ?1"
+                    ),
+                    [saved.id],
+                    |row| row.get(0),
+                )
+                .expect("mirror count after delete");
+            assert_eq!(count, 0, "{table} should be cleaned on delete");
         }
     }
 }
