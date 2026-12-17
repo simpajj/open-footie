@@ -478,7 +478,8 @@ pub fn rate_match(
             MatchEvent::Injury { .. }
             | MatchEvent::KickOff { .. }
             | MatchEvent::HighlightStart { .. }
-            | MatchEvent::FullTime { .. } => {}
+            | MatchEvent::FullTime { .. }
+            | MatchEvent::PressureShift { .. } => {}
         }
     }
 

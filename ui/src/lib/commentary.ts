@@ -26,6 +26,7 @@ const TIMELINE_KINDS = new Set([
   "injury",
   "substitution",
   "full_time",
+  "pressure_shift",
 ]);
 
 const FULL_KINDS = new Set(["save", "shot_on_target", "shot_off_target"]);
@@ -407,6 +408,32 @@ export function commentaryFor(
         label: "FULL TIME",
         text: `Full time: ${home.name} ${event.scoreHome ?? 0}–${event.scoreAway ?? 0} ${away.name}.${rivalrySuffix}`,
       };
+    }
+    case "pressure_shift": {
+      if (event.pressureState === "locked_in") {
+        const text =
+          event.pressureTrigger === "big_save"
+            ? `${actor} is locked in after another huge save!`
+            : event.pressureTrigger === "goal" || event.pressureTrigger === "assist"
+              ? `${actor} is locked in after that moment of magic!`
+              : event.pressureTrigger === "duels_won"
+                ? `${actor} is locked in after winning everything at the back!`
+                : `${actor} is locked in — everything is clicking.`;
+        return { tone: "chance", label: "LOCKED IN", text };
+      }
+      const text =
+        event.pressureTrigger === "yellow_card"
+          ? `${actor} looks rattled after that booking.`
+          : event.pressureTrigger === "big_chance_missed"
+            ? `${actor} looks rattled after spurning that big chance.`
+            : event.pressureTrigger === "quick_goals_conceded"
+              ? `${actor} looks rattled after conceding in quick succession.`
+              : event.pressureTrigger === "conceded_goal"
+                ? `${actor} looks rattled after that goal went in.`
+                : event.pressureTrigger === "duels_lost"
+                  ? `${actor} looks rattled after losing another duel.`
+                  : `${actor} looks rattled — the pressure is telling.`;
+      return { tone: "card", label: "RATTLED", text };
     }
     default:
       return { tone: "info", text: `${actor} is involved for ${team}.` };

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{ClubId, PlayerId};
 
+use super::pressure::{PressureState, PressureTrigger};
 use super::zone::Zone;
 
 /// A final score, home first.
@@ -222,6 +223,13 @@ pub enum MatchEvent {
         home_goals: u8,
         away_goals: u8,
     },
+    /// A player crossed into `Rattled` or `Locked In` after a dramatic swing.
+    PressureShift {
+        ctx: EventContext,
+        player: PlayerId,
+        state: PressureState,
+        trigger: PressureTrigger,
+    },
 }
 
 impl MatchEvent {
@@ -240,7 +248,8 @@ impl MatchEvent {
             | Self::RedCard { ctx, .. }
             | Self::Injury { ctx, .. }
             | Self::Substitution { ctx, .. }
-            | Self::FullTime { ctx, .. } => ctx,
+            | Self::FullTime { ctx, .. }
+            | Self::PressureShift { ctx, .. } => ctx,
         }
     }
 
@@ -279,6 +288,7 @@ impl MatchEvent {
             Self::YellowCard { player, .. }
             | Self::RedCard { player, .. }
             | Self::Injury { player, .. } => Some(*player),
+            Self::PressureShift { player, .. } => Some(*player),
             Self::Substitution { player_off, .. } => Some(*player_off),
             Self::KickOff { .. } | Self::HighlightStart { .. } | Self::FullTime { .. } => None,
         }
@@ -300,6 +310,7 @@ impl MatchEvent {
             Self::Injury { .. } => "injury",
             Self::Substitution { .. } => "substitution",
             Self::FullTime { .. } => "full_time",
+            Self::PressureShift { .. } => "pressure_shift",
         }
     }
 }
