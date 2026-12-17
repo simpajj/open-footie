@@ -1826,6 +1826,149 @@ fn generate_name(
     candidate
 }
 
+/// Generate one naturally localized person name for a nation. Used by the
+/// living-world manager pool so AI managers follow the same naming pools as
+/// players and staff.
+pub(crate) fn localized_person_name(
+    world: &World,
+    nation_id: NationId,
+    used: &mut HashSet<String>,
+    rng: &mut SplitMix64,
+) -> String {
+    if let Some(blueprint) = blueprint_for_nation(world, nation_id) {
+        return generate_name(blueprint, used, rng);
+    }
+    let nation_index = nation_id.saturating_sub(1) as usize;
+    if let Some(blueprint) = NATION_BLUEPRINTS.get(nation_index) {
+        return generate_name(blueprint, used, rng);
+    }
+    for _ in 0..128 {
+        let first = STAFF_FIRST_NAMES[rng.range_usize(0, STAFF_FIRST_NAMES.len() - 1)];
+        let last = STAFF_LAST_NAMES[rng.range_usize(0, STAFF_LAST_NAMES.len() - 1)];
+        let name = format!("{first} {last}");
+        if used.insert(name.clone()) {
+            return name;
+        }
+    }
+    staff_name(world.seed ^ used.len() as u64)
+}
+
+/// Add 2–3 elite U19 academy prospects for a Golden Generation world event.
+///
+/// This uses its own deterministic RNG stream derived from the world seed,
+/// club, and season, so it never disturbs the main simulation stream or match
+/// results for the rest of the world.
+pub(crate) fn add_golden_generation_intake(
+    world: &mut World,
+    club_id: ClubId,
+    season_start_year: u16,
+    legacy_player_names: &mut BTreeMap<PlayerId, String>,
+) -> Vec<PlayerId> {
+    let Some(club) = world.club(club_id).cloned() else {
+        return Vec::new();
+    };
+    let nation_index = (club.nation_id.saturating_sub(1)) as usize;
+    let Some(blueprint) =
+        blueprint_for_nation(world, club.nation_id).or_else(|| NATION_BLUEPRINTS.get(nation_index))
+    else {
+        return Vec::new();
+    };
+    let seed = world
+        .seed
+        .wrapping_mul(0xD1B5_4A32_D192_ED03)
+        .wrapping_add(u64::from(club_id).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+        .wrapping_add(u64::from(season_start_year).wrapping_mul(0xBF58_476D_1CE4_E5B9))
+        ^ 0x600D_4745_4E45_5241;
+    let mut rng = SplitMix64::new(seed);
+    let mut name_rng = SplitMix64::new(seed ^ 0x4E41_4D45_5347_454E);
+    let mut legacy_rng = SplitMix64::new(seed ^ 0x4C45_4741_4359_4E41);
+    let legacy_pool = legacy_pool_for(blueprint);
+    let mut legacy_used: HashSet<String> = world
+        .players
+        .iter()
+        .filter(|player| player.nation_id == club.nation_id)
+        .map(|player| {
+            legacy_player_names
+                .get(&player.id)
+                .cloned()
+                .unwrap_or_else(|| player.name.clone())
+        })
+        .collect();
+    let mut used_names: HashSet<String> = world
+        .players
+        .iter()
+        .filter(|player| player.club_id == Some(club_id))
+        .map(|player| player.name.clone())
+        .collect();
+    let world_seed = world.seed;
+    let count = rng.range_usize(2, 3);
+    let mut next_id = world
+        .players
+        .iter()
+        .map(|player| player.id)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+    let mut added = Vec::with_capacity(count);
+    for index in 0..count {
+        let position = YOUTH_POSITIONS[(club.id as usize + index * 3 + 1) % YOUTH_POSITIONS.len()];
+        let age = rng.range_u8(17, 19);
+        let base = 4 + i16::from(club.reputation) / 4;
+        let mut attributes = base_attributes(position, base, &mut rng);
+        let archetype = PlayerArchetype::Wonderkid;
+        apply_archetype(&mut attributes, position, archetype, &mut rng);
+        let target_ability = rng.range_u16(116, 142) as u8;
+        adjust_ability(&mut attributes, position, target_ability, &mut rng);
+        let current_ability = attributes.position_ability(position);
+        let potential = rng
+            .range_u16(176, 200)
+            .max(u16::from(current_ability))
+            .min(200) as u8;
+        let name = generate_name(blueprint, &mut used_names, &mut name_rng);
+        let old_name = legacy_generate_name(legacy_pool, &mut legacy_used, &mut legacy_rng);
+        legacy_player_names.insert(next_id, old_name);
+        let wage = (u32::from(current_ability) * 7 + rng.range_u32(250, 700)).max(500);
+        let years = rng.range_u16(3, 5);
+        let contract_expires = GameDate::new(season_start_year.saturating_add(years), 6, 30)
+            .expect("golden generation contract expiry is valid");
+        world.players.push(Player {
+            id: next_id,
+            club_id: Some(club_id),
+            nation_id: club.nation_id,
+            name,
+            age,
+            position,
+            secondary_positions: crate::seeded_secondary_positions(position, age),
+            retraining_position: None,
+            retraining_progress: 0,
+            squad_number: None,
+            attributes,
+            hidden: HiddenAttributes {
+                current_ability,
+                potential: potential.max(current_ability),
+                consistency: rng.range_u8(10, 17),
+                injury_proneness: rng.range_u8(2, 9),
+            },
+            morale: rng.range_u8(13, 19),
+            form: 10,
+            fitness: 100,
+            wage,
+            contract_expires,
+            archetype: PlayerArchetype::Wonderkid,
+            squad_tier: SquadTier::Academy,
+            traits: Vec::new(),
+            release_clause: None,
+            sell_on_clause: None,
+        });
+        if let Some(player) = world.players.last_mut() {
+            player.traits = crate::personality::seed_player_traits(player, world_seed);
+        }
+        added.push(next_id);
+        next_id = next_id.saturating_add(1);
+    }
+    added
+}
+
 fn make_short_name(city: &str, hint: &str, used: &mut HashSet<String>) -> String {
     let letters: String = city
         .chars()

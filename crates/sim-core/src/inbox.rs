@@ -43,6 +43,8 @@ pub enum InboxKind {
     MatchMilestones,
     MatchdayPreview,
     PlayerDevelopment,
+    ManagerNews,
+    WorldNews,
 }
 
 /// Which screen an entity id belongs to.

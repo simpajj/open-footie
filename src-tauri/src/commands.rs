@@ -1344,6 +1344,17 @@ pub fn get_club_identity_history(
     Ok(identity_dto::identity_history_view(&state.game))
 }
 
+/// Completed Season Wrapped recaps for the managed club, oldest first.
+#[tauri::command]
+pub fn get_season_wrapped_history(
+    state: State<'_, Mutex<AppState>>,
+) -> Result<Vec<crate::living_dto::SeasonWrappedView>, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    Ok(crate::living_dto::season_wrapped_history(&state.game))
+}
+
 /// Identity match log and squad audit for the Club → Analytics tab.
 #[tauri::command]
 pub fn get_club_analytics(

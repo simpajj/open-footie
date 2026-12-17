@@ -265,7 +265,7 @@ impl Game {
                 if filter.free_agents_only && player.club_id.is_some() {
                     return false;
                 }
-                if filter.transfer_listed_only && !self.transfer_list.contains(&player.id) {
+                if filter.transfer_listed_only && !self.is_transfer_listed(player.id) {
                     return false;
                 }
                 if let Some(position) = filter.position.as_deref() {

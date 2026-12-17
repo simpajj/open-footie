@@ -1051,6 +1051,7 @@ pub struct ClubView {
     pub badge_text: Option<String>,
     pub is_user_club: bool,
     pub identity: ClubIdentitySummaryView,
+    pub manager: Option<crate::living_dto::ManagerBriefView>,
     pub records: ClubRecordsView,
     pub rivals: Vec<ClubRivalView>,
     pub players: Vec<PlayerSummaryView>,
@@ -1261,7 +1262,7 @@ fn summary_with_model(
         ability_high,
         attributes_low,
         attributes_high,
-        transfer_listed: game.transfer_list.contains(&player.id),
+        transfer_listed: game.is_transfer_listed(player.id),
         value: sim_core::player_value(player),
         wage: player.wage,
         contract_expires: player.contract_expires.to_iso(),
@@ -2305,6 +2306,9 @@ pub fn club_view(game: &Game, club_id: u32) -> Result<ClubView, String> {
         badge_text: club.badge_text.clone(),
         is_user_club: club.id == game.user_club_id,
         identity: identity_dto::club_identity_summary(game, club_id),
+        manager: game
+            .ai_manager_for_club(club_id)
+            .map(|manager| crate::living_dto::manager_brief_view(game, manager)),
         records: club_records_view(game, &game.club_records_for(club_id)),
         rivals: game
             .world

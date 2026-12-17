@@ -143,6 +143,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "transfer_mechanics",
         sql: include_str!("../migrations/0021_transfer_mechanics.sql"),
     },
+    Migration {
+        version: 22,
+        name: "living_world",
+        sql: include_str!("../migrations/0022_living_world.sql"),
+    },
 ];
 
 /// Highest schema version this build of the app understands.
@@ -401,6 +406,10 @@ mod tests {
         assert!(table_exists(&database, "club_rivalries"));
         assert!(table_exists(&database, "monthly_awards"));
         assert!(table_exists(&database, "player_attribute_baselines"));
+        assert!(table_exists(&database, "ai_managers"));
+        assert!(table_exists(&database, "manager_head_to_head"));
+        assert!(table_exists(&database, "world_event_history"));
+        assert!(table_exists(&database, "season_wrapped_summaries"));
 
         let history: i64 = database
             .connection()
