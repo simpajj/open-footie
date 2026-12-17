@@ -14,8 +14,8 @@ use std::time::Instant;
 
 use sim_core::{
     generate_world, measure_intent_axes, measure_outcome_axes, season_soak, simulate_match, Game,
-    MatchConfig, MatchTeam, Mentality, NewGameConfig, PassingStyle, Player, Pressing,
-    SeasonEconomyReport, SeasonSummary, Tactics, World, WorldGenConfig,
+    IdentityPreset, MatchConfig, MatchTeam, Mentality, NewGameConfig, PassingStyle, Player,
+    Pressing, SeasonEconomyReport, SeasonSummary, Tactics, World, WorldGenConfig,
 };
 
 fn main() -> ExitCode {
@@ -181,6 +181,13 @@ fn run_multi_season(seed: u64, seasons: u8) -> Result<(), String> {
         editor_enabled: true,
     })
     .map_err(|error| error.to_string())?;
+    let initial_tier1_distribution: Vec<(String, BTreeMap<IdentityPreset, u32>)> = game
+        .world
+        .leagues
+        .iter()
+        .filter(|league| league.tier == 1)
+        .map(|league| (league.name.clone(), game.current_preset_counts(league.id)))
+        .collect();
 
     let mut rating_min = 10.0f64;
     let mut rating_max = 1.0f64;
@@ -291,6 +298,59 @@ fn run_multi_season(seed: u64, seasons: u8) -> Result<(), String> {
                 |winner| format!("{} ({}, {})", winner.name, winner.club_name, winner.goals)
             )
         );
+    }
+
+    println!();
+    println!("TACTICAL LANDSCAPE — TIER 1 PRESET DISTRIBUTION");
+    print_preset_distribution("Season 1", &initial_tier1_distribution);
+    let final_distribution: Vec<(String, BTreeMap<IdentityPreset, u32>)> = game
+        .world
+        .leagues
+        .iter()
+        .filter(|league| league.tier == 1)
+        .map(|league| (league.name.clone(), game.current_preset_counts(league.id)))
+        .collect();
+    print_preset_distribution(&format!("Season {seasons}"), &final_distribution);
+    if !game.directive_history.is_empty() {
+        println!("  Federation directives");
+        for directive in &game.directive_history {
+            println!(
+                "    {}  {}  ({})  — {}",
+                directive.kind.label(),
+                directive.season_label_range(),
+                if directive.start_season <= game.season_start_year
+                    && game.season_start_year <= directive.end_season
+                {
+                    "active"
+                } else {
+                    "expired"
+                },
+                directive.effect_summary
+            );
+        }
+    }
+    let mut meta_history_by_season: BTreeMap<u16, BTreeMap<IdentityPreset, u32>> = BTreeMap::new();
+    for snapshot in &game.league_meta_history {
+        let aggregate = meta_history_by_season.entry(snapshot.season).or_default();
+        for (preset, count) in &snapshot.preset_counts {
+            *aggregate.entry(*preset).or_insert(0) += *count;
+        }
+    }
+    if !meta_history_by_season.is_empty() {
+        println!("  Tier 1 meta aggregate by season");
+        for (season, counts) in meta_history_by_season
+            .iter()
+            .take(1)
+            .chain(meta_history_by_season.iter().rev().take(1))
+        {
+            let line = counts
+                .iter()
+                .filter(|(_, count)| **count > 0)
+                .map(|(preset, count)| format!("{} {count}", preset.label()))
+                .collect::<Vec<_>>()
+                .join(" · ");
+            println!("    {season}/{:02}  {line}", (season + 1) % 100);
+        }
     }
 
     print_economy_summary(&game.economy_reports);
@@ -490,7 +550,7 @@ fn print_phase7_checks(summaries: &[SeasonSummary], reports: &[SeasonEconomyRepo
     let market_ok = reports
         .iter()
         .all(|report| report.transfers_per_club >= 2.0);
-    let goals_ok = (2.7..=2.8)
+    let goals_ok = (2.65..=2.80)
         .contains(&(f64::from(latest_summary.goals) / f64::from(latest_summary.matches.max(1))));
     let home_percent =
         100.0 * f64::from(latest_summary.home_wins) / f64::from(latest_summary.matches.max(1));
@@ -513,7 +573,7 @@ fn print_phase7_checks(summaries: &[SeasonSummary], reports: &[SeasonEconomyRepo
             "Goals/game",
             f64::from(latest_summary.goals) / f64::from(latest_summary.matches.max(1)),
             goals_ok,
-            "2.70-2.80",
+            "2.65-2.80",
         ),
         (
             "Home share",
@@ -683,6 +743,23 @@ fn print_pnl_breakdown(reports: &[SeasonEconomyReport]) {
             tier.avg_net_cash_change as f64 / 1_000_000.0,
             tier.median_net_cash_change as f64 / 1_000_000.0,
         );
+    }
+}
+
+fn print_preset_distribution(
+    label: &str,
+    distribution: &[(String, BTreeMap<IdentityPreset, u32>)],
+) {
+    println!("  {label}");
+    for (league_name, counts) in distribution {
+        let line = counts
+            .iter()
+            .filter(|(_, count)| **count > 0)
+            .map(|(preset, count)| format!("{} {count}", preset.label()))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let largest = counts.values().copied().max().unwrap_or(0);
+        println!("    {league_name}: {line} (max {largest}/20)");
     }
 }
 

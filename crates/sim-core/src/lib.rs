@@ -24,6 +24,7 @@ pub mod club_memory;
 pub mod cup;
 pub mod editor;
 pub mod familiarity;
+pub mod federation;
 pub mod finance;
 pub mod generator;
 pub mod identity;
@@ -42,6 +43,7 @@ pub mod season_wrapped;
 pub mod stats;
 pub mod storyline;
 pub mod synergy;
+pub mod tactical_contagion;
 pub mod visual;
 pub mod world;
 pub mod world_events;
@@ -80,6 +82,10 @@ pub use familiarity::{
     ADJACENT_MULTIPLIER, GOALKEEPER_MISMATCH_MULTIPLIER, NATURAL_MULTIPLIER, SECONDARY_MULTIPLIER,
     UNFAMILIAR_MULTIPLIER,
 };
+pub use federation::{
+    FederationDirective, FederationDirectiveKind, DIRECTIVE_DURATION_SEASONS,
+    FIRST_DIRECTIVE_SEASON_OFFSET, MAX_DIRECTIVE_START_GAP, MIN_DIRECTIVE_START_GAP,
+};
 pub use finance::{
     annual_broadcast, annual_commercial_baseline, annual_operations, attendance_for_fixture,
     backfill_legacy_ledgers, backfill_world_fanbases, base_ticket_price,
@@ -98,8 +104,9 @@ pub use generator::{
     DIVISIONS_PER_NATION, FREE_AGENTS, NATIONS, PLAYERS_PER_CLUB,
 };
 pub use identity::{
-    ai_tactics_for_identity, build_identity_verdict, build_match_identity_pulse, combine_alignment,
-    default_formation_for_club, ensure_world_identities, ethos_alignment, evaluate_identity_fit,
+    ai_tactics_for_identity, balance_world_identity_diversity, build_identity_verdict,
+    build_match_identity_pulse, combine_alignment, default_formation_for_club,
+    ensure_world_identities, ethos_alignment, evaluate_identity_fit,
     evaluate_identity_fit_with_baseline, identity_fit_profile, identity_fit_score,
     identity_fit_score_with_baseline, identity_fit_tactical_score, identity_fit_tier,
     identity_fit_tier_with_baseline, marking_fit_penalty, measure_intent_axes, measure_match_axes,
@@ -186,6 +193,10 @@ pub use storyline::{
 pub use synergy::{
     best_synergy_multiplier, canonical_pair, evaluate_lineup_synergies, pair_starts_for,
     pair_starts_subset, record_pair_starts, LineupSynergy, PairKey, SynergyKind, SynergyTier,
+};
+pub use tactical_contagion::{
+    counter_presets_for, LeagueMetaSnapshot, LeagueTacticalShift, TacticalShiftKind,
+    MAX_SHIFTS_PER_LEAGUE_PER_SUMMER, PRESET_DIVERSITY_CEILING_PERCENT,
 };
 pub use visual::{
     contrast_ratio, derive_club_visual_identity, derive_club_visual_identity_with_name,

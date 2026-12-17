@@ -61,6 +61,8 @@ const KIND_LABEL: Record<InboxItem["kind"], string> = {
   world_news: "World",
   iconic_number: "Heritage",
   job_offer: "Job offer",
+  tactical_trend: "Tactical trend",
+  federation_directive: "Federation",
 };
 
 const KIND_TONE: Record<InboxItem["kind"], "neutral" | "emerald" | "amber" | "red" | "sky" | "orange"> = {
@@ -89,6 +91,8 @@ const KIND_TONE: Record<InboxItem["kind"], "neutral" | "emerald" | "amber" | "re
   world_news: "orange",
   iconic_number: "amber",
   job_offer: "amber",
+  tactical_trend: "sky",
+  federation_directive: "amber",
 };
 
 function categoryOf(kind: InboxItem["kind"]): Category {
@@ -129,6 +133,8 @@ function categoryOf(kind: InboxItem["kind"]): Category {
     case "world_news":
     case "iconic_number":
     case "job_offer":
+    case "tactical_trend":
+    case "federation_directive":
       return "board";
   }
 }

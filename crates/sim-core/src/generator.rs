@@ -310,6 +310,7 @@ pub(crate) fn generate_world_with_legacy_names(
         rivalries: Vec::new(),
     };
     seed_world_support_with_legacy_names(&mut world, Some(&mut legacy_player_names));
+    crate::identity::balance_world_identity_diversity(&mut world);
     (world, legacy_player_names)
 }
 

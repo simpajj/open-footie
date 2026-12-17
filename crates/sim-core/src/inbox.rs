@@ -47,6 +47,8 @@ pub enum InboxKind {
     WorldNews,
     IconicNumber,
     JobOffer,
+    TacticalTrend,
+    FederationDirective,
 }
 
 /// Which screen an entity id belongs to.
