@@ -14,6 +14,8 @@ use std::fmt;
 
 mod commentary;
 mod event;
+mod pressure;
+mod problems;
 mod sim;
 mod soak;
 mod tactics;
@@ -25,6 +27,8 @@ pub use event::{
     CardReason, EventContext, InjurySeverity, MatchEvent, MatchReport, MatchStats, Score,
     ShootoutKick, ShootoutResult, StatTag, TeamMatchStats, TeamSide,
 };
+pub use pressure::{PressureState, PressureTrigger};
+pub use problems::{PitchProblem, PitchProblemKind, PitchProblemSeverity};
 pub use sim::{simulate_match, MatchConfig, MatchPlayerState, MatchSession};
 pub use soak::{
     season_soak, PositionalGoalShare, ScorerTally, SeasonSoakReport, ShotRoleShare,
