@@ -335,6 +335,11 @@ export function CasinoLiveScreen({
     });
   };
 
+  const feed = useMemo(
+    () => casinoVisibleEvents(live?.events ?? []).slice(0, 120),
+    [live?.events],
+  );
+
   if (loading && !live) {
     return (
       <div className="mx-auto w-full max-w-[1000px] p-4">
@@ -367,7 +372,6 @@ export function CasinoLiveScreen({
   const latestLine = latestEvent
     ? casinoCommentaryFor(latestEvent, live.home, live.away)
     : null;
-  const feed = useMemo(() => casinoVisibleEvents(live.events).slice(0, 120), [live.events]);
   const liveChips = (casino?.chips ?? 0) + (casino?.chipsEarnedLive ?? 0);
   const combo = casino?.combo ?? 1;
   const clock = clockState(live);
