@@ -101,6 +101,9 @@ pub struct PackNation {
     /// Short code, unique within this file. Exported as lowercase slug.
     pub code: String,
     pub reputation: i64,
+    /// Optional regen quality; older v1 packs omit it and backfill from rep.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regen_quality: Option<i64>,
 }
 
 /// `leagues.json` entry.
@@ -170,6 +173,10 @@ pub struct PackClub {
     pub captain_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vice_captain_id: Option<String>,
+    /// Optional asymmetric club charter. Older v1 packs omit it and receive a
+    /// deterministic charter backfill on import.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charter: Option<String>,
 }
 
 /// Optional club identity fields on the v1 wire format.

@@ -122,6 +122,7 @@ impl Database {
         self.sync_game_transfer_mechanics_rows(summary.id, game)?;
         self.sync_game_living_world_rows(summary.id, game)?;
         self.sync_game_tactical_meta_rows(summary.id, game)?;
+        self.sync_game_dynamism_rows(summary.id, game)?;
         Ok(summary)
     }
 
@@ -710,8 +711,8 @@ impl Database {
         {
             let mut insert = connection.prepare(
                 "INSERT INTO world_event_history (
-                     owner_kind, owner_id, event_index, season, kind, club_id
-                 ) VALUES ('save', ?1, ?2, ?3, ?4, ?5)",
+                     owner_kind, owner_id, event_index, season, kind, club_id, nation_id
+                 ) VALUES ('save', ?1, ?2, ?3, ?4, ?5, ?6)",
             )?;
             for (index, record) in game.world_event_history.iter().enumerate() {
                 insert.execute(params![
@@ -719,7 +720,8 @@ impl Database {
                     index as i64,
                     i64::from(record.season),
                     record.kind.code(),
-                    i64::from(record.club_id)
+                    i64::from(record.club_id),
+                    record.nation_id.map(i64::from)
                 ])?;
             }
         }
@@ -811,6 +813,112 @@ impl Database {
                     &offer.narrative,
                     offer.former_club_id.map(i64::from)
                 ])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Mirror three-year board chapters, club charters, nation coefficients,
+    /// and dynamic nation state into SQLite.
+    fn sync_game_dynamism_rows(&self, save_id: i64, game: &Game) -> Result<(), DbError> {
+        let connection = self.connection();
+        for table in [
+            "board_chapters",
+            "nation_coefficients",
+            "nation_dynamics",
+            "club_charters",
+        ] {
+            connection.execute(
+                &format!("DELETE FROM {table} WHERE owner_kind = 'save' AND owner_id = ?1"),
+                [save_id],
+            )?;
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO board_chapters (
+                     owner_kind, owner_id, record_kind, record_index, kind, title,
+                     start_season, end_season, target_summary, progress_pct,
+                     reward_summary, completed
+                 ) VALUES ('save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            )?;
+            if let Some(chapter) = &game.active_chapter {
+                insert.execute(params![
+                    save_id,
+                    "active",
+                    0i64,
+                    chapter.kind.code(),
+                    &chapter.title,
+                    i64::from(chapter.start_season),
+                    i64::from(chapter.end_season),
+                    &chapter.target_summary,
+                    i64::from(chapter.progress_pct),
+                    &chapter.reward_summary,
+                    0i64
+                ])?;
+            }
+            for (index, record) in game.completed_chapters.iter().enumerate() {
+                insert.execute(params![
+                    save_id,
+                    "completed",
+                    index as i64,
+                    record.kind.code(),
+                    &record.title,
+                    i64::from(record.start_season),
+                    i64::from(record.end_season),
+                    &record.target_summary,
+                    i64::from(record.progress_pct),
+                    &record.reward_summary,
+                    i64::from(record.completed)
+                ])?;
+            }
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO nation_coefficients (
+                     owner_kind, owner_id, season, nation_id, points
+                 ) VALUES ('save', ?1, ?2, ?3, ?4)",
+            )?;
+            for record in &game.nation_coefficients {
+                insert.execute(params![
+                    save_id,
+                    i64::from(record.season),
+                    i64::from(record.nation_id),
+                    record.points
+                ])?;
+            }
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO nation_dynamics (
+                     owner_kind, owner_id, nation_id, rank, previous_rank,
+                     reputation, regen_quality, broadcast_multiplier_bp
+                 ) VALUES ('save', ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?;
+            for (nation_id, state) in &game.nation_dynamics {
+                let nation = game.world.nation(*nation_id);
+                let reputation = nation.map_or(state.baseline_reputation, |n| n.reputation);
+                let regen = nation.map_or(state.baseline_regen_quality, |n| n.regen_quality);
+                insert.execute(params![
+                    save_id,
+                    i64::from(*nation_id),
+                    i64::from(state.rank.max(1)),
+                    i64::from(state.previous_rank.max(1)),
+                    i64::from(reputation),
+                    i64::from(regen.max(1)),
+                    i64::from(state.broadcast_multiplier_bp)
+                ])?;
+            }
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO club_charters (
+                     owner_kind, owner_id, club_id, charter
+                 ) VALUES ('save', ?1, ?2, ?3)",
+            )?;
+            for club in &game.world.clubs {
+                if let Some(charter) = club.charter {
+                    insert.execute(params![save_id, i64::from(club.id), charter.code()])?;
+                }
             }
         }
         Ok(())
@@ -1126,6 +1234,7 @@ impl Database {
         self.sync_game_transfer_mechanics_rows(save_id, &game)?;
         self.sync_game_living_world_rows(save_id, &game)?;
         self.sync_game_tactical_meta_rows(save_id, &game)?;
+        self.sync_game_dynamism_rows(save_id, &game)?;
         let mut summary = self.save_summary(save_id)?;
         if !summary.editor_enabled {
             game.editor_enabled = false;

@@ -19,7 +19,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub mod analytics;
 pub mod attributes;
+pub mod board_chapter;
 pub mod career;
+pub mod charter;
 pub mod club_memory;
 pub mod cup;
 pub mod editor;
@@ -46,6 +48,7 @@ pub mod synergy;
 pub mod tactical_contagion;
 pub mod visual;
 pub mod world;
+pub mod world_dynamics;
 pub mod world_events;
 
 pub use analytics::{
@@ -57,12 +60,26 @@ pub use analytics::{
 pub use attributes::{
     AttributeDeltas, Attributes, HiddenAttributes, PlayerArchetype, Position, PositionGroup,
 };
+pub use board_chapter::{
+    board_chapter_preview, BoardChapter, BoardChapterKind, BoardChapterPreview, BoardChapterRecord,
+    BoardConfidence, ChapterTrackers, BOARD_CHAPTER_SEASONS, CHAPTER_COMPLETION_CONFIDENCE_BONUS,
+    CHAPTER_COMPLETION_REPUTATION_BONUS, IDENTITY_PIVOT_REQUIRED_SEASONS,
+    IDENTITY_PIVOT_TARGET_ALIGNMENT, SQUAD_REFRESH_MAX_XI_AGE, SQUAD_REFRESH_REQUIRED_SEASONS,
+    STADIUM_FUNDING_DISCOUNT_PERCENT, YOUTH_TRANSITION_MIN_STARTERS,
+    YOUTH_TRANSITION_TARGET_PERCENT,
+};
 pub use career::{
     AdvanceReport, CareerError, DayReport, Game, InjuryStatus, LiveMatchSetup, MatchDetail,
     MatchIdentityPulsePair, MatchKeyEventRecord, MatchSummary, MatchTeamDetail, NewGameConfig,
     PlayerKnowledge, ScoutAssignment, SeasonSummary, StopReason, TransferNegotiation,
     TransferNegotiationStatus, TransferOffer, TransferTerms, CAREER_FORMAT_VERSION,
     MAX_DAYS_PER_CONTINUE,
+};
+pub use charter::{
+    attendance_fill_bonus, backfill_nation_regen_quality, board_expectation_cap,
+    commercial_draw_multiplier, effective_youth_level, home_morale_dip_multiplier,
+    seed_world_charters, signing_nationality_allowed, u21_development_multiplier,
+    youth_intake_quality_multiplier, ClubCharter, ACADEMY_FACTORY_SALE_THRESHOLD,
 };
 pub use club_memory::{
     detect_player_milestones, ensure_world_rivalries, goal_milestone_notes, match_stakes,
@@ -207,6 +224,13 @@ pub use world::{
     Club, ClubColors, ClubId, ClubRivalry, Color, CupStage, Fixture, FixtureCompetition, FixtureId,
     IconicNumberRecord, League, LeagueId, MatchResult, Nation, NationId, Player, PlayerId,
     RivalryKind, SellOnClause, Stadium, World, WorldError, WorldPack, WORLD_FORMAT_VERSION,
+};
+pub use world_dynamics::{
+    compute_nation_coefficients, nation_regen_quality_multiplier, NationCoefficientHistory,
+    NationCoefficientRow, NationDynamicsSnapshot, NationDynamicsState, BROADCAST_BOOM_MULTIPLIER,
+    ECONOMIC_WEATHER_COOLDOWN_SEASONS, ECONOMIC_WEATHER_DURATION_SEASONS,
+    MAX_BROADCAST_MULTIPLIER_BP, MAX_NATION_DYNAMIC_SHIFT, MIN_BROADCAST_MULTIPLIER_BP,
+    NATION_COEFFICIENT_WINDOW, TRANSFER_CREDIT_CRUNCH_MULTIPLIER,
 };
 pub use world_events::{WorldEventKind, WorldEventRecord, WORLD_EVENT_MAX_PER_SEASON};
 

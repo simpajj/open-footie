@@ -1073,6 +1073,8 @@ pub fn finance_summary(game: &Game, club: &Club) -> ClubFinanceSummaryView {
         projected_expenditure,
         ticket_pricing: snapshot.ticket_pricing.code().to_string(),
         ticket_policy_hint: snapshot.ticket_pricing.hint().to_string(),
+        ticket_policy_lock_reason: (club.charter == Some(sim_core::ClubCharter::FanOwned))
+            .then(|| "Fan Owned clubs are locked to Low or Standard ticket pricing.".to_string()),
         sponsor_contract: SponsorContractView {
             kind: snapshot.sponsor_contract.kind.code().to_string(),
             label: snapshot.sponsor_contract.kind.label().to_string(),

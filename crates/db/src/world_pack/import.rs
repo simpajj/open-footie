@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use serde::de::DeserializeOwned;
 use sim_core::{
     berger_schedule_seeded, derive_club_visual_identity_with_name, schedule_seed, Attributes,
-    BadgeMotif, BadgePattern, BadgeShape, Club, ClubColors, ClubIdentity, Color, Fixture, GameDate,
-    HiddenAttributes, IdentityPreset, KitPattern, League, Nation, Player, PlayerArchetype,
-    SquadEthos, Stadium, TacticalAxes, World,
+    BadgeMotif, BadgePattern, BadgeShape, Club, ClubCharter, ClubColors, ClubIdentity, Color,
+    Fixture, GameDate, HiddenAttributes, IdentityPreset, KitPattern, League, Nation, Player,
+    PlayerArchetype, SquadEthos, Stadium, TacticalAxes, World,
 };
 
 use super::derive::{default_hidden_attributes, default_wage, fill_minimum_squads};
@@ -222,6 +222,10 @@ fn build_world(pack: &WorldPackFiles) -> Result<PreparedWorld, WorldPackError> {
                 name: nation.name.clone(),
                 code: nation.code.clone(),
                 reputation: checked_u8(nation.reputation, "nation reputation")?,
+                regen_quality: match nation.regen_quality {
+                    Some(value) => checked_u8(value, "nation regen quality")?,
+                    None => 0,
+                },
             })
         })
         .collect::<Result<Vec<_>, WorldPackError>>()?;
@@ -376,6 +380,15 @@ fn build_world(pack: &WorldPackFiles) -> Result<PreparedWorld, WorldPackError> {
                     .map(|slug| lookup(&player_ids, slug, "player"))
                     .transpose()?,
                 iconic_numbers: Vec::new(),
+                charter: match club.charter.as_deref() {
+                    Some(code) => Some(ClubCharter::from_code(code).ok_or_else(|| {
+                        WorldPackError::InvalidPack(format!(
+                            "club '{}' has unknown charter '{code}'",
+                            club.id
+                        ))
+                    })?),
+                    None => None,
+                },
             })
         })
         .collect::<Result<Vec<_>, WorldPackError>>()?;

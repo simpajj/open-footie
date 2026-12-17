@@ -471,8 +471,26 @@ pub fn annual_commercial_baseline(world: &World, club: &Club) -> i64 {
     };
     let star_factor = club_star_draw_factor(world, club.id);
     let reputation = i64::from(club.reputation.max(1));
-    let raw = (reputation * reputation) as f64 * 18_000.0 * tier_factor * star_factor;
+    let charter_multiplier = crate::charter::commercial_draw_multiplier(club);
+    let raw = (reputation * reputation) as f64
+        * 18_000.0
+        * tier_factor
+        * star_factor
+        * charter_multiplier;
     (raw.round() as i64).max(120_000)
+}
+
+/// Compact money copy for chapter summaries and notifications.
+pub fn compact_money_for_copy(amount: i64) -> String {
+    let abs = amount.abs();
+    let sign = if amount < 0 { "-" } else { "" };
+    if abs >= 1_000_000 {
+        format!("{sign}£{:.1}M", abs as f64 / 1_000_000.0)
+    } else if abs >= 1_000 {
+        format!("{sign}£{}K", abs / 1_000)
+    } else {
+        format!("{sign}£{abs}")
+    }
 }
 
 pub fn annual_broadcast(club: &Club, tier: u8) -> i64 {
@@ -482,6 +500,15 @@ pub fn annual_broadcast(club: &Club, tier: u8) -> i64 {
     } else {
         4_500_000 + reputation * 100_000
     }
+}
+
+/// Apply a nation coefficient and/or Economic Weather multiplier to broadcast.
+pub fn scaled_annual_broadcast(club: &Club, tier: u8, multiplier: f64) -> i64 {
+    let base = annual_broadcast(club, tier);
+    if !multiplier.is_finite() {
+        return base;
+    }
+    (base as f64 * multiplier.clamp(0.5, 1.5)).round() as i64
 }
 
 pub fn annual_operations(club: &Club) -> i64 {
@@ -667,7 +694,9 @@ pub fn match_attendance_for_fixture(
     let form_factor =
         form_position_attendance_multiplier(effective_fan_loyalty(home), context.performance);
     let stakes_factor = context.stakes_multiplier.clamp(1.0, 1.30);
-    let policy_attendance = capacity_f * f64::from(context.policy.fill_delta()) / 100.0;
+    let charter_fill = crate::charter::attendance_fill_bonus(home);
+    let policy_attendance =
+        capacity_f * f64::from(context.policy.fill_delta() + charter_fill) / 100.0;
     let hash = (u64::from(fixture_id)).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56;
     let jitter_pp = (hash % 9) as f64 - 4.0;
     let jitter_attendance = capacity_f * jitter_pp / 100.0;
@@ -916,7 +945,8 @@ pub fn expected_ticket_projection(
     let tier = infer_tier_for_attendance(club);
     let capacity = f64::from(club.stadium.capacity);
     let expected_attendance = (f64::from(effective_fanbase_size(club, tier))
-        + capacity * f64::from(policy.fill_delta()) / 100.0)
+        + capacity * f64::from(policy.fill_delta() + crate::charter::attendance_fill_bonus(club))
+            / 100.0)
         .round()
         .clamp(0.0, capacity) as u32;
     let ticket = ticket_price(club, policy);
@@ -981,8 +1011,15 @@ pub fn club_finance_snapshot(game: &Game, club_id: ClubId) -> Option<ClubFinance
         TicketPricingPolicy::Standard
     };
     let contract = effective_sponsor_contract(game, club);
-    let commercial_baseline = annual_commercial_baseline(&game.world, club);
-    let broadcast = annual_broadcast(club, tier);
+    let chapter_commercial_multiplier = if club_id == game.user_club_id {
+        1.0 + f64::from(game.chapter_commercial_bonus_pct) / 100.0
+    } else {
+        1.0
+    };
+    let commercial_baseline = (annual_commercial_baseline(&game.world, club) as f64
+        * chapter_commercial_multiplier)
+        .round() as i64;
+    let broadcast = game.effective_annual_broadcast(club, tier);
     let operations = annual_operations(club);
     let matchday_cost = matchday_cost_per_match(club);
 
@@ -1583,6 +1620,7 @@ mod tests {
             captain_id: None,
             vice_captain_id: None,
             iconic_numbers: Vec::new(),
+            charter: None,
         };
         let away = crate::Club {
             id: 2,
@@ -1719,7 +1757,7 @@ mod tests {
         full.fanbase_size = 100_000;
         assert!(match_attendance_for_fixture(&full, &away, 7, good) <= full.stadium.capacity);
 
-        let (neutral_gate) = match_gate_income_for_fixture(&home, &away, 7, neutral).1;
+        let neutral_gate = match_gate_income_for_fixture(&home, &away, 7, neutral).1;
         let good_gate = match_gate_income_for_fixture(&home, &away, 7, good).1;
         let poor_gate = match_gate_income_for_fixture(&home, &away, 7, poor).1;
         let stakes_gate = match_gate_income_for_fixture(&home, &away, 7, stakes).1;

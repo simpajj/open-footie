@@ -384,8 +384,11 @@ pub fn club_operations(game: &Game, club_id: ClubId) -> Result<ClubOperationsVie
 
     let mut cards = Vec::with_capacity(3);
     for track in FacilityTrack::ALL {
-        let (next_level, added_seats, cost, duration_days) =
-            facility_upgrade_preview(&facilities, club.reputation, club.stadium.capacity, track);
+        let (next_level, added_seats, cost, duration_days) = game
+            .facility_upgrade_preview_for(club_id, track)
+            .unwrap_or_else(|| {
+                facility_upgrade_preview(&facilities, club.reputation, club.stadium.capacity, track)
+            });
         let level = match track {
             FacilityTrack::TrainingGround => facilities.training_level,
             FacilityTrack::YouthAcademy => facilities.youth_level,
