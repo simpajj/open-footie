@@ -16,10 +16,8 @@ const TABS: Array<{ value: Tab; label: string }> = [
 ];
 
 export function CasinoHubScreen({
-  onBackToTitle,
   onOpenRun,
 }: {
-  onBackToTitle: () => void;
   onOpenRun: (view: CasinoRunView) => void;
 }) {
   const [hub, setHub] = useState<CasinoHubView | null>(null);
@@ -84,7 +82,9 @@ export function CasinoHubScreen({
     setBusy("start");
     setError(null);
     try {
-      const seed = (Date.now() ^ Math.floor(Math.random() * 1_000_000)) % 1_000_000_000;
+      const seed =
+        ((Date.now() % 1_000_000_000) + Math.floor(Math.random() * 1_000_000)) %
+        1_000_000_000;
       const view = await commands.casinoStartRun(selectedArchetype, seed);
       onOpenRun(view);
     } catch (cause) {
@@ -138,13 +138,6 @@ export function CasinoHubScreen({
           <span className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-ink-850 px-2.5 text-[12px] text-muted">
             🏆 Challenges <span className="font-semibold text-paper">{hub.completedChallenges}/{hub.challengeTotal}</span>
           </span>
-          <button
-            type="button"
-            onClick={onBackToTitle}
-            className="h-8 rounded-lg border border-line bg-ink-850 px-3 text-[12px] font-semibold text-muted hover:bg-ink-800 hover:text-paper"
-          >
-            ← Title
-          </button>
         </div>
       </header>
 

@@ -144,10 +144,10 @@ export function TitleScreen({
                       </span>
                     ) : null}
                   </span>
-                  <span className="mt-0.5 block truncate text-[12px] text-muted">
+                  <span className="mt-0.5 block text-[12px] leading-snug text-muted">
                     {casinoRun
                       ? `${casinoRun.archetypeIcon} ${casinoRun.archetypeName} · ${casinoRun.matchLabel} · ♥${casinoRun.hearts} · 🪙 ${casinoRun.chips.toLocaleString()}${casinoRun.phase === "post_match" ? " · Shop open" : ""}`
-                      : "24 Perks · 8 Evolutions · 12 Challenges · Boss Fixtures · Endless Mode"}
+                      : "24 Perks · 8 Evolutions · Boss Fixtures · Endless Mode"}
                   </span>
                 </span>
                 <ArrowRightIcon

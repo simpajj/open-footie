@@ -708,16 +708,13 @@ export default function App() {
               onClick={() => reset({ kind: "title" })}
               className="h-8 rounded-md border border-line bg-ink-850 px-3 text-[12px] font-semibold text-muted hover:text-paper"
             >
-              Title
+              ← Back to Title
             </button>
           </div>
         </header>
         <main className="min-h-0 min-w-0 flex-1 overflow-hidden">
           {route.kind === "casino_hub" ? (
-            <CasinoHubScreen
-              onBackToTitle={() => reset({ kind: "title" })}
-              onOpenRun={openCasinoView}
-            />
+            <CasinoHubScreen onOpenRun={openCasinoView} />
           ) : null}
           {route.kind === "casino_pre_match" ? (
             <CasinoPreMatchScreen
