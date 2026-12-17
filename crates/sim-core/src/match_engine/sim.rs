@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::attributes::{Attributes, Position, PositionGroup};
+use crate::federation::FederationDirectiveKind;
 use crate::personality::{hot_head_active, PlayerTrait};
 use crate::rng::SplitMix64;
 use crate::synergy::{
@@ -47,6 +48,9 @@ pub struct MatchConfig {
     /// Derby, six-pointer, or cup knockout: activates Big Game Player and
     /// Hot Head context modifiers.
     pub high_stakes: bool,
+    /// Optional federation directive applied symmetrically to both sides.
+    /// `None` preserves the standard rule set and single-match determinism.
+    pub directive: Option<FederationDirectiveKind>,
 }
 
 impl MatchConfig {
@@ -57,6 +61,7 @@ impl MatchConfig {
             away,
             knockout: false,
             high_stakes: false,
+            directive: None,
         }
     }
 
@@ -67,6 +72,11 @@ impl MatchConfig {
 
     pub fn with_high_stakes(mut self, high_stakes: bool) -> Self {
         self.high_stakes = high_stakes;
+        self
+    }
+
+    pub fn with_directive(mut self, directive: Option<FederationDirectiveKind>) -> Self {
+        self.directive = directive;
         self
     }
 }
@@ -138,6 +148,7 @@ impl MatchSession {
             finished: false,
             knockout: config.knockout,
             high_stakes: config.high_stakes,
+            directive: config.directive,
             extra_time: false,
             shootout: None,
             highlight_open: false,
@@ -378,6 +389,7 @@ struct MatchCore {
     finished: bool,
     knockout: bool,
     high_stakes: bool,
+    directive: Option<FederationDirectiveKind>,
     extra_time: bool,
     shootout: Option<ShootoutResult>,
     highlight_open: bool,
@@ -1137,6 +1149,7 @@ impl MatchCore {
                 highlight_open,
                 counter_active,
                 self.high_stakes,
+                self.directive,
             ),
             TeamSide::Away => resolve_pass(
                 &mut self.rng,
@@ -1148,6 +1161,7 @@ impl MatchCore {
                 highlight_open,
                 counter_active,
                 self.high_stakes,
+                self.directive,
             ),
         };
 
@@ -1210,6 +1224,7 @@ impl MatchCore {
                 highlight_open,
                 counter_active,
                 self.high_stakes,
+                self.directive,
             ),
             TeamSide::Away => resolve_dribble(
                 &mut self.rng,
@@ -1221,6 +1236,7 @@ impl MatchCore {
                 highlight_open,
                 counter_active,
                 self.high_stakes,
+                self.directive,
             ),
         };
 
@@ -1292,6 +1308,7 @@ impl MatchCore {
                 self.away_day,
                 counter_active,
                 broken_marking,
+                self.directive,
             ),
             TeamSide::Away => resolve_shot(
                 &mut self.rng,
@@ -1307,6 +1324,7 @@ impl MatchCore {
                 self.home_day,
                 counter_active,
                 broken_marking,
+                self.directive,
             ),
         };
         self.broken_marking = None;
@@ -1519,9 +1537,14 @@ impl MatchCore {
 
     fn drain_stamina(&mut self, side: TeamSide) {
         let possession = self.possession == side;
+        let directive = self.directive;
         match side {
-            TeamSide::Home => self.home.drain_stamina(&mut self.rng, possession),
-            TeamSide::Away => self.away.drain_stamina(&mut self.rng, possession),
+            TeamSide::Home => self
+                .home
+                .drain_stamina(&mut self.rng, possession, directive),
+            TeamSide::Away => self
+                .away
+                .drain_stamina(&mut self.rng, possession, directive),
         }
     }
 
@@ -2024,6 +2047,7 @@ fn resolve_pass(
     highlight_open: bool,
     counter_active: bool,
     high_stakes: bool,
+    directive: Option<FederationDirectiveKind>,
 ) -> PassResult {
     let style = team.tactics.passing;
     let mentality = team.tactics.mentality;
@@ -2099,6 +2123,9 @@ fn resolve_pass(
         + (own_stamina - 0.80) * 0.08;
     if style.is_direct() && target_is_forward {
         completion += 0.020 + 0.025 * target_strength;
+        if let Some(kind) = directive {
+            completion += kind.direct_target_strength_bonus(target_strength);
+        }
     }
     if style.is_direct() {
         let jump = new_progress.saturating_sub(progress);
@@ -2167,18 +2194,20 @@ fn resolve_pass(
             opponent_pressing.is_high(),
             opponent_marking == Marking::ManMarking,
         );
+        let directive_foul = directive.map_or(1.0, |kind| kind.foul_multiplier(opponent.tactics));
         let foul_chance = 0.14
             * opponent_pressing.foul_bias()
             * opponent_marking.foul_bias()
             * marking_stretch
             * (1.20 - defender_decisions * 0.40)
             * defender_foul_risk
-            * if hot_head { 1.10 } else { 1.0 };
+            * if hot_head { 1.10 } else { 1.0 }
+            * directive_foul;
         if rng.chance_f32(foul_chance) {
             foul = true;
             tags.push(StatTag::Foul);
             opponent.stats.fouls += 1;
-            card = roll_card(rng, opponent, defender_index, hot_head);
+            card = roll_card(rng, opponent, defender_index, hot_head, directive);
             interceptor = Some(defender_id);
         } else {
             opponent.stats.interceptions += 1;
@@ -2226,6 +2255,7 @@ fn resolve_dribble(
     highlight_open: bool,
     counter_active: bool,
     high_stakes: bool,
+    directive: Option<FederationDirectiveKind>,
 ) -> DribbleResult {
     let dribbler_index =
         carrier_index(team, carrier).unwrap_or_else(|| select_actor(rng, team, progress, lane));
@@ -2234,11 +2264,13 @@ fn resolve_dribble(
     let dribbler_dribbling = dribbler.effective(dribbler.attributes.dribbling);
     let dribbler_pace = dribbler.effective_pace();
     let dribbler_composure = dribbler.effective_composure();
+    let dribbler_strength = dribbler.effective(dribbler.attributes.strength);
 
     let defender_index = select_defender(rng, opponent, progress, lane);
     let defender = &opponent.players[defender_index];
     let defender_marking_attr = defender.effective_marking();
     let defender_pace = defender.effective_pace();
+    let defender_strength = defender.effective(defender.attributes.strength);
     let defender_decisions = defender.effective_decisions();
     let defender_foul_risk = defender.pressure_foul_factor();
     let opponent_pressing = opponent.tactics.pressing;
@@ -2274,6 +2306,9 @@ fn resolve_dribble(
     }
     if opponent.tactics.is_high_press_aggression() && progress >= 2 {
         success -= 0.070 + 0.015 * f32::from(progress - 2);
+    }
+    if let Some(kind) = directive {
+        success += kind.duel_strength_edge(dribbler_strength, defender_strength);
     }
     if lane != 1
         && matches!(
@@ -2338,18 +2373,20 @@ fn resolve_dribble(
             opponent_pressing.is_high(),
             opponent_marking == Marking::ManMarking,
         );
+        let directive_foul = directive.map_or(1.0, |kind| kind.foul_multiplier(opponent.tactics));
         let foul_chance = 0.16
             * opponent_pressing.foul_bias()
             * opponent_marking.foul_bias()
             * marking_stretch
             * (1.20 - defender_decisions * 0.40)
             * defender_foul_risk
-            * if hot_head { 1.10 } else { 1.0 };
+            * if hot_head { 1.10 } else { 1.0 }
+            * directive_foul;
         if rng.chance_f32(foul_chance) {
             foul = true;
             tags.push(StatTag::Foul);
             opponent.stats.fouls += 1;
-            card = roll_card(rng, opponent, defender_index, hot_head);
+            card = roll_card(rng, opponent, defender_index, hot_head, directive);
             tackler = Some(defender_id);
         } else {
             opponent.stats.tackles_won += 1;
@@ -2384,11 +2421,15 @@ fn roll_card(
     team: &TeamRuntime,
     player_index: usize,
     hot_head: bool,
+    directive: Option<FederationDirectiveKind>,
 ) -> Option<CardDecision> {
     let already_booked = team.players[player_index].yellow > 0;
     let direct_red = rng.chance_f32(0.010);
     let card_risk = if hot_head { 1.08 } else { 1.0 };
-    let yellow = rng.chance_f32((0.17 * team.tactics.marking.card_bias() * card_risk).min(0.50));
+    let directive_card = directive.map_or(1.0, |kind| kind.yellow_multiplier(team.tactics));
+    let yellow = rng.chance_f32(
+        (0.17 * team.tactics.marking.card_bias() * card_risk * directive_card).min(0.50),
+    );
     if direct_red {
         Some(CardDecision {
             player_index,
@@ -2445,6 +2486,7 @@ fn resolve_shot(
     opponent_day: f32,
     counter_active: bool,
     broken_marking: bool,
+    directive: Option<FederationDirectiveKind>,
 ) -> ShotResult {
     let shooter_index = select_shooter(
         rng,
@@ -2500,6 +2542,7 @@ fn resolve_shot(
             .tactics
             .marking
             .shot_xg_bias(team.tactics.passing, strength, pace);
+    let directive_xg_bias = directive.map_or(1.0, |kind| kind.shot_strength_multiplier(strength));
     let broken_marking_bonus = if broken_marking { 1.18 } else { 1.0 };
     let short_buildup_bonus = if team.tactics.passing == PassingStyle::Short && progress >= 4 {
         1.06 + 0.04 * composure
@@ -2544,6 +2587,7 @@ fn resolve_shot(
         * direct_counter_bonus
         * short_buildup_bonus
         * marking_xg_bias
+        * directive_xg_bias
         * broken_marking_bonus
         * scoring_tempo
         * wide_synergy
@@ -3021,10 +3065,16 @@ impl TeamRuntime {
         }
     }
 
-    fn drain_stamina(&mut self, rng: &mut SplitMix64, in_possession: bool) {
+    fn drain_stamina(
+        &mut self,
+        rng: &mut SplitMix64,
+        in_possession: bool,
+        directive: Option<FederationDirectiveKind>,
+    ) {
         let pressing = self.tactics.pressing.stamina_cost();
         let marking = self.tactics.marking.stamina_cost();
         let mentality = self.tactics.mentality.stamina_bias();
+        let directive_drain = directive.map_or(1.0, |kind| kind.stamina_drain_multiplier());
         let lineup = self.lineup.clone();
         for index in lineup {
             let player = &mut self.players[index];
@@ -3038,6 +3088,7 @@ impl TeamRuntime {
             let drain = (0.26 * pressing * work_rate * mentality * stamina_resistance
                 + possession_cost)
                 * marking
+                * directive_drain
                 + jitter;
             player.stamina = (player.stamina - drain.max(0.0)).max(0.0);
         }
@@ -5514,5 +5565,204 @@ mod tests {
         assert_eq!(straight.report().stats, paused.report().stats);
         assert_eq!(straight.score(), paused.score());
         let _ = saw_shift;
+    }
+
+    #[test]
+    fn federation_directives_have_measurable_symmetrical_effects() {
+        use crate::federation::FederationDirectiveKind;
+
+        const MATCHES: u32 = 80;
+        let high_man = Tactics::new(
+            Formation::FourFourTwo,
+            Mentality::Attacking,
+            PassingStyle::Direct,
+            Pressing::High,
+        )
+        .marking(Marking::ManMarking);
+        let low_zonal = Tactics::new(
+            Formation::FourFourTwo,
+            Mentality::Defensive,
+            PassingStyle::Direct,
+            Pressing::Low,
+        )
+        .marking(Marking::Zonal);
+        let balanced = Tactics::default();
+
+        let mut base_fouls = [0u32; 2];
+        let mut strict_fouls = [0u32; 2];
+        let mut base_yellows = [0u32; 2];
+        let mut strict_yellows = [0u32; 2];
+        for index in 0..MATCHES {
+            let seed = 120_000 + u64::from(index);
+            let base = simulate_match(MatchConfig::new(
+                seed,
+                team(14, high_man, 1),
+                team(14, high_man, 2),
+            ))
+            .expect("base");
+            let strict = simulate_match(
+                MatchConfig::new(seed, team(14, high_man, 1), team(14, high_man, 2))
+                    .with_directive(Some(FederationDirectiveKind::StrictTacklingDirective)),
+            )
+            .expect("strict");
+            base_fouls[0] += u32::from(base.stats.home.fouls);
+            base_fouls[1] += u32::from(base.stats.away.fouls);
+            strict_fouls[0] += u32::from(strict.stats.home.fouls);
+            strict_fouls[1] += u32::from(strict.stats.away.fouls);
+            base_yellows[0] += u32::from(base.stats.home.yellow_cards);
+            base_yellows[1] += u32::from(base.stats.away.yellow_cards);
+            strict_yellows[0] += u32::from(strict.stats.home.yellow_cards);
+            strict_yellows[1] += u32::from(strict.stats.away.yellow_cards);
+        }
+        for side in 0..2 {
+            assert!(
+                strict_fouls[side] > base_fouls[side],
+                "strict tackling should raise fouls on both sides: base {:?}, strict {:?}",
+                base_fouls,
+                strict_fouls
+            );
+            assert!(
+                strict_fouls[side] >= base_fouls[side] * 105 / 100,
+                "strict foul bump should be meaningful: base {:?}, strict {:?}",
+                base_fouls,
+                strict_fouls
+            );
+            assert!(
+                strict_yellows[side] > base_yellows[side],
+                "strict tackling should raise yellows on both sides: base {:?}, strict {:?}",
+                base_yellows,
+                strict_yellows
+            );
+        }
+
+        // Low-press Zonal sides are outside the strict-tackling rule, so the
+        // seeded stream is bit-for-bit unchanged.
+        for index in 0..8u32 {
+            let seed = 121_000 + u64::from(index);
+            let base = simulate_match(MatchConfig::new(
+                seed,
+                team(12, low_zonal, 1),
+                team(12, low_zonal, 2),
+            ))
+            .expect("base low");
+            let strict = simulate_match(
+                MatchConfig::new(seed, team(12, low_zonal, 1), team(12, low_zonal, 2))
+                    .with_directive(Some(FederationDirectiveKind::StrictTacklingDirective)),
+            )
+            .expect("strict low");
+            assert_eq!(base.events, strict.events);
+        }
+
+        let mut base_fouls = [0u32; 2];
+        let mut phys_fouls = [0u32; 2];
+        let mut strong_base_xg = [0.0f64; 2];
+        let mut strong_phys_xg = [0.0f64; 2];
+        let strong_tactics = Tactics::new(
+            Formation::FourFourTwo,
+            Mentality::Attacking,
+            PassingStyle::Direct,
+            Pressing::Normal,
+        );
+        let mut strong_base_template = team(14, strong_tactics, 1);
+        set_all_attributes(&mut strong_base_template, |attributes| {
+            attributes.strength = 20;
+            attributes.pace = 18;
+            attributes.finishing = 18;
+            attributes.dribbling = 18;
+        });
+        let weak = team(11, balanced, 2);
+        for index in 0..MATCHES {
+            let seed = 122_000 + u64::from(index);
+            let base = simulate_match(MatchConfig::new(
+                seed,
+                team(13, balanced, 1),
+                team(13, balanced, 2),
+            ))
+            .expect("base fouls");
+            let phys = simulate_match(
+                MatchConfig::new(seed, team(13, balanced, 1), team(13, balanced, 2))
+                    .with_directive(Some(FederationDirectiveKind::PhysicalityAllowed)),
+            )
+            .expect("phys fouls");
+            base_fouls[0] += u32::from(base.stats.home.fouls);
+            base_fouls[1] += u32::from(base.stats.away.fouls);
+            phys_fouls[0] += u32::from(phys.stats.home.fouls);
+            phys_fouls[1] += u32::from(phys.stats.away.fouls);
+
+            let mut strong_home = strong_base_template.clone();
+            strong_home.club_id = 1;
+            let base_home =
+                simulate_match(MatchConfig::new(seed, strong_home.clone(), weak.clone()))
+                    .expect("strong home base");
+            let phys_home = simulate_match(
+                MatchConfig::new(seed, strong_home.clone(), weak.clone())
+                    .with_directive(Some(FederationDirectiveKind::PhysicalityAllowed)),
+            )
+            .expect("strong home phys");
+            strong_base_xg[0] += f64::from(base_home.stats.home.xg);
+            strong_phys_xg[0] += f64::from(phys_home.stats.home.xg);
+
+            let mut strong_away = strong_base_template.clone();
+            strong_away.club_id = 2;
+            let base_away =
+                simulate_match(MatchConfig::new(seed, weak.clone(), strong_away.clone()))
+                    .expect("strong away base");
+            let phys_away = simulate_match(
+                MatchConfig::new(seed, weak.clone(), strong_away.clone())
+                    .with_directive(Some(FederationDirectiveKind::PhysicalityAllowed)),
+            )
+            .expect("strong away phys");
+            strong_base_xg[1] += f64::from(base_away.stats.away.xg);
+            strong_phys_xg[1] += f64::from(phys_away.stats.away.xg);
+        }
+        for side in 0..2 {
+            assert!(
+                phys_fouls[side] < base_fouls[side],
+                "physicality should reduce fouls on both sides: base {:?}, phys {:?}",
+                base_fouls,
+                phys_fouls
+            );
+            assert!(
+                phys_fouls[side] <= base_fouls[side] * 97 / 100,
+                "physicality foul drop should be meaningful: base {:?}, phys {:?}",
+                base_fouls,
+                phys_fouls
+            );
+            assert!(
+                strong_phys_xg[side] > strong_base_xg[side],
+                "high-Strength direct side should gain an edge on both ends: base {:?}, phys {:?}",
+                strong_base_xg,
+                strong_phys_xg
+            );
+        }
+
+        let mut base_stamina = [0.0f64; 2];
+        let mut tempo_stamina = [0.0f64; 2];
+        for index in 0..MATCHES {
+            let seed = 123_000 + u64::from(index);
+            let base = simulate_match(MatchConfig::new(
+                seed,
+                team(13, balanced, 1),
+                team(13, balanced, 2),
+            ))
+            .expect("base tempo");
+            let tempo = simulate_match(
+                MatchConfig::new(seed, team(13, balanced, 1), team(13, balanced, 2))
+                    .with_directive(Some(FederationDirectiveKind::HighTempoOfficiating)),
+            )
+            .expect("tempo");
+            base_stamina[0] += f64::from(base.stats.home.average_stamina_end);
+            base_stamina[1] += f64::from(base.stats.away.average_stamina_end);
+            tempo_stamina[0] += f64::from(tempo.stats.home.average_stamina_end);
+            tempo_stamina[1] += f64::from(tempo.stats.away.average_stamina_end);
+        }
+        for side in 0..2 {
+            let base_avg = base_stamina[side] / f64::from(MATCHES);
+            let tempo_avg = tempo_stamina[side] / f64::from(MATCHES);
+            assert!(
+                tempo_avg < base_avg - 0.5,
+                "high-tempo officiating should drain both sides: base {base_avg:.2}, tempo {tempo_avg:.2}"
+            );
+        }
     }
 }
