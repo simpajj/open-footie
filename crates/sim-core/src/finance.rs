@@ -1582,6 +1582,7 @@ mod tests {
             identity: None,
             captain_id: None,
             vice_captain_id: None,
+            iconic_numbers: Vec::new(),
         };
         let away = crate::Club {
             id: 2,

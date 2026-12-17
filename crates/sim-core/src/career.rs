@@ -69,6 +69,7 @@ use crate::stats::{
     MonthlyManagerAward, MonthlyPlayerAward, PlayerCareerHonor, PlayerCareerSeason,
     PlayerMatchRating, PlayerSeasonStats, TopScorer,
 };
+use crate::storyline::{FormerClubPlayer, JobOffer, RetiredPlayerSnapshot};
 use crate::synergy::{record_pair_starts, PairKey};
 use crate::visual::{derive_club_visual_identity, ClubVisualIdentity};
 use crate::world::RivalryKind;
@@ -128,6 +129,10 @@ fn default_next_scouting_report_id() -> u64 {
 }
 
 fn default_next_loan_offer_id() -> u64 {
+    1
+}
+
+fn default_next_job_offer_id() -> u64 {
     1
 }
 
@@ -693,6 +698,25 @@ pub struct Game {
     /// Completed Season Wrapped recaps for the managed club.
     #[serde(default)]
     pub season_wrapped_summaries: Vec<SeasonWrappedSummary>,
+    /// Clubs the user has managed during this save, oldest first.
+    #[serde(default)]
+    pub user_managed_clubs: Vec<ClubId>,
+    /// Retired or departed notable players of the managed club.
+    #[serde(default)]
+    pub former_club_players: Vec<FormerClubPlayer>,
+    /// Active mid-save job offers from other clubs.
+    #[serde(default)]
+    pub job_offers: Vec<JobOffer>,
+    #[serde(default = "default_next_job_offer_id")]
+    pub next_job_offer_id: u64,
+    /// Guards so each half-season window offers jobs at most once.
+    #[serde(default)]
+    pub job_offer_january_season: Option<u16>,
+    #[serde(default)]
+    pub job_offer_summer_season: Option<u16>,
+    /// Seasons served as club captain, keyed by club then player.
+    #[serde(default)]
+    pub club_captain_seasons: BTreeMap<ClubId, BTreeMap<PlayerId, u16>>,
     /// Manager reputation tracked across seasons.
     #[serde(default = "default_manager_reputation")]
     pub manager_reputation: u8,
@@ -903,6 +927,13 @@ impl Game {
             manager_sacking_log: Vec::new(),
             world_event_history: Vec::new(),
             season_wrapped_summaries: Vec::new(),
+            user_managed_clubs: vec![user_club_id],
+            former_club_players: Vec::new(),
+            job_offers: Vec::new(),
+            next_job_offer_id: 1,
+            job_offer_january_season: None,
+            job_offer_summer_season: None,
+            club_captain_seasons: BTreeMap::new(),
             manager_reputation: 10,
             manager_midseason_reviewed_season: None,
             world_event_midseason_season: None,
@@ -920,6 +951,7 @@ impl Game {
         game.ensure_ai_managers();
         game.ensure_attribute_baselines();
         game.ensure_club_memory();
+        game.ensure_storyline_data();
         game.initialize_finance_and_cups();
         game.finance.ledger_tracking_initialized = true;
         if game.finance.sponsor_offers.is_some() {
@@ -1448,6 +1480,7 @@ impl Game {
                 && transfer.wage > 0
         });
         self.prune_mentor_assignments();
+        self.ensure_storyline_data();
         self.ensure_attribute_baselines();
     }
 
@@ -2204,6 +2237,7 @@ impl Game {
         let entry = ClubIdentityHistoryEntry {
             season_start_year: self.season_start_year,
             season_label: summary.season_label.clone(),
+            club_id: Some(self.user_club_id),
             preset: identity.preset,
             target_axes: identity.axes,
             actual_axes: profile.axes,
@@ -2700,6 +2734,9 @@ impl Game {
             self.transfer_list.remove(&player_id);
         }
         self.prune_mentor_assignments();
+        self.reconcile_iconic_numbers();
+        let managed = self.user_managed_clubs.clone();
+        self.sync_former_club_players(&managed);
         Ok(())
     }
 
@@ -4641,6 +4678,7 @@ impl Game {
         }
 
         self.maybe_identity_midseason_note(&mut report);
+        self.maybe_generate_job_offers(&mut report);
         let season = self.season_start_year;
         if self.manager_midseason_reviewed_season != Some(season)
             && self.date.month() == 1
@@ -6143,6 +6181,10 @@ impl Game {
             judging_ability: 8,
             judging_potential: 8,
             region_specialty: None,
+            former_player_id: None,
+            mentor_club_id: None,
+            former_player_of_user: false,
+            career_apps_for_user: 0,
         };
         let scout = scout.unwrap_or(&fallback);
         let id = self.next_scouting_report_id.max(1);
@@ -6993,6 +7035,16 @@ impl Game {
         }
         self.transfer_history.push(record.clone());
         self.record_player_transfer_stint(player_id, to_club_id, fee);
+        if let Some(from_club_id) = from_club_id {
+            self.record_former_player_departure(
+                from_club_id,
+                player_id,
+                &record.player_name,
+                record.position,
+                fee,
+            );
+        }
+        self.reconcile_iconic_numbers();
         ensure_world_club_captains(&mut self.world);
         self.prune_mentor_assignments();
         let changes = self.record_transfer_club_records(&record);
@@ -7953,6 +8005,9 @@ impl Game {
         self.transfer_list.remove(&player.id);
         ensure_world_club_captains(&mut self.world);
         self.prune_mentor_assignments();
+        self.reconcile_iconic_numbers();
+        let managed = self.user_managed_clubs.clone();
+        self.sync_former_club_players(&managed);
         true
     }
 
@@ -9286,7 +9341,7 @@ impl Game {
         report.new_inbox.push(item);
     }
 
-    fn push_inbox_direct(
+    pub(crate) fn push_inbox_direct(
         &mut self,
         kind: InboxKind,
         headline: impl Into<String>,
@@ -10302,6 +10357,18 @@ impl Game {
         let summary = self.build_season_summary();
         let season_had_matches = summary.matches > 0;
         self.finalize_player_career_history(&summary);
+        if season_had_matches {
+            if let Some(captain_id) = self.user_club().captain_id {
+                let club_id = self.user_club_id;
+                let count = self
+                    .club_captain_seasons
+                    .entry(club_id)
+                    .or_default()
+                    .entry(captain_id)
+                    .or_insert(0);
+                *count = count.saturating_add(1);
+            }
+        }
         if summary.matches > 0 {
             self.add_season_review(&summary, report);
             self.add_season_awards(&summary.awards, report);
@@ -10447,6 +10514,7 @@ impl Game {
             &relegated_clubs,
             report,
         );
+        self.generate_summer_job_offers(old_season, report);
         self.ensure_attribute_baselines();
         report.season_changed = true;
         Ok(())
@@ -11708,7 +11776,7 @@ impl Game {
         }
     }
 
-    fn retire_players(&mut self, report: &mut DayReport) -> usize {
+    pub(crate) fn retire_players(&mut self, report: &mut DayReport) -> usize {
         let mut retired: Vec<PlayerId> = Vec::new();
         let mut user_retirements: Vec<(PlayerId, String, u8)> = Vec::new();
         let mut club_retirements = 0usize;
@@ -11725,6 +11793,22 @@ impl Game {
                 }
             }
         }
+        let retired_set_preview: HashSet<PlayerId> = retired.iter().copied().collect();
+        let retired_snapshots: Vec<RetiredPlayerSnapshot> = self
+            .world
+            .players
+            .iter()
+            .filter(|player| retired_set_preview.contains(&player.id))
+            .map(|player| {
+                let was_captain = player.club_id.is_some_and(|club_id| {
+                    self.world.club(club_id).is_some_and(|club| {
+                        club.captain_id == Some(player.id)
+                            || club.vice_captain_id == Some(player.id)
+                    })
+                });
+                self.snapshot_retired_player(player, was_captain)
+            })
+            .collect();
         for (player_id, name, age) in user_retirements {
             self.push_inbox(
                 report,
@@ -11768,6 +11852,7 @@ impl Game {
         }
         ensure_world_club_captains(&mut self.world);
         self.prune_mentor_assignments();
+        self.process_retired_legends(&retired_snapshots, report);
         club_retirements
     }
 
@@ -11870,6 +11955,9 @@ impl Game {
         }
         ensure_world_club_captains(&mut self.world);
         self.prune_mentor_assignments();
+        self.reconcile_iconic_numbers();
+        let managed = self.user_managed_clubs.clone();
+        self.sync_former_club_players(&managed);
     }
 
     /// AI clubs give their very best teenagers a first-team path before 20.
@@ -12601,7 +12689,7 @@ impl Game {
         })
     }
 
-    fn club_name(&self, club_id: ClubId) -> String {
+    pub(crate) fn club_name(&self, club_id: ClubId) -> String {
         self.world
             .club(club_id)
             .map_or_else(|| format!("Club {club_id}"), |club| club.name.clone())
@@ -12631,6 +12719,39 @@ impl Game {
         for club in &self.world.clubs {
             if let Some(identity) = &club.identity {
                 identity.validate().map_err(CareerError::InvalidState)?;
+            }
+            let mut iconic_numbers = HashSet::new();
+            for record in &club.iconic_numbers {
+                if !(1..=99).contains(&record.number) {
+                    return Err(CareerError::InvalidState(format!(
+                        "club {} has invalid iconic number {}",
+                        club.id, record.number
+                    )));
+                }
+                if !iconic_numbers.insert(record.number) {
+                    return Err(CareerError::InvalidState(format!(
+                        "club {} claims iconic number {} twice",
+                        club.id, record.number
+                    )));
+                }
+                if record.legend_name.trim().is_empty() {
+                    return Err(CareerError::InvalidState(format!(
+                        "club {} has an empty iconic legend name",
+                        club.id
+                    )));
+                }
+                if let Some(holder_id) = record.holder_player_id {
+                    let valid_holder = self
+                        .world
+                        .player(holder_id)
+                        .is_some_and(|player| player.club_id == Some(club.id));
+                    if !valid_holder {
+                        return Err(CareerError::InvalidState(format!(
+                            "club {} iconic number {} holder {} is not in the squad",
+                            club.id, record.number, holder_id
+                        )));
+                    }
+                }
             }
         }
         if self.world.club(self.user_club_id).is_none() {
@@ -12924,6 +13045,70 @@ impl Game {
                 return Err(CareerError::InvalidState(format!(
                     "head-to-head record references missing manager {manager_id}"
                 )));
+            }
+        }
+        for manager in &self.ai_managers {
+            if let Some(club_id) = manager.mentor_club_id {
+                if self.world.club(club_id).is_none() {
+                    return Err(CareerError::InvalidState(format!(
+                        "AI manager {} references missing mentor club {club_id}",
+                        manager.id
+                    )));
+                }
+            }
+        }
+        for club_id in &self.user_managed_clubs {
+            if self.world.club(*club_id).is_none() {
+                return Err(CareerError::InvalidState(format!(
+                    "managed club history references missing club {club_id}"
+                )));
+            }
+        }
+        for record in &self.former_club_players {
+            if self.world.club(record.club_id).is_none() {
+                return Err(CareerError::InvalidState(format!(
+                    "former player index references missing club {}",
+                    record.club_id
+                )));
+            }
+            if record.player_id == 0 || record.player_name.trim().is_empty() {
+                return Err(CareerError::InvalidState(
+                    "former player index has a malformed player".to_string(),
+                ));
+            }
+            if !record.avg_rating.is_finite() {
+                return Err(CareerError::InvalidState(format!(
+                    "former player {} has a non-finite average rating",
+                    record.player_id
+                )));
+            }
+        }
+        for offer in &self.job_offers {
+            if offer.id == 0 || offer.id >= self.next_job_offer_id.max(1) {
+                return Err(CareerError::InvalidState(format!(
+                    "job offer {} is newer than the next id",
+                    offer.id
+                )));
+            }
+            if self.world.club(offer.club_id).is_none() || offer.club_id == self.user_club_id {
+                return Err(CareerError::InvalidState(format!(
+                    "job offer {} references invalid club {}",
+                    offer.id, offer.club_id
+                )));
+            }
+            if offer.expires_on < offer.offered_on {
+                return Err(CareerError::InvalidState(format!(
+                    "job offer {} expires before it was offered",
+                    offer.id
+                )));
+            }
+            if let Some(former_club_id) = offer.former_club_id {
+                if self.world.club(former_club_id).is_none() {
+                    return Err(CareerError::InvalidState(format!(
+                        "job offer {} references missing former club {former_club_id}",
+                        offer.id
+                    )));
+                }
             }
         }
         for record in &self.world_event_history {

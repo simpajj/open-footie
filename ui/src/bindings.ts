@@ -147,6 +147,14 @@ export const commands = {
 	getSeasonWrappedHistory: (options?: InvokeOptions) => __TAURI_INVOKE<SeasonWrappedView_Serialize[]>("get_season_wrapped_history", undefined, options),
 	/** Identity match log and squad audit for the Club → Analytics tab. */
 	getClubAnalytics: (clubId: number, options?: InvokeOptions) => __TAURI_INVOKE<ClubAnalyticsView_Serialize>("get_club_analytics", { clubId }, options),
+	/** Club eras, all-time best XI, iconic numbers, and former players. */
+	getClubMuseum: (clubId: number, options?: InvokeOptions) => __TAURI_INVOKE<ClubMuseumView_Serialize>("get_club_museum", { clubId }, options),
+	/** Pass an iconic shirt number down to a young successor at the user's club. */
+	assignIconicNumber: (number: number, playerId: number, options?: InvokeOptions) => __TAURI_INVOKE<ClubMuseumView_Serialize>("assign_iconic_number", { number, playerId }, options),
+	/** Active storyline job offers from other clubs. */
+	getJobOffers: (options?: InvokeOptions) => __TAURI_INVOKE<JobOfferView_Serialize[]>("get_job_offers", undefined, options),
+	/** Accept or decline one storyline job offer. */
+	respondJobOffer: (offerId: number, accept: boolean, options?: InvokeOptions) => __TAURI_INVOKE<JobOfferView_Serialize[]>("respond_job_offer", { offerId, accept }, options),
 	/** Mark one inbox story as read. */
 	markInboxRead: (itemId: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("mark_inbox_read", { itemId }, options),
 	/** Mark every inbox story as read and return the number that changed. */
@@ -410,6 +418,29 @@ export type BadgePatternView = "solid" | "halves" | "vertical_stripes" | "sash" 
 
 export type BadgeShapeView = "heater" | "modern_crest" | "roundel" | "pointed" | "classic_shield";
 
+export type BestXiPlayerView = {
+	playerId: number,
+	playerName: string,
+	position: string,
+	slotIndex: number,
+	slotPosition: string,
+	slotLine: string,
+	slotLane: number,
+	apps: number,
+	goals: number,
+	assists: number,
+	cleanSheets: number,
+	avgRating: number | null,
+	trophies: number,
+	score: number | null,
+	playerExists: boolean,
+};
+
+export type BestXiView = {
+	formation: string,
+	players: BestXiPlayerView[],
+};
+
 export type BosmanApproachRequest = BosmanApproachRequest_Serialize | BosmanApproachRequest_Deserialize;
 
 export type BosmanApproachRequest_Deserialize = {
@@ -551,6 +582,72 @@ export type ClubEditorRequest_Serialize = {
 	badgeText: string | null,
 };
 
+export type ClubEraSeasonView = ClubEraSeasonView_Serialize | ClubEraSeasonView_Deserialize;
+
+export type ClubEraSeasonView_Deserialize = {
+	seasonStartYear: number,
+	seasonLabel: string,
+	leagueName: string,
+	leagueTier: number,
+	leaguePosition: number,
+	points: number,
+	boardVerdict: string,
+	identityPresetLabel: string,
+	domesticCupRun: string,
+	continentalCupRun: string,
+	topScorerName?: string | null,
+	topScorerDetail?: string | null,
+	playerOfSeasonName?: string | null,
+	playerOfSeasonDetail?: string | null,
+	trophies: number,
+};
+
+export type ClubEraSeasonView_Serialize = {
+	seasonStartYear: number,
+	seasonLabel: string,
+	leagueName: string,
+	leagueTier: number,
+	leaguePosition: number,
+	points: number,
+	boardVerdict: string,
+	identityPresetLabel: string,
+	domesticCupRun: string,
+	continentalCupRun: string,
+	topScorerName: string | null,
+	topScorerDetail: string | null,
+	playerOfSeasonName: string | null,
+	playerOfSeasonDetail: string | null,
+	trophies: number,
+};
+
+export type ClubEraView = ClubEraView_Serialize | ClubEraView_Deserialize;
+
+export type ClubEraView_Deserialize = {
+	label: string,
+	title: string,
+	startYear: number,
+	endYear: number,
+	headline: string,
+	trophyCount: number,
+	promotionCount: number,
+	relegationCount: number,
+	topPerformer?: string | null,
+	seasons: ClubEraSeasonView_Deserialize[],
+};
+
+export type ClubEraView_Serialize = {
+	label: string,
+	title: string,
+	startYear: number,
+	endYear: number,
+	headline: string,
+	trophyCount: number,
+	promotionCount: number,
+	relegationCount: number,
+	topPerformer: string | null,
+	seasons: ClubEraSeasonView_Serialize[],
+};
+
 export type ClubFinanceSummaryView = {
 	seasonLabel: string,
 	weeksElapsed: number,
@@ -671,6 +768,30 @@ export type ClubMatchRecordView = {
 	competition: string,
 	date: string,
 	dateIso: string,
+};
+
+export type ClubMuseumView = ClubMuseumView_Serialize | ClubMuseumView_Deserialize;
+
+export type ClubMuseumView_Deserialize = {
+	clubId: number,
+	clubName: string,
+	isUserClub: boolean,
+	eras: ClubEraView_Deserialize[],
+	bestXi: BestXiView,
+	iconicNumbers: IconicNumberView_Deserialize[],
+	formerPlayers: FormerPlayerView_Deserialize[],
+	eligibleSuccessors: IconicSuccessorView_Deserialize[],
+};
+
+export type ClubMuseumView_Serialize = {
+	clubId: number,
+	clubName: string,
+	isUserClub: boolean,
+	eras: ClubEraView_Serialize[],
+	bestXi: BestXiView,
+	iconicNumbers: IconicNumberView_Serialize[],
+	formerPlayers: FormerPlayerView_Serialize[],
+	eligibleSuccessors: IconicSuccessorView_Serialize[],
 };
 
 export type ClubOperationsView = ClubOperationsView_Serialize | ClubOperationsView_Deserialize;
@@ -1614,6 +1735,48 @@ export type ForceTransferRequest_Serialize = {
 	squadNumber: number | null,
 };
 
+export type FormerPlayerView = FormerPlayerView_Serialize | FormerPlayerView_Deserialize;
+
+export type FormerPlayerView_Deserialize = {
+	playerId: number,
+	playerName: string,
+	position: string,
+	positionLabel: string,
+	departedSeason: number,
+	apps: number,
+	goals: number,
+	assists: number,
+	cleanSheets: number,
+	avgRating: number | null,
+	transferFee: number,
+	retired: boolean,
+	statusKind: string,
+	statusLabel: string,
+	linkPlayerId?: number | null,
+	linkClubId?: number | null,
+	linkStaffId?: number | null,
+};
+
+export type FormerPlayerView_Serialize = {
+	playerId: number,
+	playerName: string,
+	position: string,
+	positionLabel: string,
+	departedSeason: number,
+	apps: number,
+	goals: number,
+	assists: number,
+	cleanSheets: number,
+	avgRating: number | null,
+	transferFee: number,
+	retired: boolean,
+	statusKind: string,
+	statusLabel: string,
+	linkPlayerId: number | null,
+	linkClubId: number | null,
+	linkStaffId: number | null,
+};
+
 export type GameView = GameView_Serialize | GameView_Deserialize;
 
 export type GameView_Deserialize = {
@@ -1683,6 +1846,56 @@ export type HeadToHeadView = {
 
 export type HireStaffRequest = {
 	staffId: number,
+};
+
+export type IconicNumberView = IconicNumberView_Serialize | IconicNumberView_Deserialize;
+
+export type IconicNumberView_Deserialize = {
+	number: number,
+	legendName: string,
+	legendPlayerId: number,
+	retiredSeason: number,
+	holderPlayerId?: number | null,
+	holderName?: string | null,
+	holderAge?: number | null,
+	holderPosition?: string | null,
+	holderLabel?: string | null,
+};
+
+export type IconicNumberView_Serialize = {
+	number: number,
+	legendName: string,
+	legendPlayerId: number,
+	retiredSeason: number,
+	holderPlayerId: number | null,
+	holderName: string | null,
+	holderAge: number | null,
+	holderPosition: string | null,
+	holderLabel: string | null,
+};
+
+export type IconicSuccessorView = IconicSuccessorView_Serialize | IconicSuccessorView_Deserialize;
+
+export type IconicSuccessorView_Deserialize = {
+	playerId: number,
+	name: string,
+	age: number,
+	position: string,
+	positionGroup: string,
+	squadTier: string,
+	currentAbility: number,
+	squadNumber?: number | null,
+};
+
+export type IconicSuccessorView_Serialize = {
+	playerId: number,
+	name: string,
+	age: number,
+	position: string,
+	positionGroup: string,
+	squadTier: string,
+	currentAbility: number,
+	squadNumber: number | null,
 };
 
 export type IdentityFitTierView = "strong_fit" | "good_fit" | "neutral";
@@ -1833,7 +2046,7 @@ export type InboxItemView_Serialize = {
 	read: boolean,
 };
 
-export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "transfer_news" | "scouting_report" | "season_review" | "season_awards" | "monthly_awards" | "facility_update" | "academy_update" | "staff_news" | "identity_review" | "sponsor_offer" | "cup_roundup" | "club_record" | "match_milestones" | "matchday_preview" | "player_development" | "manager_news" | "world_news";
+export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "transfer_news" | "scouting_report" | "season_review" | "season_awards" | "monthly_awards" | "facility_update" | "academy_update" | "staff_news" | "identity_review" | "sponsor_offer" | "cup_roundup" | "club_record" | "match_milestones" | "matchday_preview" | "player_development" | "manager_news" | "world_news" | "iconic_number" | "job_offer";
 
 export type InjuryView = {
 	severity: string,
@@ -1866,6 +2079,46 @@ export type InspectWorldPackRequest_Deserialize = {
 export type InspectWorldPackRequest_Serialize = {
 	packDir: string,
 	allowAutofill: boolean,
+};
+
+export type JobOfferView = JobOfferView_Serialize | JobOfferView_Deserialize;
+
+export type JobOfferView_Deserialize = {
+	id: number,
+	clubId: number,
+	clubName: string,
+	clubShortName: string,
+	leagueName: string,
+	leaguePosition?: number | null,
+	clubVisual: ClubVisualView_Deserialize,
+	window: string,
+	windowLabel: string,
+	storylineHook: StorylineHookView,
+	storylineHookLabel: string,
+	narrative: string,
+	offeredOnIso: string,
+	expiresOnIso: string,
+	formerClubId?: number | null,
+	formerClubName?: string | null,
+};
+
+export type JobOfferView_Serialize = {
+	id: number,
+	clubId: number,
+	clubName: string,
+	clubShortName: string,
+	leagueName: string,
+	leaguePosition: number | null,
+	clubVisual: ClubVisualView_Serialize,
+	window: string,
+	windowLabel: string,
+	storylineHook: StorylineHookView,
+	storylineHookLabel: string,
+	narrative: string,
+	offeredOnIso: string,
+	expiresOnIso: string,
+	formerClubId: number | null,
+	formerClubName: string | null,
 };
 
 export type KitPatternView = "solid" | "stripes" | "hoops" | "sash" | "halves" | "contrast_sleeves";
@@ -2439,6 +2692,11 @@ export type ManagerBriefView_Deserialize = {
 	losses: number,
 	trophies: number,
 	headToHead?: HeadToHeadView | null,
+	formerPlayerOfUser: boolean,
+	careerAppsForUser: number,
+	formerPlayerId?: number | null,
+	mentorClubId?: number | null,
+	protegeTag?: string | null,
 };
 
 export type ManagerBriefView_Serialize = {
@@ -2456,6 +2714,11 @@ export type ManagerBriefView_Serialize = {
 	losses: number,
 	trophies: number,
 	headToHead: HeadToHeadView | null,
+	formerPlayerOfUser: boolean,
+	careerAppsForUser: number,
+	formerPlayerId: number | null,
+	mentorClubId: number | null,
+	protegeTag: string | null,
 };
 
 export type MatchIdentityPulseView = {
@@ -3021,6 +3284,13 @@ export type PlayerEditorRequest_Serialize = {
 	traits: string[],
 };
 
+export type PlayerIconicNumberView = {
+	number: number,
+	legendName: string,
+	retiredSeason: number,
+	label: string,
+};
+
 export type PlayerIdentityAuditView = PlayerIdentityAuditView_Serialize | PlayerIdentityAuditView_Deserialize;
 
 export type PlayerIdentityAuditView_Deserialize = {
@@ -3091,6 +3361,7 @@ export type PlayerProfileView = PlayerProfileView_Serialize | PlayerProfileView_
 
 export type PlayerProfileView_Deserialize = {
 	player: PlayerSummaryView_Deserialize,
+	iconicNumber?: PlayerIconicNumberView | null,
 	archetype: string,
 	consistency: number,
 	injuryProneness: number,
@@ -3112,6 +3383,7 @@ export type PlayerProfileView_Deserialize = {
 
 export type PlayerProfileView_Serialize = {
 	player: PlayerSummaryView_Serialize,
+	iconicNumber: PlayerIconicNumberView | null,
 	archetype: string,
 	consistency: number,
 	injuryProneness: number,
@@ -3850,6 +4122,12 @@ export type StaffView_Deserialize = {
 	effectHint: string,
 	/**  Compact focus summary for hired scouts. */
 	assignmentSummary?: string | null,
+	formerPlayerOfUser: boolean,
+	careerAppsForUser: number,
+	formerPlayerId?: number | null,
+	mentorClubId?: number | null,
+	mentorClubName?: string | null,
+	lineageLabel?: string | null,
 };
 
 export type StaffView_Serialize = {
@@ -3875,6 +4153,12 @@ export type StaffView_Serialize = {
 	effectHint: string,
 	/**  Compact focus summary for hired scouts. */
 	assignmentSummary: string | null,
+	formerPlayerOfUser: boolean,
+	careerAppsForUser: number,
+	formerPlayerId: number | null,
+	mentorClubId: number | null,
+	mentorClubName: string | null,
+	lineageLabel: string | null,
 };
 
 export type StartFacilityUpgradeRequest = {
@@ -3899,6 +4183,8 @@ export type StartLiveMatchRequest_Serialize = {
 };
 
 export type StopReasonView = "user_match" | "injury_to_starter" | "transfer_offer" | "transfer_deadline" | "month_end" | "season_end";
+
+export type StorylineHookView = "dethrone_your_dynasty" | "fallen_giant_rebuild" | "post_takeover_contender" | "tier2_promotion_project" | "continental_contender";
 
 export type TacticalAxesView = {
 	possession: number,

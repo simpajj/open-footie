@@ -105,6 +105,18 @@ pub struct AiManager {
     pub draws: u32,
     pub losses: u32,
     pub trophies: u32,
+    /// Retired player lineage when this manager came from a playing career.
+    #[serde(default)]
+    pub former_player_id: Option<crate::PlayerId>,
+    /// The club where the manager retired or built the bulk of his career.
+    #[serde(default)]
+    pub mentor_club_id: Option<ClubId>,
+    /// True when the former player appeared for the user's club.
+    #[serde(default)]
+    pub former_player_of_user: bool,
+    /// Appearances the former player made under the user's management.
+    #[serde(default)]
+    pub career_apps_for_user: u16,
 }
 
 /// Lightweight audit trail used by the soak report and tests.
@@ -199,6 +211,10 @@ pub(crate) fn ensure_ai_managers(game: &mut Game) {
             draws: 0,
             losses: 0,
             trophies: 0,
+            former_player_id: None,
+            mentor_club_id: None,
+            former_player_of_user: false,
+            career_apps_for_user: 0,
         });
         next_id = next_id.saturating_add(1);
         filled_clubs.insert(club.id);
@@ -240,6 +256,10 @@ pub(crate) fn ensure_ai_managers(game: &mut Game) {
                 draws: 0,
                 losses: 0,
                 trophies: 0,
+                former_player_id: None,
+                mentor_club_id: None,
+                former_player_of_user: false,
+                career_apps_for_user: 0,
             });
             next_id = next_id.saturating_add(1);
         }
@@ -814,6 +834,108 @@ impl Game {
         Some(chosen)
     }
 
+    /// Convert a club's current assistant manager into its permanent AI boss.
+    /// Returns `None` when the role is vacant.
+    pub(crate) fn promote_assistant_to_ai_manager(
+        &mut self,
+        club_id: ClubId,
+    ) -> Option<AiManagerId> {
+        let club = self.world.club(club_id)?.clone();
+        let identity = self.club_identity(club_id);
+        let assistant_index = self.world.staff.iter().position(|member| {
+            member.club_id == Some(club_id)
+                && member.role == crate::operations::StaffRole::AssistantManager
+        })?;
+        let assistant = self.world.staff.remove(assistant_index);
+        let nationality = self
+            .world
+            .nation(assistant.nationality_id)
+            .map_or_else(|| "Unknown".to_string(), |nation| nation.name.clone());
+        let reputation =
+            (i16::from(assistant.rating) + i16::from(club.reputation) / 2 - 4).clamp(3, 18) as u8;
+        let id = self
+            .ai_managers
+            .iter()
+            .map(|manager| manager.id)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        self.ai_managers.push(AiManager {
+            id,
+            name: assistant.name,
+            nationality,
+            age: assistant.age,
+            reputation,
+            preferred_identity: identity.preset,
+            preferred_formation: default_formation_for_club(club_id),
+            club_id: Some(club_id),
+            hired_date: self.date,
+            wins: 0,
+            draws: 0,
+            losses: 0,
+            trophies: 0,
+            former_player_id: assistant.former_player_id,
+            mentor_club_id: Some(club_id),
+            former_player_of_user: assistant.former_player_of_user,
+            career_apps_for_user: assistant.career_apps_for_user,
+        });
+        self.ai_managers.sort_by_key(|manager| manager.id);
+        Some(id)
+    }
+
+    /// Fill a vacant AI dugout. Prefer the club's assistant when the user left
+    /// a successful project; otherwise hire from the free-agent pool.
+    pub(crate) fn fill_vacant_manager(
+        &mut self,
+        club_id: ClubId,
+        prefer_assistant: bool,
+    ) -> Option<AiManagerId> {
+        if prefer_assistant {
+            if let Some(id) = self.promote_assistant_to_ai_manager(club_id) {
+                return Some(id);
+            }
+        }
+        let mut rng = SplitMix64::new(
+            self.seed
+                ^ u64::from(club_id).wrapping_mul(0xC6A1_5EED_77A1_3B4D)
+                ^ u64::from(self.season_start_year).wrapping_mul(0x94D0_49BB)
+                ^ u64::from(self.date.year()),
+        );
+        self.hire_free_agent_manager(club_id, &mut rng)
+    }
+
+    fn announce_former_player_appointment(
+        &mut self,
+        club_id: ClubId,
+        manager_id: AiManagerId,
+        report: &mut DayReport,
+    ) {
+        let Some(manager) = self.ai_manager(manager_id).cloned() else {
+            return;
+        };
+        if !manager.former_player_of_user || manager.club_id != Some(club_id) {
+            return;
+        }
+        let Some(club) = self.world.club(club_id).cloned() else {
+            return;
+        };
+        let first = format!(
+            "Former player under you, {}, has been appointed manager of {}.",
+            manager.name, club.name
+        );
+        let second = format!(
+            "He made {} appearances under your management.",
+            manager.career_apps_for_user
+        );
+        self.push_inbox(
+            report,
+            InboxKind::ManagerNews,
+            format!("Protege appointment — {}", club.name),
+            vec![first, second],
+            vec![InboxEntity::club(club_id, club.name)],
+        );
+    }
+
     fn pick_poach_target(&self, club_id: ClubId) -> Option<(ClubId, AiManagerId)> {
         let club = self.world.club(club_id)?;
         let club_tier = self
@@ -1007,6 +1129,7 @@ impl Game {
                     vec![InboxEntity::club(club_id, club_name)],
                 );
             }
+            self.announce_former_player_appointment(club_id, new_manager_id, report);
         }
 
         if let Some((other_club_id, poached_manager_id)) = poached_old_club {
@@ -1048,6 +1171,7 @@ impl Game {
                             );
                         }
                     }
+                    self.announce_former_player_appointment(other_club_id, replacement_id, report);
                 }
             }
         }

@@ -124,6 +124,19 @@ pub struct Stadium {
     pub capacity: u32,
 }
 
+/// A retired shirt number kept alive by a club legend. The record stays even
+/// when the current holder leaves so the number can be passed down again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IconicNumberRecord {
+    pub number: u8,
+    pub legend_name: String,
+    pub legend_player_id: PlayerId,
+    pub retired_season: u32,
+    #[serde(default)]
+    pub holder_player_id: Option<PlayerId>,
+}
+
 /// A club with enough identity to feel real and enough money to make signings
 /// interesting.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,6 +196,9 @@ pub struct Club {
     /// Vice-captain, ready to lead if the captain is unavailable.
     #[serde(default)]
     pub vice_captain_id: Option<PlayerId>,
+    /// Retired legends' shirt numbers and their chosen successors.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub iconic_numbers: Vec<IconicNumberRecord>,
 }
 
 /// A sell-on percentage owed to a previous club when a player is sold.
@@ -728,6 +744,33 @@ impl World {
                 identity.validate().map_err(|message| {
                     WorldError::Invalid(format!("club {} identity: {message}", club.id))
                 })?;
+            }
+            let mut iconic_numbers = HashSet::new();
+            for record in &club.iconic_numbers {
+                if !(1..=99).contains(&record.number) || !iconic_numbers.insert(record.number) {
+                    return Err(WorldError::Invalid(format!(
+                        "club {} has an invalid or duplicate iconic number {}",
+                        club.id, record.number
+                    )));
+                }
+                if record.legend_name.trim().is_empty() {
+                    return Err(WorldError::Invalid(format!(
+                        "club {} has an empty iconic legend name",
+                        club.id
+                    )));
+                }
+                if let Some(holder_id) = record.holder_player_id {
+                    let valid_holder = self
+                        .players
+                        .iter()
+                        .any(|player| player.id == holder_id && player.club_id == Some(club.id));
+                    if !valid_holder {
+                        return Err(WorldError::Invalid(format!(
+                            "club {} iconic number {} holder {} is not in its squad",
+                            club.id, record.number, holder_id
+                        )));
+                    }
+                }
             }
 
             let league = leagues.get(&club.league_id).ok_or_else(|| {

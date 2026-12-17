@@ -59,6 +59,8 @@ const KIND_LABEL: Record<InboxItem["kind"], string> = {
   player_development: "Development",
   manager_news: "Manager",
   world_news: "World",
+  iconic_number: "Heritage",
+  job_offer: "Job offer",
 };
 
 const KIND_TONE: Record<InboxItem["kind"], "neutral" | "emerald" | "amber" | "red" | "sky" | "orange"> = {
@@ -85,6 +87,8 @@ const KIND_TONE: Record<InboxItem["kind"], "neutral" | "emerald" | "amber" | "re
   player_development: "emerald",
   manager_news: "amber",
   world_news: "orange",
+  iconic_number: "amber",
+  job_offer: "amber",
 };
 
 function categoryOf(kind: InboxItem["kind"]): Category {
@@ -123,6 +127,8 @@ function categoryOf(kind: InboxItem["kind"]): Category {
       return "board";
     case "manager_news":
     case "world_news":
+    case "iconic_number":
+    case "job_offer":
       return "board";
   }
 }
@@ -174,6 +180,20 @@ function actionFor(item: InboxItem, onNavigate: Navigate) {
           icon: CalendarIcon,
           run: () => onNavigate({ kind: "fixtures" }),
         };
+  }
+  if (item.kind === "iconic_number" && club) {
+    return {
+      label: "Open club history",
+      icon: WalletIcon,
+      run: () => onNavigate({ kind: "club", clubId: club.id, tab: "museum" }),
+    };
+  }
+  if (item.kind === "job_offer" && club) {
+    return {
+      label: "Open club",
+      icon: WalletIcon,
+      run: () => onNavigate({ kind: "club", clubId: club.id }),
+    };
   }
   if (item.kind === "identity_review") {
     return {
