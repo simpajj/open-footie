@@ -304,7 +304,15 @@ pub(crate) fn board_expectations_for_table(
                 .get(&club_id)
                 .copied()
                 .unwrap_or(0);
-            (club_id, base.saturating_sub(u16::from(boost)).max(1))
+            let mut expected = base.saturating_sub(u16::from(boost)).max(1);
+            if let Some(cap) = game
+                .world
+                .club(club_id)
+                .and_then(crate::charter::board_expectation_cap)
+            {
+                expected = expected.min(cap);
+            }
+            (club_id, expected)
         })
         .collect()
 }
@@ -367,7 +375,11 @@ impl Game {
             .get(&club_id)
             .copied()
             .unwrap_or(0);
-        position.saturating_sub(u16::from(boost)).max(1)
+        let mut expected = position.saturating_sub(u16::from(boost)).max(1);
+        if let Some(cap) = crate::charter::board_expectation_cap(club) {
+            expected = expected.min(cap);
+        }
+        expected
     }
 
     pub fn board_expectations_for_league(&self, league_id: LeagueId) -> BTreeMap<ClubId, u16> {
@@ -391,7 +403,15 @@ impl Game {
                     .get(&club_id)
                     .copied()
                     .unwrap_or(0);
-                (club_id, base.saturating_sub(u16::from(boost)).max(1))
+                let mut expected = base.saturating_sub(u16::from(boost)).max(1);
+                if let Some(cap) = self
+                    .world
+                    .club(club_id)
+                    .and_then(crate::charter::board_expectation_cap)
+                {
+                    expected = expected.min(cap);
+                }
+                (club_id, expected)
             })
             .collect()
     }

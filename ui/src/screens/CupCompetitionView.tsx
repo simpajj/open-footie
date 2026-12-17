@@ -46,7 +46,13 @@ export function CupCompetitionView({
   }
   if (selection === "continental" && cups.continental) {
     return (
-      <ContinentalCupView cup={cups.continental} userClubId={userClubId} onNavigate={onNavigate} />
+      <ContinentalCupView
+        cup={cups.continental}
+        nationCoefficients={cups.nationCoefficients}
+        activeEconomicWeather={cups.activeEconomicWeather}
+        userClubId={userClubId}
+        onNavigate={onNavigate}
+      />
     );
   }
   return (
@@ -79,15 +85,116 @@ function DomesticCupBracket({
 
 function ContinentalCupView({
   cup,
+  nationCoefficients,
+  activeEconomicWeather,
   userClubId,
   onNavigate,
 }: {
   cup: ContinentalCup;
+  nationCoefficients: Cups["nationCoefficients"];
+  activeEconomicWeather: Cups["activeEconomicWeather"];
   userClubId: number;
   onNavigate: Navigate;
 }) {
   return (
     <div className="flex flex-col gap-3">
+      <Panel title="Nation Coefficients & World Economy" bodyClassName="p-3">
+        {activeEconomicWeather ? (
+          <div className="mb-3 flex flex-wrap items-center gap-2 rounded border border-amber-400/35 bg-amber-400/10 px-3 py-2 text-[12px] text-amber-200">
+            <span className="font-semibold uppercase tracking-[0.12em] text-amber-300">
+              Economic Weather · {activeEconomicWeather.label}
+            </span>
+            <span>{activeEconomicWeather.description}</span>
+            <span className="ml-auto tabnum text-amber-300/80">
+              {activeEconomicWeather.seasonsRemaining} season
+              {activeEconomicWeather.seasonsRemaining === 1 ? "" : "s"} remaining
+            </span>
+          </div>
+        ) : (
+          <p className="mb-2 text-[12px] text-faint">
+            No active macro cycle. Nation coefficients roll over the last five Continental Cups.
+          </p>
+        )}
+        <table className="w-full border-collapse text-left text-[13px]">
+          <thead className="bg-ink-850 text-[11px] uppercase tracking-[0.1em] text-faint">
+            <tr>
+              <th className="h-7 px-2 text-center">#</th>
+              <th className="h-7 px-2">Nation</th>
+              <th className="h-7 px-2 text-right">5-yr pts</th>
+              <th className="h-7 px-2 text-right">Last</th>
+              <th className="h-7 px-2">Trend</th>
+              <th className="h-7 px-2 text-right">Reputation</th>
+              <th className="h-7 px-2 text-right">Regen</th>
+              <th className="h-7 px-2 text-right">Broadcast</th>
+            </tr>
+          </thead>
+          <tbody>
+            {nationCoefficients.map((row) => (
+              <tr key={row.nationId} className="border-b border-line-soft/60">
+                <td className="h-8 px-2 text-center font-semibold tabnum text-paper">{row.rank}</td>
+                <td className="px-2 font-medium text-paper">{row.nationName}</td>
+                <td className="px-2 text-right tabnum text-paper">{(row.fiveYearPoints ?? 0).toFixed(1)}</td>
+                <td className="px-2 text-right tabnum text-muted">{(row.lastSeasonPoints ?? 0).toFixed(1)}</td>
+                <td
+                  className={cn(
+                    "px-2 font-semibold",
+                    row.trend === "up"
+                      ? "text-emerald-300"
+                      : row.trend === "down"
+                        ? "text-red-300"
+                        : "text-faint",
+                  )}
+                >
+                  {row.trend === "up" ? "↑" : row.trend === "down" ? "↓" : "→"}{" "}
+                  <span className="text-[11px] tabnum">
+                    {row.previousRank !== row.rank ? `${row.previousRank}→${row.rank}` : "steady"}
+                  </span>
+                </td>
+                <td className="px-2 text-right tabnum text-muted">
+                  {row.reputation}/20{" "}
+                  <span
+                    className={cn(
+                      "text-[11px]",
+                      row.reputationDelta > 0
+                        ? "text-emerald-300"
+                        : row.reputationDelta < 0
+                          ? "text-red-300"
+                          : "text-faint",
+                    )}
+                  >
+                    ({row.reputationDelta >= 0 ? "+" : ""}
+                    {row.reputationDelta})
+                  </span>
+                </td>
+                <td className="px-2 text-right tabnum text-muted">
+                  {row.regenQuality}/20{" "}
+                  <span className="text-[11px] text-faint">
+                    ({row.regenDelta >= 0 ? "+" : ""}
+                    {row.regenDelta})
+                  </span>
+                </td>
+                <td className="px-2 text-right tabnum text-muted">
+                  {(row.broadcastMultiplier ?? 1).toFixed(3)}×{" "}
+                  <span
+                    className={cn(
+                      "text-[11px]",
+                      (row.broadcastDeltaPercent ?? 0) > 0
+                        ? "text-emerald-300"
+                        : (row.broadcastDeltaPercent ?? 0) < 0
+                          ? "text-red-300"
+                          : "text-faint",
+                    )}
+                  >
+                    ({(row.broadcastDeltaPercent ?? 0) >= 0 ? "+" : ""}
+                    {(row.broadcastDeltaPercent ?? 0).toFixed(0)}%)
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Panel>
+
       <div className="grid gap-3 lg:grid-cols-2">
         {cup.groups.map((group) => {
           const matchdays = groupFixturesByMatchday(group.fixtures);

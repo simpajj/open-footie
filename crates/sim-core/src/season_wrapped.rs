@@ -90,6 +90,16 @@ pub struct SeasonWrappedSummary {
     pub board_verdict: String,
     pub reputation_delta: i8,
     pub manager_reputation: u8,
+    /// Persistent board confidence score after the season review.
+    #[serde(default = "default_board_confidence_score")]
+    pub board_confidence: i8,
+    /// Compact active/completed board chapter readout for this season.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chapter_readout: Option<String>,
+}
+
+fn default_board_confidence_score() -> i8 {
+    50
 }
 
 fn competition_label(game: &Game, fixture: &Fixture) -> String {
@@ -510,6 +520,9 @@ impl Game {
         let new_reputation =
             (i16::from(current_reputation) + i16::from(reputation_delta)).clamp(1, 20) as u8;
         self.manager_reputation = new_reputation;
+        self.adjust_board_confidence(reputation_delta.saturating_mul(2));
+        let board_confidence = self.board_confidence.score;
+        let chapter_readout = self.chapter_readout();
 
         SeasonWrappedSummary {
             season_label: summary.season_label.clone(),
@@ -543,6 +556,8 @@ impl Game {
             board_verdict: verdict,
             reputation_delta,
             manager_reputation: new_reputation,
+            board_confidence,
+            chapter_readout,
         }
     }
 }

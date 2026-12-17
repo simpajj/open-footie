@@ -457,6 +457,7 @@ fn a_minimal_hand_written_pack_imports_with_defaults_and_simulates() {
         name: "Tinyland".to_string(),
         code: "TNY".to_string(),
         reputation: 8,
+        regen_quality: None,
     }];
     write_json(pack_dir.path(), PackFile::Nations, &nations);
 
@@ -653,6 +654,7 @@ fn minimal_club(id: &str, name: &str, short: &str, reputation: i64) -> PackClub 
         identity: None,
         captain_id: None,
         vice_captain_id: None,
+        charter: None,
     }
 }
 

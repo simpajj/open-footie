@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::career::DayReport;
-use crate::finance::{annual_broadcast, annual_commercial_baseline, sponsor_anchor};
+use crate::finance::{annual_commercial_baseline, sponsor_anchor};
 use crate::inbox::{InboxEntity, InboxKind, MAX_INBOX_ENTITIES};
 use crate::rng::SplitMix64;
 use crate::stats::LeagueTable;
@@ -28,6 +28,8 @@ pub enum WorldEventKind {
     RelegationFireSale,
     CommercialWindfall,
     FinancialSqueeze,
+    BroadcastBoom,
+    TransferCreditCrunch,
 }
 
 impl WorldEventKind {
@@ -38,7 +40,13 @@ impl WorldEventKind {
             Self::RelegationFireSale => "relegation_fire_sale",
             Self::CommercialWindfall => "commercial_windfall",
             Self::FinancialSqueeze => "financial_squeeze",
+            Self::BroadcastBoom => "broadcast_boom",
+            Self::TransferCreditCrunch => "transfer_credit_crunch",
         }
+    }
+
+    pub const fn is_economic_weather(self) -> bool {
+        matches!(self, Self::BroadcastBoom | Self::TransferCreditCrunch)
     }
 
     pub const fn label(self) -> &'static str {
@@ -48,6 +56,8 @@ impl WorldEventKind {
             Self::RelegationFireSale => "Relegation fire sale",
             Self::CommercialWindfall => "Commercial windfall",
             Self::FinancialSqueeze => "Financial squeeze",
+            Self::BroadcastBoom => "Broadcast boom",
+            Self::TransferCreditCrunch => "Transfer credit crunch",
         }
     }
 }
@@ -58,6 +68,10 @@ pub struct WorldEventRecord {
     pub season: u16,
     pub kind: WorldEventKind,
     pub club_id: ClubId,
+    /// Nation target for Economic Weather or national events. `None` is
+    /// global (or a legacy record that predates nation-targeted events).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nation_id: Option<crate::NationId>,
 }
 
 fn compact_money(amount: i64) -> String {
@@ -228,7 +242,8 @@ fn club_wage_to_revenue(game: &Game, club_id: ClubId) -> (i64, i64, bool) {
         .world
         .league(club.league_id)
         .map_or(2, |league| league.tier);
-    let revenue = annual_broadcast(club, tier)
+    let revenue = game
+        .effective_annual_broadcast(club, tier)
         .saturating_add(annual_commercial_baseline(&game.world, club))
         .saturating_add(sponsor_anchor(club))
         .max(1);
@@ -312,6 +327,7 @@ fn record_event(game: &mut Game, season: u16, kind: WorldEventKind, club_id: Clu
         season,
         kind,
         club_id,
+        nation_id: None,
     });
 }
 
@@ -715,7 +731,10 @@ pub(crate) fn run_midseason_world_events(game: &mut Game, report: &mut DayReport
         WorldEventKind::FinancialSqueeze => {
             apply_commercial_shift(game, season, false, None, &mut rng, report)
         }
-        WorldEventKind::GoldenGenerationIntake | WorldEventKind::RelegationFireSale => false,
+        WorldEventKind::GoldenGenerationIntake
+        | WorldEventKind::RelegationFireSale
+        | WorldEventKind::BroadcastBoom
+        | WorldEventKind::TransferCreditCrunch => false,
     };
     usize::from(applied)
 }
@@ -761,6 +780,7 @@ pub(crate) fn run_offseason_world_events(
         WorldEventKind::FinancialSqueeze => {
             apply_commercial_shift(game, season, false, Some(old_tables), &mut rng, report)
         }
+        WorldEventKind::BroadcastBoom | WorldEventKind::TransferCreditCrunch => false,
     };
     usize::from(applied)
 }
@@ -1025,11 +1045,13 @@ mod tests {
             season: 2025,
             kind: WorldEventKind::CommercialWindfall,
             club_id: 2,
+            nation_id: None,
         });
         game.world_event_history.push(WorldEventRecord {
             season: 2025,
             kind: WorldEventKind::FinancialSqueeze,
             club_id: 3,
+            nation_id: None,
         });
         assert_eq!(run_midseason_world_events(&mut game, &mut report), 0);
         let old_tables = game.tables.clone();

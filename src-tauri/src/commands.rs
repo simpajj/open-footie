@@ -19,6 +19,7 @@ use crate::career_dto::{
     self, ClubView, CupsView, FixtureView, LeagueSummaryView, MatchReportView, PlayerProfileView,
     PlayerSearchFilter, PlayerSummaryView, PositionView, SquadView, TacticsRequest, TacticsView,
 };
+use crate::dynamism_dto::{self, BoardChapterStateView};
 use crate::editor::persist_current_game;
 use crate::federation_dto::{self, LeagueTacticalLandscapeView};
 use crate::game_dto::{
@@ -1298,6 +1299,35 @@ pub fn get_cups(state: State<'_, Mutex<AppState>>) -> Result<CupsView, String> {
         .lock()
         .map_err(|_| "application state is unavailable".to_string())?;
     Ok(career_dto::cups_view(&state.game))
+}
+
+/// Active/completed board chapter state and pending decision-card offers.
+#[tauri::command]
+pub fn get_board_chapters(
+    state: State<'_, Mutex<AppState>>,
+) -> Result<BoardChapterStateView, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    Ok(dynamism_dto::board_chapter_state(&state.game))
+}
+
+/// One-click selection of a pending three-year board chapter.
+#[tauri::command]
+pub fn select_board_chapter(
+    state: State<'_, Mutex<AppState>>,
+    kind: String,
+) -> Result<BoardChapterStateView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    let kind = dynamism_dto::parse_chapter_kind(&kind)?;
+    state
+        .game
+        .select_board_chapter(kind)
+        .map_err(|error| error.to_string())?;
+    persist_current_game(&mut state)?;
+    Ok(dynamism_dto::board_chapter_state(&state.game))
 }
 
 /// Club overview, squad, finances, and stadium in one payload.

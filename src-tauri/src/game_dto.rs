@@ -262,6 +262,7 @@ pub enum InboxKindView {
     JobOffer,
     TacticalTrend,
     FederationDirective,
+    BoardChapterOffer,
 }
 
 impl From<InboxKind> for InboxKindView {
@@ -294,6 +295,7 @@ impl From<InboxKind> for InboxKindView {
             InboxKind::JobOffer => Self::JobOffer,
             InboxKind::TacticalTrend => Self::TacticalTrend,
             InboxKind::FederationDirective => Self::FederationDirective,
+            InboxKind::BoardChapterOffer => Self::BoardChapterOffer,
         }
     }
 }
@@ -831,6 +833,7 @@ pub struct ClubFinanceSummaryView {
     pub projected_operating_margin: i64,
     pub ticket_pricing: String,
     pub ticket_policy_hint: String,
+    pub ticket_policy_lock_reason: Option<String>,
     pub sponsor_contract: SponsorContractView,
     pub sponsor_offer_active: bool,
     pub sponsor_offers: Vec<SponsorOfferView>,

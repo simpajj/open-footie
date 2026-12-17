@@ -9,10 +9,10 @@ use std::path::Path;
 use rusqlite::{params, OptionalExtension, Row};
 use sim_core::{
     default_formation_for_club, ensure_world_identities, ensure_world_visual_identities,
-    seed_ai_identity, BadgeMotif, BadgePattern, BadgeShape, Club, ClubColors, ClubFacilities,
-    ClubIdentity, Color, FacilityProject, FacilityTrack, Fixture, IdentityPreset, KitPattern,
-    League, MatchResult, Nation, Player, SquadEthos, Stadium, Staff, StaffRole, TacticalAxes,
-    World, WORLD_FORMAT_VERSION,
+    seed_ai_identity, BadgeMotif, BadgePattern, BadgeShape, Club, ClubCharter, ClubColors,
+    ClubFacilities, ClubIdentity, Color, FacilityProject, FacilityTrack, Fixture, IdentityPreset,
+    KitPattern, League, MatchResult, Nation, Player, SquadEthos, Stadium, Staff, StaffRole,
+    TacticalAxes, World, WORLD_FORMAT_VERSION,
 };
 
 use crate::{Database, DbError};
@@ -75,8 +75,8 @@ impl Database {
 
         {
             let mut insert = transaction.prepare(
-                "INSERT INTO nations (world_id, id, name, code, reputation)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO nations (world_id, id, name, code, reputation, regen_quality)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )?;
             for nation in &world.nations {
                 insert.execute(params![
@@ -84,7 +84,8 @@ impl Database {
                     i64::from(nation.id),
                     &nation.name,
                     &nation.code,
-                    i64::from(nation.reputation)
+                    i64::from(nation.reputation),
+                    i64::from(nation.regen_quality)
                 ])?;
             }
         }
@@ -118,11 +119,11 @@ impl Database {
                      primary_color, secondary_color, badge_shape, badge_pattern,
                      badge_motif, home_kit_pattern, away_primary_color,
                      away_secondary_color, away_kit_pattern, badge_established, badge_text,
-                     captain_id, vice_captain_id, iconic_numbers_json
+                     captain_id, vice_captain_id, iconic_numbers_json, charter
                  ) VALUES (
                      ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
                      ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
-                     ?23, ?24, ?25
+                     ?23, ?24, ?25, ?26
                  )",
             )?;
             for club in &world.clubs {
@@ -158,7 +159,8 @@ impl Database {
                             serde_json::to_string(&club.iconic_numbers)
                                 .map_err(|error| DbError::CorruptWorld(error.to_string()))?,
                         )
-                    }
+                    },
+                    club.charter.map(ClubCharter::code)
                 ])?;
             }
         }
@@ -493,7 +495,7 @@ impl Database {
         let mut nations = Vec::new();
         {
             let mut statement = self.connection.prepare(
-                "SELECT id, name, code, reputation
+                "SELECT id, name, code, reputation, regen_quality
                  FROM nations WHERE world_id = ?1 ORDER BY id",
             )?;
             let mut rows = statement.query([world_id])?;
@@ -503,6 +505,7 @@ impl Database {
                     name: row.get(1)?,
                     code: row.get(2)?,
                     reputation: u8_column(row, 3)?,
+                    regen_quality: u8_column(row, 4)?,
                 });
             }
         }
@@ -535,7 +538,7 @@ impl Database {
                         badge_shape, badge_pattern, badge_motif, home_kit_pattern,
                         away_primary_color, away_secondary_color, away_kit_pattern,
                         badge_established, badge_text, captain_id, vice_captain_id,
-                        iconic_numbers_json
+                        iconic_numbers_json, charter
                  FROM clubs WHERE world_id = ?1 ORDER BY id",
             )?;
             let mut rows = statement.query([world_id])?;
@@ -590,6 +593,15 @@ impl Database {
                     .transpose()?;
                 let badge_text: Option<String> = row.get(20)?;
                 let iconic_numbers_json: String = row.get(23)?;
+                let charter_code: Option<String> = row.get(24)?;
+                let charter = charter_code
+                    .as_deref()
+                    .map(|code| {
+                        ClubCharter::from_code(code).ok_or_else(|| {
+                            DbError::CorruptWorld(format!("club {id} has unknown charter {code}"))
+                        })
+                    })
+                    .transpose()?;
                 let iconic_numbers = if iconic_numbers_json == "[]" {
                     Vec::new()
                 } else {
@@ -631,6 +643,7 @@ impl Database {
                     captain_id: optional_u32_column(row, 21)?,
                     vice_captain_id: optional_u32_column(row, 22)?,
                     iconic_numbers,
+                    charter,
                 });
             }
         }

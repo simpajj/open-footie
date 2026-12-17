@@ -285,6 +285,14 @@ export function ClubScreen({
               >
                 {club.identity.presetLabel} · {club.identity.squadEthosLabel}
               </span>
+              {club.charter ? (
+                <span
+                  title={club.charter.tooltip}
+                  className="inline-flex h-[20px] items-center rounded border border-amber-400/35 bg-amber-400/10 px-1.5 text-[12px] font-semibold text-amber-300"
+                >
+                  Charter · {club.charter.label}
+                </span>
+              ) : null}
             </p>
             {club.manager ? (
               <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px]">
@@ -365,6 +373,12 @@ export function ClubScreen({
         />
       ) : (
         <>
+      {club.chapterReadout ? (
+        <div className="flex flex-wrap items-center gap-2 border border-amber-400/25 bg-amber-400/[0.05] px-3 py-1.5 text-[12px] text-amber-200">
+          <span className="font-semibold uppercase tracking-[0.12em] text-amber-300">Board chapter</span>
+          <span>{club.chapterReadout.replace(/^Board Chapter · /, "")}</span>
+        </div>
+      ) : null}
       <div className="grid grid-cols-2 border border-line bg-ink-900 md:grid-cols-3 xl:grid-cols-6">
         <Metric label="BALANCE" value={formatMoney(club.balance)} tone="text-mint" className="border-b border-r border-line-soft" />
         <Metric label="SQUAD VALUE" value={formatMoney(club.squadValue)} tone="text-gold" className="border-b border-r border-line-soft" />

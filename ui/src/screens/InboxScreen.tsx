@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
+import { commands } from "../bindings";
 import { ClubBadge } from "../components/ClubBadge";
 import { cn, formatDate } from "../lib/format";
 import type { InboxItem } from "../lib/models";
@@ -63,6 +64,7 @@ const KIND_LABEL: Record<InboxItem["kind"], string> = {
   job_offer: "Job offer",
   tactical_trend: "Tactical trend",
   federation_directive: "Federation",
+  board_chapter_offer: "Board chapter",
 };
 
 const KIND_TONE: Record<InboxItem["kind"], "neutral" | "emerald" | "amber" | "red" | "sky" | "orange"> = {
@@ -93,6 +95,7 @@ const KIND_TONE: Record<InboxItem["kind"], "neutral" | "emerald" | "amber" | "re
   job_offer: "amber",
   tactical_trend: "sky",
   federation_directive: "amber",
+  board_chapter_offer: "amber",
 };
 
 function categoryOf(kind: InboxItem["kind"]): Category {
@@ -135,6 +138,7 @@ function categoryOf(kind: InboxItem["kind"]): Category {
     case "job_offer":
     case "tactical_trend":
     case "federation_directive":
+    case "board_chapter_offer":
       return "board";
   }
 }
@@ -215,6 +219,13 @@ function actionFor(item: InboxItem, onNavigate: Navigate) {
       run: () => onNavigate({ kind: "club_ops", tab: "finances" }),
     };
   }
+  if (item.kind === "board_chapter_offer") {
+    return {
+      label: "Open club overview",
+      icon: WalletIcon,
+      run: () => onNavigate({ kind: "club", clubId: club?.id ?? 0 }),
+    };
+  }
   if (item.kind === "manager_news" || item.kind === "world_news") {
     if (club) {
       return {
@@ -262,6 +273,7 @@ export function InboxScreen({
   onNavigate,
   onMarkRead,
   onMarkAllRead,
+  onChapterSelected,
 }: {
   inbox: InboxItem[];
   loading: boolean;
@@ -269,10 +281,15 @@ export function InboxScreen({
   onNavigate: Navigate;
   onMarkRead: (itemId: number) => void;
   onMarkAllRead: () => void;
+  onChapterSelected?: () => void;
 }) {
   const [category, setCategory] = useState<Category>("all");
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [chapterState, setChapterState] = useState<
+    Awaited<ReturnType<typeof commands.getBoardChapters>> | null
+  >(null);
+  const [chapterBusy, setChapterBusy] = useState<string | null>(null);
 
   const counts = useMemo(() => {
     const result: Record<Category, number> = {
@@ -321,6 +338,39 @@ export function InboxScreen({
     label: entity.label,
     aliases: entity.clubShortName ? [entity.clubShortName] : undefined,
   }));
+
+  const selectedIsChapterOffer = selected?.kind === "board_chapter_offer";
+  useEffect(() => {
+    if (!selectedIsChapterOffer) {
+      setChapterState(null);
+      return;
+    }
+    let cancelled = false;
+    void commands
+      .getBoardChapters()
+      .then((next) => {
+        if (!cancelled) setChapterState(next);
+      })
+      .catch(() => {
+        if (!cancelled) setChapterState(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedIsChapterOffer, selectedId]);
+
+  const selectChapter = async (kind: string) => {
+    if (chapterBusy) return;
+    setChapterBusy(kind);
+    try {
+      const next = await commands.selectBoardChapter(kind);
+      setChapterState(next);
+      if (selected) onMarkRead(selected.id);
+      onChapterSelected?.();
+    } finally {
+      setChapterBusy(null);
+    }
+  };
 
   const select = (item: InboxItem) => {
     setSelectedId(item.id);
@@ -492,6 +542,46 @@ export function InboxScreen({
                   </p>
                 ))}
               </div>
+
+              {selectedIsChapterOffer ? (
+                <div className="mt-4 rounded-lg border border-amber-400/30 bg-amber-400/[0.05] p-3">
+                  <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-amber-300">
+                    Choose your three-year chapter
+                  </p>
+                  {!chapterState ? (
+                    <LoadingBlock label="Loading chapter offers" />
+                  ) : chapterState.pendingOffers.length === 0 ? (
+                    <p className="mt-2 text-[13px] text-muted">
+                      You already have an active chapter or no offer is pending.
+                    </p>
+                  ) : (
+                    <div className="mt-2 grid gap-2 md:grid-cols-3">
+                      {chapterState.pendingOffers.map((offer) => (
+                        <div
+                          key={offer.kind}
+                          className="flex flex-col gap-1.5 rounded-md border border-line bg-ink-900 p-3"
+                        >
+                          <p className="text-[13px] font-semibold text-paper">{offer.title}</p>
+                          <p className="text-[12px] leading-relaxed text-muted">
+                            {offer.targetSummary}
+                          </p>
+                          <p className="text-[12px] leading-relaxed text-emerald-300/90">
+                            {offer.rewardSummary}
+                          </p>
+                          <button
+                            type="button"
+                            disabled={chapterBusy !== null}
+                            onClick={() => void selectChapter(offer.kind)}
+                            className="mt-auto h-7 rounded border border-emerald-400/45 bg-emerald-400/15 px-2 text-[12px] font-semibold text-emerald-200 hover:bg-emerald-400/25 disabled:opacity-50"
+                          >
+                            {chapterBusy === offer.kind ? "Selecting…" : "Select chapter"}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : null}
 
               {selected.entities.length > 0 ? (
                 <div className="mt-4 rounded-lg border border-line bg-ink-950/60 p-3">

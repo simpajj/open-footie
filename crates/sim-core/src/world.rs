@@ -36,6 +36,10 @@ pub struct Nation {
     pub code: String,
     /// 1–20 prestige used by the generator and the scouting screen.
     pub reputation: u8,
+    /// 1–20 regen quality baseline. Zero is the legacy sentinel backfilled from
+    /// `reputation` on load.
+    #[serde(default)]
+    pub regen_quality: u8,
 }
 
 /// A division. Promotion and relegation are data, not hard-coded engine rules.
@@ -199,6 +203,10 @@ pub struct Club {
     /// Retired legends' shirt numbers and their chosen successors.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub iconic_numbers: Vec<IconicNumberRecord>,
+    /// Optional asymmetric club charter. Legacy saves and v1 packs omit it and
+    /// receive deterministic charters during load backfill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charter: Option<crate::charter::ClubCharter>,
 }
 
 /// A sell-on percentage owed to a previous club when a player is sold.
@@ -448,6 +456,8 @@ impl World {
         }
         crate::visual::ensure_world_visual_identities(&mut pack.world);
         crate::personality::ensure_world_personality(&mut pack.world);
+        crate::charter::backfill_nation_regen_quality(&mut pack.world);
+        crate::charter::seed_world_charters(&mut pack.world);
         let club_reputations: HashMap<ClubId, u8> = pack
             .world
             .clubs
@@ -631,6 +641,7 @@ impl World {
                 )));
             }
             check_scale("nation reputation", nation.reputation, 1, 20)?;
+            check_scale("nation regen quality", nation.regen_quality, 0, 20)?;
         }
 
         let nations: HashMap<NationId, &Nation> = self

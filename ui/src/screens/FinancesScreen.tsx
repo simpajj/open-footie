@@ -124,6 +124,7 @@ export function FinancesScreen({
     .sort((first, second) => first.contractExpires.localeCompare(second.contractExpires))
     .slice(0, 8);
   const sponsorPending = Boolean(summary?.sponsorOfferActive && summary.sponsorOffers.length > 0);
+  const ticketLocked = Boolean(summary?.ticketPolicyLockReason);
   const projectedIncomeByLabel = new Map(
     (summary?.projectedIncome ?? []).map((line) => [line.label, line]),
   );
@@ -302,9 +303,18 @@ export function FinancesScreen({
                 <p className="mt-1 text-[12px] leading-relaxed text-faint">
                   {summary?.ticketPolicyHint ?? "Balanced gate price and attendance."}
                 </p>
+                {summary?.ticketPolicyLockReason ? (
+                  <p className="mt-1 text-[12px] text-amber-300">
+                    {summary.ticketPolicyLockReason}
+                  </p>
+                ) : null}
               </div>
               <Segmented
-                options={TICKET_POLICIES}
+                options={
+                  ticketLocked
+                    ? TICKET_POLICIES.filter((option) => option.value !== "premium")
+                    : TICKET_POLICIES
+                }
                 value={summary?.ticketPricing ?? "standard"}
                 onChange={(value) => void setTicketPolicy(value)}
                 disabled={!summary || busy !== null}
@@ -320,7 +330,12 @@ export function FinancesScreen({
                     <button
                       key={option.policy}
                       type="button"
-                      disabled={busy !== null}
+                      disabled={busy !== null || (ticketLocked && option.policy === "premium")}
+                      title={
+                        ticketLocked && option.policy === "premium"
+                          ? summary?.ticketPolicyLockReason ?? "Locked by club charter"
+                          : undefined
+                      }
                       onClick={() => void setTicketPolicy(option.policy)}
                       className={cn(
                         "rounded-lg border p-3 text-left transition-colors disabled:opacity-60",

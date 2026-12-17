@@ -771,6 +771,11 @@ export default function App() {
             onNavigate={push}
             onMarkRead={markRead}
             onMarkAllRead={markAllRead}
+            onChapterSelected={() => {
+              void refreshGame().catch((cause: unknown) =>
+                setError(cause instanceof Error ? cause.message : String(cause)),
+              );
+            }}
           />
         );
       case "squad":
