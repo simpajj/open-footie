@@ -10,6 +10,7 @@ use crate::world::RivalryKind;
 use crate::PlayerId;
 
 use super::event::{InjurySeverity, MatchEvent, StatTag, TeamSide};
+use super::pressure::{PressureState, PressureTrigger};
 use super::team::MatchTeam;
 
 /// Names needed to turn ids into readable commentary.
@@ -222,6 +223,48 @@ impl Commentary {
                     ));
                 }
                 line
+            }
+            MatchEvent::PressureShift {
+                player,
+                state,
+                trigger,
+                ..
+            } => {
+                let name = self.player(*player);
+                match state {
+                    PressureState::LockedIn => {
+                        let reason = match trigger {
+                            PressureTrigger::BigSave => "after another huge save".to_string(),
+                            PressureTrigger::Goal | PressureTrigger::Assist => {
+                                "after that moment of magic".to_string()
+                            }
+                            PressureTrigger::DuelsWon => {
+                                "after winning everything at the back".to_string()
+                            }
+                            PressureTrigger::TeamGoal => "as the team clicks into gear".to_string(),
+                            _ => "with everything clicking".to_string(),
+                        };
+                        format!("[{minute}'] {name} is locked in {reason}.")
+                    }
+                    PressureState::Rattled => {
+                        let reason = match trigger {
+                            PressureTrigger::YellowCard => "after that booking".to_string(),
+                            PressureTrigger::BigChanceMissed => {
+                                "after spurning that big chance".to_string()
+                            }
+                            PressureTrigger::QuickGoalsConceded => {
+                                "after conceding in quick succession".to_string()
+                            }
+                            PressureTrigger::ConcededGoal => "after that goal went in".to_string(),
+                            PressureTrigger::DuelsLost => "after losing another duel".to_string(),
+                            _ => "with the pressure telling".to_string(),
+                        };
+                        format!("[{minute}'] {name} looks rattled {reason}.")
+                    }
+                    PressureState::Composed => {
+                        format!("[{minute}'] {name} settles back into the game.")
+                    }
+                }
             }
         }
     }
