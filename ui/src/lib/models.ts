@@ -24,6 +24,7 @@ import type {
   ClubOptionView,
   ClubPreviewPlayerView,
   ClubView_Serialize,
+  FederationDirectiveView,
   FinanceLineView,
   FixtureView_Serialize,
   IdentityFitView,
@@ -44,6 +45,9 @@ import type {
   LeaguePlayerStatRowView,
   LeagueSummaryView,
   LeagueTableView,
+  LeagueTacticalLandscapeView,
+  LeaguePresetCountView,
+  LeagueTacticalShiftView,
   LiveEventView_Serialize,
   LiveMatchView_Serialize,
   LivePlayerView_Serialize,
@@ -104,6 +108,10 @@ export type Tactics = TacticsView_Serialize;
 export type TacticsSlot = TacticsSlotView_Serialize;
 export type LeagueSummary = LeagueSummaryView;
 export type LeagueTable = LeagueTableView;
+export type LeagueTacticalLandscape = LeagueTacticalLandscapeView;
+export type LeaguePresetCount = LeaguePresetCountView;
+export type LeagueTacticalShift = LeagueTacticalShiftView;
+export type FederationDirective = FederationDirectiveView;
 export type Fixture = FixtureView_Serialize;
 export type MatchReport = MatchReportView_Serialize;
 export type Club = ClubView_Serialize;

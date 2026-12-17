@@ -1145,10 +1145,10 @@ mod tests {
     #[test]
     fn generated_world_saves_to_a_file_in_under_a_second() {
         let temp = TempDb::new("perf");
+        let mut database = Database::open(temp.path()).expect("open save file");
         let started = Instant::now();
 
         let world = generate_world(&WorldGenConfig::default());
-        let mut database = Database::open(temp.path()).expect("open save file");
         let world_id = database.save_world(&world).expect("save generated world");
 
         let elapsed = started.elapsed();

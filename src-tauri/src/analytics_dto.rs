@@ -7,6 +7,7 @@ use sim_core::{
 };
 use specta::Type;
 
+use crate::federation_dto::{self, FederationDirectiveView};
 use crate::identity_dto::{
     IdentityFitTierView, IdentityPresetView, IdentityVerdictView, SquadEthosView,
 };
@@ -217,6 +218,8 @@ pub struct ClubAnalyticsView {
     pub contract_horizon: Vec<ContractHorizonGroupView>,
     pub age_profile: SquadAgeProfileView,
     pub wage_efficiency: WageEfficiencyView,
+    #[serde(default)]
+    pub active_directive: Option<FederationDirectiveView>,
 }
 
 fn verdict_label(verdict: IdentityVerdict) -> String {
@@ -452,6 +455,7 @@ impl From<ClubAnalytics> for ClubAnalyticsView {
                 squad_average_rating: analytics.wage_efficiency.squad_average_rating,
                 median_wage: analytics.wage_efficiency.median_wage,
             },
+            active_directive: None,
         }
     }
 }
@@ -464,6 +468,7 @@ pub fn club_analytics_view(game: &Game, club_id: u32) -> Result<ClubAnalyticsVie
     let analytics = build_club_analytics(game, club_id)?;
     let mut view = ClubAnalyticsView::from(analytics);
     view.club_name = club_name;
+    view.active_directive = federation_dto::active_directive_view(game);
     Ok(view)
 }
 

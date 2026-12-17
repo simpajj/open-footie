@@ -20,6 +20,7 @@ use crate::career_dto::{
     PlayerSearchFilter, PlayerSummaryView, PositionView, SquadView, TacticsRequest, TacticsView,
 };
 use crate::editor::persist_current_game;
+use crate::federation_dto::{self, LeagueTacticalLandscapeView};
 use crate::game_dto::{
     AdvanceReportView, ClubFinanceSummaryView, DeleteSaveResultView, GameView, InboxItemView,
     LeagueLeadersView, LeagueTableView, NewGameRequest, PendingFixtureView, SaveSummaryView,
@@ -1534,6 +1535,18 @@ pub fn get_league_club_stats(
         .lock()
         .map_err(|_| "application state is unavailable".to_string())?;
     stats_dto::league_club_stats_view(&state.game, league_id)
+}
+
+/// Current tactical style landscape and summer shifts for one division.
+#[tauri::command]
+pub fn get_league_tactical_landscape(
+    state: State<'_, Mutex<AppState>>,
+    league_id: u32,
+) -> Result<LeagueTacticalLandscapeView, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    federation_dto::league_tactical_landscape_view(&state.game, league_id)
 }
 
 /// Season-to-date cash-flow estimate for the club finances screen.

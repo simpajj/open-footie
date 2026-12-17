@@ -8,6 +8,7 @@ pub mod analytics_dto;
 pub mod career_dto;
 pub mod commands;
 pub mod editor;
+pub mod federation_dto;
 pub mod game_dto;
 pub mod identity_dto;
 pub mod live_dto;
@@ -117,6 +118,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_league_leaders,
             commands::get_league_player_stats,
             commands::get_league_club_stats,
+            commands::get_league_tactical_landscape,
             commands::get_club_finance_summary,
             commands::choose_sponsor_deal,
             commands::set_ticket_pricing,
@@ -296,6 +298,7 @@ mod tests {
             "getLeagueLeaders",
             "getLeaguePlayerStats",
             "getLeagueClubStats",
+            "getLeagueTacticalLandscape",
             "getClubFinanceSummary",
             "getClubOperations",
             "getStaff",

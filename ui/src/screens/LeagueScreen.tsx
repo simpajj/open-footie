@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 
 import { commands } from "../bindings";
 import { ClubBadge } from "../components/ClubBadge";
+import { FederationBadge } from "../components/FederationBadge";
 import {
   EditorActions,
   EmptyState,
@@ -29,6 +30,7 @@ import type {
   LeaguePlayerStatRow,
   LeagueSummary,
   LeagueTable,
+  LeagueTacticalLandscape,
 } from "../lib/models";
 
 type LeagueView = "standings" | "player_stats" | "club_stats";
@@ -145,6 +147,9 @@ export function LeagueScreen({
   const [clubStats, setClubStats] = useState<LeagueClubStatRow[] | null>(null);
   const [statsLoading, setStatsLoading] = useState(false);
   const [statsError, setStatsError] = useState<string | null>(null);
+  const [landscape, setLandscape] = useState<LeagueTacticalLandscape | null>(null);
+  const [landscapeLoading, setLandscapeLoading] = useState(false);
+  const [landscapeError, setLandscapeError] = useState<string | null>(null);
   const [positionFilter, setPositionFilter] = useState("ALL");
   const [clubFilter, setClubFilter] = useState("ALL");
   const [playerSort, setPlayerSort] = useState<PlayerSortKey>("goals");
@@ -256,6 +261,29 @@ export function LeagueScreen({
       })
       .finally(() => {
         if (!cancelled) setStatsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [leagueId, table]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLandscape(null);
+    setLandscapeError(null);
+    setLandscapeLoading(true);
+    void commands
+      .getLeagueTacticalLandscape(leagueId)
+      .then((next) => {
+        if (!cancelled) setLandscape(next);
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled) {
+          setLandscapeError(cause instanceof Error ? cause.message : String(cause));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLandscapeLoading(false);
       });
     return () => {
       cancelled = true;
@@ -525,6 +553,11 @@ export function LeagueScreen({
             {headerTitle}
           </h1>
           <p className="mt-1 text-[13px] text-muted">{headerSubtitle}</p>
+          {table?.activeDirective ? (
+            <div className="mt-1.5">
+              <FederationBadge directive={table.activeDirective} inlineSummary />
+            </div>
+          ) : null}
         </div>
         <div className="flex items-center gap-2">
           {saved ? <SavedPill /> : null}
@@ -868,15 +901,22 @@ export function LeagueScreen({
               onNavigate={onNavigate}
             />
           ) : (
-            <ClubStatsTable
-              rows={clubRows}
-              loading={statsLoading}
-              error={statsError}
-              sortKey={clubSort}
-              direction={clubDirection}
-              onSort={sortByClubMetric}
-              onNavigate={onNavigate}
-            />
+            <div className="flex flex-col gap-2">
+              <LeagueTacticalLandscapeCard
+                landscape={landscape}
+                loading={landscapeLoading}
+                error={landscapeError}
+              />
+              <ClubStatsTable
+                rows={clubRows}
+                loading={statsLoading}
+                error={statsError}
+                sortKey={clubSort}
+                direction={clubDirection}
+                onSort={sortByClubMetric}
+                onNavigate={onNavigate}
+              />
+            </div>
           )}
         </Panel>
 
@@ -1301,6 +1341,76 @@ function PlayerStatsTable({
         ))}
       </tbody>
     </table>
+  );
+}
+
+function LeagueTacticalLandscapeCard({
+  landscape,
+  loading,
+  error,
+}: {
+  landscape: LeagueTacticalLandscape | null;
+  loading: boolean;
+  error: string | null;
+}) {
+  if (loading && !landscape) {
+    return (
+      <div className="rounded-md border border-line bg-ink-950/40 px-3 py-2 text-[12px] text-faint">
+        Loading tactical landscape…
+      </div>
+    );
+  }
+  if (error || !landscape) {
+    return error ? (
+      <div className="rounded-md border border-red-400/30 bg-red-400/5 px-3 py-2 text-[12px] text-red-300">
+        {error}
+      </div>
+    ) : null;
+  }
+  const shown = landscape.presets;
+  const shifts = landscape.recentShifts;
+  return (
+    <div className="rounded-md border border-line bg-ink-950/40 px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-faint">
+            League Tactical Landscape
+          </p>
+          <p className="mt-0.5 text-[12px] text-muted">
+            {landscape.seasonLabel} · {landscape.totalClubs} clubs ·{" "}
+            {shifts.length > 0
+              ? `${shifts.length} summer shift${shifts.length === 1 ? "" : "s"}`
+              : "No summer shifts"}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {shown.map((row) => (
+            <span
+              key={row.preset}
+              className="inline-flex items-center gap-1 rounded-full border border-line bg-ink-900 px-2 py-0.5 text-[12px] text-muted"
+            >
+              <span className="font-semibold text-paper">{row.label}</span>
+              <span className="tabnum text-faint">
+                {row.count} ({(row.percent ?? 0).toFixed(0)}%)
+              </span>
+            </span>
+          ))}
+        </div>
+      </div>
+      {shifts.length > 0 ? (
+        <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-muted">
+          {shifts.map((shift) => (
+            <span key={`${shift.clubId}-${shift.season}`} className="inline-flex items-center gap-1">
+              <span className="font-semibold text-paper">{shift.clubName}</span>
+              <span className="text-faint">
+                {shift.fromLabel} → {shift.toLabel}
+              </span>
+              <span className="text-sky-300/90">{shift.kindLabel}</span>
+            </span>
+          ))}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

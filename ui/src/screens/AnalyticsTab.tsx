@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { commands } from "../bindings";
+import { FederationBadge } from "../components/FederationBadge";
 import {
   Badge,
   EmptyState,
@@ -184,6 +185,12 @@ export function AnalyticsTab({
           className="border-b border-line"
         />
       </div>
+
+      {analytics.activeDirective ? (
+        <div className="flex items-center">
+          <FederationBadge directive={analytics.activeDirective} inlineSummary />
+        </div>
+      ) : null}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="inline-flex items-center gap-1 rounded-full border border-line bg-ink-900 p-1">

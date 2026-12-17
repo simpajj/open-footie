@@ -175,6 +175,8 @@ export const commands = {
 	getLeaguePlayerStats: (leagueId: number, options?: InvokeOptions) => __TAURI_INVOKE<LeaguePlayerStatRowView[]>("get_league_player_stats", { leagueId }, options),
 	/** Accumulated club match stats for one division. */
 	getLeagueClubStats: (leagueId: number, options?: InvokeOptions) => __TAURI_INVOKE<LeagueClubStatRowView[]>("get_league_club_stats", { leagueId }, options),
+	/** Current tactical style landscape and summer shifts for one division. */
+	getLeagueTacticalLandscape: (leagueId: number, options?: InvokeOptions) => __TAURI_INVOKE<LeagueTacticalLandscapeView>("get_league_tactical_landscape", { leagueId }, options),
 	/** Season-to-date cash-flow estimate for the club finances screen. */
 	getClubFinanceSummary: (clubId: number, options?: InvokeOptions) => __TAURI_INVOKE<ClubFinanceSummaryView>("get_club_finance_summary", { clubId }, options),
 	/** Choose one of the pending main sponsor offers. */
@@ -497,6 +499,7 @@ export type ClubAnalyticsView_Deserialize = {
 	contractHorizon: ContractHorizonGroupView[],
 	ageProfile: SquadAgeProfileView,
 	wageEfficiency: WageEfficiencyView,
+	activeDirective?: FederationDirectiveView | null,
 };
 
 export type ClubAnalyticsView_Serialize = {
@@ -520,6 +523,7 @@ export type ClubAnalyticsView_Serialize = {
 	contractHorizon: ContractHorizonGroupView[],
 	ageProfile: SquadAgeProfileView,
 	wageEfficiency: WageEfficiencyView,
+	activeDirective: FederationDirectiveView | null,
 };
 
 export type ClubAppearanceRecordView = ClubAppearanceRecordView_Serialize | ClubAppearanceRecordView_Deserialize;
@@ -1600,6 +1604,18 @@ export type FacilityProjectView = {
 
 export type FacilityTrackView = "training_ground" | "youth_academy" | "scouting_network" | "stadium";
 
+export type FederationDirectiveKindView = "strict_tackling_directive" | "physicality_allowed" | "high_tempo_officiating";
+
+export type FederationDirectiveView = {
+	kind: FederationDirectiveKindView,
+	kindLabel: string,
+	startSeason: number,
+	endSeason: number,
+	seasonRange: string,
+	headline: string,
+	effectSummary: string,
+};
+
 /**  One line of the season-to-date cash-flow estimate. */
 export type FinanceLineView = {
 	label: string,
@@ -2046,7 +2062,7 @@ export type InboxItemView_Serialize = {
 	read: boolean,
 };
 
-export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "transfer_news" | "scouting_report" | "season_review" | "season_awards" | "monthly_awards" | "facility_update" | "academy_update" | "staff_news" | "identity_review" | "sponsor_offer" | "cup_roundup" | "club_record" | "match_milestones" | "matchday_preview" | "player_development" | "manager_news" | "world_news" | "iconic_number" | "job_offer";
+export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "transfer_news" | "scouting_report" | "season_review" | "season_awards" | "monthly_awards" | "facility_update" | "academy_update" | "staff_news" | "identity_review" | "sponsor_offer" | "cup_roundup" | "club_record" | "match_milestones" | "matchday_preview" | "player_development" | "manager_news" | "world_news" | "iconic_number" | "job_offer" | "tactical_trend" | "federation_directive";
 
 export type InjuryView = {
 	severity: string,
@@ -2199,6 +2215,13 @@ export type LeaguePlayerStatRowView = {
 	redCards: number,
 };
 
+export type LeaguePresetCountView = {
+	preset: IdentityPresetView,
+	label: string,
+	count: number,
+	percent: number | null,
+};
+
 export type LeagueSummaryView = {
 	id: number,
 	name: string,
@@ -2271,6 +2294,7 @@ export type LeagueTableView_Deserialize = {
 	leagueName: string,
 	seasonLabel: string,
 	rows: LeagueTableRowView_Deserialize[],
+	activeDirective?: FederationDirectiveView | null,
 };
 
 export type LeagueTableView_Serialize = {
@@ -2278,6 +2302,29 @@ export type LeagueTableView_Serialize = {
 	leagueName: string,
 	seasonLabel: string,
 	rows: LeagueTableRowView_Serialize[],
+	activeDirective: FederationDirectiveView | null,
+};
+
+export type LeagueTacticalLandscapeView = {
+	leagueId: number,
+	leagueName: string,
+	seasonLabel: string,
+	totalClubs: number,
+	presets: LeaguePresetCountView[],
+	recentShifts: LeagueTacticalShiftView[],
+};
+
+export type LeagueTacticalShiftView = {
+	season: number,
+	clubId: number,
+	clubName: string,
+	fromPreset: IdentityPresetView,
+	fromLabel: string,
+	toPreset: IdentityPresetView,
+	toLabel: string,
+	dominantLabel: string,
+	kind: TacticalShiftKindView,
+	kindLabel: string,
 };
 
 export type LineupSynergyView = {
@@ -4192,6 +4239,8 @@ export type TacticalAxesView = {
 	tempo: number,
 	attackingRisk: number,
 };
+
+export type TacticalShiftKindView = "copycat" | "counter_adapter";
 
 export type TacticsRequest = TacticsRequest_Serialize | TacticsRequest_Deserialize;
 
