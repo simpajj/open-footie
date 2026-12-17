@@ -286,7 +286,7 @@ fn prepare_live_setup(
         }
         None => current.starters.clone(),
     };
-    let updated = MatchTeam::new(
+    let mut updated = MatchTeam::new(
         current.club_id,
         current.name.clone(),
         tactics,
@@ -294,6 +294,9 @@ fn prepare_live_setup(
         starters,
     )
     .map_err(|error| error.to_string())?;
+    updated.captain_id = current.captain_id;
+    updated.vice_captain_id = current.vice_captain_id;
+    updated.pair_starts = current.pair_starts.clone();
     match side {
         TeamSide::Home => setup.config.home = updated,
         TeamSide::Away => setup.config.away = updated,

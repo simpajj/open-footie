@@ -4,7 +4,7 @@
 //! dribbles, or passes. Everything that is worth showing to a human becomes a
 //! [`MatchEvent`]; the maths itself never builds a sentence.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -20,7 +20,13 @@ use super::event::{
     CardReason, EventContext, InjurySeverity, MatchEvent, MatchReport, MatchStats, Score,
     ShootoutKick, ShootoutResult, StatTag, TeamMatchStats, TeamSide,
 };
-use super::tactics::{Marking, Mentality, PassingStyle, Tactics};
+use super::pressure::{
+    captain_dampen_factor, clamp_pressure, scale_delta, PressureState, PressureTrigger,
+    BIG_GAME_POSITIVE_MULTIPLIER, CAPTAIN_LEADERSHIP_THRESHOLD, CAPTAIN_RECOVERY_DECAY,
+    HOT_HEAD_NEGATIVE_MULTIPLIER, PRESSURE_DECAY_PER_MINUTE,
+};
+use super::problems::{PitchProblem, PitchProblemKind, PitchProblemSeverity};
+use super::tactics::{FormationLine, Marking, Mentality, PassingStyle, Pressing, Tactics};
 use super::team::{MatchPlayer, MatchTeam};
 use super::zone::Zone;
 use super::MatchError;
@@ -94,6 +100,8 @@ pub struct MatchPlayerState {
     pub yellow_cards: u8,
     pub sent_off: bool,
     pub injured: bool,
+    /// Derived live emotional state from the player's internal pressure ledger.
+    pub pressure_state: PressureState,
 }
 
 /// A resumable match.
@@ -137,6 +145,7 @@ impl MatchSession {
             direct_focus: None,
             counter_side: None,
             broken_marking: None,
+            last_conceded_goal_minute: [None, None],
             home,
             away,
             events: Vec::with_capacity(256),
@@ -216,8 +225,17 @@ impl MatchSession {
                 yellow_cards: player.yellow,
                 sent_off: player.sent_off,
                 injured: player.injured,
+                pressure_state: player.pressure_state(),
             })
             .collect()
+    }
+
+    /// Diagnose at most two active pitch problems for `side`.
+    ///
+    /// Pure and read-only: it never touches the RNG or the session state, so
+    /// polling it from the touchline cannot alter the seeded match stream.
+    pub fn analyze_pitch_problems(&self, side: TeamSide) -> Vec<PitchProblem> {
+        analyze_pitch_problems(&self.core, side)
     }
 
     pub fn pause(&mut self) {
@@ -305,6 +323,12 @@ impl MatchSession {
             team.lineup[lineup_index] = incoming;
             team.players[incoming].slot_position = slot_position;
             team.players[incoming].stamina = f32::from(team.players[incoming].fitness);
+            team.players[incoming].pressure = 0;
+            team.players[incoming].last_duel_loss_minute = None;
+            team.players[incoming].duel_loss_streak = 0;
+            team.players[incoming].last_duel_win_minute = None;
+            team.players[incoming].duel_win_streak = 0;
+            team.players[incoming].big_saves = 0;
             if minute >= 60
                 && team.players[incoming]
                     .traits
@@ -363,6 +387,8 @@ struct MatchCore {
     /// Set when an attacker has just beaten a man-marker 1v1, leaving space
     /// behind the broken assignment for the next shot in the move.
     broken_marking: Option<TeamSide>,
+    /// Last minute each side conceded a goal, used to detect quick collapses.
+    last_conceded_goal_minute: [Option<u8>; 2],
     home: TeamRuntime,
     away: TeamRuntime,
     events: Vec<MatchEvent>,
@@ -373,6 +399,7 @@ impl MatchCore {
         if self.finished {
             return;
         }
+        let pressure_start = self.events.len();
         self.minute += 1;
 
         if self.minute == SECOND_HALF {
@@ -405,6 +432,8 @@ impl MatchCore {
             self.resolve_possession();
         }
 
+        self.update_pressure(pressure_start);
+
         if self.minute >= MATCH_MINUTES && !self.finished {
             let tied = self.score.0 == self.score.1;
             if self.knockout && tied && self.minute < EXTRA_TIME_END {
@@ -432,6 +461,536 @@ impl MatchCore {
                 });
             }
         }
+    }
+
+    /// Update per-player pressure from this minute's events, decay calm players,
+    /// and emit state-transition events. Never consumes RNG.
+    fn update_pressure(&mut self, minute_start: usize) {
+        struct OldState {
+            side: TeamSide,
+            index: usize,
+            id: PlayerId,
+            state: PressureState,
+        }
+
+        let mut old_states = Vec::with_capacity(self.home.players.len() + self.away.players.len());
+        for (side, team) in [(TeamSide::Home, &self.home), (TeamSide::Away, &self.away)] {
+            for (index, player) in team.players.iter().enumerate() {
+                old_states.push(OldState {
+                    side,
+                    index,
+                    id: player.id,
+                    state: player.pressure_state(),
+                });
+            }
+        }
+
+        let minute = self.minute;
+        let minute_events = self.events[minute_start..].to_vec();
+        let mut touched: HashSet<PlayerId> = HashSet::new();
+        let mut triggers: HashMap<PlayerId, (i32, PressureTrigger)> = HashMap::new();
+
+        for event in &minute_events {
+            match event {
+                MatchEvent::Pass {
+                    ctx,
+                    from,
+                    completed,
+                    interceptor,
+                    ..
+                } => {
+                    let Some(side) = ctx.side else {
+                        continue;
+                    };
+                    if *completed || ctx.tags.contains(&StatTag::Foul) {
+                        continue;
+                    }
+                    self.record_duel_loss(side, *from, minute, 5, &mut touched, &mut triggers);
+                    if let Some(interceptor) = interceptor {
+                        self.record_duel_win(
+                            side.other(),
+                            *interceptor,
+                            minute,
+                            &mut touched,
+                            &mut triggers,
+                        );
+                    }
+                }
+                MatchEvent::Dribble {
+                    ctx,
+                    player,
+                    completed,
+                    tackler,
+                    ..
+                } => {
+                    let Some(side) = ctx.side else {
+                        continue;
+                    };
+                    if *completed || ctx.tags.contains(&StatTag::Foul) {
+                        continue;
+                    }
+                    self.record_duel_loss(side, *player, minute, 7, &mut touched, &mut triggers);
+                    if let Some(tackler) = tackler {
+                        self.record_duel_win(
+                            side.other(),
+                            *tackler,
+                            minute,
+                            &mut touched,
+                            &mut triggers,
+                        );
+                    }
+                }
+                MatchEvent::ShotOffTarget { ctx, shooter, .. } => {
+                    if ctx.tags.contains(&StatTag::BigChance) {
+                        if let Some(side) = ctx.side {
+                            self.adjust_pressure(
+                                side,
+                                *shooter,
+                                -28,
+                                PressureTrigger::BigChanceMissed,
+                                &mut touched,
+                                &mut triggers,
+                            );
+                        }
+                    }
+                }
+                MatchEvent::Woodwork { ctx, shooter, .. } => {
+                    if ctx.tags.contains(&StatTag::BigChance) {
+                        if let Some(side) = ctx.side {
+                            self.adjust_pressure(
+                                side,
+                                *shooter,
+                                -18,
+                                PressureTrigger::BigChanceMissed,
+                                &mut touched,
+                                &mut triggers,
+                            );
+                        }
+                    }
+                }
+                MatchEvent::Save {
+                    ctx,
+                    keeper,
+                    shooter,
+                    xg,
+                } => {
+                    let Some(side) = ctx.side else {
+                        continue;
+                    };
+                    let big = ctx.tags.contains(&StatTag::BigChance) || *xg >= 0.16;
+                    if big {
+                        self.adjust_pressure(
+                            side,
+                            *shooter,
+                            -22,
+                            PressureTrigger::BigChanceMissed,
+                            &mut touched,
+                            &mut triggers,
+                        );
+                    }
+                    let keeper_side = side.other();
+                    let delta = if big { 20 } else { 3 };
+                    self.adjust_pressure(
+                        keeper_side,
+                        *keeper,
+                        delta,
+                        PressureTrigger::BigSave,
+                        &mut touched,
+                        &mut triggers,
+                    );
+                    if big {
+                        let bonus = {
+                            let team = self.team_mut(keeper_side);
+                            if let Some(player) =
+                                team.players.iter_mut().find(|player| player.id == *keeper)
+                            {
+                                player.big_saves = player.big_saves.saturating_add(1);
+                                if player.big_saves == 2 {
+                                    22
+                                } else {
+                                    0
+                                }
+                            } else {
+                                0
+                            }
+                        };
+                        if bonus > 0 {
+                            self.adjust_pressure(
+                                keeper_side,
+                                *keeper,
+                                bonus,
+                                PressureTrigger::BigSave,
+                                &mut touched,
+                                &mut triggers,
+                            );
+                        }
+                    }
+                }
+                MatchEvent::Goal {
+                    ctx,
+                    scorer,
+                    assist,
+                    ..
+                } => {
+                    let Some(side) = ctx.side else {
+                        continue;
+                    };
+                    let other = side.other();
+                    self.adjust_pressure(
+                        side,
+                        *scorer,
+                        44,
+                        PressureTrigger::Goal,
+                        &mut touched,
+                        &mut triggers,
+                    );
+                    if let Some(assist) = assist {
+                        self.adjust_pressure(
+                            side,
+                            *assist,
+                            30,
+                            PressureTrigger::Assist,
+                            &mut touched,
+                            &mut triggers,
+                        );
+                    }
+                    let mut skip = vec![*scorer];
+                    if let Some(assist) = assist {
+                        skip.push(*assist);
+                    }
+                    self.adjust_on_pitch(
+                        side,
+                        &skip,
+                        5,
+                        PressureTrigger::TeamGoal,
+                        &mut touched,
+                        &mut triggers,
+                    );
+
+                    self.adjust_on_pitch(
+                        other,
+                        &[],
+                        -6,
+                        PressureTrigger::ConcededGoal,
+                        &mut touched,
+                        &mut triggers,
+                    );
+                    if let Some(keeper) = self.on_pitch_keeper_id(other) {
+                        self.adjust_pressure(
+                            other,
+                            keeper,
+                            -5,
+                            PressureTrigger::ConcededGoal,
+                            &mut touched,
+                            &mut triggers,
+                        );
+                    }
+                    let previous = self.last_conceded_goal_minute[other.index()];
+                    let quick = previous
+                        .is_some_and(|minute| minute <= self.minute && self.minute - minute <= 15);
+                    if quick {
+                        self.adjust_on_pitch(
+                            other,
+                            &[],
+                            -26,
+                            PressureTrigger::QuickGoalsConceded,
+                            &mut touched,
+                            &mut triggers,
+                        );
+                        if let Some(keeper) = self.on_pitch_keeper_id(other) {
+                            self.adjust_pressure(
+                                other,
+                                keeper,
+                                -4,
+                                PressureTrigger::QuickGoalsConceded,
+                                &mut touched,
+                                &mut triggers,
+                            );
+                        }
+                    }
+                    self.last_conceded_goal_minute[other.index()] = Some(minute);
+                }
+                MatchEvent::YellowCard { ctx, player, .. } => {
+                    if let Some(side) = ctx.side {
+                        self.adjust_pressure(
+                            side,
+                            *player,
+                            -30,
+                            PressureTrigger::YellowCard,
+                            &mut touched,
+                            &mut triggers,
+                        );
+                    }
+                }
+                MatchEvent::KickOff { .. }
+                | MatchEvent::HighlightStart { .. }
+                | MatchEvent::RedCard { .. }
+                | MatchEvent::Injury { .. }
+                | MatchEvent::Substitution { .. }
+                | MatchEvent::FullTime { .. }
+                | MatchEvent::PressureShift { .. }
+                | MatchEvent::ShotOnTarget { .. } => {}
+            }
+        }
+
+        // Calm minutes drift back toward composed. A high-leadership captain on
+        // the pitch speeds a rattled teammate's recovery.
+        for side in [TeamSide::Home, TeamSide::Away] {
+            let leader = self.team(side).active_leader();
+            let recovery_leader = leader.and_then(|(id, leadership)| {
+                if leadership >= CAPTAIN_LEADERSHIP_THRESHOLD {
+                    Some(id)
+                } else {
+                    None
+                }
+            });
+            let lineup = self.team(side).lineup.clone();
+            let team = self.team_mut(side);
+            for index in lineup {
+                let player = &mut team.players[index];
+                if player.sent_off || touched.contains(&player.id) || player.pressure == 0 {
+                    continue;
+                }
+                let mut decay = PRESSURE_DECAY_PER_MINUTE;
+                if player.pressure < 0
+                    && player.pressure_state() == PressureState::Rattled
+                    && recovery_leader.is_some_and(|leader_id| leader_id != player.id)
+                {
+                    decay = CAPTAIN_RECOVERY_DECAY;
+                }
+                if player.pressure > 0 {
+                    player.pressure = (player.pressure - decay).max(0);
+                } else {
+                    player.pressure = (player.pressure + decay).min(0);
+                }
+            }
+        }
+
+        for old in old_states {
+            let new_state = {
+                let team = self.team(old.side);
+                team.players[old.index].pressure_state()
+            };
+            if new_state == old.state || new_state == PressureState::Composed {
+                continue;
+            }
+            let trigger = triggers
+                .get(&old.id)
+                .map(|(_, trigger)| *trigger)
+                .unwrap_or(PressureTrigger::Composure);
+            let zone = self.ball_zone;
+            self.emit(MatchEvent::PressureShift {
+                ctx: EventContext::new(minute, zone, Some(old.side)),
+                player: old.id,
+                state: new_state,
+                trigger,
+            });
+        }
+    }
+
+    fn adjust_pressure(
+        &mut self,
+        side: TeamSide,
+        player_id: PlayerId,
+        raw_delta: i32,
+        trigger: PressureTrigger,
+        touched: &mut HashSet<PlayerId>,
+        triggers: &mut HashMap<PlayerId, (i32, PressureTrigger)>,
+    ) {
+        let (mut delta, big_game_active, hot_head, leader_dampen) = {
+            let team = self.team(side);
+            let Some(player) = team.players.iter().find(|player| player.id == player_id) else {
+                return;
+            };
+            let leader = team.active_leader();
+            let dampen = if raw_delta < 0 {
+                leader
+                    .filter(|(leader_id, leadership)| {
+                        *leader_id != player_id && *leadership >= CAPTAIN_LEADERSHIP_THRESHOLD
+                    })
+                    .map(|(_, leadership)| captain_dampen_factor(leadership))
+                    .unwrap_or(1.0)
+            } else {
+                1.0
+            };
+            (
+                raw_delta,
+                player.big_game_active,
+                player.traits.contains(&PlayerTrait::HotHead),
+                dampen,
+            )
+        };
+        if delta < 0 {
+            if hot_head {
+                delta = scale_delta(delta, HOT_HEAD_NEGATIVE_MULTIPLIER);
+            }
+            delta = scale_delta(delta, leader_dampen);
+        } else if delta > 0 && big_game_active {
+            delta = scale_delta(delta, BIG_GAME_POSITIVE_MULTIPLIER);
+        }
+        if delta == 0 {
+            return;
+        }
+
+        let team = self.team_mut(side);
+        let Some(player) = team
+            .players
+            .iter_mut()
+            .find(|player| player.id == player_id)
+        else {
+            return;
+        };
+        player.pressure = clamp_pressure(i32::from(player.pressure) + delta);
+        touched.insert(player_id);
+        let weight = delta.abs();
+        let should_replace = triggers
+            .get(&player_id)
+            .is_none_or(|(current_weight, _)| weight >= *current_weight);
+        if should_replace {
+            triggers.insert(player_id, (weight, trigger));
+        }
+    }
+
+    fn adjust_on_pitch(
+        &mut self,
+        side: TeamSide,
+        skip: &[PlayerId],
+        delta: i32,
+        trigger: PressureTrigger,
+        touched: &mut HashSet<PlayerId>,
+        triggers: &mut HashMap<PlayerId, (i32, PressureTrigger)>,
+    ) {
+        let ids: Vec<PlayerId> = {
+            let team = self.team(side);
+            team.lineup
+                .iter()
+                .filter_map(|index| {
+                    let player = &team.players[*index];
+                    if player.sent_off || skip.contains(&player.id) {
+                        None
+                    } else {
+                        Some(player.id)
+                    }
+                })
+                .collect()
+        };
+        for id in ids {
+            self.adjust_pressure(side, id, delta, trigger, touched, triggers);
+        }
+    }
+
+    fn record_duel_win(
+        &mut self,
+        side: TeamSide,
+        player_id: PlayerId,
+        minute: u8,
+        touched: &mut HashSet<PlayerId>,
+        triggers: &mut HashMap<PlayerId, (i32, PressureTrigger)>,
+    ) {
+        let bonus = {
+            let team = self.team_mut(side);
+            let Some(player) = team
+                .players
+                .iter_mut()
+                .find(|player| player.id == player_id)
+            else {
+                return;
+            };
+            if player
+                .last_duel_win_minute
+                .is_some_and(|last| minute >= last && minute - last <= 8)
+            {
+                player.duel_win_streak = player.duel_win_streak.saturating_add(1);
+            } else {
+                player.duel_win_streak = 1;
+            }
+            player.last_duel_win_minute = Some(minute);
+            if player.duel_win_streak >= 2 {
+                22
+            } else {
+                0
+            }
+        };
+        self.adjust_pressure(
+            side,
+            player_id,
+            12,
+            PressureTrigger::DuelsWon,
+            touched,
+            triggers,
+        );
+        if bonus > 0 {
+            self.adjust_pressure(
+                side,
+                player_id,
+                bonus,
+                PressureTrigger::DuelsWon,
+                touched,
+                triggers,
+            );
+        }
+    }
+
+    fn record_duel_loss(
+        &mut self,
+        side: TeamSide,
+        player_id: PlayerId,
+        minute: u8,
+        base_penalty: i32,
+        touched: &mut HashSet<PlayerId>,
+        triggers: &mut HashMap<PlayerId, (i32, PressureTrigger)>,
+    ) {
+        let bonus = {
+            let team = self.team_mut(side);
+            let Some(player) = team
+                .players
+                .iter_mut()
+                .find(|player| player.id == player_id)
+            else {
+                return;
+            };
+            if player
+                .last_duel_loss_minute
+                .is_some_and(|last| minute >= last && minute - last <= 8)
+            {
+                player.duel_loss_streak = player.duel_loss_streak.saturating_add(1);
+            } else {
+                player.duel_loss_streak = 1;
+            }
+            player.last_duel_loss_minute = Some(minute);
+            if player.duel_loss_streak >= 2 {
+                14
+            } else {
+                0
+            }
+        };
+        self.adjust_pressure(
+            side,
+            player_id,
+            -base_penalty,
+            PressureTrigger::DuelsLost,
+            touched,
+            triggers,
+        );
+        if bonus > 0 {
+            self.adjust_pressure(
+                side,
+                player_id,
+                -bonus,
+                PressureTrigger::DuelsLost,
+                touched,
+                triggers,
+            );
+        }
+    }
+
+    fn on_pitch_keeper_id(&self, side: TeamSide) -> Option<PlayerId> {
+        let team = self.team(side);
+        team.lineup
+            .iter()
+            .map(|index| &team.players[*index])
+            .find(|player| player.position == Position::Goalkeeper && !player.sent_off)
+            .map(|player| player.id)
     }
 
     fn simulate_shootout(&mut self) -> ShootoutResult {
@@ -1403,18 +1962,15 @@ fn best_keeper(team: &TeamRuntime) -> Option<usize> {
         .or_else(|| {
             team.lineup.iter().copied().max_by(|first, second| {
                 team.players[*first]
-                    .effective(team.players[*first].attributes.goalkeeping)
-                    .partial_cmp(
-                        &team.players[*second]
-                            .effective(team.players[*second].attributes.goalkeeping),
-                    )
+                    .effective_goalkeeping()
+                    .partial_cmp(&team.players[*second].effective_goalkeeping())
                     .unwrap_or(std::cmp::Ordering::Equal)
             })
         })
 }
 
 fn keeper_quality(player: &RuntimePlayer) -> f32 {
-    0.80 * player.effective(player.attributes.goalkeeping) + 0.20 * player.effective_decisions()
+    0.80 * player.effective_goalkeeping() + 0.20 * player.effective_decisions()
 }
 
 fn plan_pass_progress(
@@ -1599,6 +2155,7 @@ fn resolve_pass(
         let defender_index = select_defender(rng, opponent, progress, lane);
         let defender_id = opponent.players[defender_index].id;
         let defender_decisions = opponent.players[defender_index].effective_decisions();
+        let defender_foul_risk = opponent.players[defender_index].pressure_foul_factor();
         let marking_stretch = if opponent_marking == Marking::ManMarking {
             1.0 + 0.10 * (1.0 - opponent.fatigue_factor()).max(0.0)
         } else {
@@ -1615,6 +2172,7 @@ fn resolve_pass(
             * opponent_marking.foul_bias()
             * marking_stretch
             * (1.20 - defender_decisions * 0.40)
+            * defender_foul_risk
             * if hot_head { 1.10 } else { 1.0 };
         if rng.chance_f32(foul_chance) {
             foul = true;
@@ -1682,6 +2240,7 @@ fn resolve_dribble(
     let defender_marking_attr = defender.effective_marking();
     let defender_pace = defender.effective_pace();
     let defender_decisions = defender.effective_decisions();
+    let defender_foul_risk = defender.pressure_foul_factor();
     let opponent_pressing = opponent.tactics.pressing;
     let opponent_marking = opponent.tactics.marking;
 
@@ -1784,6 +2343,7 @@ fn resolve_dribble(
             * opponent_marking.foul_bias()
             * marking_stretch
             * (1.20 - defender_decisions * 0.40)
+            * defender_foul_risk
             * if hot_head { 1.10 } else { 1.0 };
         if rng.chance_f32(foul_chance) {
             foul = true;
@@ -2201,6 +2761,13 @@ struct RuntimePlayer {
     yellow: u8,
     injured: bool,
     sent_off: bool,
+    /// Live pressure ledger clamped to -100..=100.
+    pressure: i16,
+    last_duel_loss_minute: Option<u8>,
+    duel_loss_streak: u8,
+    last_duel_win_minute: Option<u8>,
+    duel_win_streak: u8,
+    big_saves: u8,
 }
 
 impl RuntimePlayer {
@@ -2224,7 +2791,25 @@ impl RuntimePlayer {
             yellow: 0,
             injured: false,
             sent_off: false,
+            pressure: 0,
+            last_duel_loss_minute: None,
+            duel_loss_streak: 0,
+            last_duel_win_minute: None,
+            duel_win_streak: 0,
+            big_saves: 0,
         }
+    }
+
+    fn pressure_state(&self) -> PressureState {
+        PressureState::from_pressure(self.pressure)
+    }
+
+    fn pressure_attribute_factor(&self) -> f32 {
+        self.pressure_state().attribute_factor()
+    }
+
+    fn pressure_foul_factor(&self) -> f32 {
+        self.pressure_state().foul_risk_factor()
     }
 
     fn familiarity_multiplier(&self) -> f32 {
@@ -2289,21 +2874,31 @@ impl RuntimePlayer {
 
     fn effective_finishing(&self) -> f32 {
         let big_game = if self.big_game_active { 1.045 } else { 1.0 };
-        self.effective(self.attributes.finishing) * big_game
+        self.effective(self.attributes.finishing) * big_game * self.pressure_attribute_factor()
     }
 
     fn effective_decisions(&self) -> f32 {
-        self.effective(self.attributes.decisions) * self.clutch_factor()
+        self.effective(self.attributes.decisions)
+            * self.clutch_factor()
+            * self.pressure_attribute_factor()
     }
 
     fn effective_marking(&self) -> f32 {
         self.effective(self.attributes.marking) * self.clutch_factor()
     }
 
+    fn effective_goalkeeping(&self) -> f32 {
+        self.effective(self.attributes.goalkeeping) * self.pressure_attribute_factor()
+    }
+
     fn effective_composure(&self) -> f32 {
         let big_game = if self.big_game_active { 1.045 } else { 1.0 };
         let super_sub = if self.super_sub_active { 1.05 } else { 1.0 };
-        self.effective(self.attributes.composure) * self.clutch_factor() * big_game * super_sub
+        self.effective(self.attributes.composure)
+            * self.clutch_factor()
+            * big_game
+            * super_sub
+            * self.pressure_attribute_factor()
     }
 
     fn effectiveness(&self) -> f32 {
@@ -2319,6 +2914,8 @@ struct TeamRuntime {
     players: Vec<RuntimePlayer>,
     lineup: Vec<usize>,
     bench: Vec<usize>,
+    captain_id: Option<PlayerId>,
+    vice_captain_id: Option<PlayerId>,
     pair_starts: HashMap<PairKey, u16>,
     synergies: Vec<LineupSynergy>,
     stats: TeamMatchStats,
@@ -2384,6 +2981,8 @@ impl TeamRuntime {
             players,
             lineup,
             bench,
+            captain_id: team.captain_id,
+            vice_captain_id: team.vice_captain_id,
             pair_starts: team.pair_starts.iter().copied().collect(),
             synergies: Vec::new(),
             stats: TeamMatchStats::default(),
@@ -2393,6 +2992,24 @@ impl TeamRuntime {
         runtime.reassign_slots();
         runtime.recompute_ratings();
         Ok(runtime)
+    }
+
+    /// Active on-pitch leader: club captain first, then vice-captain.
+    fn active_leader(&self) -> Option<(PlayerId, u8)> {
+        for leader_id in [self.captain_id, self.vice_captain_id]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(player) = self
+                .lineup
+                .iter()
+                .map(|index| &self.players[*index])
+                .find(|player| player.id == leader_id && !player.sent_off)
+            {
+                return Some((leader_id, player.attributes.leadership));
+            }
+        }
+        None
     }
 
     fn reassign_slots(&mut self) {
@@ -2632,6 +3249,516 @@ fn average_attribute_of(players: &[&RuntimePlayer], value: impl Fn(&RuntimePlaye
     }
     let sum: f32 = players.iter().map(|player| f32::from(value(player))).sum();
     sum / players.len() as f32
+}
+
+fn relative_progress_for(side: TeamSide, length: u8) -> u8 {
+    match side {
+        TeamSide::Home => length,
+        TeamSide::Away => 4u8.saturating_sub(length),
+    }
+}
+
+fn flank_defender_index(team: &TeamRuntime, flank: u8) -> Option<usize> {
+    let slots = team.tactics.formation.slots();
+    let mut best: Option<(u8, usize)> = None;
+    for (slot_index, slot) in slots.iter().enumerate() {
+        if slot.lane != flank {
+            continue;
+        }
+        let Some(&player_index) = team.lineup.get(slot_index) else {
+            continue;
+        };
+        let player = &team.players[player_index];
+        if player.sent_off || player.position == Position::Goalkeeper {
+            continue;
+        }
+        let priority = match slot.line {
+            FormationLine::Defence => 0,
+            FormationLine::Midfield
+                if matches!(
+                    slot.position,
+                    Position::LeftBack
+                        | Position::RightBack
+                        | Position::LeftWing
+                        | Position::RightWing
+                ) =>
+            {
+                1
+            }
+            FormationLine::Midfield => 2,
+            FormationLine::Goalkeeper | FormationLine::Attack => 3,
+        };
+        if best.is_none_or(|(current, _)| priority < current) {
+            best = Some((priority, player_index));
+        }
+    }
+    best.map(|(_, index)| index)
+}
+
+fn foul_offender(event: &MatchEvent) -> Option<PlayerId> {
+    if !event.tags().contains(&StatTag::Foul) {
+        return None;
+    }
+    match event {
+        MatchEvent::Pass { interceptor, .. } => *interceptor,
+        MatchEvent::Dribble { tackler, .. } => *tackler,
+        _ => None,
+    }
+}
+
+fn pitch_problem_priority(kind: PitchProblemKind) -> u8 {
+    match kind {
+        PitchProblemKind::ExposedFlank => 0,
+        PitchProblemKind::PressBeingBypassed => 1,
+        PitchProblemKind::MidfieldOverrun => 2,
+        PitchProblemKind::FatigueCliff => 3,
+        PitchProblemKind::RedCardRisk => 4,
+    }
+}
+
+fn pitch_severity_rank(severity: PitchProblemSeverity) -> u8 {
+    match severity {
+        PitchProblemSeverity::Critical => 0,
+        PitchProblemSeverity::Warning => 1,
+    }
+}
+
+fn analyze_pitch_problems(core: &MatchCore, side: TeamSide) -> Vec<PitchProblem> {
+    if core.finished {
+        return Vec::new();
+    }
+    let now = core.minute;
+    let team = core.team(side);
+    let opponent_side = side.other();
+    let mut problems: Vec<PitchProblem> = Vec::new();
+
+    // 1. Exposed flank: repeated opponent dribbles/chances down a flank whose
+    // defender is tired or out of position.
+    for flank in [0u8, 2u8] {
+        let Some(defender_index) = flank_defender_index(team, flank) else {
+            continue;
+        };
+        let defender = &team.players[defender_index];
+        let fatigued = defender.stamina < 65.0;
+        let out_of_position = defender.familiarity_multiplier() < 0.90;
+        if !fatigued && !out_of_position {
+            continue;
+        }
+        let count = core
+            .events
+            .iter()
+            .filter(|event| {
+                if now.saturating_sub(event.minute()) > 25 {
+                    return false;
+                }
+                if event.side() != Some(opponent_side) {
+                    return false;
+                }
+                if core.team_lane(side, event.zone().lane) != flank {
+                    return false;
+                }
+                matches!(
+                    event,
+                    MatchEvent::Dribble {
+                        completed: true,
+                        ..
+                    } | MatchEvent::ShotOnTarget { .. }
+                        | MatchEvent::ShotOffTarget { .. }
+                        | MatchEvent::Woodwork { .. }
+                )
+            })
+            .count();
+        if count < 3 {
+            continue;
+        }
+        let flank_label = if flank == 0 { "left" } else { "right" };
+        let position_code = defender.slot_position.code();
+        let severity = if count >= 5 || defender.stamina < 55.0 {
+            PitchProblemSeverity::Critical
+        } else {
+            PitchProblemSeverity::Warning
+        };
+        let condition = match (fatigued, out_of_position) {
+            (true, true) => format!(
+                "on {:.0}% stamina and out of position",
+                defender.stamina.clamp(0.0, 100.0)
+            ),
+            (true, false) => format!("on {:.0}% stamina", defender.stamina.clamp(0.0, 100.0)),
+            (false, true) => "out of position".to_string(),
+            (false, false) => "under pressure".to_string(),
+        };
+        let lever = if fatigued {
+            format!("Sub tired {position_code} or switch to Zonal")
+        } else {
+            format!("Replace out-of-position {position_code} or switch to Zonal")
+        };
+        problems.push(PitchProblem {
+            kind: PitchProblemKind::ExposedFlank,
+            severity,
+            headline: format!("Exposed {flank_label} flank"),
+            detail: format!(
+                "Opponent has generated {count} dribbles or chances down the {flank_label} in the last 25'; {position_code} is {condition}."
+            ),
+            involved_player_ids: vec![defender.id],
+            suggested_lever: lever,
+        });
+    }
+
+    // 2. Press being bypassed: active High pressing keeps getting skipped by
+    // fast counters or direct balls over the line.
+    if team.tactics.pressing == Pressing::High {
+        let mut transition_minutes: Vec<u8> = Vec::new();
+        let mut actors: Vec<PlayerId> = Vec::new();
+        let mut conceded_counter = false;
+        for event in &core.events {
+            if now.saturating_sub(event.minute()) > 25 {
+                continue;
+            }
+            if event.side() != Some(opponent_side) {
+                continue;
+            }
+            let tags = event.tags();
+            let tags_counter = tags.contains(&StatTag::CounterAttack);
+            let transition = match event {
+                MatchEvent::Pass { completed, .. } => {
+                    *completed && (tags_counter || tags.contains(&StatTag::ThroughBall))
+                }
+                MatchEvent::Dribble { completed, .. } => {
+                    *completed && (tags_counter || tags.contains(&StatTag::SoloRun))
+                }
+                MatchEvent::ShotOnTarget { .. }
+                | MatchEvent::ShotOffTarget { .. }
+                | MatchEvent::Woodwork { .. }
+                | MatchEvent::Goal { .. }
+                | MatchEvent::Save { .. } => tags_counter,
+                _ => false,
+            };
+            if !transition {
+                continue;
+            }
+            if matches!(event, MatchEvent::Goal { .. }) && tags_counter {
+                conceded_counter = true;
+            }
+            if !transition_minutes.contains(&event.minute()) {
+                transition_minutes.push(event.minute());
+                if actors.len() < 3 {
+                    if let Some(actor) = event.actor() {
+                        if !actors.contains(&actor) {
+                            actors.push(actor);
+                        }
+                    }
+                }
+            }
+        }
+        let count = transition_minutes.len();
+        if count >= 3 {
+            let severity = if count >= 5 || conceded_counter {
+                PitchProblemSeverity::Critical
+            } else {
+                PitchProblemSeverity::Warning
+            };
+            problems.push(PitchProblem {
+                kind: PitchProblemKind::PressBeingBypassed,
+                severity,
+                headline: "Press being bypassed".to_string(),
+                detail: format!(
+                    "Opponent has broken the high press {count} times in the last 25' with fast counters or direct balls."
+                ),
+                involved_player_ids: actors,
+                suggested_lever: "Drop pressing to Normal or switch to Zonal".to_string(),
+            });
+        }
+    }
+
+    // 3. Midfield overrun: central possession and turnover share are sharply
+    // tilted toward the opponent over the last 20 minutes.
+    let mut team_completed = 0u32;
+    let mut opp_completed = 0u32;
+    let mut team_actions = 0u32;
+    let mut opp_actions = 0u32;
+    let mut team_turnovers = 0u32;
+    let mut opp_turnovers = 0u32;
+    let mut team_turnover_by_player: HashMap<PlayerId, u32> = HashMap::new();
+    for event in &core.events {
+        if now.saturating_sub(event.minute()) > 20 {
+            continue;
+        }
+        let Some(event_side) = event.side() else {
+            continue;
+        };
+        let ctx = event.ctx();
+        if ctx.zone.lane != 1 {
+            continue;
+        }
+        let progress = relative_progress_for(event_side, ctx.zone.length);
+        if !(1..=3).contains(&progress) {
+            continue;
+        }
+        match event {
+            MatchEvent::Pass {
+                from, completed, ..
+            } => {
+                if event_side == side {
+                    team_actions += 1;
+                    if *completed {
+                        team_completed += 1;
+                    } else {
+                        team_turnovers += 1;
+                        *team_turnover_by_player.entry(*from).or_insert(0) += 1;
+                    }
+                } else {
+                    opp_actions += 1;
+                    if *completed {
+                        opp_completed += 1;
+                    } else {
+                        opp_turnovers += 1;
+                    }
+                }
+            }
+            MatchEvent::Dribble {
+                player, completed, ..
+            } => {
+                if event_side == side {
+                    team_actions += 1;
+                    if *completed {
+                        team_completed += 1;
+                    } else {
+                        team_turnovers += 1;
+                        *team_turnover_by_player.entry(*player).or_insert(0) += 1;
+                    }
+                } else {
+                    opp_actions += 1;
+                    if *completed {
+                        opp_completed += 1;
+                    } else {
+                        opp_turnovers += 1;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let total_actions = team_actions + opp_actions;
+    let total_completed = team_completed + opp_completed;
+    if total_actions >= 12 && total_completed >= 6 {
+        let team_share = f64::from(team_completed) / f64::from(total_completed);
+        let team_turnover_rate = if team_actions == 0 {
+            0.0
+        } else {
+            f64::from(team_turnovers) / f64::from(team_actions)
+        };
+        let opp_turnover_rate = if opp_actions == 0 {
+            0.0
+        } else {
+            f64::from(opp_turnovers) / f64::from(opp_actions)
+        };
+        let losing_share = team_share <= 0.40 && opp_completed >= team_completed + 2;
+        let losing_turnovers = (team_actions >= 4
+            && team_turnover_rate >= 0.25
+            && team_turnover_rate >= opp_turnover_rate + 0.05)
+            || team_share <= 0.30;
+        if losing_share && losing_turnovers {
+            let severity =
+                if team_share <= 0.28 || (team_turnover_rate >= 0.38 && team_share <= 0.35) {
+                    PitchProblemSeverity::Critical
+                } else {
+                    PitchProblemSeverity::Warning
+                };
+            let mut turnover_players: Vec<(PlayerId, u32)> =
+                team_turnover_by_player.into_iter().collect();
+            turnover_players.sort_by(|first, second| {
+                second.1.cmp(&first.1).then_with(|| first.0.cmp(&second.0))
+            });
+            let mut involved: Vec<PlayerId> = turnover_players
+                .into_iter()
+                .take(2)
+                .map(|(player_id, _)| player_id)
+                .collect();
+            if involved.is_empty() {
+                let slots = team.tactics.formation.slots();
+                for (slot_index, slot) in slots.iter().enumerate() {
+                    if slot.line == FormationLine::Midfield && slot.lane == 1 {
+                        if let Some(&player_index) = team.lineup.get(slot_index) {
+                            involved.push(team.players[player_index].id);
+                        }
+                    }
+                }
+            }
+            problems.push(PitchProblem {
+                kind: PitchProblemKind::MidfieldOverrun,
+                severity,
+                headline: "Midfield overrun".to_string(),
+                detail: format!(
+                    "Opponent controls central midfield: {:.0}% possession share ({team_completed}/{total_completed}) and {team_turnovers} turnovers in the last 20'.",
+                    team_share * 100.0
+                ),
+                involved_player_ids: involved,
+                suggested_lever: "Switch to Short passing or drop Mentality".to_string(),
+            });
+        }
+    }
+
+    // 4. Fatigue cliff: two or more outfielders under 55% while subs remain.
+    if team.substitutions_left > 0 {
+        let mut tired: Vec<&RuntimePlayer> = team
+            .lineup
+            .iter()
+            .map(|index| &team.players[*index])
+            .filter(|player| {
+                !player.sent_off && player.position != Position::Goalkeeper && player.stamina < 55.0
+            })
+            .collect();
+        if tired.len() >= 2 {
+            tired.sort_by(|first, second| {
+                first
+                    .stamina
+                    .partial_cmp(&second.stamina)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| first.id.cmp(&second.id))
+            });
+            let count = tired.len();
+            let lowest = tired[0];
+            let severity = if count >= 3 || lowest.stamina < 45.0 {
+                PitchProblemSeverity::Critical
+            } else {
+                PitchProblemSeverity::Warning
+            };
+            let names: Vec<String> = tired
+                .iter()
+                .take(2)
+                .map(|player| format!("{} ({:.0}%)", player.name, player.stamina))
+                .collect();
+            problems.push(PitchProblem {
+                kind: PitchProblemKind::FatigueCliff,
+                severity,
+                headline: "Fatigue cliff".to_string(),
+                detail: format!(
+                    "{count} outfielders are below 55% stamina: {}.",
+                    names.join(", ")
+                ),
+                involved_player_ids: tired.iter().map(|player| player.id).collect(),
+                suggested_lever: format!(
+                    "Sub tired {} or drop pressing",
+                    lowest.slot_position.code()
+                ),
+            });
+        }
+    }
+
+    // 5. Red-card risk: a booked starter either fouled again or is chasing
+    // under Man-Marking + High press.
+    let pressure_risk =
+        team.tactics.marking == Marking::ManMarking && team.tactics.pressing == Pressing::High;
+    let on_pitch: HashSet<PlayerId> = team
+        .lineup
+        .iter()
+        .map(|index| team.players[*index].id)
+        .collect();
+    let mut booked_at: HashMap<PlayerId, usize> = HashMap::new();
+    let mut additional_fouls: HashMap<PlayerId, u32> = HashMap::new();
+    for (index, event) in core.events.iter().enumerate() {
+        if let MatchEvent::YellowCard { player, ctx, .. } = event {
+            if ctx.side == Some(side) {
+                booked_at.entry(*player).or_insert(index);
+            }
+        }
+        if let Some(offender) = foul_offender(event) {
+            if on_pitch.contains(&offender) {
+                if let Some(booked_index) = booked_at.get(&offender) {
+                    if index > *booked_index {
+                        *additional_fouls.entry(offender).or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+    }
+    let mut risky: Vec<(&RuntimePlayer, bool)> = Vec::new();
+    for index in &team.lineup {
+        let player = &team.players[*index];
+        if player.sent_off || player.yellow == 0 {
+            continue;
+        }
+        let fouled_again = additional_fouls.get(&player.id).copied().unwrap_or(0) > 0;
+        if fouled_again || pressure_risk {
+            risky.push((player, fouled_again));
+        }
+    }
+    if !risky.is_empty() {
+        risky.sort_by_key(|(player, fouled_again)| (if *fouled_again { 0 } else { 1 }, player.id));
+        let any_fouled_again = risky.iter().any(|(_, fouled_again)| *fouled_again);
+        let any_hot_or_rattled = risky.iter().any(|(player, _)| {
+            player.traits.contains(&PlayerTrait::HotHead)
+                || player.pressure_state() == PressureState::Rattled
+        });
+        let severity = if any_fouled_again || any_hot_or_rattled {
+            PitchProblemSeverity::Critical
+        } else {
+            PitchProblemSeverity::Warning
+        };
+        let detail = if any_fouled_again {
+            let names: Vec<String> = risky
+                .iter()
+                .filter(|(_, fouled_again)| *fouled_again)
+                .take(2)
+                .map(|(player, _)| {
+                    if player.traits.contains(&PlayerTrait::HotHead)
+                        || player.pressure_state() == PressureState::Rattled
+                    {
+                        format!("{} (on a booking, rattled)", player.name)
+                    } else {
+                        format!("{} (on a booking)", player.name)
+                    }
+                })
+                .collect();
+            let prefix = if names.len() == 1 {
+                format!("{} has already fouled again", names[0])
+            } else {
+                format!("{} have already fouled again", names.join(" and "))
+            };
+            if pressure_risk {
+                format!("{prefix} under Man-Marking + High press.")
+            } else {
+                format!("{prefix}.")
+            }
+        } else {
+            format!(
+                "{} booked {} chasing under Man-Marking + High press.",
+                risky.len(),
+                if risky.len() == 1 {
+                    "player is"
+                } else {
+                    "players are"
+                }
+            )
+        };
+        let lever = if pressure_risk && !any_fouled_again {
+            "Switch marking to Zonal or reduce pressing".to_string()
+        } else if let Some((player, _)) = risky.first() {
+            format!(
+                "Sub booked {} or switch marking to Zonal",
+                player.slot_position.code()
+            )
+        } else {
+            "Sub booked player or ease pressing".to_string()
+        };
+        problems.push(PitchProblem {
+            kind: PitchProblemKind::RedCardRisk,
+            severity,
+            headline: "Red-card risk".to_string(),
+            detail,
+            involved_player_ids: risky.iter().map(|(player, _)| player.id).collect(),
+            suggested_lever: lever,
+        });
+    }
+
+    problems.sort_by_key(|problem| {
+        (
+            pitch_severity_rank(problem.severity),
+            pitch_problem_priority(problem.kind),
+        )
+    });
+    problems.truncate(2);
+    problems
 }
 
 #[cfg(test)]
@@ -2889,6 +4016,12 @@ mod tests {
             yellow: 0,
             injured: false,
             sent_off: false,
+            pressure: 0,
+            last_duel_loss_minute: None,
+            duel_loss_streak: 0,
+            last_duel_win_minute: None,
+            duel_win_streak: 0,
+            big_saves: 0,
         }
     }
 
@@ -3610,5 +4743,776 @@ mod tests {
         let composure_ratio = big_game.effective_composure() / baseline_composure;
         assert!((1.04..=1.05).contains(&finishing_ratio));
         assert!((1.04..=1.05).contains(&composure_ratio));
+    }
+    fn pressure_session(seed: u64) -> MatchSession {
+        let tactics = Tactics::default();
+        MatchSession::new(MatchConfig::new(
+            seed,
+            team(12, tactics, 1),
+            team(12, tactics, 2),
+        ))
+        .expect("session")
+    }
+
+    fn test_zone(length: u8, lane: u8) -> Zone {
+        Zone::new(length, lane).expect("valid zone")
+    }
+
+    #[test]
+    fn pitch_problems_trigger_and_clear_for_each_warning() {
+        // Fatigue cliff clears when stamina is restored or no subs remain.
+        let mut session = pressure_session(101);
+        session.core.minute = 60;
+        let outfield: Vec<usize> = session
+            .core
+            .home
+            .lineup
+            .iter()
+            .copied()
+            .filter(|index| session.core.home.players[*index].position != Position::Goalkeeper)
+            .collect();
+        session.core.home.players[outfield[0]].stamina = 50.0;
+        session.core.home.players[outfield[1]].stamina = 52.0;
+        let problems = session.analyze_pitch_problems(TeamSide::Home);
+        assert!(problems
+            .iter()
+            .any(|problem| problem.kind == PitchProblemKind::FatigueCliff));
+        for index in &outfield[0..2] {
+            session.core.home.players[*index].stamina = 90.0;
+        }
+        assert!(session
+            .analyze_pitch_problems(TeamSide::Home)
+            .iter()
+            .all(|problem| problem.kind != PitchProblemKind::FatigueCliff));
+
+        // Exposed flank triggers on a tired or out-of-position defender and
+        // clears once the defender is fresh and natural.
+        let mut session = pressure_session(102);
+        session.core.minute = 40;
+        let flank_index = flank_defender_index(&session.core.home, 0).expect("left back");
+        let defender_id = session.core.home.players[flank_index].id;
+        session.core.home.players[flank_index].stamina = 62.0;
+        let flank_zone = test_zone(2, 0);
+        for minute in [20u8, 24, 28] {
+            session.core.events.push(MatchEvent::Dribble {
+                ctx: EventContext::new(minute, flank_zone, Some(TeamSide::Away)),
+                player: 9_001,
+                completed: true,
+                tackler: None,
+            });
+        }
+        let problems = session.analyze_pitch_problems(TeamSide::Home);
+        let flank = problems
+            .iter()
+            .find(|problem| problem.kind == PitchProblemKind::ExposedFlank)
+            .expect("exposed flank");
+        assert_eq!(flank.involved_player_ids, vec![defender_id]);
+        assert!(flank.suggested_lever.contains("Sub tired"));
+        session.core.home.players[flank_index].stamina = 92.0;
+        assert!(!session
+            .analyze_pitch_problems(TeamSide::Home)
+            .iter()
+            .any(|problem| problem.kind == PitchProblemKind::ExposedFlank));
+        session.core.home.players[flank_index].position = Position::CentreBack;
+        session.core.home.players[flank_index]
+            .secondary_positions
+            .clear();
+        assert!(session
+            .analyze_pitch_problems(TeamSide::Home)
+            .iter()
+            .any(|problem| problem.kind == PitchProblemKind::ExposedFlank));
+        session.core.home.players[flank_index].position = Position::LeftBack;
+
+        // Press being bypassed requires active High pressing and clears when
+        // the manager drops the press.
+        let mut session = pressure_session(103);
+        session.core.minute = 45;
+        session
+            .apply_tactics(
+                TeamSide::Home,
+                Tactics {
+                    pressing: Pressing::High,
+                    ..Tactics::default()
+                },
+            )
+            .expect("high press");
+        for (minute, from) in [(25u8, 9_010), (30, 9_011), (35, 9_012)] {
+            session.core.events.push(MatchEvent::Pass {
+                ctx: EventContext::new(minute, test_zone(3, 1), Some(TeamSide::Away))
+                    .with_tags(vec![StatTag::CounterAttack]),
+                from,
+                to: from + 100,
+                completed: true,
+                interceptor: None,
+            });
+        }
+        assert!(session
+            .analyze_pitch_problems(TeamSide::Home)
+            .iter()
+            .any(|problem| problem.kind == PitchProblemKind::PressBeingBypassed));
+        session
+            .apply_tactics(
+                TeamSide::Home,
+                Tactics {
+                    pressing: Pressing::Normal,
+                    ..Tactics::default()
+                },
+            )
+            .expect("drop press");
+        assert!(!session
+            .analyze_pitch_problems(TeamSide::Home)
+            .iter()
+            .any(|problem| problem.kind == PitchProblemKind::PressBeingBypassed));
+
+        // Midfield overrun triggers on central possession/turnover collapse
+        // and clears once the team starts winning central actions again.
+        let mut session = pressure_session(104);
+        session.core.minute = 40;
+        let central = test_zone(2, 1);
+        for index in 0..4u8 {
+            session.core.events.push(MatchEvent::Pass {
+                ctx: EventContext::new(24 + index, central, Some(TeamSide::Home)),
+                from: 9_020,
+                to: 9_021,
+                completed: false,
+                interceptor: Some(9_100),
+            });
+        }
+        for index in 0..8u8 {
+            session.core.events.push(MatchEvent::Pass {
+                ctx: EventContext::new(24 + index, central, Some(TeamSide::Away)),
+                from: 9_030,
+                to: 9_031,
+                completed: true,
+                interceptor: None,
+            });
+        }
+        assert!(session
+            .analyze_pitch_problems(TeamSide::Home)
+            .iter()
+            .any(|problem| problem.kind == PitchProblemKind::MidfieldOverrun));
+        for index in 0..14u8 {
+            session.core.events.push(MatchEvent::Pass {
+                ctx: EventContext::new(30 + index, central, Some(TeamSide::Home)),
+                from: 9_020,
+                to: 9_021,
+                completed: true,
+                interceptor: None,
+            });
+        }
+        assert!(!session
+            .analyze_pitch_problems(TeamSide::Home)
+            .iter()
+            .any(|problem| problem.kind == PitchProblemKind::MidfieldOverrun));
+
+        // Red-card risk triggers on a second foul or Man-Marking + High press
+        // and clears when the booked player is substituted or tactics relax.
+        let mut session = pressure_session(105);
+        session.core.minute = 35;
+        let booked_index = session.core.home.lineup[5];
+        let booked_id = session.core.home.players[booked_index].id;
+        session.core.home.players[booked_index].yellow = 1;
+        session.core.events.push(MatchEvent::YellowCard {
+            ctx: EventContext::new(20, Zone::KICKOFF, Some(TeamSide::Home)),
+            player: booked_id,
+            reason: CardReason::Foul,
+        });
+        assert!(!session
+            .analyze_pitch_problems(TeamSide::Home)
+            .iter()
+            .any(|problem| problem.kind == PitchProblemKind::RedCardRisk));
+        session.core.events.push(MatchEvent::Pass {
+            ctx: EventContext::new(28, test_zone(2, 1), Some(TeamSide::Away))
+                .with_tags(vec![StatTag::Foul]),
+            from: 9_040,
+            to: 9_041,
+            completed: false,
+            interceptor: Some(booked_id),
+        });
+        assert!(session
+            .analyze_pitch_problems(TeamSide::Home)
+            .iter()
+            .any(|problem| problem.kind == PitchProblemKind::RedCardRisk));
+        let bench_id = session.core.home.bench[0];
+        let bench_player = session.core.home.players[bench_id].id;
+        session
+            .substitute(TeamSide::Home, booked_id, bench_player)
+            .expect("sub booked player");
+        assert!(!session
+            .analyze_pitch_problems(TeamSide::Home)
+            .iter()
+            .any(|problem| problem.kind == PitchProblemKind::RedCardRisk));
+
+        let mut session = pressure_session(106);
+        session.core.minute = 30;
+        let booked_index = session.core.home.lineup[5];
+        session.core.home.players[booked_index].yellow = 1;
+        session
+            .apply_tactics(
+                TeamSide::Home,
+                Tactics {
+                    pressing: Pressing::High,
+                    marking: Marking::ManMarking,
+                    ..Tactics::default()
+                },
+            )
+            .expect("high press man marking");
+        assert!(session
+            .analyze_pitch_problems(TeamSide::Home)
+            .iter()
+            .any(|problem| problem.kind == PitchProblemKind::RedCardRisk));
+        session
+            .apply_tactics(TeamSide::Home, Tactics::default())
+            .expect("relax tactics");
+        assert!(!session
+            .analyze_pitch_problems(TeamSide::Home)
+            .iter()
+            .any(|problem| problem.kind == PitchProblemKind::RedCardRisk));
+    }
+
+    #[test]
+    fn pitch_problem_analyzer_is_silent_when_clean_and_caps_at_two() {
+        let mut session = pressure_session(107);
+        assert!(session.analyze_pitch_problems(TeamSide::Home).is_empty());
+        session.core.minute = 50;
+        let outfield: Vec<usize> = session
+            .core
+            .home
+            .lineup
+            .iter()
+            .copied()
+            .filter(|index| session.core.home.players[*index].position != Position::Goalkeeper)
+            .collect();
+        session.core.home.players[outfield[0]].stamina = 42.0;
+        session.core.home.players[outfield[1]].stamina = 44.0;
+        let flank_index = flank_defender_index(&session.core.home, 0).expect("left back");
+        session.core.home.players[flank_index].stamina = 42.0;
+        for minute in [26u8, 30, 34, 38, 42] {
+            session.core.events.push(MatchEvent::Dribble {
+                ctx: EventContext::new(minute, test_zone(2, 0), Some(TeamSide::Away)),
+                player: 9_200,
+                completed: true,
+                tackler: None,
+            });
+        }
+        session
+            .apply_tactics(
+                TeamSide::Home,
+                Tactics {
+                    pressing: Pressing::High,
+                    ..Tactics::default()
+                },
+            )
+            .expect("high press");
+        for (minute, from) in [(26u8, 9_210), (30, 9_211), (34, 9_212), (38, 9_213)] {
+            session.core.events.push(MatchEvent::Pass {
+                ctx: EventContext::new(minute, test_zone(3, 1), Some(TeamSide::Away))
+                    .with_tags(vec![StatTag::CounterAttack]),
+                from,
+                to: from + 1,
+                completed: true,
+                interceptor: None,
+            });
+        }
+        let booked_index = session.core.home.lineup[5];
+        let booked_id = session.core.home.players[booked_index].id;
+        session.core.home.players[booked_index].yellow = 1;
+        session.core.events.push(MatchEvent::YellowCard {
+            ctx: EventContext::new(20, Zone::KICKOFF, Some(TeamSide::Home)),
+            player: booked_id,
+            reason: CardReason::Foul,
+        });
+        session.core.events.push(MatchEvent::Pass {
+            ctx: EventContext::new(28, test_zone(2, 1), Some(TeamSide::Away))
+                .with_tags(vec![StatTag::Foul]),
+            from: 9_220,
+            to: 9_221,
+            completed: false,
+            interceptor: Some(booked_id),
+        });
+        let problems = session.analyze_pitch_problems(TeamSide::Home);
+        assert_eq!(problems.len(), 2, "analyzer should cap at two alerts");
+        assert!(problems
+            .iter()
+            .all(|problem| !problem.headline.is_empty() && !problem.suggested_lever.is_empty()));
+    }
+
+    #[test]
+    fn pitch_problem_analyzer_never_consumes_rng_or_mutates_state() {
+        let tactics = Tactics::default();
+        let config = MatchConfig::new(777, team(13, tactics, 1), team(13, tactics, 2));
+        let mut session = MatchSession::new(config.clone()).expect("session");
+        session.advance_to(35).expect("first half hour");
+        let mut untouched = MatchSession::new(config).expect("untouched session");
+        untouched.advance_to(35).expect("first half hour");
+        let rng_before = session.core.rng.clone();
+        let report_before = session.report();
+
+        let _home = session.analyze_pitch_problems(TeamSide::Home);
+        let _away = session.analyze_pitch_problems(TeamSide::Away);
+        assert_eq!(session.core.rng, rng_before);
+        assert_eq!(session.report(), report_before);
+        assert_eq!(session.report(), untouched.report());
+
+        session.advance_to(90).expect("full time");
+        untouched.advance_to(90).expect("full time");
+        assert_eq!(session.report().events, untouched.report().events);
+        assert_eq!(session.report().stats, untouched.report().stats);
+        assert_eq!(session.score(), untouched.score());
+    }
+
+    fn inject_pressure_events(session: &mut MatchSession, events: Vec<MatchEvent>) {
+        let start = session.core.events.len();
+        session.core.events.extend(events);
+        session.core.update_pressure(start);
+    }
+
+    #[test]
+    fn pressure_states_transition_and_decay_naturally() {
+        let mut session = pressure_session(500);
+        let player_index = session.core.home.lineup[5];
+        let player_id = session.core.home.players[player_index].id;
+        session.core.minute = 10;
+        inject_pressure_events(
+            &mut session,
+            vec![MatchEvent::YellowCard {
+                ctx: EventContext::new(10, Zone::KICKOFF, Some(TeamSide::Home)),
+                player: player_id,
+                reason: CardReason::Foul,
+            }],
+        );
+        assert_eq!(session.core.home.players[player_index].pressure, -30);
+        assert_eq!(
+            session.core.home.players[player_index].pressure_state(),
+            PressureState::Composed
+        );
+
+        session.core.minute = 11;
+        inject_pressure_events(
+            &mut session,
+            vec![MatchEvent::ShotOffTarget {
+                ctx: EventContext::new(11, test_zone(4, 1), Some(TeamSide::Home))
+                    .with_tags(vec![StatTag::BigChance]),
+                shooter: player_id,
+                xg: 0.35,
+            }],
+        );
+        assert_eq!(session.core.home.players[player_index].pressure, -58);
+        assert_eq!(
+            session.core.home.players[player_index].pressure_state(),
+            PressureState::Rattled
+        );
+        assert!(session.report().events.iter().any(|event| matches!(
+            event,
+            MatchEvent::PressureShift {
+                player,
+                state: PressureState::Rattled,
+                trigger: PressureTrigger::BigChanceMissed,
+                ..
+            } if *player == player_id
+        )));
+
+        // Calm minutes drift back to zero and clear the state.
+        for _ in 0..20 {
+            session.core.minute += 1;
+            let start = session.core.events.len();
+            session.core.update_pressure(start);
+        }
+        assert_eq!(session.core.home.players[player_index].pressure, 0);
+        assert_eq!(
+            session.core.home.players[player_index].pressure_state(),
+            PressureState::Composed
+        );
+
+        // Goal + assist followed by another goal locks players in and emits the
+        // structured transition event.
+        let mut session = pressure_session(501);
+        let scorer_index = session.core.home.lineup[9];
+        let assist_index = session.core.home.lineup[6];
+        let scorer_id = session.core.home.players[scorer_index].id;
+        let assist_id = session.core.home.players[assist_index].id;
+        session.core.minute = 20;
+        inject_pressure_events(
+            &mut session,
+            vec![MatchEvent::Goal {
+                ctx: EventContext::new(20, test_zone(4, 1), Some(TeamSide::Home)),
+                scorer: scorer_id,
+                assist: Some(assist_id),
+                score: (1, 0),
+                xg: 0.32,
+            }],
+        );
+        assert!(session.core.home.players[scorer_index].pressure < 50);
+        assert!(session.core.home.players[assist_index].pressure < 50);
+        session.core.minute = 26;
+        inject_pressure_events(
+            &mut session,
+            vec![MatchEvent::Goal {
+                ctx: EventContext::new(26, test_zone(4, 1), Some(TeamSide::Home)),
+                scorer: scorer_id,
+                assist: Some(assist_id),
+                score: (2, 0),
+                xg: 0.30,
+            }],
+        );
+        assert_eq!(
+            session.core.home.players[scorer_index].pressure_state(),
+            PressureState::LockedIn
+        );
+        assert_eq!(
+            session.core.home.players[assist_index].pressure_state(),
+            PressureState::LockedIn
+        );
+        assert!(session.report().events.iter().any(|event| matches!(
+            event,
+            MatchEvent::PressureShift {
+                player,
+                state: PressureState::LockedIn,
+                trigger: PressureTrigger::Goal,
+                ..
+            } if *player == scorer_id
+        )));
+
+        // Two big saves lock in a goalkeeper.
+        let mut session = pressure_session(502);
+        let keeper_index = session.core.home.lineup[0];
+        let keeper_id = session.core.home.players[keeper_index].id;
+        let away_shooter = session.core.away.lineup[9];
+        let away_shooter_id = session.core.away.players[away_shooter].id;
+        session.core.minute = 30;
+        inject_pressure_events(
+            &mut session,
+            vec![MatchEvent::Save {
+                ctx: EventContext::new(30, test_zone(0, 1), Some(TeamSide::Away))
+                    .with_tags(vec![StatTag::BigChance]),
+                keeper: keeper_id,
+                shooter: away_shooter_id,
+                xg: 0.25,
+            }],
+        );
+        assert!(session.core.home.players[keeper_index].pressure < 50);
+        session.core.minute = 34;
+        inject_pressure_events(
+            &mut session,
+            vec![MatchEvent::Save {
+                ctx: EventContext::new(34, test_zone(0, 1), Some(TeamSide::Away))
+                    .with_tags(vec![StatTag::BigChance]),
+                keeper: keeper_id,
+                shooter: away_shooter_id,
+                xg: 0.28,
+            }],
+        );
+        assert_eq!(
+            session.core.home.players[keeper_index].pressure_state(),
+            PressureState::LockedIn
+        );
+
+        // Consecutive defensive duels build pressure toward Locked In.
+        let mut session = pressure_session(503);
+        let defender_index = session.core.home.lineup[2];
+        let defender_id = session.core.home.players[defender_index].id;
+        let away_dribbler = session.core.away.lineup[9];
+        let away_dribbler_id = session.core.away.players[away_dribbler].id;
+        for (minute, expected_locked) in [(20u8, false), (22, false), (24, true)] {
+            session.core.minute = minute;
+            inject_pressure_events(
+                &mut session,
+                vec![MatchEvent::Dribble {
+                    ctx: EventContext::new(minute, test_zone(1, 1), Some(TeamSide::Away)),
+                    player: away_dribbler_id,
+                    completed: false,
+                    tackler: Some(defender_id),
+                }],
+            );
+            let state = session.core.home.players[defender_index].pressure_state();
+            if expected_locked {
+                assert_eq!(state, PressureState::LockedIn);
+            } else {
+                assert_ne!(state, PressureState::LockedIn);
+            }
+        }
+    }
+
+    #[test]
+    fn pressure_traits_and_captain_modify_gains_and_recovery() {
+        // HotHead accumulates negative pressure faster.
+        let tactics = Tactics::default();
+        let plain_team = team(12, tactics, 1);
+        let mut hot_team = plain_team.clone();
+        let hot_id = hot_team.starters[5];
+        for player in &mut hot_team.players {
+            if player.id == hot_id {
+                player.traits = vec![PlayerTrait::HotHead];
+            }
+        }
+        let plain_id = plain_team.starters[5];
+        let mut plain = MatchSession::new(MatchConfig::new(601, plain_team, team(12, tactics, 2)))
+            .expect("plain");
+        let mut hot =
+            MatchSession::new(MatchConfig::new(601, hot_team, team(12, tactics, 2))).expect("hot");
+        plain.core.minute = 10;
+        hot.core.minute = 10;
+        inject_pressure_events(
+            &mut plain,
+            vec![MatchEvent::YellowCard {
+                ctx: EventContext::new(10, Zone::KICKOFF, Some(TeamSide::Home)),
+                player: plain_id,
+                reason: CardReason::Foul,
+            }],
+        );
+        inject_pressure_events(
+            &mut hot,
+            vec![MatchEvent::YellowCard {
+                ctx: EventContext::new(10, Zone::KICKOFF, Some(TeamSide::Home)),
+                player: hot_id,
+                reason: CardReason::Foul,
+            }],
+        );
+        let plain_pressure = plain
+            .core
+            .home
+            .players
+            .iter()
+            .find(|player| player.id == plain_id)
+            .expect("plain player")
+            .pressure;
+        let hot_pressure = hot
+            .core
+            .home
+            .players
+            .iter()
+            .find(|player| player.id == hot_id)
+            .expect("hot player")
+            .pressure;
+        assert_eq!(plain_pressure, -30);
+        assert_eq!(hot_pressure, -41);
+
+        // BigGamePlayer builds positive pressure faster only in high-stakes
+        // matches.
+        let mut big_game_team = team(12, tactics, 1);
+        let scorer_id = big_game_team.starters[9];
+        for player in &mut big_game_team.players {
+            if player.id == scorer_id {
+                player.traits = vec![PlayerTrait::BigGamePlayer];
+            }
+        }
+        let mut normal_stakes = MatchSession::new(MatchConfig::new(
+            602,
+            big_game_team.clone(),
+            team(12, tactics, 2),
+        ))
+        .expect("normal");
+        let mut high_stakes = MatchSession::new(
+            MatchConfig::new(602, big_game_team, team(12, tactics, 2)).with_high_stakes(true),
+        )
+        .expect("high stakes");
+        for session in [&mut normal_stakes, &mut high_stakes] {
+            session.core.minute = 20;
+            inject_pressure_events(
+                session,
+                vec![MatchEvent::Goal {
+                    ctx: EventContext::new(20, test_zone(4, 1), Some(TeamSide::Home)),
+                    scorer: scorer_id,
+                    assist: None,
+                    score: (1, 0),
+                    xg: 0.3,
+                }],
+            );
+        }
+        let normal_pressure = normal_stakes
+            .core
+            .home
+            .players
+            .iter()
+            .find(|player| player.id == scorer_id)
+            .expect("normal scorer")
+            .pressure;
+        let high_pressure = high_stakes
+            .core
+            .home
+            .players
+            .iter()
+            .find(|player| player.id == scorer_id)
+            .expect("high scorer")
+            .pressure;
+        assert_eq!(normal_pressure, 44);
+        assert_eq!(high_pressure, 57);
+
+        // A high-leadership captain dampens teammates' negative spikes and
+        // speeds recovery from Rattled, but not his own pressure.
+        let mut captain_team = team(12, tactics, 1);
+        let captain_id = captain_team.starters[0];
+        let captain_index = captain_team
+            .players
+            .iter()
+            .position(|player| player.id == captain_id)
+            .expect("captain");
+        captain_team.players[captain_index].attributes.leadership = 18;
+        let captain_team = captain_team.with_captains(Some(captain_id), None);
+        let teammate_id = captain_team.starters[5];
+        let mut captained = MatchSession::new(MatchConfig::new(
+            603,
+            captain_team.clone(),
+            team(12, tactics, 2),
+        ))
+        .expect("captained");
+        let mut uncaptained = MatchSession::new(MatchConfig::new(
+            603,
+            team(12, tactics, 1),
+            team(12, tactics, 2),
+        ))
+        .expect("uncaptained");
+        captained.core.minute = 10;
+        uncaptained.core.minute = 10;
+        inject_pressure_events(
+            &mut captained,
+            vec![MatchEvent::YellowCard {
+                ctx: EventContext::new(10, Zone::KICKOFF, Some(TeamSide::Home)),
+                player: teammate_id,
+                reason: CardReason::Foul,
+            }],
+        );
+        inject_pressure_events(
+            &mut uncaptained,
+            vec![MatchEvent::YellowCard {
+                ctx: EventContext::new(10, Zone::KICKOFF, Some(TeamSide::Home)),
+                player: teammate_id,
+                reason: CardReason::Foul,
+            }],
+        );
+        let dampened = captained
+            .core
+            .home
+            .players
+            .iter()
+            .find(|player| player.id == teammate_id)
+            .expect("teammate")
+            .pressure;
+        let baseline = uncaptained
+            .core
+            .home
+            .players
+            .iter()
+            .find(|player| player.id == teammate_id)
+            .expect("teammate")
+            .pressure;
+        assert_eq!(baseline, -30);
+        assert_eq!(dampened, -24);
+
+        for session in [&mut captained, &mut uncaptained] {
+            let index = session
+                .core
+                .home
+                .players
+                .iter()
+                .position(|player| player.id == teammate_id)
+                .expect("teammate");
+            session.core.home.players[index].pressure = -60;
+            session.core.minute += 1;
+            let start = session.core.events.len();
+            session.core.update_pressure(start);
+        }
+        let recovered_with_captain = captained
+            .core
+            .home
+            .players
+            .iter()
+            .find(|player| player.id == teammate_id)
+            .expect("teammate")
+            .pressure;
+        let recovered_without = uncaptained
+            .core
+            .home
+            .players
+            .iter()
+            .find(|player| player.id == teammate_id)
+            .expect("teammate")
+            .pressure;
+        assert_eq!(recovered_with_captain, -55);
+        assert_eq!(recovered_without, -57);
+
+        // Captain's own negative spike is not dampened.
+        captained.core.minute += 1;
+        let card_minute = captained.core.minute;
+        inject_pressure_events(
+            &mut captained,
+            vec![MatchEvent::YellowCard {
+                ctx: EventContext::new(card_minute, Zone::KICKOFF, Some(TeamSide::Home)),
+                player: captain_id,
+                reason: CardReason::Foul,
+            }],
+        );
+        let captain_pressure = captained
+            .core
+            .home
+            .players
+            .iter()
+            .find(|player| player.id == captain_id)
+            .expect("captain")
+            .pressure;
+        assert_eq!(captain_pressure, -30);
+    }
+
+    #[test]
+    fn pressure_swing_is_modest_and_symmetric() {
+        let mut neutral = runtime_player(100.0);
+        neutral.attributes.composure = 14;
+        neutral.attributes.decisions = 14;
+        neutral.attributes.finishing = 14;
+        neutral.attributes.goalkeeping = 14;
+        let mut rattled = neutral.clone();
+        rattled.pressure = -50;
+        let mut locked = neutral.clone();
+        locked.pressure = 50;
+
+        let composure_rattled = rattled.effective_composure() / neutral.effective_composure();
+        let decisions_rattled = rattled.effective_decisions() / neutral.effective_decisions();
+        let finishing_rattled = rattled.effective_finishing() / neutral.effective_finishing();
+        let keeping_rattled = rattled.effective_goalkeeping() / neutral.effective_goalkeeping();
+        let composure_locked = locked.effective_composure() / neutral.effective_composure();
+        assert!((composure_rattled - 0.95).abs() < 0.001);
+        assert!((decisions_rattled - 0.95).abs() < 0.001);
+        assert!((finishing_rattled - 0.95).abs() < 0.001);
+        assert!((keeping_rattled - 0.95).abs() < 0.001);
+        assert!((composure_locked - 1.05).abs() < 0.001);
+        assert!(rattled.pressure_foul_factor() > 1.0);
+        assert_eq!(locked.pressure_foul_factor(), 1.0);
+    }
+
+    #[test]
+    fn pressure_swings_preserve_bit_for_bit_pause_resume_determinism() {
+        let tactics = Tactics::default();
+        let config = MatchConfig::new(9091, team(13, tactics, 1), team(13, tactics, 2));
+        let mut straight = MatchSession::new(config.clone()).expect("straight");
+        let mut paused = MatchSession::new(config).expect("paused");
+        let mut saw_shift = false;
+        for minute in 1..=90u8 {
+            if matches!(minute, 23 | 45 | 67) {
+                paused.pause();
+                assert!(paused.advance_minute().is_err());
+                paused.resume();
+            }
+            let straight_events = straight.advance_to(minute).expect("straight minute");
+            let paused_events = paused.advance_to(minute).expect("paused minute");
+            assert_eq!(straight_events, paused_events);
+            if straight_events
+                .iter()
+                .any(|event| matches!(event, MatchEvent::PressureShift { .. }))
+            {
+                saw_shift = true;
+            }
+            assert_eq!(
+                straight.player_states(TeamSide::Home),
+                paused.player_states(TeamSide::Home)
+            );
+            assert_eq!(
+                straight.player_states(TeamSide::Away),
+                paused.player_states(TeamSide::Away)
+            );
+        }
+        assert_eq!(straight.report().events, paused.report().events);
+        assert_eq!(straight.report().stats, paused.report().stats);
+        assert_eq!(straight.score(), paused.score());
+        let _ = saw_shift;
     }
 }

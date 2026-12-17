@@ -106,6 +106,48 @@ type MatchAttention = {
   minute: number;
 };
 
+const PRESSURE_COPY: Record<string, { label: string; tone: string; title: string }> = {
+  rattled: {
+    label: "RATTLED",
+    tone: "border-amber-400/50 bg-amber-400/12 text-amber-200",
+    title:
+      "Rattled: 5% lower composure, decisions and finishing, with a higher foul risk until they settle.",
+  },
+  locked_in: {
+    label: "LOCKED IN",
+    tone: "border-emerald-400/50 bg-emerald-400/12 text-emerald-200",
+    title:
+      "Locked In: 5% higher composure, decisions and finishing (and keeper saves) while the run lasts.",
+  },
+};
+
+function PressurePill({
+  state,
+  compact = false,
+  className,
+}: {
+  state: string | null | undefined;
+  compact?: boolean;
+  className?: string;
+}) {
+  if (!state || state === "composed") return null;
+  const copy = PRESSURE_COPY[state];
+  if (!copy) return null;
+  return (
+    <span
+      title={copy.title}
+      className={cn(
+        "inline-flex shrink-0 items-center whitespace-nowrap rounded border font-semibold uppercase tracking-[0.05em]",
+        compact ? "h-[14px] px-1 text-[9px]" : "h-[17px] px-1.5 text-[10px]",
+        copy.tone,
+        className,
+      )}
+    >
+      {copy.label}
+    </span>
+  );
+}
+
 export function LiveMatchScreen({
   fixtureId,
   onNavigate,
@@ -1345,6 +1387,72 @@ function EventsFeed({
   );
 }
 
+function PitchAlertsStrip({ problems }: { problems: LiveMatch["pitchProblems"] }) {
+  const [collapsed, setCollapsed] = useState(false);
+  if (!problems || problems.length === 0) return null;
+  const critical = problems.some((problem) => problem.severity === "critical");
+  return (
+    <div
+      className={cn(
+        "shrink-0 border-b px-2.5 py-2",
+        critical ? "border-red-400/45 bg-red-400/[0.08]" : "border-amber-400/45 bg-amber-400/[0.08]",
+      )}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span
+          className={cn(
+            "text-[11px] font-semibold tracking-[0.14em]",
+            critical ? "text-red-200" : "text-amber-200",
+          )}
+        >
+          PITCH ALERT{problems.length > 1 ? "S" : ""} · {problems.length}
+        </span>
+        <button
+          type="button"
+          onClick={() => setCollapsed((value) => !value)}
+          className="h-5 border border-current/25 px-1.5 text-[10px] font-semibold tracking-[0.08em] text-muted hover:text-paper"
+        >
+          {collapsed ? "SHOW" : "HIDE"}
+        </button>
+      </div>
+      {!collapsed ? (
+        <div className="mt-1.5 flex flex-col gap-1">
+          {problems.map((problem, index) => (
+            <div
+              key={`${problem.kind}-${index}`}
+              className="flex min-w-0 items-center gap-1.5 text-[12px] leading-snug"
+            >
+              <span
+                className={cn(
+                  "shrink-0 rounded border px-1 py-px text-[10px] font-semibold tracking-[0.08em]",
+                  problem.severity === "critical"
+                    ? "border-red-400/50 bg-red-400/15 text-red-200"
+                    : "border-amber-400/50 bg-amber-400/15 text-amber-200",
+                )}
+              >
+                {problem.severity === "critical" ? "CRITICAL" : "WARNING"}
+              </span>
+              <span
+                className="min-w-0 flex-1 truncate text-paper"
+                title={`${problem.headline}: ${problem.detail}`}
+              >
+                <span className="font-semibold">{problem.headline}</span>
+                <span className="text-muted"> — {problem.detail}</span>
+              </span>
+              <span
+                className="max-w-[46%] shrink-0 truncate text-[11px] font-medium text-mint"
+                title={problem.suggestedLever}
+              >
+                {problem.suggestedLever}
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function TouchlinePanel({
   live,
   tab,
@@ -1410,6 +1518,7 @@ function TouchlinePanel({
       }
       bodyClassName="flex min-h-0 flex-1 flex-col"
     >
+      <PitchAlertsStrip problems={live.pitchProblems ?? []} />
       <div className="flex shrink-0 border-b border-line bg-ink-900/60">
         {tabs.map((entry) => (
           <button
@@ -1867,6 +1976,9 @@ function TacticalPitch({
                 />
                 <span className="truncate text-[12px] text-muted">{player.position}</span>
               </span>
+              {player.pressureState && player.pressureState !== "composed" ? (
+                <PressurePill state={player.pressureState} compact />
+              ) : null}
               <span className="flex h-[4px] w-full overflow-hidden rounded-full bg-ink-700">
                 <span
                   className={cn("block h-full rounded-full", conditionClass(condition))}
@@ -2111,6 +2223,7 @@ function PlayerFlags({ player }: { player: LivePlayer }) {
       ) : null}
       {player.sentOff ? <span className="ml-1 text-danger">OFF</span> : null}
       {player.injured ? <span className="ml-1 text-danger">INJ</span> : null}
+      <PressurePill state={player.pressureState} className="ml-1 align-middle" />
     </>
   );
 }

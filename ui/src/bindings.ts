@@ -2020,6 +2020,10 @@ export type LiveEventView_Deserialize = {
 	xg?: number | null,
 	reason?: string | null,
 	severity?: string | null,
+	/**  Present on pressure shifts: `rattled` or `locked_in`. */
+	pressureState?: string | null,
+	/**  Present on pressure shifts: goal, big_save, yellow_card, and so on. */
+	pressureTrigger?: string | null,
 };
 
 export type LiveEventView_Serialize = {
@@ -2044,6 +2048,10 @@ export type LiveEventView_Serialize = {
 	xg: number | null,
 	reason: string | null,
 	severity: string | null,
+	/**  Present on pressure shifts: `rattled` or `locked_in`. */
+	pressureState: string | null,
+	/**  Present on pressure shifts: goal, big_save, yellow_card, and so on. */
+	pressureTrigger: string | null,
 };
 
 export type LiveMatchView = LiveMatchView_Serialize | LiveMatchView_Deserialize;
@@ -2075,6 +2083,8 @@ export type LiveMatchView_Deserialize = {
 	ball: LiveBallView,
 	events: LiveEventView_Deserialize[],
 	userTactics: LiveTacticsView_Deserialize,
+	/**  At most two active, read-only touchline diagnoses for the user's side. */
+	pitchProblems: PitchProblemView[],
 };
 
 export type LiveMatchView_Serialize = {
@@ -2104,6 +2114,8 @@ export type LiveMatchView_Serialize = {
 	ball: LiveBallView,
 	events: LiveEventView_Serialize[],
 	userTactics: LiveTacticsView_Serialize,
+	/**  At most two active, read-only touchline diagnoses for the user's side. */
+	pitchProblems: PitchProblemView[],
 };
 
 export type LiveMilestoneNoteView = {
@@ -2130,6 +2142,8 @@ export type LivePlayerView_Deserialize = {
 	yellowCards: number,
 	sentOff: boolean,
 	injured: boolean,
+	/**  Derived live pressure state: `composed`, `rattled`, or `locked_in`. */
+	pressureState: string,
 };
 
 export type LivePlayerView_Serialize = {
@@ -2146,6 +2160,8 @@ export type LivePlayerView_Serialize = {
 	yellowCards: number,
 	sentOff: boolean,
 	injured: boolean,
+	/**  Derived live pressure state: `composed`, `rattled`, or `locked_in`. */
+	pressureState: string,
 };
 
 export type LiveStatsView = {
@@ -2670,6 +2686,15 @@ export type PendingFixtureView = {
 	awayName: string,
 	awayShort: string,
 	leagueName: string,
+};
+
+export type PitchProblemView = {
+	kind: string,
+	severity: string,
+	headline: string,
+	detail: string,
+	involvedPlayerIds: number[],
+	suggestedLever: string,
 };
 
 export type PlayerCareerHonorView = {

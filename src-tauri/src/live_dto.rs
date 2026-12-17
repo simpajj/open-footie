@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use sim_core::stats::rate_match;
 use sim_core::{
     Formation, LiveMatchSetup, Marking, MatchEvent, MatchPlayerState, MatchReport, MatchSession,
-    MatchTeam, Mentality, PassingStyle, Position, PositionGroup, Pressing, Tactics, TeamSide,
+    MatchTeam, Mentality, PassingStyle, PitchProblem, Position, PositionGroup, Pressing, Tactics,
+    TeamSide,
 };
 
 use specta::Type;
@@ -33,6 +34,19 @@ pub struct LivePlayerView {
     pub yellow_cards: u8,
     pub sent_off: bool,
     pub injured: bool,
+    /// Derived live pressure state: `composed`, `rattled`, or `locked_in`.
+    pub pressure_state: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PitchProblemView {
+    pub kind: String,
+    pub severity: String,
+    pub headline: String,
+    pub detail: String,
+    pub involved_player_ids: Vec<u32>,
+    pub suggested_lever: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -115,6 +129,10 @@ pub struct LiveEventView {
     pub xg: Option<f32>,
     pub reason: Option<String>,
     pub severity: Option<String>,
+    /// Present on pressure shifts: `rattled` or `locked_in`.
+    pub pressure_state: Option<String>,
+    /// Present on pressure shifts: goal, big_save, yellow_card, and so on.
+    pub pressure_trigger: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -169,6 +187,8 @@ pub struct LiveMatchView {
     pub ball: LiveBallView,
     pub events: Vec<LiveEventView>,
     pub user_tactics: LiveTacticsView,
+    /// At most two active, read-only touchline diagnoses for the user's side.
+    pub pitch_problems: Vec<PitchProblemView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -320,6 +340,22 @@ fn live_match_view_from_report(
             .map(|(index, event)| event_view(index as u32, event, &names))
             .collect(),
         user_tactics: tactics_view(session.tactics(user_side)),
+        pitch_problems: session
+            .analyze_pitch_problems(user_side)
+            .into_iter()
+            .map(pitch_problem_view)
+            .collect(),
+    }
+}
+
+fn pitch_problem_view(problem: PitchProblem) -> PitchProblemView {
+    PitchProblemView {
+        kind: problem.kind.code().to_string(),
+        severity: problem.severity.code().to_string(),
+        headline: problem.headline,
+        detail: problem.detail,
+        involved_player_ids: problem.involved_player_ids,
+        suggested_lever: problem.suggested_lever,
     }
 }
 
@@ -339,6 +375,7 @@ fn player_views(states: Vec<MatchPlayerState>, ratings: &HashMap<u32, f64>) -> V
             yellow_cards: state.yellow_cards,
             sent_off: state.sent_off,
             injured: state.injured,
+            pressure_state: state.pressure_state.code().to_string(),
         })
         .collect();
     views.sort_by(|first, second| {
@@ -426,6 +463,8 @@ fn event_view(id: u32, event: &MatchEvent, names: &HashMap<u32, String>) -> Live
         xg: None,
         reason: None,
         severity: None,
+        pressure_state: None,
+        pressure_trigger: None,
     };
 
     match event {
@@ -490,6 +529,10 @@ fn event_view(id: u32, event: &MatchEvent, names: &HashMap<u32, String>) -> Live
         } => {
             view.score_home = Some(*home_goals);
             view.score_away = Some(*away_goals);
+        }
+        MatchEvent::PressureShift { state, trigger, .. } => {
+            view.pressure_state = Some(state.code().to_string());
+            view.pressure_trigger = Some(trigger.code().to_string());
         }
         MatchEvent::KickOff { .. } | MatchEvent::HighlightStart { .. } => {}
     }
