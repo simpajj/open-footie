@@ -29,6 +29,7 @@ pub mod generator;
 pub mod identity;
 pub mod inbox;
 pub mod interest;
+pub mod managers;
 pub mod market;
 pub mod match_engine;
 pub mod operations;
@@ -37,10 +38,12 @@ mod rng;
 pub mod schedule;
 pub mod scouting;
 pub mod search;
+pub mod season_wrapped;
 pub mod stats;
 pub mod synergy;
 pub mod visual;
 pub mod world;
+pub mod world_events;
 
 pub use analytics::{
     build_club_analytics, tactic_label, tactic_short_label, ClubAnalytics, ContractHorizonGroup,
@@ -114,6 +117,10 @@ pub use interest::{
     TransferInterest, TransferInterestAssessment, TransferInterestModel, ONE_YEAR_DAYS,
     SIX_MONTHS_DAYS,
 };
+pub use managers::{
+    AiManager, AiManagerId, HeadToHeadRecord, HeadToHeadResult, ManagerSackingRecord,
+    AI_MANAGER_FREE_AGENT_POOL, MANAGER_HONEYMOON_DAYS,
+};
 pub use market::{
     club_tier, contract_demand, deadline_time_label, in_transfer_window, percentile_f64,
     percentile_i64, player_value, release_clause_multiplier, required_release_clause,
@@ -162,6 +169,9 @@ pub use scouting::{
 pub use search::{
     scout_status_for_player, PlayerScoutStatus, PlayerSearchFilter, ScoutStatusFilter,
 };
+pub use season_wrapped::{
+    SeasonWrappedSummary, WrappedMatchHighlight, WrappedPlayerHighlight, WrappedSigningHighlight,
+};
 pub use stats::{
     league_club_stats, league_player_stats, match_attendance, ClubSeasonStats, LeagueClubStatLine,
     LeaguePlayerStatLine, LeagueTable, LeagueTableRow, MonthlyAwards, MonthlyManagerAward,
@@ -182,6 +192,7 @@ pub use world::{
     League, LeagueId, MatchResult, Nation, NationId, Player, PlayerId, RivalryKind, SellOnClause,
     Stadium, World, WorldError, WorldPack, WORLD_FORMAT_VERSION,
 };
+pub use world_events::{WorldEventKind, WorldEventRecord, WORLD_EVENT_MAX_PER_SEASON};
 
 use rng::SplitMix64;
 

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { commands, events } from "./bindings";
 import { ClubBadge } from "./components/ClubBadge";
 import { CommandPalette } from "./components/CommandPalette";
+import { SeasonWrappedModal } from "./components/SeasonWrappedModal";
 import { SimProgressOverlay } from "./components/SimProgressOverlay";
 import {
   ArrowLeftIcon,
@@ -31,6 +32,7 @@ import type {
   LeagueTable,
   PlayerSummary,
   SaveSummary,
+  SeasonWrapped,
   SimProgress,
   Squad,
   Tactics,
@@ -141,6 +143,7 @@ export default function App() {
   const [saves, setSaves] = useState<SaveSummary[]>([]);
   const [savesLoading, setSavesLoading] = useState(true);
   const [activeMatch, setActiveMatch] = useState<ActiveMatch | null>(null);
+  const [seasonWrapped, setSeasonWrapped] = useState<SeasonWrapped | null>(null);
 
   const activeMatchRef = useRef<ActiveMatch | null>(null);
   const previousRouteKindRef = useRef(route.kind);
@@ -265,6 +268,7 @@ export default function App() {
         const nextStatus = await refreshGame();
         setLastReport(null);
         setActiveMatch(null);
+        setSeasonWrapped(null);
         setCareerActive(true);
         reset(nextStatus.engine.unreadInbox > 0 ? { kind: "inbox" } : { kind: "squad" });
       } catch (cause) {
@@ -283,6 +287,7 @@ export default function App() {
       await refreshGame();
       setLastReport(null);
       setActiveMatch(null);
+      setSeasonWrapped(null);
       setCareerActive(true);
       reset({ kind: "inbox" });
       await loadSaves();
@@ -341,6 +346,7 @@ export default function App() {
       const report = await commands.advanceToMatchday();
       setLastReport(report);
       await refreshGame();
+      if (report.seasonWrapped) setSeasonWrapped(report.seasonWrapped);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
       // A worker error can still leave the career a day or more ahead. Refresh
@@ -1310,6 +1316,17 @@ export default function App() {
         onClose={() => setPaletteOpen(false)}
         onNavigate={push}
       />
+
+      {seasonWrapped ? (
+        <SeasonWrappedModal
+          summary={seasonWrapped}
+          onNavigate={(route) => {
+            setSeasonWrapped(null);
+            push(route);
+          }}
+          onClose={() => setSeasonWrapped(null)}
+        />
+      ) : null}
     </div>
   );
 }

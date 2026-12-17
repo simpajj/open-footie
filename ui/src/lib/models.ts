@@ -49,6 +49,8 @@ import type {
   MatchPreviewPlayerView,
   MatchPreviewSideView_Serialize,
   MatchPreviewView_Serialize,
+  ManagerBriefView_Serialize,
+  HeadToHeadView,
   MatchReportView_Serialize,
   PendingFixtureView,
   PlayerCareerHonorView,
@@ -64,6 +66,7 @@ import type {
   RecruitmentPriorityView,
   SaveSummaryView,
   ScoutFocusView_Serialize,
+  SeasonWrappedView_Serialize,
   ShootoutView,
   ScoutingLeagueView,
   ScoutingNationView,
@@ -136,6 +139,9 @@ export type LiveEvent = LiveEventView_Serialize;
 export type MatchPreview = MatchPreviewView_Serialize;
 export type MatchPreviewSide = MatchPreviewSideView_Serialize;
 export type MatchPreviewPlayer = MatchPreviewPlayerView;
+export type ManagerBrief = ManagerBriefView_Serialize;
+export type HeadToHead = HeadToHeadView;
+export type SeasonWrapped = SeasonWrappedView_Serialize;
 export type SimProgress = SimProgressView;
 export type PendingFixture = PendingFixtureView;
 export type TransferMarket = TransferMarketView_Serialize;

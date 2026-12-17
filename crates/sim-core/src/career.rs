@@ -32,6 +32,7 @@ use crate::inbox::{
     MAX_INBOX_ENTITIES, MAX_INBOX_ITEMS,
 };
 use crate::interest::{TransferInterest, TransferInterestModel};
+use crate::managers::{AiManager, AiManagerId, HeadToHeadRecord, ManagerSackingRecord};
 use crate::market::{
     contract_demand, deadline_time_label, in_transfer_window, percentile_f64, percentile_i64,
     player_value, required_release_clause, sell_on_fee_credit, transfer_deadline_day,
@@ -62,6 +63,7 @@ use crate::scouting::{
     assignment_first_delay_days, assignment_interval_days, build_scouting_report,
     scouting_pick_index, ReportInput, ScoutGrade, ScoutingAssignment, ScoutingReport,
 };
+use crate::season_wrapped::SeasonWrappedSummary;
 use crate::stats::{
     rate_match, record_match_stats, top_scorers, ClubSeasonStats, LeagueTable, MonthlyAwards,
     MonthlyManagerAward, MonthlyPlayerAward, PlayerCareerHonor, PlayerCareerSeason,
@@ -70,6 +72,7 @@ use crate::stats::{
 use crate::synergy::{record_pair_starts, PairKey};
 use crate::visual::{derive_club_visual_identity, ClubVisualIdentity};
 use crate::world::RivalryKind;
+use crate::world_events::WorldEventRecord;
 use crate::{
     Club, ClubId, Fixture, FixtureId, GameDate, LeagueId, MatchResult, Player, PlayerId, Season,
     SeasonPhase, World, WorldGenConfig,
@@ -126,6 +129,10 @@ fn default_next_scouting_report_id() -> u64 {
 
 fn default_next_loan_offer_id() -> u64 {
     1
+}
+
+fn default_manager_reputation() -> u8 {
+    10
 }
 
 /// Errors raised by the career loop.
@@ -671,10 +678,45 @@ pub struct Game {
     /// Bounded mentoring development gains applied this season per mentee.
     #[serde(default)]
     mentoring_season_gains: BTreeMap<PlayerId, u8>,
+    /// Named AI managers seeded for every AI club plus the free-agent pool.
+    #[serde(default)]
+    pub ai_managers: Vec<AiManager>,
+    /// User-vs-AI-manager head-to-head records.
+    #[serde(default)]
+    pub manager_h2h: HashMap<AiManagerId, HeadToHeadRecord>,
+    /// Lightweight audit trail of AI manager sackings.
+    #[serde(default)]
+    pub manager_sacking_log: Vec<ManagerSackingRecord>,
+    /// Persistent rare world-event log used for caps and cooldowns.
+    #[serde(default)]
+    pub world_event_history: Vec<WorldEventRecord>,
+    /// Completed Season Wrapped recaps for the managed club.
+    #[serde(default)]
+    pub season_wrapped_summaries: Vec<SeasonWrappedSummary>,
+    /// Manager reputation tracked across seasons.
+    #[serde(default = "default_manager_reputation")]
+    pub manager_reputation: u8,
+    /// One mid-season review per season.
+    #[serde(default)]
+    pub manager_midseason_reviewed_season: Option<u16>,
+    /// Guards ensuring the mid-season and off-season event hooks share one cap.
+    #[serde(default)]
+    pub world_event_midseason_season: Option<u16>,
+    #[serde(default)]
+    pub world_event_offseason_season: Option<u16>,
+    /// Tycoon takeovers raise board expectations for the affected club.
+    #[serde(default)]
+    pub board_expectation_boost: BTreeMap<ClubId, u8>,
+    /// Fire-sale asking discounts (percentage of market value) for AI players.
+    #[serde(default)]
+    pub fire_sale_listings: BTreeMap<PlayerId, u8>,
+    /// Highlights of club records broken during the current season.
+    #[serde(default)]
+    pub season_record_breaks: Vec<String>,
     /// Replay-only legacy names kept so the original RNG stream stays stable
     /// across rollovers. Not shown anywhere in the UI.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    legacy_player_names: BTreeMap<PlayerId, String>,
+    pub(crate) legacy_player_names: BTreeMap<PlayerId, String>,
     rng: SplitMix64,
 }
 
@@ -856,9 +898,26 @@ impl Game {
             mentor_assignments: BTreeMap::new(),
             mentoring_progress: BTreeMap::new(),
             mentoring_season_gains: BTreeMap::new(),
+            ai_managers: Vec::new(),
+            manager_h2h: HashMap::new(),
+            manager_sacking_log: Vec::new(),
+            world_event_history: Vec::new(),
+            season_wrapped_summaries: Vec::new(),
+            manager_reputation: 10,
+            manager_midseason_reviewed_season: None,
+            world_event_midseason_season: None,
+            world_event_offseason_season: None,
+            board_expectation_boost: BTreeMap::new(),
+            fire_sale_listings: BTreeMap::new(),
+            season_record_breaks: Vec::new(),
             legacy_player_names,
             rng: SplitMix64::new(seed ^ 0xC0DE_CAFE_1234_5678),
         };
+        game.manager_reputation = game
+            .world
+            .club(user_club_id)
+            .map_or(10, |club| (club.reputation / 2 + 5).clamp(5, 15));
+        game.ensure_ai_managers();
         game.ensure_attribute_baselines();
         game.ensure_club_memory();
         game.initialize_finance_and_cups();
@@ -1246,6 +1305,7 @@ impl Game {
     /// Backfill support data for a save or world created before Phase 9, and
     /// upgrade identity data when loading saves written before calibration.
     pub fn ensure_support_data(&mut self) {
+        let had_ai_managers = !self.ai_managers.is_empty();
         crate::generator::seed_world_support(&mut self.world);
         ensure_world_personality(&mut self.world);
         crate::finance::backfill_world_fanbases(&mut self.world);
@@ -1292,13 +1352,39 @@ impl Game {
         self.scouting_assignments.retain(|scout_id, assignment| {
             assignment.scout_id == *scout_id && valid_scouts.contains(scout_id)
         });
+        let ai_managed_clubs: HashSet<ClubId> = if had_ai_managers {
+            self.ai_managers
+                .iter()
+                .filter_map(|manager| manager.club_id)
+                .collect()
+        } else {
+            HashSet::new()
+        };
         for club in &mut self.world.clubs {
+            let refresh_axes = !had_ai_managers || !ai_managed_clubs.contains(&club.id);
             if let Some(identity) = &mut club.identity {
-                if identity.preset != IdentityPreset::Custom {
+                if refresh_axes && identity.preset != IdentityPreset::Custom {
                     identity.axes = identity.preset.axes();
                 }
             }
         }
+        self.ensure_ai_managers();
+        if self.manager_reputation == 0 {
+            self.manager_reputation = default_manager_reputation();
+        }
+        self.manager_reputation = self.manager_reputation.clamp(1, 20);
+        let manager_ids: HashSet<AiManagerId> =
+            self.ai_managers.iter().map(|manager| manager.id).collect();
+        self.manager_h2h
+            .retain(|manager_id, _| manager_ids.contains(manager_id));
+        self.world_event_history
+            .retain(|record| self.world.club(record.club_id).is_some());
+        self.fire_sale_listings.retain(|player_id, discount| {
+            self.world
+                .player(*player_id)
+                .is_some_and(|player| player.club_id.is_some())
+                && (1..=100).contains(discount)
+        });
         for pair in self.match_identity_pulses.values_mut() {
             for pulse in [&mut pair.home, &mut pair.away] {
                 if pulse.intent_score == 0 && pulse.outcome_score == 0 {
@@ -3188,6 +3274,7 @@ impl Game {
             player.morale = player.morale.max(10);
         }
         self.transfer_list.remove(&player_id);
+        self.fire_sale_listings.remove(&player_id);
         self.loan_list.remove(&player_id);
         self.loan_offers
             .retain(|offer| offer.player_id != player_id);
@@ -4155,6 +4242,17 @@ impl Game {
         top_scorers(&self.player_stats, &self.world, limit)
     }
 
+    /// True when a player is listed for transfer, including AI fire-sale
+    /// listings created by rare world events.
+    pub fn is_transfer_listed(&self, player_id: PlayerId) -> bool {
+        self.transfer_list.contains(&player_id) || self.fire_sale_listings.contains_key(&player_id)
+    }
+
+    /// Asking discount (percentage of market value) for an AI fire-sale player.
+    pub fn transfer_listing_discount(&self, player_id: PlayerId) -> Option<u8> {
+        self.fire_sale_listings.get(&player_id).copied()
+    }
+
     pub fn is_injured(&self, player_id: PlayerId) -> bool {
         self.injuries.contains_key(&player_id)
     }
@@ -4543,6 +4641,15 @@ impl Game {
         }
 
         self.maybe_identity_midseason_note(&mut report);
+        let season = self.season_start_year;
+        if self.manager_midseason_reviewed_season != Some(season)
+            && self.date.month() == 1
+            && self.date.day() >= 15
+        {
+            self.manager_midseason_reviewed_season = Some(season);
+            let _ = self.run_midseason_manager_sackings(&mut report);
+            let _ = crate::world_events::run_midseason_world_events(self, &mut report);
+        }
 
         if self.maybe_transfer_offer(&mut report) {
             report.transfer_offer_received = true;
@@ -5342,6 +5449,12 @@ impl Game {
         };
         fixture.result = Some(result);
         self.match_details.insert(played.fixture_id, match_detail);
+        self.record_ai_manager_match_result(
+            played.home_club_id,
+            played.away_club_id,
+            result.home_goals,
+            result.away_goals,
+        );
 
         if let Some(table) = self.tables.get_mut(&played.league_id) {
             table.apply_result(
@@ -6410,7 +6523,8 @@ impl Game {
                 let group = player.position.group();
                 let group_count = shape.count_for_group(group);
                 let minimum = SquadShape::minimum_for_group(group);
-                let listed = self.transfer_list.contains(&player.id);
+                let listed = self.is_transfer_listed(player.id);
+                let fire_sale_discount = self.transfer_listing_discount(player.id);
                 let deadline_discount = self.deadline_bargain_discount(player.id);
                 let top_three = self
                     .world
@@ -6438,7 +6552,9 @@ impl Game {
                 };
                 let credit = sell_on_fee_credit(terms.fee, sell_on_pct);
                 let ratio = (terms.fee.saturating_add(credit)) as f64 / value;
-                let mut threshold = if listed {
+                let mut threshold = if let Some(discount) = fire_sale_discount {
+                    f64::from(discount) / 100.0
+                } else if listed {
                     0.82
                 } else if top_three {
                     1.18
@@ -6697,7 +6813,7 @@ impl Game {
             .world
             .league(to_club.league_id)
             .map_or(0, |league| league.tier);
-        let was_listed = self.transfer_list.contains(&player_id);
+        let was_listed = self.is_transfer_listed(player_id);
         let value = player_value(player);
         let old_sell_on = player.sell_on_clause.clone();
         let kind = if from_club_id.is_none() || fee <= 0 {
@@ -7551,7 +7667,8 @@ impl Game {
                 continue;
             }
             let value = player_value(player);
-            let listed = self.transfer_list.contains(&player.id);
+            let listed = self.is_transfer_listed(player.id);
+            let fire_sale_discount = self.transfer_listing_discount(player.id);
             let target_club_id = player.club_id;
             let seller_tier = target_club_id.and_then(|seller_id| tiers.get(&seller_id).copied());
             // A cash-strapped lower-tier club should not buy a declining star
@@ -7621,7 +7738,9 @@ impl Game {
                                 && player.age <= 27
                                 && player.hidden.current_ability >= 125
                         });
-                        let factor = if upward_elite {
+                        let factor = if let Some(discount) = fire_sale_discount {
+                            f64::from(discount) / 100.0
+                        } else if upward_elite {
                             1.10 + f64::from(
                                 (player.id.wrapping_mul(37) + u32::from(self.date.day())) % 13,
                             ) / 100.0
@@ -9970,6 +10089,10 @@ impl Game {
             if change.club_id != self.user_club_id {
                 continue;
             }
+            let record_line = format!("{} — {}", change.headline, change.detail);
+            if !self.season_record_breaks.contains(&record_line) {
+                self.season_record_breaks.push(record_line);
+            }
             let club_name = self.club_name(change.club_id);
             let headline = format!("Club record — {club_name}: {}", change.headline);
             let mut entities = vec![InboxEntity::club(change.club_id, club_name)];
@@ -10175,6 +10298,7 @@ impl Game {
     }
 
     fn rollover_season(&mut self, report: &mut DayReport) -> Result<(), CareerError> {
+        let old_season = self.season_start_year;
         let summary = self.build_season_summary();
         let season_had_matches = summary.matches > 0;
         self.finalize_player_career_history(&summary);
@@ -10183,7 +10307,12 @@ impl Game {
             self.add_season_awards(&summary.awards, report);
             self.archive_season_identity(&summary, report);
             self.record_season_rollover_records(&summary.season_label, report);
+            let wrapped = self.build_season_wrapped_summary(&summary);
+            self.season_wrapped_summaries.push(wrapped);
         }
+        let old_tables = self.tables.clone();
+        let relegated_clubs = crate::managers::relegated_clubs_from_tables(self, &old_tables);
+        self.run_rollover_manager_lifecycle(&old_tables, &relegated_clubs, report);
 
         // End-of-season revenue is paid against the table that just finished,
         // then the economy snapshot records post-revenue balances. That is the
@@ -10292,6 +10421,8 @@ impl Game {
         self.season_draws = 0;
         self.season_away_wins = 0;
         self.transfer_list.clear();
+        self.fire_sale_listings.clear();
+        self.season_record_breaks.clear();
         self.loan_list.clear();
         self.loan_offers.clear();
         self.loan_option_prompted.clear();
@@ -10309,6 +10440,14 @@ impl Game {
         }
         self.transfer_offers
             .retain(|offer| offer.is_active_on(self.date));
+        let _ = crate::world_events::run_offseason_world_events(
+            self,
+            old_season,
+            &old_tables,
+            &relegated_clubs,
+            report,
+        );
+        self.ensure_attribute_baselines();
         report.season_changed = true;
         Ok(())
     }
@@ -11610,6 +11749,8 @@ impl Game {
             .retain(|report| !retired_set.contains(&report.player_id));
         self.transfer_list
             .retain(|player_id| !retired_set.contains(player_id));
+        self.fire_sale_listings
+            .retain(|player_id, _| !retired_set.contains(player_id));
         self.loan_list
             .retain(|player_id| !retired_set.contains(player_id));
         self.loans
@@ -12730,6 +12871,80 @@ impl Game {
                 return Err(CareerError::InvalidState(format!(
                     "free agent {player_id} is on a transfer list"
                 )));
+            }
+        }
+        for (player_id, discount) in &self.fire_sale_listings {
+            let player = self.world.player(*player_id).ok_or_else(|| {
+                CareerError::InvalidState(format!(
+                    "fire-sale listing references missing player {player_id}"
+                ))
+            })?;
+            if player.club_id.is_none() || !(1..=100).contains(discount) {
+                return Err(CareerError::InvalidState(format!(
+                    "fire-sale listing for player {player_id} is malformed"
+                )));
+            }
+        }
+        if self.manager_reputation == 0 || self.manager_reputation > 20 {
+            return Err(CareerError::InvalidState(
+                "manager reputation must be between 1 and 20".to_string(),
+            ));
+        }
+        let mut manager_ids: HashSet<AiManagerId> = HashSet::new();
+        let mut managed_clubs: HashSet<ClubId> = HashSet::new();
+        for manager in &self.ai_managers {
+            if manager.id == 0 || !manager_ids.insert(manager.id) {
+                return Err(CareerError::InvalidState(format!(
+                    "AI manager {} has an invalid or duplicate id",
+                    manager.id
+                )));
+            }
+            if manager.name.trim().is_empty() {
+                return Err(CareerError::InvalidState(format!(
+                    "AI manager {} has an empty name",
+                    manager.id
+                )));
+            }
+            if let Some(club_id) = manager.club_id {
+                if self.world.club(club_id).is_none() || club_id == self.user_club_id {
+                    return Err(CareerError::InvalidState(format!(
+                        "AI manager {} references invalid club {club_id}",
+                        manager.id
+                    )));
+                }
+                if !managed_clubs.insert(club_id) {
+                    return Err(CareerError::InvalidState(format!(
+                        "multiple AI managers are assigned to club {club_id}"
+                    )));
+                }
+            }
+        }
+        for manager_id in self.manager_h2h.keys() {
+            if !manager_ids.contains(manager_id) {
+                return Err(CareerError::InvalidState(format!(
+                    "head-to-head record references missing manager {manager_id}"
+                )));
+            }
+        }
+        for record in &self.world_event_history {
+            if self.world.club(record.club_id).is_none() || record.season > self.season_start_year {
+                return Err(CareerError::InvalidState(
+                    "a world event record references an invalid club or season".to_string(),
+                ));
+            }
+        }
+        for pair in self.season_wrapped_summaries.windows(2) {
+            if pair[0].season_start_year >= pair[1].season_start_year {
+                return Err(CareerError::InvalidState(
+                    "season wrapped summaries are not in season order".to_string(),
+                ));
+            }
+        }
+        if let Some(last) = self.season_wrapped_summaries.last() {
+            if last.season_start_year >= self.season_start_year {
+                return Err(CareerError::InvalidState(
+                    "a season wrapped summary is not in the past".to_string(),
+                ));
             }
         }
         let mut loaned_players: HashSet<PlayerId> = HashSet::new();

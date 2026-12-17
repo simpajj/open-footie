@@ -120,6 +120,7 @@ impl Database {
         self.sync_game_club_memory_rows(summary.id, game)?;
         self.sync_game_monthly_awards_and_baselines(summary.id, game)?;
         self.sync_game_transfer_mechanics_rows(summary.id, game)?;
+        self.sync_game_living_world_rows(summary.id, game)?;
         Ok(summary)
     }
 
@@ -626,6 +627,111 @@ impl Database {
     }
 
     /// Keep the queryable identity tables in step with the JSON career payload.
+    /// Mirror named managers, head-to-head records, world events, and Season
+    /// Wrapped recaps into SQLite.
+    fn sync_game_living_world_rows(&self, save_id: i64, game: &Game) -> Result<(), DbError> {
+        let connection = self.connection();
+        for table in [
+            "ai_managers",
+            "manager_head_to_head",
+            "world_event_history",
+            "season_wrapped_summaries",
+        ] {
+            connection.execute(
+                &format!("DELETE FROM {table} WHERE owner_kind = 'save' AND owner_id = ?1"),
+                [save_id],
+            )?;
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO ai_managers (
+                     owner_kind, owner_id, manager_id, name, nationality, age,
+                     reputation, preferred_identity, preferred_formation, club_id,
+                     hired_date, wins, draws, losses, trophies
+                 ) VALUES ('save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            )?;
+            for manager in &game.ai_managers {
+                insert.execute(params![
+                    save_id,
+                    i64::from(manager.id),
+                    &manager.name,
+                    &manager.nationality,
+                    i64::from(manager.age),
+                    i64::from(manager.reputation),
+                    manager.preferred_identity.code(),
+                    manager.preferred_formation.code(),
+                    manager.club_id.map(i64::from),
+                    manager.hired_date.to_iso(),
+                    i64::from(manager.wins),
+                    i64::from(manager.draws),
+                    i64::from(manager.losses),
+                    i64::from(manager.trophies)
+                ])?;
+            }
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO manager_head_to_head (
+                     owner_kind, owner_id, manager_id, wins, draws, losses,
+                     goals_for, goals_against, last_results_json
+                 ) VALUES ('save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?;
+            let mut manager_ids: Vec<u32> = game.manager_h2h.keys().copied().collect();
+            manager_ids.sort_unstable();
+            for manager_id in manager_ids {
+                let Some(record) = game.manager_h2h.get(&manager_id) else {
+                    continue;
+                };
+                let last_results_json = serde_json::to_string(&record.last_results)
+                    .map_err(|error| DbError::CorruptSave(error.to_string()))?;
+                insert.execute(params![
+                    save_id,
+                    i64::from(manager_id),
+                    i64::from(record.wins),
+                    i64::from(record.draws),
+                    i64::from(record.losses),
+                    i64::from(record.goals_for),
+                    i64::from(record.goals_against),
+                    last_results_json
+                ])?;
+            }
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO world_event_history (
+                     owner_kind, owner_id, event_index, season, kind, club_id
+                 ) VALUES ('save', ?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for (index, record) in game.world_event_history.iter().enumerate() {
+                insert.execute(params![
+                    save_id,
+                    index as i64,
+                    i64::from(record.season),
+                    record.kind.code(),
+                    i64::from(record.club_id)
+                ])?;
+            }
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO season_wrapped_summaries (
+                     owner_kind, owner_id, season_start_year, season_label, payload_json
+                 ) VALUES ('save', ?1, ?2, ?3, ?4)",
+            )?;
+            for summary in &game.season_wrapped_summaries {
+                let payload_json = serde_json::to_string(summary)
+                    .map_err(|error| DbError::CorruptSave(error.to_string()))?;
+                insert.execute(params![
+                    save_id,
+                    i64::from(summary.season_start_year),
+                    &summary.season_label,
+                    payload_json
+                ])?;
+            }
+        }
+        Ok(())
+    }
+
     fn sync_game_identity_rows(&self, save_id: i64, game: &Game) -> Result<(), DbError> {
         let connection = self.connection();
         for table in [
@@ -840,6 +946,7 @@ impl Database {
         self.sync_game_club_memory_rows(save_id, &game)?;
         self.sync_game_monthly_awards_and_baselines(save_id, &game)?;
         self.sync_game_transfer_mechanics_rows(save_id, &game)?;
+        self.sync_game_living_world_rows(save_id, &game)?;
         let mut summary = self.save_summary(save_id)?;
         if !summary.editor_enabled {
             game.editor_enabled = false;
@@ -935,6 +1042,10 @@ impl Database {
             "club_identities",
             "match_identity_pulses",
             "club_identity_history",
+            "ai_managers",
+            "manager_head_to_head",
+            "world_event_history",
+            "season_wrapped_summaries",
         ] {
             transaction.execute(
                 &format!("DELETE FROM {table} WHERE owner_kind = 'save' AND owner_id = ?1"),
@@ -1984,5 +2095,72 @@ mod tests {
             )
             .expect("loan mirror count");
         assert_eq!(mirrored, 0);
+    }
+
+    #[test]
+    fn legacy_save_without_living_world_fields_backfills_managers_and_mirrors_rows() {
+        let game = fresh_game();
+        let mut value = serde_json::to_value(&game).expect("serialize game");
+        let object = value.as_object_mut().expect("game object");
+        for key in [
+            "ai_managers",
+            "manager_h2h",
+            "manager_sacking_log",
+            "world_event_history",
+            "season_wrapped_summaries",
+            "manager_reputation",
+            "manager_midseason_reviewed_season",
+            "world_event_midseason_season",
+            "world_event_offseason_season",
+            "board_expectation_boost",
+            "fire_sale_listings",
+            "season_record_breaks",
+        ] {
+            object.remove(key);
+        }
+        let legacy_json = serde_json::to_string(&value).expect("legacy json");
+        let mut database = Database::open_in_memory().expect("database");
+        database
+            .connection()
+            .execute(
+                "INSERT INTO game_saves (
+                     name, manager_name, club_id, club_name, season_label, game_date,
+                     format_version, is_auto, editor_enabled, state_json
+                 ) VALUES ('Legacy living', 'Old Manager', 1, 'Old Club', '2025/26',
+                           '2025-07-01', 1, 0, 1, ?1)",
+                [&legacy_json],
+            )
+            .expect("insert legacy save");
+        let loaded = database.load_game(1).expect("legacy save loads");
+        assert!(!loaded.game.ai_managers.is_empty());
+        assert!((12..=18).contains(&loaded.game.free_agent_managers().len()));
+        assert!(loaded.game.world_event_history.is_empty());
+        assert!(loaded.game.season_wrapped_summaries.is_empty());
+        loaded.game.validate().expect("legacy game valid");
+        let managers: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM ai_managers WHERE owner_kind = 'save' AND owner_id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .expect("manager mirror count");
+        assert_eq!(managers as usize, loaded.game.ai_managers.len());
+
+        let saved = database
+            .save_game("Living round trip", &loaded.game)
+            .expect("save");
+        let reloaded = database.load_game(saved.id).expect("reload");
+        assert_eq!(reloaded.game.ai_managers, loaded.game.ai_managers);
+        assert!(database.delete_save(saved.id).expect("delete"));
+        let remaining: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM ai_managers WHERE owner_kind = 'save' AND owner_id = ?1",
+                [saved.id],
+                |row| row.get(0),
+            )
+            .expect("remaining manager rows");
+        assert_eq!(remaining, 0);
     }
 }

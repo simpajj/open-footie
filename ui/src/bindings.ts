@@ -143,6 +143,8 @@ export const commands = {
 	updateClubIdentity: (request: UpdateClubIdentityRequest, options?: InvokeOptions) => __TAURI_INVOKE<ClubIdentityView_Serialize>("update_club_identity", { request }, options),
 	/** Archived season-by-season identity snapshots for the managed club. */
 	getClubIdentityHistory: (options?: InvokeOptions) => __TAURI_INVOKE<ClubIdentityHistoryView_Serialize[]>("get_club_identity_history", undefined, options),
+	/** Completed Season Wrapped recaps for the managed club, oldest first. */
+	getSeasonWrappedHistory: (options?: InvokeOptions) => __TAURI_INVOKE<SeasonWrappedView_Serialize[]>("get_season_wrapped_history", undefined, options),
 	/** Identity match log and squad audit for the Club → Analytics tab. */
 	getClubAnalytics: (clubId: number, options?: InvokeOptions) => __TAURI_INVOKE<ClubAnalyticsView_Serialize>("get_club_analytics", { clubId }, options),
 	/** Mark one inbox story as read. */
@@ -326,6 +328,7 @@ export type AdvanceReportView_Deserialize = {
 	newInbox: InboxItemView_Deserialize[],
 	monthChanged: boolean,
 	seasonChanged: boolean,
+	seasonWrapped?: SeasonWrappedView_Deserialize | null,
 	autoSaved?: SaveSummaryView | null,
 };
 
@@ -342,6 +345,7 @@ export type AdvanceReportView_Serialize = {
 	newInbox: InboxItemView_Serialize[],
 	monthChanged: boolean,
 	seasonChanged: boolean,
+	seasonWrapped: SeasonWrappedView_Serialize | null,
 	autoSaved: SaveSummaryView | null,
 };
 
@@ -974,6 +978,7 @@ export type ClubView_Deserialize = {
 	badgeText?: string | null,
 	isUserClub: boolean,
 	identity: ClubIdentitySummaryView,
+	manager?: ManagerBriefView_Deserialize | null,
 	records: ClubRecordsView_Deserialize,
 	rivals: ClubRivalView[],
 	players: PlayerSummaryView_Deserialize[],
@@ -1013,6 +1018,7 @@ export type ClubView_Serialize = {
 	badgeText: string | null,
 	isUserClub: boolean,
 	identity: ClubIdentitySummaryView,
+	manager: ManagerBriefView_Serialize | null,
 	records: ClubRecordsView_Serialize,
 	rivals: ClubRivalView[],
 	players: PlayerSummaryView_Serialize[],
@@ -1664,6 +1670,17 @@ export type GroupStandingView = {
 	points: number,
 };
 
+export type HeadToHeadView = {
+	wins: number,
+	draws: number,
+	losses: number,
+	goalsFor: number,
+	goalsAgainst: number,
+	/**  `W`, `D`, or `L`, oldest first, at most three entries. */
+	lastResults: string[],
+	label: string,
+};
+
 export type HireStaffRequest = {
 	staffId: number,
 };
@@ -1816,7 +1833,7 @@ export type InboxItemView_Serialize = {
 	read: boolean,
 };
 
-export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "transfer_news" | "scouting_report" | "season_review" | "season_awards" | "monthly_awards" | "facility_update" | "academy_update" | "staff_news" | "identity_review" | "sponsor_offer" | "cup_roundup" | "club_record" | "match_milestones" | "matchday_preview" | "player_development";
+export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "transfer_news" | "scouting_report" | "season_review" | "season_awards" | "monthly_awards" | "facility_update" | "academy_update" | "staff_news" | "identity_review" | "sponsor_offer" | "cup_roundup" | "club_record" | "match_milestones" | "matchday_preview" | "player_development" | "manager_news" | "world_news";
 
 export type InjuryView = {
 	severity: string,
@@ -2405,6 +2422,42 @@ export type LoanView_Serialize = {
 	optionPending: boolean,
 };
 
+export type ManagerBriefView = ManagerBriefView_Serialize | ManagerBriefView_Deserialize;
+
+export type ManagerBriefView_Deserialize = {
+	id: number,
+	name: string,
+	nationality: string,
+	age: number,
+	reputation: number,
+	preferredIdentity: IdentityPresetView,
+	preferredIdentityLabel: string,
+	preferredFormation: string,
+	hiredDateIso: string,
+	wins: number,
+	draws: number,
+	losses: number,
+	trophies: number,
+	headToHead?: HeadToHeadView | null,
+};
+
+export type ManagerBriefView_Serialize = {
+	id: number,
+	name: string,
+	nationality: string,
+	age: number,
+	reputation: number,
+	preferredIdentity: IdentityPresetView,
+	preferredIdentityLabel: string,
+	preferredFormation: string,
+	hiredDateIso: string,
+	wins: number,
+	draws: number,
+	losses: number,
+	trophies: number,
+	headToHead: HeadToHeadView | null,
+};
+
 export type MatchIdentityPulseView = {
 	clubId: number,
 	preset: IdentityPresetView,
@@ -2462,6 +2515,7 @@ export type MatchPreviewSideView_Deserialize = {
 	passing: string,
 	pressing: string,
 	marking?: string,
+	manager?: ManagerBriefView_Deserialize | null,
 	xi: MatchPreviewPlayerView[],
 	bench: MatchPreviewPlayerView[],
 };
@@ -2488,6 +2542,7 @@ export type MatchPreviewSideView_Serialize = {
 	passing: string,
 	pressing: string,
 	marking: string,
+	manager: ManagerBriefView_Serialize | null,
 	xi: MatchPreviewPlayerView[],
 	bench: MatchPreviewPlayerView[],
 };
@@ -3547,6 +3602,72 @@ export type ScoutingReportView_Serialize = {
  */
 export type SeasonPhase = "pre_season" | "league" | "off_season";
 
+export type SeasonWrappedView = SeasonWrappedView_Serialize | SeasonWrappedView_Deserialize;
+
+export type SeasonWrappedView_Deserialize = {
+	seasonLabel: string,
+	seasonStartYear: number,
+	leagueName: string,
+	leaguePosition: number,
+	boardExpectation: number,
+	played: number,
+	won: number,
+	drawn: number,
+	lost: number,
+	points: number,
+	goalsFor: number,
+	goalsAgainst: number,
+	domesticCupRun: string,
+	continentalCupRun: string,
+	identityPreset: IdentityPresetView,
+	identityPresetLabel: string,
+	squadEthos: SquadEthosView,
+	squadEthosLabel: string,
+	identityAlignment: number,
+	identityVerdict: string,
+	biggestWin?: WrappedMatchHighlightView | null,
+	topScorer?: WrappedPlayerHighlightView | null,
+	playerOfSeason?: WrappedPlayerHighlightView | null,
+	signingOfSeason?: WrappedSigningHighlightView_Deserialize | null,
+	breakthroughYouth?: WrappedPlayerHighlightView | null,
+	recordsBroken: string[],
+	boardVerdict: string,
+	reputationDelta: number,
+	managerReputation: number,
+};
+
+export type SeasonWrappedView_Serialize = {
+	seasonLabel: string,
+	seasonStartYear: number,
+	leagueName: string,
+	leaguePosition: number,
+	boardExpectation: number,
+	played: number,
+	won: number,
+	drawn: number,
+	lost: number,
+	points: number,
+	goalsFor: number,
+	goalsAgainst: number,
+	domesticCupRun: string,
+	continentalCupRun: string,
+	identityPreset: IdentityPresetView,
+	identityPresetLabel: string,
+	squadEthos: SquadEthosView,
+	squadEthosLabel: string,
+	identityAlignment: number,
+	identityVerdict: string,
+	biggestWin: WrappedMatchHighlightView | null,
+	topScorer: WrappedPlayerHighlightView | null,
+	playerOfSeason: WrappedPlayerHighlightView | null,
+	signingOfSeason: WrappedSigningHighlightView_Serialize | null,
+	breakthroughYouth: WrappedPlayerHighlightView | null,
+	recordsBroken: string[],
+	boardVerdict: string,
+	reputationDelta: number,
+	managerReputation: number,
+};
+
 export type SetMoraleRequest = {
 	playerId: number,
 	morale: number,
@@ -4203,6 +4324,42 @@ export type WorldSearchResultView = {
 	sublabel: string,
 	/**  Short context chip: position code, club code, or division tier. */
 	badge: string,
+};
+
+export type WrappedMatchHighlightView = {
+	scoreline: string,
+	opponentClubId: number,
+	opponentName: string,
+	competition: string,
+	dateIso: string,
+	goalsFor: number,
+	goalsAgainst: number,
+};
+
+export type WrappedPlayerHighlightView = {
+	playerId: number,
+	playerName: string,
+	detail: string,
+};
+
+export type WrappedSigningHighlightView = WrappedSigningHighlightView_Serialize | WrappedSigningHighlightView_Deserialize;
+
+export type WrappedSigningHighlightView_Deserialize = {
+	playerId: number,
+	playerName: string,
+	fromClubId?: number | null,
+	fromClubName: string,
+	fee: number,
+	detail: string,
+};
+
+export type WrappedSigningHighlightView_Serialize = {
+	playerId: number,
+	playerName: string,
+	fromClubId: number | null,
+	fromClubName: string,
+	fee: number,
+	detail: string,
 };
 
 /* Tauri Specta runtime */

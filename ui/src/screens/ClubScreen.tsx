@@ -275,6 +275,25 @@ export function ClubScreen({
                 {club.identity.presetLabel} · {club.identity.squadEthosLabel}
               </span>
             </p>
+            {club.manager ? (
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px]">
+                <span className="text-muted">
+                  <span className="text-faint">Manager · </span>
+                  {club.manager.name} · {club.manager.preferredIdentityLabel} ·{" "}
+                  {club.manager.preferredFormation}
+                </span>
+                <span className="text-faint tabnum">
+                  {club.manager.wins}W {club.manager.draws}D {club.manager.losses}L
+                  {club.manager.trophies > 0 ? ` · ${club.manager.trophies} trophies` : ""}
+                </span>
+                <span className="text-emerald-300/90 tabnum">
+                  You vs. {club.manager.name} ·{" "}
+                  {club.manager.headToHead
+                    ? `${club.manager.headToHead.wins}W ${club.manager.headToHead.draws}D ${club.manager.headToHead.losses}L`
+                    : "0W 0D 0L"}
+                </span>
+              </div>
+            ) : null}
           </div>
         </div>
         <div className="flex items-center gap-2">
