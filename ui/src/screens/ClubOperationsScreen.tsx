@@ -4,6 +4,7 @@ import { commands } from "../bindings";
 import type { FacilityEditorRequest, StaffEditorRequest } from "../bindings";
 import { ClubBadge } from "../components/ClubBadge";
 import { ClubRecordsPanel } from "../components/ClubRecordsPanel";
+import { SeasonWrappedScrapbook } from "../components/SeasonWrappedScrapbook";
 import { ClubKit } from "../components/ClubKit";
 import {
   Badge,
@@ -364,6 +365,8 @@ function ProfileTab({
       </div>
 
       <ClubRecordsPanel club={club} onNavigate={onNavigate} />
+
+      <SeasonWrappedScrapbook onNavigate={onNavigate} />
 
       <Panel title="Matchday identity" bodyClassName="flex flex-wrap items-center justify-between gap-4 p-4">
         <div className="flex items-center gap-5">
