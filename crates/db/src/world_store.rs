@@ -118,11 +118,11 @@ impl Database {
                      primary_color, secondary_color, badge_shape, badge_pattern,
                      badge_motif, home_kit_pattern, away_primary_color,
                      away_secondary_color, away_kit_pattern, badge_established, badge_text,
-                     captain_id, vice_captain_id
+                     captain_id, vice_captain_id, iconic_numbers_json
                  ) VALUES (
                      ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
                      ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
-                     ?23, ?24
+                     ?23, ?24, ?25
                  )",
             )?;
             for club in &world.clubs {
@@ -150,7 +150,15 @@ impl Database {
                     club.badge_established.map(i64::from),
                     club.badge_text.as_deref(),
                     club.captain_id.map(i64::from),
-                    club.vice_captain_id.map(i64::from)
+                    club.vice_captain_id.map(i64::from),
+                    if club.iconic_numbers.is_empty() {
+                        std::borrow::Cow::Borrowed("[]")
+                    } else {
+                        std::borrow::Cow::Owned(
+                            serde_json::to_string(&club.iconic_numbers)
+                                .map_err(|error| DbError::CorruptWorld(error.to_string()))?,
+                        )
+                    }
                 ])?;
             }
         }
@@ -285,8 +293,11 @@ impl Database {
                 "INSERT INTO staff (
                      world_id, id, name, nationality_id, age, role, rating,
                      judging_ability, judging_potential, region_specialty,
-                     wage_weekly, contract_expiry, club_id
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                     wage_weekly, contract_expiry, club_id,
+                     former_player_id, mentor_club_id, former_player_of_user,
+                     career_apps_for_user
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
+                           ?14, ?15, ?16, ?17)",
             )?;
             for member in &world.staff {
                 insert.execute(params![
@@ -302,7 +313,11 @@ impl Database {
                     member.region_specialty.map(i64::from),
                     i64::from(member.wage_weekly),
                     member.contract_expiry.to_iso(),
-                    member.club_id.map(i64::from)
+                    member.club_id.map(i64::from),
+                    member.former_player_id.map(i64::from),
+                    member.mentor_club_id.map(i64::from),
+                    i64::from(member.former_player_of_user),
+                    i64::from(member.career_apps_for_user)
                 ])?;
             }
         }
@@ -519,7 +534,8 @@ impl Database {
                         wage_budget, stadium_name, stadium_capacity, primary_color, secondary_color,
                         badge_shape, badge_pattern, badge_motif, home_kit_pattern,
                         away_primary_color, away_secondary_color, away_kit_pattern,
-                        badge_established, badge_text, captain_id, vice_captain_id
+                        badge_established, badge_text, captain_id, vice_captain_id,
+                        iconic_numbers_json
                  FROM clubs WHERE world_id = ?1 ORDER BY id",
             )?;
             let mut rows = statement.query([world_id])?;
@@ -573,6 +589,16 @@ impl Database {
                     })
                     .transpose()?;
                 let badge_text: Option<String> = row.get(20)?;
+                let iconic_numbers_json: String = row.get(23)?;
+                let iconic_numbers = if iconic_numbers_json == "[]" {
+                    Vec::new()
+                } else {
+                    serde_json::from_str(&iconic_numbers_json).map_err(|error| {
+                        DbError::CorruptWorld(format!(
+                            "club {id} has invalid iconic numbers: {error}"
+                        ))
+                    })?
+                };
                 clubs.push(Club {
                     id,
                     nation_id: u32_column(row, 1)?,
@@ -604,6 +630,7 @@ impl Database {
                     identity: None,
                     captain_id: optional_u32_column(row, 21)?,
                     vice_captain_id: optional_u32_column(row, 22)?,
+                    iconic_numbers,
                 });
             }
         }
@@ -752,7 +779,9 @@ impl Database {
             let mut statement = self.connection.prepare(
                 "SELECT id, name, nationality_id, age, role, rating,
                         judging_ability, judging_potential, region_specialty,
-                        wage_weekly, contract_expiry, club_id
+                        wage_weekly, contract_expiry, club_id,
+                        former_player_id, mentor_club_id, former_player_of_user,
+                        career_apps_for_user
                  FROM staff WHERE world_id = ?1 ORDER BY id",
             )?;
             let mut rows = statement.query([world_id])?;
@@ -775,6 +804,14 @@ impl Database {
                     wage_weekly: u32_column(row, 9)?,
                     contract_expiry: parse_date(row, 10)?,
                     club_id: optional_u32_column(row, 11)?,
+                    former_player_id: optional_u32_column(row, 12)?,
+                    mentor_club_id: optional_u32_column(row, 13)?,
+                    former_player_of_user: row.get::<_, i64>(14)? != 0,
+                    career_apps_for_user: u16::try_from(row.get::<_, i64>(15)?).map_err(|_| {
+                        DbError::CorruptWorld(format!(
+                            "staff {id} has invalid career apps for user"
+                        ))
+                    })?,
                 });
             }
         }

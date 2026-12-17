@@ -375,6 +375,7 @@ fn build_world(pack: &WorldPackFiles) -> Result<PreparedWorld, WorldPackError> {
                     .as_deref()
                     .map(|slug| lookup(&player_ids, slug, "player"))
                     .transpose()?,
+                iconic_numbers: Vec::new(),
             })
         })
         .collect::<Result<Vec<_>, WorldPackError>>()?;

@@ -19,6 +19,7 @@ import type {
   ClubIdentityHistoryView_Serialize,
   ClubIdentitySummaryView,
   ClubIdentityView_Serialize,
+  ClubMuseumView_Serialize,
   ClubOperationsView_Serialize,
   ClubOptionView,
   ClubPreviewPlayerView,
@@ -31,6 +32,7 @@ import type {
   IdentityPresetView,
   IdentityPulseTagView,
   IdentityVerdictView,
+  JobOfferView_Serialize,
   KitPatternView,
   MatchIdentityPulseView,
   FacilityCardView_Serialize,
@@ -168,6 +170,15 @@ export type ContinentalCup = ContinentalCupView_Serialize;
 export type CupRound = CupRoundView_Serialize;
 export type Shootout = ShootoutView;
 export type ClubOperations = ClubOperationsView_Serialize;
+export type ClubMuseum = ClubMuseumView_Serialize;
+export type ClubEra = ClubMuseum["eras"][number];
+export type ClubEraSeason = ClubEra["seasons"][number];
+export type BestXi = ClubMuseum["bestXi"];
+export type BestXiPlayer = BestXi["players"][number];
+export type IconicNumber = ClubMuseum["iconicNumbers"][number];
+export type IconicSuccessor = ClubMuseum["eligibleSuccessors"][number];
+export type FormerClubPlayerView = ClubMuseum["formerPlayers"][number];
+export type JobOffer = JobOfferView_Serialize;
 export type FacilityCard = FacilityCardView_Serialize;
 export type StaffMember = StaffView_Serialize;
 export type AcademySquad = AcademySquadView_Serialize;

@@ -40,6 +40,7 @@ use crate::startup::seed_welcome_inbox;
 use crate::state::{AdvanceControl, AppState, LiveMatchState};
 use crate::stats_dto::{self, LeagueClubStatRowView, LeaguePlayerStatRowView};
 use crate::status::{build_status, AppStatus};
+use crate::storyline_dto::{self, ClubMuseumView, JobOfferView};
 use crate::transfer_dto::{
     self, BosmanApproachRequest, LoanOfferRequest, LoanOfferResponse, LoanOptionRequest,
     ScoutRequest, ScoutingAssignmentRequest, TransferBidRequest, TransferListRequest,
@@ -1365,6 +1366,64 @@ pub fn get_club_analytics(
         .lock()
         .map_err(|_| "application state is unavailable".to_string())?;
     analytics_dto::club_analytics_view(&state.game, club_id)
+}
+
+/// Club eras, all-time best XI, iconic numbers, and former players.
+#[tauri::command]
+pub fn get_club_museum(
+    state: State<'_, Mutex<AppState>>,
+    club_id: u32,
+) -> Result<ClubMuseumView, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    storyline_dto::club_museum_view(&state.game, club_id)
+}
+
+/// Pass an iconic shirt number down to a young successor at the user's club.
+#[tauri::command]
+pub fn assign_iconic_number(
+    state: State<'_, Mutex<AppState>>,
+    number: u8,
+    player_id: u32,
+) -> Result<ClubMuseumView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state
+        .game
+        .assign_iconic_number(number, player_id)
+        .map_err(|error| error.to_string())?;
+    persist_current_game(&mut state)?;
+    let club_id = state.game.user_club_id;
+    storyline_dto::club_museum_view(&state.game, club_id)
+}
+
+/// Active storyline job offers from other clubs.
+#[tauri::command]
+pub fn get_job_offers(state: State<'_, Mutex<AppState>>) -> Result<Vec<JobOfferView>, String> {
+    let state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    Ok(storyline_dto::job_offers(&state.game))
+}
+
+/// Accept or decline one storyline job offer.
+#[tauri::command]
+pub fn respond_job_offer(
+    state: State<'_, Mutex<AppState>>,
+    offer_id: u64,
+    accept: bool,
+) -> Result<Vec<JobOfferView>, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state
+        .game
+        .respond_to_job_offer(offer_id, accept)
+        .map_err(|error| error.to_string())?;
+    persist_current_game(&mut state)?;
+    Ok(storyline_dto::job_offers(&state.game))
 }
 
 /// Mark one inbox story as read.
