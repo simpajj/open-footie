@@ -636,6 +636,9 @@ impl Database {
             "manager_head_to_head",
             "world_event_history",
             "season_wrapped_summaries",
+            "iconic_numbers",
+            "former_club_players",
+            "job_offers",
         ] {
             connection.execute(
                 &format!("DELETE FROM {table} WHERE owner_kind = 'save' AND owner_id = ?1"),
@@ -647,8 +650,11 @@ impl Database {
                 "INSERT INTO ai_managers (
                      owner_kind, owner_id, manager_id, name, nationality, age,
                      reputation, preferred_identity, preferred_formation, club_id,
-                     hired_date, wins, draws, losses, trophies
-                 ) VALUES ('save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                     hired_date, wins, draws, losses, trophies,
+                     former_player_id, mentor_club_id, former_player_of_user,
+                     career_apps_for_user
+                 ) VALUES ('save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+                           ?15, ?16, ?17, ?18)",
             )?;
             for manager in &game.ai_managers {
                 insert.execute(params![
@@ -665,7 +671,11 @@ impl Database {
                     i64::from(manager.wins),
                     i64::from(manager.draws),
                     i64::from(manager.losses),
-                    i64::from(manager.trophies)
+                    i64::from(manager.trophies),
+                    manager.former_player_id.map(i64::from),
+                    manager.mentor_club_id.map(i64::from),
+                    i64::from(manager.former_player_of_user),
+                    i64::from(manager.career_apps_for_user)
                 ])?;
             }
         }
@@ -715,8 +725,8 @@ impl Database {
         {
             let mut insert = connection.prepare(
                 "INSERT INTO season_wrapped_summaries (
-                     owner_kind, owner_id, season_start_year, season_label, payload_json
-                 ) VALUES ('save', ?1, ?2, ?3, ?4)",
+                     owner_kind, owner_id, season_start_year, season_label, payload_json, club_id
+                 ) VALUES ('save', ?1, ?2, ?3, ?4, ?5)",
             )?;
             for summary in &game.season_wrapped_summaries {
                 let payload_json = serde_json::to_string(summary)
@@ -725,7 +735,80 @@ impl Database {
                     save_id,
                     i64::from(summary.season_start_year),
                     &summary.season_label,
-                    payload_json
+                    payload_json,
+                    summary.club_id.map(i64::from)
+                ])?;
+            }
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO iconic_numbers (
+                     owner_kind, owner_id, club_id, number, legend_name,
+                     legend_player_id, retired_season, holder_player_id
+                 ) VALUES ('save', ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?;
+            for club in &game.world.clubs {
+                for record in &club.iconic_numbers {
+                    insert.execute(params![
+                        save_id,
+                        i64::from(club.id),
+                        i64::from(record.number),
+                        &record.legend_name,
+                        i64::from(record.legend_player_id),
+                        i64::from(record.retired_season),
+                        record.holder_player_id.map(i64::from)
+                    ])?;
+                }
+            }
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO former_club_players (
+                     owner_kind, owner_id, club_id, player_id, player_name, position,
+                     departed_season, apps, goals, assists, clean_sheets, avg_rating,
+                     transfer_fee, retired
+                 ) VALUES ('save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            )?;
+            for record in &game.former_club_players {
+                insert.execute(params![
+                    save_id,
+                    i64::from(record.club_id),
+                    i64::from(record.player_id),
+                    &record.player_name,
+                    record.position.code(),
+                    i64::from(record.departed_season),
+                    i64::from(record.apps),
+                    i64::from(record.goals),
+                    i64::from(record.assists),
+                    i64::from(record.clean_sheets),
+                    record.avg_rating,
+                    record.transfer_fee,
+                    i64::from(record.retired)
+                ])?;
+            }
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO job_offers (
+                     owner_kind, owner_id, offer_id, club_id, offered_on, expires_on,
+                     window, storyline_hook, narrative, former_club_id
+                 ) VALUES ('save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            )?;
+            for offer in &game.job_offers {
+                let window = match offer.window {
+                    sim_core::JobOfferWindow::January => "january",
+                    sim_core::JobOfferWindow::Summer => "summer",
+                };
+                insert.execute(params![
+                    save_id,
+                    offer.id.min(i64::MAX as u64) as i64,
+                    i64::from(offer.club_id),
+                    offer.offered_on.to_iso(),
+                    offer.expires_on.to_iso(),
+                    window,
+                    offer.storyline_hook.code(),
+                    &offer.narrative,
+                    offer.former_club_id.map(i64::from)
                 ])?;
             }
         }
@@ -1046,6 +1129,9 @@ impl Database {
             "manager_head_to_head",
             "world_event_history",
             "season_wrapped_summaries",
+            "iconic_numbers",
+            "former_club_players",
+            "job_offers",
         ] {
             transaction.execute(
                 &format!("DELETE FROM {table} WHERE owner_kind = 'save' AND owner_id = ?1"),
@@ -1530,6 +1616,7 @@ mod tests {
             .push(sim_core::ClubIdentityHistoryEntry {
                 season_start_year: 2024,
                 season_label: "2024/25".to_string(),
+                club_id: Some(game.user_club_id),
                 preset: sim_core::IdentityPreset::PragmaticGrind,
                 target_axes: sim_core::TacticalAxes::new(48, 48, 45, 42),
                 actual_axes: sim_core::TacticalAxes::new(50, 47, 44, 43),
@@ -2162,5 +2249,102 @@ mod tests {
             )
             .expect("remaining manager rows");
         assert_eq!(remaining, 0);
+    }
+
+    #[test]
+    fn storyline_mirrors_iconic_numbers_former_players_and_job_offers() {
+        let mut game = fresh_game();
+        let user_club = game.user_club_id;
+        let other_club = game
+            .world
+            .clubs
+            .iter()
+            .find(|club| club.id != user_club)
+            .map(|club| club.id)
+            .expect("other club");
+        let player = game
+            .world
+            .players_of_club(user_club)
+            .next()
+            .cloned()
+            .expect("user player");
+        if let Some(club) = game
+            .world
+            .clubs
+            .iter_mut()
+            .find(|club| club.id == user_club)
+        {
+            club.iconic_numbers.push(sim_core::IconicNumberRecord {
+                number: 9,
+                legend_name: "Old Legend".to_string(),
+                legend_player_id: player.id.saturating_add(10_000),
+                retired_season: 2024,
+                holder_player_id: Some(player.id),
+            });
+        }
+        game.former_club_players.push(sim_core::FormerClubPlayer {
+            player_id: player.id,
+            player_name: player.name.clone(),
+            club_id: user_club,
+            position: player.position,
+            departed_season: 2025,
+            apps: 120,
+            goals: 45,
+            assists: 12,
+            clean_sheets: 0,
+            avg_rating: 7.1,
+            transfer_fee: 0,
+            retired: false,
+        });
+        game.job_offers.push(sim_core::JobOffer {
+            id: 1,
+            club_id: other_club,
+            offered_on: game.date,
+            expires_on: game.date.add_days(14),
+            window: sim_core::JobOfferWindow::January,
+            storyline_hook: sim_core::StorylineHook::FallenGiantRebuild,
+            narrative:
+                "Relegated giant rebuilding on a tight budget — return to Tier 1 in 1 season"
+                    .to_string(),
+            former_club_id: None,
+        });
+        game.next_job_offer_id = 2;
+        game.validate().expect("storyline state valid");
+        let mut database = Database::open_in_memory().expect("database");
+        let saved = database.save_game("Storyline", &game).expect("save");
+        for table in ["iconic_numbers", "former_club_players", "job_offers"] {
+            let count: i64 = database
+                .connection()
+                .query_row(
+                    &format!(
+                        "SELECT COUNT(*) FROM {table} WHERE owner_kind = 'save' AND owner_id = ?1"
+                    ),
+                    [saved.id],
+                    |row| row.get(0),
+                )
+                .expect("mirror count");
+            assert_eq!(count, 1, "{table} mirrored");
+        }
+        let loaded = database.load_game(saved.id).expect("load");
+        assert_eq!(loaded.game.former_club_players, game.former_club_players);
+        assert_eq!(loaded.game.job_offers, game.job_offers);
+        assert_eq!(
+            loaded.game.world.club(user_club).unwrap().iconic_numbers,
+            game.world.club(user_club).unwrap().iconic_numbers
+        );
+        assert!(database.delete_save(saved.id).expect("delete"));
+        for table in ["iconic_numbers", "former_club_players", "job_offers"] {
+            let count: i64 = database
+                .connection()
+                .query_row(
+                    &format!(
+                        "SELECT COUNT(*) FROM {table} WHERE owner_kind = 'save' AND owner_id = ?1"
+                    ),
+                    [saved.id],
+                    |row| row.get(0),
+                )
+                .expect("remaining count");
+            assert_eq!(count, 0, "{table} cleaned up");
+        }
     }
 }

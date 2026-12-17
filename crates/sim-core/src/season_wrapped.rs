@@ -46,8 +46,15 @@ pub struct WrappedSigningHighlight {
 pub struct SeasonWrappedSummary {
     pub season_label: String,
     pub season_start_year: u16,
+    /// Club whose season this recap belongs to. Missing on legacy saves until
+    /// the deterministic load backfill assigns the then-managed club.
+    #[serde(default)]
+    pub club_id: Option<ClubId>,
     // Headline finish
     pub league_name: String,
+    /// Division tier at the time, used by the Club Museum era grouping.
+    #[serde(default)]
+    pub league_tier: u8,
     pub league_position: u16,
     pub board_expectation: u16,
     pub played: u16,
@@ -416,6 +423,7 @@ impl Game {
         let club_id = self.user_club_id;
         let season_start_year = self.season_start_year;
         let league_name = self.user_league().name.clone();
+        let league_tier = self.user_league().tier;
         let row: Option<LeagueTableRow> = self.user_table().row(club_id).cloned();
         let league_position = row
             .as_ref()
@@ -506,7 +514,9 @@ impl Game {
         SeasonWrappedSummary {
             season_label: summary.season_label.clone(),
             season_start_year,
+            club_id: Some(club_id),
             league_name,
+            league_tier,
             league_position,
             board_expectation,
             played,

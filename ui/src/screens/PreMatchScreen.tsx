@@ -555,6 +555,11 @@ function PreviewTeamHeader({
                 ? `${side.manager.headToHead.wins}W ${side.manager.headToHead.draws}D ${side.manager.headToHead.losses}L`
                 : "0W 0D 0L"}
             </p>
+            {side.manager.protegeTag ? (
+              <p className="mt-0.5 inline-flex h-[19px] max-w-full items-center truncate rounded border border-amber-400/35 bg-amber-400/10 px-1.5 text-[11px] font-semibold text-amber-300">
+                {side.manager.protegeTag}
+              </p>
+            ) : null}
           </div>
         ) : null}
       </div>

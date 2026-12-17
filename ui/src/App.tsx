@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { commands, events } from "./bindings";
 import { ClubBadge } from "./components/ClubBadge";
 import { CommandPalette } from "./components/CommandPalette";
+import { JobOfferBanner } from "./components/JobOfferBanner";
 import { SeasonWrappedModal } from "./components/SeasonWrappedModal";
 import { SimProgressOverlay } from "./components/SimProgressOverlay";
 import {
@@ -27,6 +28,7 @@ import type {
   Club,
   Fixture,
   InboxItem,
+  JobOffer,
   LeagueSummary,
   LiveMatch,
   LeagueTable,
@@ -144,6 +146,8 @@ export default function App() {
   const [savesLoading, setSavesLoading] = useState(true);
   const [activeMatch, setActiveMatch] = useState<ActiveMatch | null>(null);
   const [seasonWrapped, setSeasonWrapped] = useState<SeasonWrapped | null>(null);
+  const [jobOffers, setJobOffers] = useState<JobOffer[]>([]);
+  const [jobOfferBusy, setJobOfferBusy] = useState<number | null>(null);
 
   const activeMatchRef = useRef<ActiveMatch | null>(null);
   const previousRouteKindRef = useRef(route.kind);
@@ -207,17 +211,27 @@ export default function App() {
     const nextStatus = await commands.getAppStatus();
     setStatus(nextStatus);
     const leagueId = nextStatus.engine.leagueId;
-    const [nextSquad, nextTactics, nextInbox, nextTable, nextFixtures, nextClub, nextLeagues, nextMarket] =
-      await Promise.all([
-        commands.getSquad(),
-        commands.getTactics(),
-        commands.getInbox(80),
-        commands.getLeagueTable(leagueId),
-        commands.getFixtures(leagueId),
-        commands.getClub(nextStatus.engine.clubId),
-        commands.getLeagues(),
-        commands.getTransferMarket().catch(() => null),
-      ]);
+    const [
+      nextSquad,
+      nextTactics,
+      nextInbox,
+      nextTable,
+      nextFixtures,
+      nextClub,
+      nextLeagues,
+      nextMarket,
+      nextJobOffers,
+    ] = await Promise.all([
+      commands.getSquad(),
+      commands.getTactics(),
+      commands.getInbox(80),
+      commands.getLeagueTable(leagueId),
+      commands.getFixtures(leagueId),
+      commands.getClub(nextStatus.engine.clubId),
+      commands.getLeagues(),
+      commands.getTransferMarket().catch(() => null),
+      commands.getJobOffers().catch(() => [] as JobOffer[]),
+    ]);
     setSquad(nextSquad);
     setTactics(nextTactics);
     setInbox(nextInbox);
@@ -226,6 +240,7 @@ export default function App() {
     setClub(nextClub);
     setLeagues(nextLeagues);
     setMarket(nextMarket);
+    setJobOffers(nextJobOffers);
     setAllPlayers(null);
     setSearchError(null);
     return nextStatus;
@@ -257,6 +272,30 @@ export default function App() {
       return result;
     },
     [loadSaves],
+  );
+
+  const respondJobOffer = useCallback(
+    async (offerId: number, accept: boolean) => {
+      if (jobOfferBusy !== null) return;
+      setJobOfferBusy(offerId);
+      setError(null);
+      try {
+        const next = await commands.respondJobOffer(offerId, accept);
+        if (accept) {
+          await refreshGame();
+          setLastReport(null);
+          setActiveMatch(null);
+          setSeasonWrapped(null);
+          reset({ kind: "inbox" });
+        }
+        setJobOffers(next);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      } finally {
+        setJobOfferBusy(null);
+      }
+    },
+    [jobOfferBusy, refreshGame, reset],
   );
 
   const loadCareer = useCallback(
@@ -899,6 +938,8 @@ export default function App() {
           <ClubScreen
             clubId={route.clubId}
             editorEnabled={editorEnabled}
+            initialTab={route.tab ?? "overview"}
+            onTabChange={(tab) => replace({ ...route, tab })}
             onNavigate={push}
             onClubUpdated={() => {
               void refreshGame().catch((cause: unknown) =>
@@ -1100,6 +1141,12 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      <JobOfferBanner
+        offers={jobOffers}
+        busyId={jobOfferBusy}
+        onRespond={(offerId, accept) => void respondJobOffer(offerId, accept)}
+      />
 
       {deadline ? (
         <div

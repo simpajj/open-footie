@@ -45,6 +45,8 @@ pub enum InboxKind {
     PlayerDevelopment,
     ManagerNews,
     WorldNews,
+    IconicNumber,
+    JobOffer,
 }
 
 /// Which screen an entity id belongs to.

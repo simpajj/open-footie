@@ -126,6 +126,18 @@ pub struct Staff {
     /// Region where the scout works faster and sees deeper detail.
     #[serde(default)]
     pub region_specialty: Option<NationId>,
+    /// Retired player lineage when this coach came from a playing career.
+    #[serde(default)]
+    pub former_player_id: Option<crate::PlayerId>,
+    /// The club where the coach retired or built the bulk of his career.
+    #[serde(default)]
+    pub mentor_club_id: Option<ClubId>,
+    /// True when the former player appeared for the user's club.
+    #[serde(default)]
+    pub former_player_of_user: bool,
+    /// Appearances the former player made under the user's management.
+    #[serde(default)]
+    pub career_apps_for_user: u16,
 }
 
 impl Staff {

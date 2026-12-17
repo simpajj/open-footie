@@ -20,6 +20,7 @@ pub mod startup;
 pub mod state;
 pub mod stats_dto;
 pub mod status;
+pub mod storyline_dto;
 pub mod transfer_dto;
 pub mod visual_dto;
 pub mod world_pack_commands;
@@ -104,6 +105,10 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_club_identity_history,
             commands::get_season_wrapped_history,
             commands::get_club_analytics,
+            commands::get_club_museum,
+            commands::assign_iconic_number,
+            commands::get_job_offers,
+            commands::respond_job_offer,
             commands::mark_inbox_read,
             commands::mark_all_inbox_read,
             commands::get_world_options,
@@ -278,6 +283,10 @@ mod tests {
             "getClubIdentity",
             "updateClubIdentity",
             "getClubIdentityHistory",
+            "getClubMuseum",
+            "assignIconicNumber",
+            "getJobOffers",
+            "respondJobOffer",
             "getClubAnalytics",
             "markInboxRead",
             "markAllInboxRead",

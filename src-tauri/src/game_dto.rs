@@ -257,6 +257,8 @@ pub enum InboxKindView {
     PlayerDevelopment,
     ManagerNews,
     WorldNews,
+    IconicNumber,
+    JobOffer,
 }
 
 impl From<InboxKind> for InboxKindView {
@@ -285,6 +287,8 @@ impl From<InboxKind> for InboxKindView {
             InboxKind::PlayerDevelopment => Self::PlayerDevelopment,
             InboxKind::ManagerNews => Self::ManagerNews,
             InboxKind::WorldNews => Self::WorldNews,
+            InboxKind::IconicNumber => Self::IconicNumber,
+            InboxKind::JobOffer => Self::JobOffer,
         }
     }
 }

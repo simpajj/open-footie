@@ -536,8 +536,19 @@ pub struct PlayerCareerHonorView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct PlayerIconicNumberView {
+    pub number: u8,
+    pub legend_name: String,
+    pub retired_season: u32,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct PlayerProfileView {
     pub player: PlayerSummaryView,
+    #[serde(default)]
+    pub iconic_number: Option<PlayerIconicNumberView>,
     pub archetype: String,
     pub consistency: u8,
     pub injury_proneness: u8,
@@ -1453,8 +1464,18 @@ pub fn player_profile(game: &Game, player_id: u32) -> Result<PlayerProfileView, 
         .map(|awards| format!("Player of the Month · {}", awards.month_label));
     let mut player_summary = summary(game, player, &starters, &fit_baseline);
     player_summary.familiarity_profile = familiarity_profile(player);
+    let iconic_number = game
+        .iconic_number_for_player(player_id)
+        .filter(|(club_id, _)| player.club_id == Some(*club_id))
+        .map(|(_, record)| PlayerIconicNumberView {
+            number: record.number,
+            legend_name: record.legend_name.clone(),
+            retired_season: record.retired_season,
+            label: format!("#{} · Inherited from {}", record.number, record.legend_name),
+        });
     Ok(PlayerProfileView {
         player: player_summary,
+        iconic_number,
         archetype: player.archetype.code().to_string(),
         consistency: player.hidden.consistency,
         injury_proneness: player.hidden.injury_proneness,

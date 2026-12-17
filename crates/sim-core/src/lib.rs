@@ -40,6 +40,7 @@ pub mod scouting;
 pub mod search;
 pub mod season_wrapped;
 pub mod stats;
+pub mod storyline;
 pub mod synergy;
 pub mod visual;
 pub mod world;
@@ -178,6 +179,10 @@ pub use stats::{
     MonthlyPlayerAward, PlayerCareerHonor, PlayerCareerSeason, PlayerMatchRating,
     PlayerSeasonStats, TopScorer,
 };
+pub use storyline::{
+    BestXi, BestXiPlayer, ClubEra, ClubEraSeason, FormerClubPlayer, FormerClubPlayerStatus,
+    JobOffer, JobOfferWindow, StorylineHook,
+};
 pub use synergy::{
     best_synergy_multiplier, canonical_pair, evaluate_lineup_synergies, pair_starts_for,
     pair_starts_subset, record_pair_starts, LineupSynergy, PairKey, SynergyKind, SynergyTier,
@@ -189,8 +194,8 @@ pub use visual::{
 };
 pub use world::{
     Club, ClubColors, ClubId, ClubRivalry, Color, CupStage, Fixture, FixtureCompetition, FixtureId,
-    League, LeagueId, MatchResult, Nation, NationId, Player, PlayerId, RivalryKind, SellOnClause,
-    Stadium, World, WorldError, WorldPack, WORLD_FORMAT_VERSION,
+    IconicNumberRecord, League, LeagueId, MatchResult, Nation, NationId, Player, PlayerId,
+    RivalryKind, SellOnClause, Stadium, World, WorldError, WorldPack, WORLD_FORMAT_VERSION,
 };
 pub use world_events::{WorldEventKind, WorldEventRecord, WORLD_EVENT_MAX_PER_SEASON};
 

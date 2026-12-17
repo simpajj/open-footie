@@ -76,6 +76,7 @@ export function StaffScreen({
             </h1>
             <Badge tone="sky">{staff.roleLabel}</Badge>
             <Badge tone="neutral">{staff.nationality}</Badge>
+            {staff.lineageLabel ? <Badge tone="amber">{staff.lineageLabel}</Badge> : null}
           </div>
           <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
             <span>{staff.age} years old</span>
@@ -145,6 +146,11 @@ export function StaffScreen({
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Panel title="Role & impact" bodyClassName="p-3.5">
           <p className="text-[13px] leading-relaxed text-muted">{staff.effectHint}</p>
+          {staff.mentorClubName ? (
+            <p className="mt-2 text-[12px] text-faint">
+              Club lineage: <span className="text-muted">{staff.mentorClubName}</span>
+            </p>
+          ) : null}
           {staff.assignmentSummary ? (
             <div className="mt-3 rounded-md border border-line bg-ink-950 p-2.5">
               <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-faint">
