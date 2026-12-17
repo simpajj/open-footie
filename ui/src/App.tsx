@@ -25,6 +25,7 @@ import { useRouteHistory, type Route } from "./lib/history";
 import type {
   AdvanceReport,
   AppStatus,
+  CasinoRunView,
   Club,
   Fixture,
   InboxItem,
@@ -41,6 +42,11 @@ import type {
   TransferMarket,
 } from "./lib/models";
 import { loadShortlist, saveShortlist } from "./lib/preferences";
+import { cacheCasinoRunView } from "./lib/casinoStore";
+import { CasinoHubScreen } from "./screens/CasinoHubScreen";
+import { CasinoLiveScreen } from "./screens/CasinoLiveScreen";
+import { CasinoPostMatchScreen } from "./screens/CasinoPostMatchScreen";
+import { CasinoPreMatchScreen } from "./screens/CasinoPreMatchScreen";
 import { ClubOperationsScreen } from "./screens/ClubOperationsScreen";
 import { ClubScreen } from "./screens/ClubScreen";
 import { FixturesScreen } from "./screens/FixturesScreen";
@@ -636,6 +642,119 @@ export default function App() {
     );
   }
 
+  const inCasinoRoute =
+    route.kind === "casino_hub" ||
+    route.kind === "casino_pre_match" ||
+    route.kind === "casino_live" ||
+    route.kind === "casino_post_match";
+
+  const openCasinoView = (view: CasinoRunView) => {
+    if (view.phase === "post_match" || view.runOver) {
+      cacheCasinoRunView(view);
+      push({ kind: "casino_post_match" });
+    } else {
+      cacheCasinoRunView(null);
+      push({ kind: "casino_pre_match" });
+    }
+  };
+
+  if (inCasinoRoute) {
+    return (
+      <div className="casino-shell flex h-dvh flex-col overflow-hidden bg-ink-950 text-paper">
+        <header className="flex h-[52px] shrink-0 items-center gap-2 border-b border-amber-400/25 bg-ink-900/85 px-3">
+          <button
+            type="button"
+            onClick={back}
+            disabled={!canBack}
+            className="flex h-8 w-8 items-center justify-center rounded-md border border-line bg-ink-850 text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-30"
+            title="Back"
+            aria-label="Back"
+          >
+            <ArrowLeftIcon size={14} />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              cacheCasinoRunView(null);
+              push({ kind: "casino_hub" });
+            }}
+            className="flex items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-ink-850"
+          >
+            <span className="text-[20px]">🎰</span>
+            <span>
+              <span className="block text-[13px] font-black leading-tight text-amber-100">
+                Casino Mode
+              </span>
+              <span className="block text-[10px] uppercase tracking-[0.16em] text-faint">
+                RNGezus Arena
+              </span>
+            </span>
+          </button>
+          <div className="ml-auto flex items-center gap-2">
+            {route.kind !== "casino_hub" ? (
+              <button
+                type="button"
+                onClick={() => {
+                  cacheCasinoRunView(null);
+                  push({ kind: "casino_hub" });
+                }}
+                className="h-8 rounded-md border border-line bg-ink-850 px-3 text-[12px] font-semibold text-muted hover:text-paper"
+              >
+                Casino Hub
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => reset({ kind: "title" })}
+              className="h-8 rounded-md border border-line bg-ink-850 px-3 text-[12px] font-semibold text-muted hover:text-paper"
+            >
+              Title
+            </button>
+          </div>
+        </header>
+        <main className="min-h-0 min-w-0 flex-1 overflow-hidden">
+          {route.kind === "casino_hub" ? (
+            <CasinoHubScreen
+              onBackToTitle={() => reset({ kind: "title" })}
+              onOpenRun={openCasinoView}
+            />
+          ) : null}
+          {route.kind === "casino_pre_match" ? (
+            <CasinoPreMatchScreen
+              onBackToHub={() => push({ kind: "casino_hub" })}
+              onGoLive={() => push({ kind: "casino_live" })}
+              onFinished={(view) => {
+                cacheCasinoRunView(view);
+                replace({ kind: "casino_post_match" });
+              }}
+            />
+          ) : null}
+          {route.kind === "casino_live" ? (
+            <CasinoLiveScreen
+              onBackToHub={() => push({ kind: "casino_hub" })}
+              onFinished={(view) => {
+                cacheCasinoRunView(view);
+                replace({ kind: "casino_post_match" });
+              }}
+            />
+          ) : null}
+          {route.kind === "casino_post_match" ? (
+            <CasinoPostMatchScreen
+              onBackToHub={() => {
+                cacheCasinoRunView(null);
+                reset({ kind: "casino_hub" });
+              }}
+              onNextMatch={() => {
+                cacheCasinoRunView(null);
+                replace({ kind: "casino_pre_match" });
+              }}
+            />
+          ) : null}
+        </main>
+      </div>
+    );
+  }
+
   if (!careerActive) {
     if (route.kind === "new_game") {
       return (
@@ -670,6 +789,7 @@ export default function App() {
           onLoad={(saveId) => void loadCareer(saveId)}
           onDeleteSave={deleteSave}
           onImportWorldPack={() => push({ kind: "new_game", mode: "pack" })}
+          onCasino={() => push({ kind: "casino_hub" })}
         />
       </div>
     );

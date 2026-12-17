@@ -21,6 +21,7 @@ pub mod analytics;
 pub mod attributes;
 pub mod board_chapter;
 pub mod career;
+pub mod casino;
 pub mod charter;
 pub mod club_memory;
 pub mod cup;

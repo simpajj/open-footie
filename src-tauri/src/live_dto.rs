@@ -16,6 +16,7 @@ use sim_core::{
 
 use specta::Type;
 
+use crate::casino_dto::CasinoLiveView;
 use crate::visual_dto::{BadgeMotifView, BadgePatternView, BadgeShapeView, KitPatternView};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -189,6 +190,9 @@ pub struct LiveMatchView {
     pub user_tactics: LiveTacticsView,
     /// At most two active, read-only touchline diagnoses for the user's side.
     pub pitch_problems: Vec<PitchProblemView>,
+    /// Present only in Casino Mode live matches: RNGezus HUD and callouts.
+    #[serde(default)]
+    pub casino: Option<CasinoLiveView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -226,8 +230,18 @@ pub fn live_match_view(
     paused: bool,
     committed: bool,
 ) -> LiveMatchView {
+    live_match_view_with_casino(setup, session, paused, committed, None)
+}
+
+pub fn live_match_view_with_casino(
+    setup: &LiveMatchSetup,
+    session: &MatchSession,
+    paused: bool,
+    committed: bool,
+    casino: Option<CasinoLiveView>,
+) -> LiveMatchView {
     let report = session.report();
-    live_match_view_from_report(setup, session, &report, paused, committed)
+    live_match_view_from_report(setup, session, &report, paused, committed, casino)
 }
 
 fn live_match_view_from_report(
@@ -236,6 +250,7 @@ fn live_match_view_from_report(
     report: &MatchReport,
     paused: bool,
     committed: bool,
+    casino: Option<CasinoLiveView>,
 ) -> LiveMatchView {
     let home_ratings = ratings_by_player(report, &setup.config.home, &setup.config.away, true);
     let away_ratings = ratings_by_player(report, &setup.config.home, &setup.config.away, false);
@@ -287,7 +302,7 @@ fn live_match_view_from_report(
         paused,
         committed,
         user_side: side_code(user_side).to_string(),
-        max_substitutions: 5,
+        max_substitutions: session.max_substitutions(user_side),
         substitutions_left: session.substitutions_left(user_side),
         home: LiveTeamView {
             club_id: setup.home_club_id,
@@ -345,6 +360,7 @@ fn live_match_view_from_report(
             .into_iter()
             .map(pitch_problem_view)
             .collect(),
+        casino,
     }
 }
 

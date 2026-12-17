@@ -94,6 +94,26 @@ import type {
   WorldPackIssueView_Serialize,
   WorldSearchResultView,
   WorldPackPreviewView_Serialize,
+  CasinoHubView_Serialize,
+  CasinoRunView_Serialize,
+  CasinoLiveView_Serialize,
+  CasinoCalloutView_Serialize,
+  CasinoPlayerView_Serialize,
+  CasinoPerkBadgeView,
+  CasinoPerkCardView_Serialize,
+  CasinoDraftCardView,
+  CasinoChallengeView,
+  CasinoChallengeUnlockView,
+  CasinoArchetypeView_Serialize,
+  CasinoHallOfFameView,
+  CasinoLifetimeStatsView,
+  CasinoPackTierView,
+  CasinoPayoutView,
+  CasinoMatchSummaryView_Serialize,
+  CasinoMutationResultView,
+  CasinoOpponentView_Serialize,
+  CasinoRunSummaryView_Serialize,
+  CasinoPendingPackView_Serialize,
 } from "../bindings";
 
 export type AppStatus = AppStatus_Serialize;
@@ -195,6 +215,27 @@ export type SaveSummary = SaveSummaryView;
 export type DeleteSaveResult = DeleteSaveResultView;
 export type WorldPackIssue = WorldPackIssueView_Serialize;
 export type WorldPackPreview = WorldPackPreviewView_Serialize;
+
+export type CasinoHubView = CasinoHubView_Serialize;
+export type CasinoRunView = CasinoRunView_Serialize;
+export type CasinoLiveView = CasinoLiveView_Serialize;
+export type CasinoCallout = CasinoCalloutView_Serialize;
+export type CasinoPlayer = CasinoPlayerView_Serialize;
+export type CasinoPerkBadge = CasinoPerkBadgeView;
+export type CasinoPerkCard = CasinoPerkCardView_Serialize;
+export type CasinoDraftCard = CasinoDraftCardView;
+export type CasinoChallenge = CasinoChallengeView;
+export type CasinoChallengeUnlock = CasinoChallengeUnlockView;
+export type CasinoArchetype = CasinoArchetypeView_Serialize;
+export type CasinoHallOfFameEntry = CasinoHallOfFameView;
+export type CasinoLifetimeStats = CasinoLifetimeStatsView;
+export type CasinoPackTier = CasinoPackTierView;
+export type CasinoPayout = CasinoPayoutView;
+export type CasinoMatchSummary = CasinoMatchSummaryView_Serialize;
+export type CasinoMutationResult = CasinoMutationResultView;
+export type CasinoOpponent = CasinoOpponentView_Serialize;
+export type CasinoRunSummary = CasinoRunSummaryView_Serialize;
+export type CasinoPendingPack = CasinoPendingPackView_Serialize;
 
 export type BadgeShape = BadgeShapeView;
 export type BadgePattern = BadgePatternView;
