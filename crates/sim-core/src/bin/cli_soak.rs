@@ -8,6 +8,7 @@
 //! split, the table spread, top scorer, positional goal and shot shares, cards,
 //! and a controlled Defensive+Direct vs Overload+High Press tactics check.
 
+use std::collections::BTreeMap;
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -377,6 +378,67 @@ fn run_multi_season(seed: u64, seasons: u8) -> Result<(), String> {
     }
 
     print_phase7_checks(summaries, &game.economy_reports);
+
+    println!();
+    println!("LIVING WORLD — WORLD EVENTS & AI MANAGER MOVEMENT");
+    let mut events_by_season: BTreeMap<u16, usize> = BTreeMap::new();
+    for record in &game.world_event_history {
+        *events_by_season.entry(record.season).or_insert(0) += 1;
+    }
+    for season in events_by_season.values() {
+        if *season > sim_core::WORLD_EVENT_MAX_PER_SEASON {
+            return Err(format!(
+                "world-event cap exceeded in a season: {season} > {}",
+                sim_core::WORLD_EVENT_MAX_PER_SEASON
+            ));
+        }
+    }
+    let total_events = game.world_event_history.len();
+    let season_labels: Vec<String> = summaries
+        .iter()
+        .map(|summary| {
+            format!(
+                "{}:{}",
+                summary.season_label,
+                events_by_season
+                    .get(&summary.season_start_year)
+                    .copied()
+                    .unwrap_or(0)
+            )
+        })
+        .collect();
+    println!("  World events by season    {}", season_labels.join(" · "));
+    println!(
+        "  World events total        {} (avg {:.2}/season globally, hard cap {})",
+        total_events,
+        total_events as f64 / season_count,
+        sim_core::WORLD_EVENT_MAX_PER_SEASON
+    );
+    let sackings_total = game.manager_sacking_log.len();
+    let league_count = game.world.leagues.len().max(1) as f64;
+    let mut sackings_by_league_season: BTreeMap<(u16, u32), usize> = BTreeMap::new();
+    for record in &game.manager_sacking_log {
+        *sackings_by_league_season
+            .entry((record.season, record.league_id))
+            .or_insert(0) += 1;
+    }
+    let max_sackings = sackings_by_league_season
+        .values()
+        .copied()
+        .max()
+        .unwrap_or(0);
+    println!(
+        "  AI manager sackings       {} total · avg {:.2} per league per season · max {} in one league/season",
+        sackings_total,
+        sackings_total as f64 / (league_count * season_count),
+        max_sackings
+    );
+    let free_managers = game.free_agent_managers().len();
+    println!(
+        "  AI manager pool           {} total · {} free agents",
+        game.ai_managers.len(),
+        free_managers
+    );
 
     let elapsed = started.elapsed();
     println!();

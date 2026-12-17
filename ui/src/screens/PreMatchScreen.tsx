@@ -543,6 +543,20 @@ function PreviewTeamHeader({
         <p className="text-[12px] tracking-[0.1em] text-faint">
           {align === "home" ? "HOME" : "AWAY"} · {formation}
         </p>
+        {side.manager ? (
+          <div className="mt-1 max-w-[260px] text-[12px] leading-snug">
+            <p className="truncate text-muted">
+              <span className="text-faint">Manager · </span>
+              {side.manager.name} · {side.manager.preferredIdentityLabel}
+            </p>
+            <p className="truncate text-emerald-300/90">
+              You vs. {side.manager.name} ·{" "}
+              {side.manager.headToHead
+                ? `${side.manager.headToHead.wins}W ${side.manager.headToHead.draws}D ${side.manager.headToHead.losses}L`
+                : "0W 0D 0L"}
+            </p>
+          </div>
+        ) : null}
       </div>
       {align === "away" ? (
         <span className="flex shrink-0 items-center gap-2">

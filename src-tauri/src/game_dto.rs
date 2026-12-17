@@ -192,6 +192,7 @@ pub struct AdvanceReportView {
     pub new_inbox: Vec<InboxItemView>,
     pub month_changed: bool,
     pub season_changed: bool,
+    pub season_wrapped: Option<crate::living_dto::SeasonWrappedView>,
     pub auto_saved: Option<SaveSummaryView>,
 }
 
@@ -220,6 +221,11 @@ impl AdvanceReportView {
                 .collect(),
             month_changed: report.month_changed,
             season_changed: report.season_changed,
+            season_wrapped: if report.season_changed {
+                game.season_wrapped_summaries.last().map(Into::into)
+            } else {
+                None
+            },
             auto_saved,
         }
     }
@@ -249,6 +255,8 @@ pub enum InboxKindView {
     MatchMilestones,
     MatchdayPreview,
     PlayerDevelopment,
+    ManagerNews,
+    WorldNews,
 }
 
 impl From<InboxKind> for InboxKindView {
@@ -275,6 +283,8 @@ impl From<InboxKind> for InboxKindView {
             InboxKind::MatchMilestones => Self::MatchMilestones,
             InboxKind::MatchdayPreview => Self::MatchdayPreview,
             InboxKind::PlayerDevelopment => Self::PlayerDevelopment,
+            InboxKind::ManagerNews => Self::ManagerNews,
+            InboxKind::WorldNews => Self::WorldNews,
         }
     }
 }

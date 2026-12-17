@@ -63,6 +63,7 @@ pub struct MatchPreviewSideView {
     pub pressing: String,
     #[serde(default = "default_marking_code")]
     pub marking: String,
+    pub manager: Option<crate::living_dto::ManagerBriefView>,
     pub xi: Vec<MatchPreviewPlayerView>,
     pub bench: Vec<MatchPreviewPlayerView>,
 }
@@ -185,6 +186,9 @@ fn preview_side(
         passing: tactics.passing,
         pressing: tactics.pressing,
         marking: tactics.marking,
+        manager: game
+            .ai_manager_for_club(team.club_id)
+            .map(|manager| crate::living_dto::manager_brief_view(game, manager)),
         xi: preview_xi(game, team),
         bench: preview_bench(game, team),
     }

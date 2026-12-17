@@ -11,6 +11,7 @@ pub mod editor;
 pub mod game_dto;
 pub mod identity_dto;
 pub mod live_dto;
+pub mod living_dto;
 pub mod native;
 pub mod operations_dto;
 pub mod preview;
@@ -101,6 +102,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_club_identity,
             commands::update_club_identity,
             commands::get_club_identity_history,
+            commands::get_season_wrapped_history,
             commands::get_club_analytics,
             commands::mark_inbox_read,
             commands::mark_all_inbox_read,
