@@ -82,12 +82,12 @@ pub use finance::{
     baseline_attendance_for_fixture, build_tier_pnl, club_finance_snapshot, club_star_draw_factor,
     cup_prize_for_round, effective_sponsor_contract, ensure_club_fanbase,
     expected_ticket_projection, form_position_attendance_multiplier, gate_income_for_fixture,
-    league_position_prize, match_attendance_for_fixture, match_gate_income_for_fixture,
-    matchday_cost_per_match, pnl_sanity_issues, seed_fan_loyalty, seed_fanbase_size,
-    sponsor_anchor, stakes_attendance_multiplier, ticket_price, tier_fanbase_bias,
-    AttendanceContext, ClubFinanceLedger, ClubFinanceSnapshot, FinanceState, SponsorBonusResult,
-    SponsorContract, SponsorDealKind, SponsorOffer, SponsorOffers, TicketPricingPolicy,
-    TierPnlBreakdown,
+    league_position_prize, loan_wage_shares, match_attendance_for_fixture,
+    match_gate_income_for_fixture, matchday_cost_per_match, pnl_sanity_issues, seed_fan_loyalty,
+    seed_fanbase_size, sponsor_anchor, stakes_attendance_multiplier, ticket_price,
+    tier_fanbase_bias, AttendanceContext, ClubFinanceLedger, ClubFinanceSnapshot, FinanceState,
+    SponsorBonusResult, SponsorContract, SponsorDealKind, SponsorOffer, SponsorOffers,
+    TicketPricingPolicy, TierPnlBreakdown,
 };
 pub use generator::{
     generate_world, generate_world_with_free_agents, WorldGenConfig, CLUBS_PER_DIVISION,
@@ -116,9 +116,12 @@ pub use interest::{
 };
 pub use market::{
     club_tier, contract_demand, deadline_time_label, in_transfer_window, percentile_f64,
-    percentile_i64, player_value, transfer_deadline_day, AwardWinner, DeadlineDayState,
-    DeadlineFeedEntry, DeadlineFeedKind, DealLine, SeasonAwards, SeasonEconomyReport, SquadRole,
-    SquadShape, TierBalance, TransferKind, TransferRecord, DEADLINE_BEATS, DEADLINE_CLOSED_BEAT,
+    percentile_i64, player_value, release_clause_multiplier, required_release_clause,
+    sell_on_fee_credit, transfer_deadline_day, within_six_months, AwardWinner, DeadlineDayState,
+    DeadlineFeedEntry, DeadlineFeedKind, DealLine, LoanAgreement, LoanOffer, PendingTransfer,
+    SeasonAwards, SeasonEconomyReport, SquadRole, SquadShape, TierBalance, TransferKind,
+    TransferRecord, DEADLINE_BEATS, DEADLINE_CLOSED_BEAT, LOAN_WAGE_SHARE_OPTIONS,
+    MAX_INCOMING_LOANS_PER_CLUB, SELL_ON_OPTIONS,
 };
 pub use match_engine::{
     balanced_bench_order, role_attribute_score, season_soak, simulate_match, CardReason,
@@ -176,8 +179,8 @@ pub use visual::{
 };
 pub use world::{
     Club, ClubColors, ClubId, ClubRivalry, Color, CupStage, Fixture, FixtureCompetition, FixtureId,
-    League, LeagueId, MatchResult, Nation, NationId, Player, PlayerId, RivalryKind, Stadium, World,
-    WorldError, WorldPack, WORLD_FORMAT_VERSION,
+    League, LeagueId, MatchResult, Nation, NationId, Player, PlayerId, RivalryKind, SellOnClause,
+    Stadium, World, WorldError, WorldPack, WORLD_FORMAT_VERSION,
 };
 
 use rng::SplitMix64;
