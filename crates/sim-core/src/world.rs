@@ -185,6 +185,15 @@ pub struct Club {
     pub vice_captain_id: Option<PlayerId>,
 }
 
+/// A sell-on percentage owed to a previous club when a player is sold.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SellOnClause {
+    pub beneficiary_club_id: ClubId,
+    /// One of 10, 15, 20, or 25 percent.
+    pub percentage: u8,
+}
+
 /// A player contract and everything a manager needs to judge him at a glance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -228,6 +237,12 @@ pub struct Player {
     /// v1 world packs until deterministic seeding runs on load.
     #[serde(default)]
     pub traits: Vec<PlayerTrait>,
+    /// Optional buy-out fee written into the player's contract.
+    #[serde(default)]
+    pub release_clause: Option<i64>,
+    /// Percentage of the next cash sale owed to a previous club.
+    #[serde(default)]
+    pub sell_on_clause: Option<SellOnClause>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

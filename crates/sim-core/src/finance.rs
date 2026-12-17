@@ -253,6 +253,15 @@ pub fn sponsor_anchor(club: &Club) -> i64 {
         .saturating_add(i64::from(club.reputation).saturating_mul(180_000))
 }
 
+/// Split one player's weekly wage between the borrowing club and the parent
+/// club. Returns `(borrower_share, parent_share)` so the two always sum to the
+/// full wage.
+pub fn loan_wage_shares(wage: u32, wage_share_pct: u8) -> (u32, u32) {
+    let pct = u32::from(wage_share_pct.min(100));
+    let borrower = ((u64::from(wage) * u64::from(pct)) / 100) as u32;
+    (borrower, wage.saturating_sub(borrower))
+}
+
 /// All actual cash movements for one club in one season.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct ClubFinanceLedger {
@@ -934,11 +943,7 @@ pub fn club_finance_snapshot(game: &Game, club_id: ClubId) -> Option<ClubFinance
         .league(club.league_id)
         .map_or(2, |league| league.tier);
 
-    let player_wages: i64 = game
-        .world
-        .senior_players_of_club(club_id)
-        .map(|player| i64::from(player.wage))
-        .sum();
+    let player_wages: i64 = i64::from(game.senior_player_wage_bill(club_id));
     let staff_wages = i64::from(game.staff_wage_bill(club_id));
     let upkeep = i64::from(game.facility_upkeep_weekly(club_id));
     let weekly_wage_bill = player_wages.saturating_add(staff_wages);
@@ -1148,11 +1153,7 @@ pub fn backfill_legacy_ledgers(game: &mut Game) {
             continue;
         }
         let week_count = i64::from(weeks_elapsed);
-        let player_bill: i64 = game
-            .world
-            .senior_players_of_club(club.id)
-            .map(|player| i64::from(player.wage))
-            .sum();
+        let player_bill: i64 = i64::from(game.senior_player_wage_bill(club.id));
         let staff_bill: i64 = game
             .world
             .staff_of_club(club.id)

@@ -673,6 +673,7 @@ export function SearchScreen({
             loading={loading}
             players={players}
             shortlist={shortlist}
+            userClubId={userClubId}
             tab={tab}
             sortKey={sortKey}
             direction={direction}
@@ -693,6 +694,7 @@ function PlayerTable({
   loading,
   players,
   shortlist,
+  userClubId,
   tab,
   sortKey,
   direction,
@@ -706,6 +708,7 @@ function PlayerTable({
   loading: boolean;
   players: PlayerSummary[] | null;
   shortlist: Set<number>;
+  userClubId: number;
   tab: Tab;
   sortKey: SortKey;
   direction: SortDirection;
@@ -719,7 +722,7 @@ function PlayerTable({
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 30,
+    estimateSize: () => 36,
     overscan: 14,
   });
 
@@ -799,20 +802,56 @@ function PlayerTable({
                   }}
                   onClick={() => onNavigate({ kind: "player", playerId: player.id })}
                 >
-                  <span className="flex min-w-0 items-center gap-1.5 px-2">
-                    {scouting ? (
-                      <span
-                        className="inline-block h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-sky-400"
-                        title={`Scouting · ${player.scoutingDaysRemaining ?? 0}d remaining`}
+                  <span className="flex min-w-0 flex-col justify-center gap-0.5 px-2">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      {scouting ? (
+                        <span
+                          className="inline-block h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-sky-400"
+                          title={`Scouting · ${player.scoutingDaysRemaining ?? 0}d remaining`}
+                        />
+                      ) : null}
+                      <EntityLink
+                        kind="player"
+                        id={player.id}
+                        label={player.name}
+                        onNavigate={onNavigate}
+                        className="block min-w-0 truncate text-paper"
                       />
+                    </span>
+                    {player.loanInfo || player.pendingTransfer || player.releaseClause !== null ? (
+                      <span className="flex min-w-0 items-center gap-1 truncate text-[10px] leading-none">
+                        {player.loanInfo ? (
+                          <span
+                            title={
+                              player.loanInfo.parentClubId === userClubId
+                                ? `Loaned Out (to ${player.loanInfo.borrowingClubName})`
+                                : `On Loan (from ${player.loanInfo.parentClubName})`
+                            }
+                            className="shrink-0 rounded border border-sky-400/30 bg-sky-400/10 px-1 py-0.5 font-semibold text-sky-300"
+                          >
+                            {player.loanInfo.parentClubId === userClubId
+                              ? `Loaned Out (to ${player.loanInfo.borrowingClubName})`
+                              : `On Loan (from ${player.loanInfo.parentClubName})`}
+                          </span>
+                        ) : null}
+                        {player.pendingTransfer ? (
+                          <span
+                            title={`Joining ${player.pendingTransfer.toClubName} (Pre-Contract)`}
+                            className="shrink-0 rounded border border-amber-400/30 bg-amber-400/10 px-1 py-0.5 font-semibold text-amber-300"
+                          >
+                            Joining {player.pendingTransfer.toClubName} (Pre-Contract)
+                          </span>
+                        ) : null}
+                        {player.releaseClause !== null ? (
+                          <span
+                            title={`Release Clause ${formatMoney(player.releaseClause)}`}
+                            className="shrink-0 rounded border border-emerald-400/30 bg-emerald-400/10 px-1 py-0.5 font-semibold text-emerald-300"
+                          >
+                            RC {formatCompactMoney(player.releaseClause)}
+                          </span>
+                        ) : null}
+                      </span>
                     ) : null}
-                    <EntityLink
-                      kind="player"
-                      id={player.id}
-                      label={player.name}
-                      onNavigate={onNavigate}
-                      className="block min-w-0 truncate text-paper"
-                    />
                   </span>
                   <span className="text-center">
                     <PositionBadge
@@ -1425,6 +1464,11 @@ function TransferCentre({
                     <span className="text-[13px] text-faint">
                       {formatMoney(negotiation.wage)}/w · {negotiation.contractYears}y ·{" "}
                       {negotiation.roleLabel}
+                      {negotiation.preContract ? " · Pre-contract" : ""}
+                      {negotiation.sellOnPct > 0 ? ` · ${negotiation.sellOnPct}% sell-on` : ""}
+                      {negotiation.releaseClause !== null
+                        ? ` · RC ${formatCompactMoney(negotiation.releaseClause)}`
+                        : ""}
                     </span>
                   </div>
                   <p className="mt-1 text-[13px] leading-relaxed text-muted">
@@ -1454,6 +1498,12 @@ function TransferCentre({
                       <span className="text-[13px] text-amber-300">
                         Counter: fee {formatMoney(negotiation.counterFee ?? 0)} · wage{" "}
                         {formatMoney(negotiation.counterWage ?? 0)}/w
+                        {(negotiation.counterSellOnPct ?? 0) > 0
+                          ? ` · ${negotiation.counterSellOnPct}% sell-on`
+                          : ""}
+                        {negotiation.counterReleaseClause !== null
+                          ? ` · RC ${formatCompactMoney(negotiation.counterReleaseClause)}`
+                          : ""}
                       </span>
                       <button
                         type="button"
@@ -1469,6 +1519,223 @@ function TransferCentre({
                       </button>
                     </div>
                   ) : null}
+                </div>
+              ))}
+            </div>
+          )}
+        </Panel>
+
+        <Panel
+          title="Loan offers"
+          right={
+            <span className="text-[13px] text-faint">
+              {market.loanOffers.length} active
+            </span>
+          }
+          bodyClassName="p-2.5"
+        >
+          {market.loanOffers.length === 0 ? (
+            <p className="px-1 py-2 text-[13px] text-faint">
+              No loan offers for your listed players yet.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {market.loanOffers.map((offer) => (
+                <div
+                  key={offer.id}
+                  className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-ink-950 px-2.5 py-2"
+                >
+                  <Badge tone="sky">Loan</Badge>
+                  <EntityLink
+                    kind="player"
+                    id={offer.playerId}
+                    label={offer.playerName}
+                    onNavigate={onNavigate}
+                    className="text-[12px] text-paper"
+                  />
+                  <span className="text-[13px] text-muted">
+                    to{" "}
+                    <EntityLink
+                      kind="club"
+                      id={offer.toClubId}
+                      label={offer.toClubName}
+                      onNavigate={onNavigate}
+                      className="font-normal text-muted"
+                    />
+                  </span>
+                  <span className="text-[12px] tabnum text-sky-300">
+                    {offer.wageSharePct}% wages · {offer.playingTimeLabel}
+                    {offer.optionalBuyFee !== null
+                      ? ` · option ${formatCompactMoney(offer.optionalBuyFee)}`
+                      : ""}
+                  </span>
+                  <span className="text-[13px] text-faint">expires {offer.expiresOn}</span>
+                  <div className="ml-auto flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void onAction(`loan-accept-${offer.id}`, () =>
+                          commands.respondLoanOffer({ offerId: offer.id, accept: true }),
+                        )
+                      }
+                      className="h-7 rounded border border-emerald-400/35 bg-emerald-400/10 px-2 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-45"
+                    >
+                      Accept
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void onAction(`loan-reject-${offer.id}`, () =>
+                          commands.respondLoanOffer({ offerId: offer.id, accept: false }),
+                        )
+                      }
+                      className="h-7 rounded border border-line px-2 text-[13px] text-muted hover:bg-ink-800 hover:text-red-300 disabled:opacity-45"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </Panel>
+
+        <Panel
+          title="Active loans"
+          right={
+            <span className="text-[13px] text-faint">
+              {market.loans.length} · {market.incomingLoanCount}/{market.loanCap} in
+            </span>
+          }
+          bodyClassName="p-2.5"
+        >
+          {market.loans.length === 0 ? (
+            <p className="px-1 py-2 text-[13px] text-faint">No active loans.</p>
+          ) : (
+            <div className="space-y-1">
+              {market.loans.map((loan) => (
+                <div
+                  key={loan.playerId}
+                  className="rounded-md border border-line bg-ink-950 px-2 py-1.5"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tone={loan.direction === "in" ? "sky" : "neutral"}>
+                      {loan.direction === "in" ? "In" : "Out"}
+                    </Badge>
+                    <EntityLink
+                      kind="player"
+                      id={loan.playerId}
+                      label={loan.playerName}
+                      onNavigate={onNavigate}
+                      className="text-[12px] text-paper"
+                    />
+                    <span className="text-[13px] text-muted">
+                      {loan.direction === "in" ? (
+                        <>from {loan.parentClubName}</>
+                      ) : (
+                        <>to {loan.borrowingClubName}</>
+                      )}
+                    </span>
+                    <span className="text-[13px] text-faint">
+                      {loan.wageSharePct}% wages · ends {loan.endDate}
+                    </span>
+                    {loan.optionalBuyFee !== null ? (
+                      <span className="text-[12px] tabnum text-amber-300">
+                        option {formatCompactMoney(loan.optionalBuyFee)}
+                      </span>
+                    ) : null}
+                    <div className="ml-auto flex items-center gap-1.5">
+                      {loan.direction === "out" && loan.canRecall ? (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void onAction(`loan-recall-${loan.playerId}`, () =>
+                              commands.recallLoan(loan.playerId),
+                            )
+                          }
+                          className="h-7 rounded border border-line px-2 text-[13px] text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-45"
+                        >
+                          Recall
+                        </button>
+                      ) : null}
+                      {loan.optionPending ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void onAction(`loan-option-${loan.playerId}`, () =>
+                                commands.resolveLoanOption({
+                                  playerId: loan.playerId,
+                                  trigger: true,
+                                }),
+                              )
+                            }
+                            className="h-7 rounded border border-emerald-400/35 bg-emerald-400/10 px-2 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-45"
+                          >
+                            Trigger Option
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void onAction(`loan-return-${loan.playerId}`, () =>
+                                commands.resolveLoanOption({
+                                  playerId: loan.playerId,
+                                  trigger: false,
+                                }),
+                              )
+                            }
+                            className="h-7 rounded border border-line px-2 text-[13px] text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-45"
+                          >
+                            Return Player
+                          </button>
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </Panel>
+
+        <Panel
+          title="Pending pre-contracts"
+          right={
+            <span className="text-[13px] text-faint">
+              {market.pendingTransfers.length} agreed
+            </span>
+          }
+          bodyClassName="p-2.5"
+        >
+          {market.pendingTransfers.length === 0 ? (
+            <p className="px-1 py-2 text-[13px] text-faint">No pre-contract moves pending.</p>
+          ) : (
+            <div className="space-y-1">
+              {market.pendingTransfers.map((transfer) => (
+                <div
+                  key={transfer.playerId}
+                  className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-ink-950 px-2 py-1.5"
+                >
+                  <Badge tone="amber">Pre-contract</Badge>
+                  <EntityLink
+                    kind="player"
+                    id={transfer.playerId}
+                    label={transfer.playerName}
+                    onNavigate={onNavigate}
+                    className="text-[12px] text-paper"
+                  />
+                  <span className="text-[13px] text-muted">
+                    {transfer.fromClubName} → {transfer.toClubName}
+                  </span>
+                  <span className="text-[13px] text-faint">
+                    {formatMoney(transfer.wage)}/w · {transfer.contractYears}y ·{" "}
+                    {transfer.squadRoleLabel} · joins {transfer.effectiveDate}
+                  </span>
                 </div>
               ))}
             </div>

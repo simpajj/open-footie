@@ -119,6 +119,7 @@ impl Database {
         self.sync_game_finance_and_cup_rows(summary.id, game)?;
         self.sync_game_club_memory_rows(summary.id, game)?;
         self.sync_game_monthly_awards_and_baselines(summary.id, game)?;
+        self.sync_game_transfer_mechanics_rows(summary.id, game)?;
         Ok(summary)
     }
 
@@ -631,6 +632,8 @@ impl Database {
             "club_identities",
             "match_identity_pulses",
             "club_identity_history",
+            "loan_agreements",
+            "pending_transfers",
         ] {
             connection.execute(
                 &format!("DELETE FROM {table} WHERE owner_kind = 'save' AND owner_id = ?1"),
@@ -746,6 +749,59 @@ impl Database {
         Ok(())
     }
 
+    /// Mirror active loans and Bosman pre-contracts into SQLite.
+    fn sync_game_transfer_mechanics_rows(&self, save_id: i64, game: &Game) -> Result<(), DbError> {
+        let connection = self.connection();
+        for table in ["loan_agreements", "pending_transfers"] {
+            connection.execute(
+                &format!("DELETE FROM {table} WHERE owner_kind = 'save' AND owner_id = ?1"),
+                [save_id],
+            )?;
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO loan_agreements (
+                     owner_kind, owner_id, player_id, parent_club_id, borrowing_club_id,
+                     wage_share_pct, optional_buy_fee, end_date, can_recall
+                 ) VALUES ('save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?;
+            for loan in &game.loans {
+                insert.execute(params![
+                    save_id,
+                    i64::from(loan.player_id),
+                    i64::from(loan.parent_club_id),
+                    i64::from(loan.borrowing_club_id),
+                    i64::from(loan.wage_share_pct),
+                    loan.optional_buy_fee,
+                    loan.end_date.to_iso(),
+                    i64::from(loan.can_recall)
+                ])?;
+            }
+        }
+        {
+            let mut insert = connection.prepare(
+                "INSERT INTO pending_transfers (
+                     owner_kind, owner_id, player_id, from_club_id, to_club_id,
+                     wage, contract_years, squad_role, release_clause, effective_date
+                 ) VALUES ('save', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            )?;
+            for transfer in &game.pending_transfers {
+                insert.execute(params![
+                    save_id,
+                    i64::from(transfer.player_id),
+                    i64::from(transfer.from_club_id),
+                    i64::from(transfer.to_club_id),
+                    i64::from(transfer.wage),
+                    i64::from(transfer.contract_years),
+                    transfer.squad_role.code(),
+                    transfer.release_clause,
+                    transfer.effective_date.to_iso()
+                ])?;
+            }
+        }
+        Ok(())
+    }
+
     /// Load a save by id. The world and game invariants are revalidated before
     /// the payload reaches a command.
     pub fn load_game(&self, save_id: i64) -> Result<LoadedGame, DbError> {
@@ -783,6 +839,7 @@ impl Database {
         self.sync_game_finance_and_cup_rows(save_id, &game)?;
         self.sync_game_club_memory_rows(save_id, &game)?;
         self.sync_game_monthly_awards_and_baselines(save_id, &game)?;
+        self.sync_game_transfer_mechanics_rows(save_id, &game)?;
         let mut summary = self.save_summary(save_id)?;
         if !summary.editor_enabled {
             game.editor_enabled = false;
@@ -1864,5 +1921,68 @@ mod tests {
             .collect();
         assert_eq!(traits, traits_again);
         assert_eq!(captains, captains_again);
+    }
+
+    #[test]
+    fn legacy_save_without_transfer_mechanics_fields_loads_with_defaults() {
+        let game = fresh_game();
+        let mut value = serde_json::to_value(&game).expect("serialize game");
+        let object = value.as_object_mut().expect("game object");
+        for key in [
+            "loans",
+            "loan_list",
+            "loan_offers",
+            "next_loan_offer_id",
+            "loan_option_prompted",
+            "loan_option_declined",
+            "pending_transfers",
+        ] {
+            object.remove(key);
+        }
+        if let Some(players) = value
+            .get_mut("world")
+            .and_then(|world| world.get_mut("players"))
+            .and_then(|players| players.as_array_mut())
+        {
+            for player in players {
+                if let Some(player) = player.as_object_mut() {
+                    player.remove("release_clause");
+                    player.remove("sell_on_clause");
+                }
+            }
+        }
+        let legacy_json = serde_json::to_string(&value).expect("legacy json");
+        let database = Database::open_in_memory().expect("database");
+        database
+            .connection()
+            .execute(
+                "INSERT INTO game_saves (
+                     name, manager_name, club_id, club_name, season_label, game_date,
+                     format_version, is_auto, editor_enabled, state_json
+                 ) VALUES ('Legacy transfer', 'Old Manager', 1, 'Old Club', '2025/26',
+                           '2025-07-01', 1, 0, 1, ?1)",
+                [&legacy_json],
+            )
+            .expect("insert legacy save");
+        let loaded = database.load_game(1).expect("legacy save loads");
+        assert!(loaded.game.loans.is_empty());
+        assert!(loaded.game.loan_offers.is_empty());
+        assert!(loaded.game.pending_transfers.is_empty());
+        assert!(loaded
+            .game
+            .world
+            .players
+            .iter()
+            .all(|player| player.release_clause.is_none() && player.sell_on_clause.is_none()));
+        loaded.game.validate().expect("legacy game valid");
+        let mirrored: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM loan_agreements WHERE owner_kind = 'save' AND owner_id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .expect("loan mirror count");
+        assert_eq!(mirrored, 0);
     }
 }

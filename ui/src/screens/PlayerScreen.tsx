@@ -355,10 +355,18 @@ export function PlayerScreen({
   const [editorSaved, setEditorSaved] = useState(false);
   const [forceOpen, setForceOpen] = useState(false);
   const [bidOpen, setBidOpen] = useState(false);
+  const [bidMode, setBidMode] = useState<"transfer" | "preContract">("transfer");
   const [bidFee, setBidFee] = useState("0");
   const [bidWage, setBidWage] = useState("0");
   const [bidYears, setBidYears] = useState("3");
   const [bidRole, setBidRole] = useState("rotation");
+  const [sellOnPct, setSellOnPct] = useState("0");
+  const [releaseClause, setReleaseClause] = useState("");
+  const [loanOpen, setLoanOpen] = useState(false);
+  const [loanShare, setLoanShare] = useState("50");
+  const [loanBuyFee, setLoanBuyFee] = useState("");
+  const [loanRecall, setLoanRecall] = useState(false);
+  const [loanRole, setLoanRole] = useState("first_team");
   const [saving, setSaving] = useState(false);
   const [quickBusy, setQuickBusy] = useState<string | null>(null);
   const [retrainingBusy, setRetrainingBusy] = useState(false);
@@ -382,6 +390,12 @@ export function PlayerScreen({
     setEditor(null);
     setBaseline(null);
     setBidOpen(false);
+    setBidMode("transfer");
+    setLoanOpen(false);
+    setSellOnPct("0");
+    setReleaseClause("");
+    setLoanBuyFee("");
+    setLoanRecall(false);
     setEditorOpen(false);
     setEditorSaved(false);
     setForceOpen(false);
@@ -396,6 +410,7 @@ export function PlayerScreen({
         setBidFee(next.player.clubId === null ? "0" : String(next.player.value));
         setBidWage(String(Math.max(500, Math.round(next.player.wage * 1.1))));
         setBidRole(next.player.age <= 21 ? "prospect" : "rotation");
+        setLoanRole(next.player.age <= 21 ? "first_team" : "rotation");
       })
       .catch((cause: unknown) => {
         if (cancelled) return;
@@ -473,10 +488,31 @@ export function PlayerScreen({
   const attributes = player.attributes;
   const attributesLow = player.attributesLow;
   const attributesHigh = player.attributesHigh;
-  const isOwn = player.clubId === userClubId;
+  const atUserClub = player.clubId === userClubId;
+  const loanInfo = player.loanInfo;
+  const isBorrowedIn = loanInfo !== null && loanInfo.parentClubId !== userClubId;
+  const isLoanedOut = loanInfo !== null && loanInfo.parentClubId === userClubId;
+  const isOwn = atUserClub && !isBorrowedIn;
   const isFreeAgent = player.clubId === null;
   const windowOpen = market?.windowOpen ?? true;
-  const canBid = !isOwn && player.currentAbility > 0 && (isFreeAgent || windowOpen);
+  const canBid =
+    !atUserClub &&
+    loanInfo === null &&
+    player.pendingTransfer === null &&
+    player.currentAbility > 0 &&
+    (isFreeAgent || windowOpen);
+  const canPreContract =
+    profile.player.preContractEligible &&
+    !atUserClub &&
+    loanInfo === null &&
+    player.pendingTransfer === null;
+  const canOfferLoan =
+    !atUserClub &&
+    !isFreeAgent &&
+    loanInfo === null &&
+    player.pendingTransfer === null &&
+    windowOpen &&
+    (market?.incomingLoanCount ?? 0) < (market?.loanCap ?? 4);
   const ratings = lastFiveRatings(player);
   const role = squadRole(player, isOwn ? squad : null);
   const keyList = Object.entries(ATTRIBUTE_LABELS).filter(([key]) =>
@@ -623,16 +659,98 @@ export function PlayerScreen({
     setSaveError(null);
     setMessage(null);
     try {
-      const next = await commands.submitTransferBid({
+      const release = releaseClause.trim() === "" ? null : Math.max(1, Math.trunc(Number(releaseClause) || 0));
+      const wage = Math.max(500, Math.trunc(Number(bidWage) || 0));
+      const contractYears = Math.max(1, Math.min(5, Number(bidYears) || 1));
+      if (bidMode === "preContract") {
+        const next = await commands.submitBosmanApproach({
+          playerId,
+          wage,
+          contractYears,
+          role: bidRole,
+          releaseClause: release,
+        });
+        onMarketChanged(next);
+        setBidOpen(false);
+        setMessage("Pre-contract approach submitted.");
+      } else {
+        const next = await commands.submitTransferBid({
+          playerId,
+          fee: isFreeAgent ? 0 : Math.max(0, Math.trunc(Number(bidFee) || 0)),
+          wage,
+          contractYears,
+          role: bidRole,
+          sellOnPct: isFreeAgent ? 0 : Math.max(0, Math.trunc(Number(sellOnPct) || 0)),
+          releaseClause: release,
+        });
+        onMarketChanged(next);
+        setBidOpen(false);
+        setMessage(isFreeAgent ? "Contract offer submitted." : "Bid submitted.");
+      }
+      onPlayerUpdated();
+    } catch (cause) {
+      setSaveError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const submitLoan = async () => {
+    setSaving(true);
+    setSaveError(null);
+    setMessage(null);
+    try {
+      const next = await commands.submitLoanOffer({
         playerId,
-        fee: isFreeAgent ? 0 : Math.max(0, Math.trunc(Number(bidFee) || 0)),
-        wage: Math.max(500, Math.trunc(Number(bidWage) || 0)),
-        contractYears: Math.max(1, Math.min(5, Number(bidYears) || 1)),
-        role: bidRole,
+        wageSharePct: Number(loanShare) || 50,
+        optionalBuyFee:
+          loanBuyFee.trim() === ""
+            ? null
+            : Math.max(1, Math.trunc(Number(loanBuyFee) || 0)),
+        canRecall: loanRecall,
+        role: loanRole,
       });
       onMarketChanged(next);
-      setBidOpen(false);
-      setMessage(isFreeAgent ? "Contract offer submitted." : "Bid submitted.");
+      setLoanOpen(false);
+      setMessage("Loan agreed.");
+      await refreshProfile();
+      onPlayerUpdated();
+    } catch (cause) {
+      setSaveError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggleLoanList = async () => {
+    setSaving(true);
+    setSaveError(null);
+    setMessage(null);
+    try {
+      const next = await commands.setLoanListed({
+        playerId,
+        listed: !player.onLoanList,
+      });
+      onMarketChanged(next);
+      await refreshProfile();
+      setMessage(player.onLoanList ? "Removed from the loan list." : "Added to the loan list.");
+      onPlayerUpdated();
+    } catch (cause) {
+      setSaveError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const recallLoan = async () => {
+    setSaving(true);
+    setSaveError(null);
+    setMessage(null);
+    try {
+      const next = await commands.recallLoan(playerId);
+      onMarketChanged(next);
+      await refreshProfile();
+      setMessage("Loan recalled.");
       onPlayerUpdated();
     } catch (cause) {
       setSaveError(cause instanceof Error ? cause.message : String(cause));
@@ -695,6 +813,21 @@ export function PlayerScreen({
               </h1>
               {player.injured ? <Badge tone="red">Injured</Badge> : null}
               {!player.injured && player.fitness < 60 ? <Badge tone="orange">Tired</Badge> : null}
+              {loanInfo ? (
+                <Badge tone="sky">
+                  {isLoanedOut
+                    ? `Loaned Out (to ${loanInfo.borrowingClubName})`
+                    : `On Loan (from ${loanInfo.parentClubName})`}
+                </Badge>
+              ) : null}
+              {player.pendingTransfer ? (
+                <Badge tone="amber">
+                  Joining {player.pendingTransfer.toClubName} (Pre-Contract)
+                </Badge>
+              ) : null}
+              {player.releaseClause !== null ? (
+                <Badge tone="emerald">Release Clause {formatMoney(player.releaseClause)}</Badge>
+              ) : null}
               {player.scouted ? (
                 <Badge tone="emerald">Scouted</Badge>
               ) : player.scoutStatus === "in_progress" ? (
@@ -836,27 +969,94 @@ export function PlayerScreen({
             </button>
           ) : null}
           {isOwn ? (
+            <>
+              <button
+                type="button"
+                onClick={() => void toggleTransferList()}
+                disabled={saving}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-orange-400/30 bg-orange-400/10 px-2.5 text-[13px] font-medium text-orange-300 hover:bg-orange-400/18 disabled:opacity-45"
+              >
+                <TransferIcon size={13} />
+                {player.transferListed ? "Remove from list" : "Transfer list"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void toggleLoanList()}
+                disabled={saving}
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[13px] font-medium",
+                  player.onLoanList
+                    ? "border-sky-400/55 bg-sky-400/15 text-sky-300"
+                    : "border-sky-400/30 bg-sky-400/10 text-sky-300 hover:bg-sky-400/18",
+                )}
+              >
+                {player.onLoanList ? "Remove loan listing" : "List for loan"}
+              </button>
+            </>
+          ) : isLoanedOut && loanInfo?.canRecall ? (
             <button
               type="button"
-              onClick={() => void toggleTransferList()}
+              onClick={() => void recallLoan()}
               disabled={saving}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-orange-400/30 bg-orange-400/10 px-2.5 text-[13px] font-medium text-orange-300 hover:bg-orange-400/18 disabled:opacity-45"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-sky-400/35 bg-sky-400/10 px-2.5 text-[13px] font-medium text-sky-300 hover:bg-sky-400/18 disabled:opacity-45"
             >
-              <TransferIcon size={13} />
-              {player.transferListed ? "Remove from list" : "Transfer list"}
+              Recall loan
             </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setBidOpen((value) => !value)}
-              disabled={!canBid || saving}
-              title={!canBid && !windowOpen ? "The transfer window is closed." : undefined}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-emerald-400/40 bg-emerald-400/12 px-2.5 text-[13px] font-semibold text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-40"
-            >
-              <WalletIcon size={13} />
-              {isFreeAgent ? "Offer contract" : "Make bid"}
-            </button>
-          )}
+          ) : null}
+          {!isOwn && !isLoanedOut ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setBidMode("transfer");
+                  setBidOpen((value) => (bidMode === "transfer" ? !value : true));
+                }}
+                disabled={!canBid || saving}
+                title={
+                  !canBid && !windowOpen
+                    ? "The transfer window is closed."
+                    : loanInfo
+                      ? "This player is currently on loan."
+                      : undefined
+                }
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-emerald-400/40 bg-emerald-400/12 px-2.5 text-[13px] font-semibold text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-40"
+              >
+                <WalletIcon size={13} />
+                {isFreeAgent ? "Offer contract" : "Make bid"}
+              </button>
+              {!isFreeAgent && true ? (
+                <button
+                  type="button"
+                  onClick={() => setLoanOpen((value) => !value)}
+                  disabled={!canOfferLoan || saving}
+                  title={
+                    !windowOpen
+                      ? "The transfer window is closed."
+                      : loanInfo
+                        ? "This player is currently on loan."
+                        : undefined
+                  }
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-sky-400/35 bg-sky-400/10 px-2.5 text-[13px] font-medium text-sky-300 hover:bg-sky-400/18 disabled:opacity-40"
+                >
+                  Offer loan
+                </button>
+              ) : null}
+              {canPreContract ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBidMode("preContract");
+                    setBidOpen(true);
+                    setLoanOpen(false);
+                  }}
+                  disabled={saving}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-amber-400/35 bg-amber-400/10 px-2.5 text-[13px] font-medium text-amber-300 hover:bg-amber-400/18 disabled:opacity-45"
+                >
+                  Approach to Sign (Pre-Contract)
+                </button>
+              ) : null}
+            </>
+          ) : null}
         </div>
       </div>
 
@@ -868,9 +1068,92 @@ export function PlayerScreen({
       ) : null}
       {saveError ? <ErrorBlock message={saveError} /> : null}
 
+      {loanOpen ? (
+        <Panel
+          title="Offer loan"
+          right={
+            <button
+              type="button"
+              onClick={() => setLoanOpen(false)}
+              className="text-[13px] text-faint hover:text-paper"
+            >
+              Cancel
+            </button>
+          }
+          bodyClassName="p-3"
+        >
+          <div className="grid gap-2 sm:grid-cols-5">
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
+              Wage share (%)
+              <select
+                value={loanShare}
+                onChange={(event) => setLoanShare(event.target.value)}
+                className="h-8 w-full rounded-md border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-sky-400/40"
+              >
+                {[50, 75, 100].map((value) => (
+                  <option key={value} value={value} className="bg-ink-900">
+                    {value}%
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
+              Playing time
+              <select
+                value={loanRole}
+                onChange={(event) => setLoanRole(event.target.value)}
+                className="h-8 w-full rounded-md border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-sky-400/40"
+              >
+                {ROLES.map(([value, label]) => (
+                  <option key={value} value={value} className="bg-ink-900">
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
+              Optional buy fee
+              <input
+                type="number"
+                min={0}
+                value={loanBuyFee}
+                placeholder="None"
+                onChange={(event) => setLoanBuyFee(event.target.value)}
+                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none placeholder:text-faint focus:border-sky-400/40"
+              />
+            </label>
+            <label className="flex items-center gap-2 pb-1 text-[13px] text-muted">
+              <input
+                type="checkbox"
+                checked={loanRecall}
+                onChange={(event) => setLoanRecall(event.target.checked)}
+                className="h-4 w-4 accent-sky-400"
+              />
+              Recall clause
+            </label>
+            <div className="flex items-end">
+              <button
+                type="button"
+                onClick={() => void submitLoan()}
+                disabled={saving}
+                className="h-8 w-full rounded-md border border-sky-400/45 bg-sky-400/12 text-[13px] font-semibold text-sky-300 hover:bg-sky-400/20 disabled:opacity-45"
+              >
+                {saving ? "Sending…" : "Offer loan"}
+              </button>
+            </div>
+          </div>
+        </Panel>
+      ) : null}
+
       {bidOpen ? (
         <Panel
-          title={isFreeAgent ? "Offer contract" : "Transfer bid"}
+          title={
+            bidMode === "preContract"
+              ? "Pre-contract offer"
+              : isFreeAgent
+                ? "Offer contract"
+                : "Transfer bid"
+          }
           right={
             <button
               type="button"
@@ -882,14 +1165,14 @@ export function PlayerScreen({
           }
           bodyClassName="p-3"
         >
-          <div className="grid gap-2 sm:grid-cols-5">
+          <div className="grid gap-2 sm:grid-cols-3 xl:grid-cols-6">
             <label className="flex flex-col gap-1 text-[13px] text-faint">
               Fee
               <input
                 type="number"
                 min={0}
-                value={isFreeAgent ? "0" : bidFee}
-                disabled={isFreeAgent}
+                value={isFreeAgent || bidMode === "preContract" ? "0" : bidFee}
+                disabled={isFreeAgent || bidMode === "preContract"}
                 onChange={(event) => setBidFee(event.target.value)}
                 className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-emerald-400/40 disabled:text-faint"
               />
@@ -935,6 +1218,33 @@ export function PlayerScreen({
                 />
               </span>
             </label>
+            <label className="flex flex-col gap-1 text-[13px] text-faint">
+              Release clause
+              <input
+                type="number"
+                min={0}
+                value={releaseClause}
+                placeholder="None"
+                onChange={(event) => setReleaseClause(event.target.value)}
+                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none placeholder:text-faint focus:border-emerald-400/40"
+              />
+            </label>
+            {bidMode !== "preContract" && !isFreeAgent ? (
+              <label className="flex flex-col gap-1 text-[13px] text-faint">
+                Sell-On %
+                <select
+                  value={sellOnPct}
+                  onChange={(event) => setSellOnPct(event.target.value)}
+                  className="h-8 w-full rounded-md border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-emerald-400/40"
+                >
+                  {[0, 10, 15, 20, 25].map((value) => (
+                    <option key={value} value={value} className="bg-ink-900">
+                      {value}%
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
             <div className="flex items-end">
               <button
                 type="button"
@@ -942,7 +1252,13 @@ export function PlayerScreen({
                 disabled={saving}
                 className="h-8 w-full rounded-md border border-emerald-400/45 bg-emerald-400/12 text-[13px] font-semibold text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-45"
               >
-                {saving ? "Sending…" : isFreeAgent ? "Offer contract" : "Send bid"}
+                {saving
+                  ? "Sending…"
+                  : bidMode === "preContract"
+                    ? "Offer pre-contract"
+                    : isFreeAgent
+                      ? "Offer contract"
+                      : "Send bid"}
               </button>
             </div>
           </div>
@@ -1014,6 +1330,34 @@ export function PlayerScreen({
             <InfoRow label="Squad role" value={role} />
             <InfoRow label="Squad number" value={player.squadNumber === null ? "—" : String(player.squadNumber)} />
             <InfoRow label="Nationality" value={player.nation} />
+            <InfoRow
+              label="Release clause"
+              value={player.releaseClause !== null ? formatMoney(player.releaseClause) : "None"}
+            />
+            <InfoRow
+              label="Sell-on clause"
+              value={
+                player.sellOnPercentage !== null
+                  ? `${player.sellOnPercentage}% to ${player.sellOnBeneficiaryClubName ?? "former club"}`
+                  : "None"
+              }
+            />
+            {loanInfo ? (
+              <InfoRow
+                label="Loan"
+                value={
+                  isLoanedOut
+                    ? `Loaned out to ${loanInfo.borrowingClubName} · ${loanInfo.wageSharePct}% wages`
+                    : `On loan from ${loanInfo.parentClubName} · ${loanInfo.wageSharePct}% wages`
+                }
+              />
+            ) : null}
+            {player.pendingTransfer ? (
+              <InfoRow
+                label="Pre-contract"
+                value={`Joining ${player.pendingTransfer.toClubName} · ${formatDate(player.pendingTransfer.effectiveDate)}`}
+              />
+            ) : null}
             <InfoRow label="Archetype" value={profile.archetype.replaceAll("_", " ")} last />
           </Panel>
 
