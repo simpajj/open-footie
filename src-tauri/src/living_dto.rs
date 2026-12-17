@@ -201,6 +201,8 @@ pub struct SeasonWrappedView {
     pub board_verdict: String,
     pub reputation_delta: i8,
     pub manager_reputation: u8,
+    pub board_confidence: i8,
+    pub chapter_readout: Option<String>,
 }
 
 impl From<&SeasonWrappedSummary> for SeasonWrappedView {
@@ -235,6 +237,8 @@ impl From<&SeasonWrappedSummary> for SeasonWrappedView {
             board_verdict: summary.board_verdict.clone(),
             reputation_delta: summary.reputation_delta,
             manager_reputation: summary.manager_reputation,
+            board_confidence: summary.board_confidence,
+            chapter_readout: summary.chapter_readout.clone(),
         }
     }
 }

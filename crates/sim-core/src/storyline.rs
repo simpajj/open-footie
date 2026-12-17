@@ -1814,6 +1814,11 @@ impl Game {
         }
         self.former_club_players
             .retain(|record| self.world.club(record.club_id).is_some());
+        self.active_chapter = None;
+        self.pending_board_chapters.clear();
+        self.pending_stadium_discount_pct = 0;
+        let mut chapter_report = crate::career::DayReport::new(self.date, self.date);
+        self.offer_board_chapters(&mut chapter_report, true);
         Ok(true)
     }
 
@@ -1983,6 +1988,8 @@ mod tests {
             },
             reputation_delta: 1,
             manager_reputation: 12,
+            board_confidence: 54,
+            chapter_readout: None,
         }
     }
 

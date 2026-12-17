@@ -221,6 +221,7 @@ fn world_to_pack(
                 .vice_captain_id
                 .map(|id| slug_of(&player_slugs, id))
                 .filter(|slug| !slug.is_empty()),
+            charter: club.charter.map(|charter| charter.code().to_string()),
             identity: Some({
                 let identity = club.identity.clone().unwrap_or_else(|| {
                     let code = world
@@ -313,6 +314,7 @@ fn world_to_pack(
                 name: nation.name.clone(),
                 code: nation.code.clone(),
                 reputation: i64::from(nation.reputation),
+                regen_quality: Some(i64::from(nation.regen_quality)),
             })
             .collect(),
         leagues: pack_leagues,

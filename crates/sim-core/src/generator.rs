@@ -87,6 +87,7 @@ pub(crate) fn generate_world_with_legacy_names(
             name: blueprint.name.to_string(),
             code: blueprint.code.to_string(),
             reputation: blueprint.reputation,
+            regen_quality: blueprint.reputation,
         });
 
         // Short names must be unique across both divisions so a 20-row table
@@ -158,6 +159,7 @@ pub(crate) fn generate_world_with_legacy_names(
                     captain_id: None,
                     vice_captain_id: None,
                     iconic_numbers: Vec::new(),
+                    charter: None,
                 });
             }
         }
@@ -448,6 +450,8 @@ fn seed_world_support_with_legacy_names(
     crate::identity::ensure_world_identities(world);
     crate::club_memory::ensure_world_rivalries(world);
     crate::finance::backfill_world_fanbases(world);
+    crate::charter::backfill_nation_regen_quality(world);
+    crate::charter::seed_world_charters(world);
     let mut rng = SplitMix64::new(world.seed ^ 0x51A7_5EED_0F1C_0FFE);
     let club_ids: Vec<ClubId> = world.clubs.iter().map(|club| club.id).collect();
     // Facilities exist on every generated or previously seeded world. Their

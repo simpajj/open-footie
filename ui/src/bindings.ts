@@ -68,6 +68,10 @@ export const commands = {
 	getLeagueTable: (leagueId: number, options?: InvokeOptions) => __TAURI_INVOKE<LeagueTableView_Serialize>("get_league_table", { leagueId }, options),
 	/** Domestic cup brackets, continental groups, and knockout tree. */
 	getCups: (options?: InvokeOptions) => __TAURI_INVOKE<CupsView_Serialize>("get_cups", undefined, options),
+	/** Active/completed board chapter state and pending decision-card offers. */
+	getBoardChapters: (options?: InvokeOptions) => __TAURI_INVOKE<BoardChapterStateView_Serialize>("get_board_chapters", undefined, options),
+	/** One-click selection of a pending three-year board chapter. */
+	selectBoardChapter: (kind: string, options?: InvokeOptions) => __TAURI_INVOKE<BoardChapterStateView_Serialize>("select_board_chapter", { kind }, options),
 	/** The user's squad with condition, morale, form, ratings, and values. */
 	getSquad: (options?: InvokeOptions) => __TAURI_INVOKE<SquadView_Serialize>("get_squad", undefined, options),
 	/** Full profile for one player, including attributes, contract, and injury. */
@@ -178,11 +182,11 @@ export const commands = {
 	/** Current tactical style landscape and summer shifts for one division. */
 	getLeagueTacticalLandscape: (leagueId: number, options?: InvokeOptions) => __TAURI_INVOKE<LeagueTacticalLandscapeView>("get_league_tactical_landscape", { leagueId }, options),
 	/** Season-to-date cash-flow estimate for the club finances screen. */
-	getClubFinanceSummary: (clubId: number, options?: InvokeOptions) => __TAURI_INVOKE<ClubFinanceSummaryView>("get_club_finance_summary", { clubId }, options),
+	getClubFinanceSummary: (clubId: number, options?: InvokeOptions) => __TAURI_INVOKE<ClubFinanceSummaryView_Serialize>("get_club_finance_summary", { clubId }, options),
 	/** Choose one of the pending main sponsor offers. */
-	chooseSponsorDeal: (kind: string, options?: InvokeOptions) => __TAURI_INVOKE<ClubFinanceSummaryView>("choose_sponsor_deal", { kind }, options),
+	chooseSponsorDeal: (kind: string, options?: InvokeOptions) => __TAURI_INVOKE<ClubFinanceSummaryView_Serialize>("choose_sponsor_deal", { kind }, options),
 	/** Change the managed club's ticket pricing policy. */
-	setTicketPricing: (policy: string, options?: InvokeOptions) => __TAURI_INVOKE<ClubFinanceSummaryView>("set_ticket_pricing", { policy }, options),
+	setTicketPricing: (policy: string, options?: InvokeOptions) => __TAURI_INVOKE<ClubFinanceSummaryView_Serialize>("set_ticket_pricing", { policy }, options),
 	/** Club facilities, backroom staff, and the available staff market. */
 	getClubOperations: (clubId: number, options?: InvokeOptions) => __TAURI_INVOKE<ClubOperationsView_Serialize>("get_club_operations", { clubId }, options),
 	/** One staff member's profile by id. */
@@ -443,6 +447,55 @@ export type BestXiView = {
 	players: BestXiPlayerView[],
 };
 
+export type BoardChapterOfferView = {
+	kind: string,
+	title: string,
+	targetSummary: string,
+	rewardSummary: string,
+};
+
+export type BoardChapterRecordView = {
+	kind: string,
+	title: string,
+	startSeason: number,
+	endSeason: number,
+	completed: boolean,
+	progressPct: number,
+	targetSummary: string,
+	rewardSummary: string,
+};
+
+export type BoardChapterStateView = BoardChapterStateView_Serialize | BoardChapterStateView_Deserialize;
+
+export type BoardChapterStateView_Deserialize = {
+	activeChapter?: BoardChapterView | null,
+	completedChapters: BoardChapterRecordView[],
+	pendingOffers: BoardChapterOfferView[],
+	boardConfidence: number,
+	boardConfidenceLabel: string,
+	readout?: string | null,
+};
+
+export type BoardChapterStateView_Serialize = {
+	activeChapter: BoardChapterView | null,
+	completedChapters: BoardChapterRecordView[],
+	pendingOffers: BoardChapterOfferView[],
+	boardConfidence: number,
+	boardConfidenceLabel: string,
+	readout: string | null,
+};
+
+export type BoardChapterView = {
+	kind: string,
+	title: string,
+	startSeason: number,
+	endSeason: number,
+	targetSummary: string,
+	progressPct: number,
+	milestones: string[],
+	rewardSummary: string,
+};
+
 export type BosmanApproachRequest = BosmanApproachRequest_Serialize | BosmanApproachRequest_Deserialize;
 
 export type BosmanApproachRequest_Deserialize = {
@@ -538,6 +591,12 @@ export type ClubAppearanceRecordView_Serialize = {
 	playerId: number | null,
 	playerName: string,
 	apps: number,
+};
+
+export type ClubCharterView = {
+	code: string,
+	label: string,
+	tooltip: string,
 };
 
 export type ClubEditorRequest = ClubEditorRequest_Serialize | ClubEditorRequest_Deserialize;
@@ -652,7 +711,9 @@ export type ClubEraView_Serialize = {
 	seasons: ClubEraSeasonView_Serialize[],
 };
 
-export type ClubFinanceSummaryView = {
+export type ClubFinanceSummaryView = ClubFinanceSummaryView_Serialize | ClubFinanceSummaryView_Deserialize;
+
+export type ClubFinanceSummaryView_Deserialize = {
 	seasonLabel: string,
 	weeksElapsed: number,
 	homeMatchesPlayed: number,
@@ -671,6 +732,35 @@ export type ClubFinanceSummaryView = {
 	projectedOperatingMargin: number,
 	ticketPricing: string,
 	ticketPolicyHint: string,
+	ticketPolicyLockReason?: string | null,
+	sponsorContract: SponsorContractView,
+	sponsorOfferActive: boolean,
+	sponsorOffers: SponsorOfferView[],
+	ledgerBackfilled: boolean,
+	ticketPolicyOptions: TicketPolicyImpactView[],
+	sponsorProgress: SponsorProgressView,
+};
+
+export type ClubFinanceSummaryView_Serialize = {
+	seasonLabel: string,
+	weeksElapsed: number,
+	homeMatchesPlayed: number,
+	income: FinanceLineView[],
+	expenditure: FinanceLineView[],
+	totalIncome: number,
+	totalExpenditure: number,
+	operatingMargin: number,
+	net: number,
+	annualWageBill: number,
+	projectedIncome: FinanceLineView[],
+	projectedExpenditure: FinanceLineView[],
+	projectedTotalIncome: number,
+	projectedTotalExpenditure: number,
+	projectedNet: number,
+	projectedOperatingMargin: number,
+	ticketPricing: string,
+	ticketPolicyHint: string,
+	ticketPolicyLockReason: string | null,
 	sponsorContract: SponsorContractView,
 	sponsorOfferActive: boolean,
 	sponsorOffers: SponsorOfferView[],
@@ -1103,6 +1193,8 @@ export type ClubView_Deserialize = {
 	badgeText?: string | null,
 	isUserClub: boolean,
 	identity: ClubIdentitySummaryView,
+	charter?: ClubCharterView | null,
+	chapterReadout?: string | null,
 	manager?: ManagerBriefView_Deserialize | null,
 	records: ClubRecordsView_Deserialize,
 	rivals: ClubRivalView[],
@@ -1143,6 +1235,8 @@ export type ClubView_Serialize = {
 	badgeText: string | null,
 	isUserClub: boolean,
 	identity: ClubIdentitySummaryView,
+	charter: ClubCharterView | null,
+	chapterReadout: string | null,
 	manager: ManagerBriefView_Serialize | null,
 	records: ClubRecordsView_Serialize,
 	rivals: ClubRivalView[],
@@ -1301,12 +1395,16 @@ export type CupsView_Deserialize = {
 	seasonLabel: string,
 	domestic: DomesticCupView_Deserialize[],
 	continental?: ContinentalCupView_Deserialize | null,
+	nationCoefficients: NationCoefficientRowView[],
+	activeEconomicWeather?: EconomicWeatherView_Deserialize | null,
 };
 
 export type CupsView_Serialize = {
 	seasonLabel: string,
 	domestic: DomesticCupView_Serialize[],
 	continental: ContinentalCupView_Serialize | null,
+	nationCoefficients: NationCoefficientRowView[],
+	activeEconomicWeather: EconomicWeatherView_Serialize | null,
 };
 
 /**  Persistence health, including the schema version applied on open. */
@@ -1480,6 +1578,30 @@ export type DomesticCupView_Serialize = {
 	runnerUpClubId: number | null,
 	runnerUpName: string | null,
 	rounds: CupRoundView_Serialize[],
+};
+
+export type EconomicWeatherView = EconomicWeatherView_Serialize | EconomicWeatherView_Deserialize;
+
+export type EconomicWeatherView_Deserialize = {
+	kind: string,
+	label: string,
+	description: string,
+	nationId?: number | null,
+	nationName?: string | null,
+	startSeason: number,
+	endSeason: number,
+	seasonsRemaining: number,
+};
+
+export type EconomicWeatherView_Serialize = {
+	kind: string,
+	label: string,
+	description: string,
+	nationId: number | null,
+	nationName: string | null,
+	startSeason: number,
+	endSeason: number,
+	seasonsRemaining: number,
 };
 
 /**  The live career's current state. */
@@ -2062,7 +2184,7 @@ export type InboxItemView_Serialize = {
 	read: boolean,
 };
 
-export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "transfer_news" | "scouting_report" | "season_review" | "season_awards" | "monthly_awards" | "facility_update" | "academy_update" | "staff_news" | "identity_review" | "sponsor_offer" | "cup_roundup" | "club_record" | "match_milestones" | "matchday_preview" | "player_development" | "manager_news" | "world_news" | "iconic_number" | "job_offer" | "tactical_trend" | "federation_directive";
+export type InboxKindView = "match_report" | "league_roundup" | "wonderkid_debut" | "injury_report" | "board_update" | "transfer_bid" | "transfer_news" | "scouting_report" | "season_review" | "season_awards" | "monthly_awards" | "facility_update" | "academy_update" | "staff_news" | "identity_review" | "sponsor_offer" | "cup_roundup" | "club_record" | "match_milestones" | "matchday_preview" | "player_development" | "manager_news" | "world_news" | "iconic_number" | "job_offer" | "tactical_trend" | "federation_directive" | "board_chapter_offer";
 
 export type InjuryView = {
 	severity: string,
@@ -3109,6 +3231,25 @@ export type MonthlyPlayerAwardView_Serialize = {
 	goals: number,
 };
 
+export type NationCoefficientRowView = {
+	nationId: number,
+	nationName: string,
+	rank: number,
+	previousRank: number,
+	/**  `up`, `down`, or `same`. */
+	trend: string,
+	fiveYearPoints: number | null,
+	lastSeasonPoints: number | null,
+	reputation: number,
+	baselineReputation: number,
+	regenQuality: number,
+	baselineRegenQuality: number,
+	broadcastMultiplier: number | null,
+	reputationDelta: number,
+	regenDelta: number,
+	broadcastDeltaPercent: number | null,
+};
+
 export type NationOptionView = {
 	id: number,
 	name: string,
@@ -3953,6 +4094,8 @@ export type SeasonWrappedView_Deserialize = {
 	boardVerdict: string,
 	reputationDelta: number,
 	managerReputation: number,
+	boardConfidence: number,
+	chapterReadout?: string | null,
 };
 
 export type SeasonWrappedView_Serialize = {
@@ -3985,6 +4128,8 @@ export type SeasonWrappedView_Serialize = {
 	boardVerdict: string,
 	reputationDelta: number,
 	managerReputation: number,
+	boardConfidence: number,
+	chapterReadout: string | null,
 };
 
 export type SetMoraleRequest = {
