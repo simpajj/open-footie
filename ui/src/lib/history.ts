@@ -11,7 +11,7 @@ export type Route =
   | { kind: "finances" }
   | { kind: "club_ops"; tab?: "profile" | "identity" | "analytics" | "facilities" | "staff" | "finances"; analyticsTab?: "audit" | "contracts" }
   | { kind: "player"; playerId: number; profileTab?: "overview" | "history" }
-  | { kind: "club"; clubId: number }
+  | { kind: "club"; clubId: number; tab?: "overview" | "museum" }
   | { kind: "staff"; staffId: number }
   | { kind: "match"; fixtureId: number }
   | { kind: "pre_match"; fixtureId: number }
@@ -29,7 +29,7 @@ export function routeKey(route: Route): string {
     case "player":
       return `player:${route.playerId}`;
     case "club":
-      return `club:${route.clubId}`;
+      return `club:${route.clubId}:${route.tab ?? "overview"}`;
     case "staff":
       return `staff:${route.staffId}`;
     case "match":

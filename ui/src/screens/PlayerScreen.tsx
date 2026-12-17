@@ -811,6 +811,11 @@ export function PlayerScreen({
               <h1 className="truncate text-[22px] font-semibold tracking-[-0.02em] text-paper">
                 {player.name}
               </h1>
+              {profile.iconicNumber ? (
+                <Badge tone="amber" title={`Inherited from ${profile.iconicNumber.legendName}`}>
+                  {profile.iconicNumber.label}
+                </Badge>
+              ) : null}
               {player.injured ? <Badge tone="red">Injured</Badge> : null}
               {!player.injured && player.fitness < 60 ? <Badge tone="orange">Tired</Badge> : null}
               {loanInfo ? (

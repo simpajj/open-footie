@@ -761,6 +761,9 @@ pub struct ActualStyleProfile {
 pub struct ClubIdentityHistoryEntry {
     pub season_start_year: u16,
     pub season_label: String,
+    /// Club whose archive row this is. Missing on legacy saves until load backfill.
+    #[serde(default)]
+    pub club_id: Option<ClubId>,
     pub preset: IdentityPreset,
     pub target_axes: TacticalAxes,
     pub actual_axes: TacticalAxes,

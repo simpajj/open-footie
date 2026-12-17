@@ -157,6 +157,7 @@ pub(crate) fn generate_world_with_legacy_names(
                     identity: None,
                     captain_id: None,
                     vice_captain_id: None,
+                    iconic_numbers: Vec::new(),
                 });
             }
         }
@@ -532,6 +533,10 @@ fn seed_world_support_with_legacy_names(
                 judging_ability: rating,
                 judging_potential: rating,
                 region_specialty: None,
+                former_player_id: None,
+                mentor_club_id: None,
+                former_player_of_user: false,
+                career_apps_for_user: 0,
             });
         }
     }
@@ -634,6 +639,10 @@ fn seed_world_support_with_legacy_names(
                 judging_ability,
                 judging_potential,
                 region_specialty,
+                former_player_id: None,
+                mentor_club_id: None,
+                former_player_of_user: false,
+                career_apps_for_user: 0,
             });
         }
     }
@@ -677,6 +686,10 @@ fn seed_world_support_with_legacy_names(
             judging_ability: rating,
             judging_potential: rating,
             region_specialty: None,
+            former_player_id: None,
+            mentor_club_id: None,
+            former_player_of_user: false,
+            career_apps_for_user: 0,
         });
     }
 
@@ -720,6 +733,10 @@ fn seed_world_support_with_legacy_names(
             judging_ability,
             judging_potential,
             region_specialty: Some(region_specialty),
+            former_player_id: None,
+            mentor_club_id: None,
+            former_player_of_user: false,
+            career_apps_for_user: 0,
         });
         free_scouts += 1;
     }

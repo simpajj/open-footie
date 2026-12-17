@@ -106,6 +106,12 @@ pub struct StaffView {
     pub effect_hint: String,
     /// Compact focus summary for hired scouts.
     pub assignment_summary: Option<String>,
+    pub former_player_of_user: bool,
+    pub career_apps_for_user: u16,
+    pub former_player_id: Option<u32>,
+    pub mentor_club_id: Option<u32>,
+    pub mentor_club_name: Option<String>,
+    pub lineage_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -309,6 +315,25 @@ fn staff_view(game: &Game, member: &sim_core::Staff) -> StaffView {
             game.scouting_assignments
                 .get(&member.id)
                 .map(|assignment| assignment_summary(game, assignment))
+        } else {
+            None
+        },
+        former_player_of_user: member.former_player_of_user,
+        career_apps_for_user: member.career_apps_for_user,
+        former_player_id: member.former_player_id,
+        mentor_club_id: member.mentor_club_id,
+        mentor_club_name: member
+            .mentor_club_id
+            .map(|club_id| club_name(game, Some(club_id))),
+        lineage_label: if member.former_player_of_user {
+            Some(if member.career_apps_for_user > 0 {
+                format!(
+                    "Former player under you · {} apps",
+                    member.career_apps_for_user
+                )
+            } else {
+                "Former player under you".to_string()
+            })
         } else {
             None
         },

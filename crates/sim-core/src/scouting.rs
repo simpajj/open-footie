@@ -845,6 +845,10 @@ mod tests {
             judging_ability,
             judging_potential,
             region_specialty: Some(nation),
+            former_player_id: None,
+            mentor_club_id: None,
+            former_player_of_user: false,
+            career_apps_for_user: 0,
         }
     }
 

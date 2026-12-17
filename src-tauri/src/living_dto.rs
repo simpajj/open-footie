@@ -58,6 +58,11 @@ pub struct ManagerBriefView {
     pub losses: u32,
     pub trophies: u32,
     pub head_to_head: Option<HeadToHeadView>,
+    pub former_player_of_user: bool,
+    pub career_apps_for_user: u16,
+    pub former_player_id: Option<u32>,
+    pub mentor_club_id: Option<u32>,
+    pub protege_tag: Option<String>,
 }
 
 pub fn manager_brief_view(game: &Game, manager: &AiManager) -> ManagerBriefView {
@@ -77,6 +82,22 @@ pub fn manager_brief_view(game: &Game, manager: &AiManager) -> ManagerBriefView 
         losses: manager.losses,
         trophies: manager.trophies,
         head_to_head,
+        former_player_of_user: manager.former_player_of_user,
+        career_apps_for_user: manager.career_apps_for_user,
+        former_player_id: manager.former_player_id,
+        mentor_club_id: manager.mentor_club_id,
+        protege_tag: if manager.former_player_of_user {
+            Some(if manager.career_apps_for_user > 0 {
+                format!(
+                    "Former player under you · {} apps",
+                    manager.career_apps_for_user
+                )
+            } else {
+                "Former player under you".to_string()
+            })
+        } else {
+            None
+        },
     }
 }
 

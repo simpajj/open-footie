@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { commands } from "../bindings";
 import type { ClubEditorRequest } from "../bindings";
 import { ClubBadge } from "../components/ClubBadge";
+import { ClubMuseumTab } from "../components/ClubMuseumTab";
 import { ClubRecordsPanel } from "../components/ClubRecordsPanel";
 import { ClubKit } from "../components/ClubKit";
 import {
@@ -17,6 +18,7 @@ import {
   PencilButton,
   PositionBadge,
   SavedPill,
+  Segmented,
   dirtyFieldClass,
   type Navigate,
 } from "../components/ui";
@@ -112,12 +114,17 @@ export function ClubScreen({
   editorEnabled,
   onNavigate,
   onClubUpdated,
+  initialTab = "overview",
+  onTabChange,
 }: {
   clubId: number;
   editorEnabled: boolean;
   onNavigate: Navigate;
   onClubUpdated: () => void;
+  initialTab?: "overview" | "museum";
+  onTabChange?: (tab: "overview" | "museum") => void;
 }) {
+  const [tab, setTab] = useState<"overview" | "museum">(initialTab);
   const [club, setClub] = useState<Club | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -127,6 +134,10 @@ export function ClubScreen({
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [clubId, initialTab]);
 
   useEffect(() => {
     let cancelled = false;
@@ -292,11 +303,28 @@ export function ClubScreen({
                     ? `${club.manager.headToHead.wins}W ${club.manager.headToHead.draws}D ${club.manager.headToHead.losses}L`
                     : "0W 0D 0L"}
                 </span>
+                {club.manager.protegeTag ? (
+                  <span className="inline-flex h-[20px] items-center rounded border border-amber-400/35 bg-amber-400/10 px-1.5 text-[12px] font-semibold text-amber-300">
+                    {club.manager.protegeTag}
+                  </span>
+                ) : null}
               </div>
             ) : null}
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Segmented
+            options={[
+              { value: "overview", label: "Overview" },
+              { value: "museum", label: "History" },
+            ]}
+            value={tab}
+            onChange={(next) => {
+              setTab(next);
+              setEditorOpen(false);
+              onTabChange?.(next);
+            }}
+          />
           {saved ? <SavedPill /> : null}
           {editorEnabled ? (
             <PencilButton
@@ -329,6 +357,14 @@ export function ClubScreen({
         </div>
       </div>
 
+      {tab === "museum" ? (
+        <ClubMuseumTab
+          clubId={clubId}
+          onNavigate={onNavigate}
+          onChanged={onClubUpdated}
+        />
+      ) : (
+        <>
       <div className="grid grid-cols-2 border border-line bg-ink-900 md:grid-cols-3 xl:grid-cols-6">
         <Metric label="BALANCE" value={formatMoney(club.balance)} tone="text-mint" className="border-b border-r border-line-soft" />
         <Metric label="SQUAD VALUE" value={formatMoney(club.squadValue)} tone="text-gold" className="border-b border-r border-line-soft" />
@@ -889,6 +925,8 @@ export function ClubScreen({
           </tbody>
         </table>
       </Panel>
+        </>
+      )}
     </div>
   );
 }
