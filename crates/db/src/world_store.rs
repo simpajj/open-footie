@@ -194,13 +194,15 @@ impl Database {
                      finishing, passing, dribbling, tackling, marking, crossing, goalkeeping,
                      decisions, vision, composure, work_rate, leadership, pace, stamina, strength,
                      current_ability, potential, consistency, injury_proneness,
-                     morale, form, fitness, wage, contract_expires, archetype, squad_tier, traits
+                     morale, form, fitness, wage, contract_expires, archetype, squad_tier, traits,
+                     release_clause, sell_on_beneficiary_club_id, sell_on_percentage
                  ) VALUES (
                      ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                      ?9, ?10, ?11, ?12, ?13, ?14, ?15,
                      ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23,
                      ?24, ?25, ?26, ?27,
-                     ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35
+                     ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35,
+                     ?36, ?37, ?38
                  )",
             )?;
             for player in &world.players {
@@ -241,7 +243,16 @@ impl Database {
                     player.contract_expires.to_iso(),
                     player.archetype.code(),
                     player.squad_tier.code(),
-                    traits_to_db(&player.traits)
+                    traits_to_db(&player.traits),
+                    player.release_clause,
+                    player
+                        .sell_on_clause
+                        .as_ref()
+                        .map(|clause| i64::from(clause.beneficiary_club_id)),
+                    player
+                        .sell_on_clause
+                        .as_ref()
+                        .map_or(0i64, |clause| i64::from(clause.percentage))
                 ])?;
             }
         }
@@ -647,7 +658,8 @@ impl Database {
                         finishing, passing, dribbling, tackling, marking, crossing, goalkeeping,
                         decisions, vision, composure, work_rate, leadership, pace, stamina,
                         strength, current_ability, potential, consistency, injury_proneness,
-                        morale, form, fitness, wage, contract_expires, archetype, squad_tier, traits
+                        morale, form, fitness, wage, contract_expires, archetype, squad_tier, traits,
+                        release_clause, sell_on_beneficiary_club_id, sell_on_percentage
                  FROM players WHERE world_id = ?1 ORDER BY id",
             )?;
             let mut rows = statement.query([world_id])?;
@@ -678,6 +690,15 @@ impl Database {
                 let age = u8_column(row, 5)?;
                 let traits_text: String = row.get(33)?;
                 let traits = traits_from_db(&traits_text, id)?;
+                let release_clause = row.get::<_, Option<i64>>(34)?;
+                let sell_on_beneficiary_club_id = optional_u32_column(row, 35)?;
+                let sell_on_percentage = u8_column(row, 36)?;
+                let sell_on_clause = sell_on_beneficiary_club_id.and_then(|beneficiary| {
+                    (sell_on_percentage > 0).then_some(sim_core::SellOnClause {
+                        beneficiary_club_id: beneficiary,
+                        percentage: sell_on_percentage,
+                    })
+                });
                 players.push(Player {
                     id,
                     club_id: optional_u32_column(row, 1)?,
@@ -720,6 +741,8 @@ impl Database {
                     archetype,
                     squad_tier,
                     traits,
+                    release_clause,
+                    sell_on_clause,
                 });
             }
         }

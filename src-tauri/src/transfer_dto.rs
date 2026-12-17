@@ -6,8 +6,9 @@
 
 use serde::{Deserialize, Serialize};
 use sim_core::{
-    deadline_time_label, Game, ScoutingAgeBracket, ScoutingPositionGroup, SquadRole, StaffRole,
-    TransferNegotiation, TransferNegotiationStatus,
+    deadline_time_label, Game, LoanAgreement, LoanOffer, PendingTransfer, ScoutingAgeBracket,
+    ScoutingPositionGroup, SquadRole, StaffRole, TransferNegotiation, TransferNegotiationStatus,
+    MAX_INCOMING_LOANS_PER_CLUB,
 };
 use specta::Type;
 
@@ -22,6 +23,45 @@ pub struct TransferBidRequest {
     pub contract_years: u8,
     /// `key_player`, `first_team`, `rotation`, `backup`, or `prospect`.
     pub role: String,
+    #[serde(default)]
+    pub sell_on_pct: u8,
+    #[serde(default)]
+    pub release_clause: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LoanOfferRequest {
+    pub player_id: u32,
+    pub wage_share_pct: u8,
+    pub optional_buy_fee: Option<i64>,
+    pub can_recall: bool,
+    /// `key_player`, `first_team`, `rotation`, `backup`, or `prospect`.
+    pub role: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LoanOfferResponse {
+    pub offer_id: u64,
+    pub accept: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LoanOptionRequest {
+    pub player_id: u32,
+    pub trigger: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BosmanApproachRequest {
+    pub player_id: u32,
+    pub wage: u32,
+    pub contract_years: u8,
+    pub role: String,
+    pub release_clause: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -66,6 +106,11 @@ pub struct TransferNegotiationView {
     pub counter_years: Option<u8>,
     pub counter_role: Option<String>,
     pub counter_role_label: Option<String>,
+    pub sell_on_pct: u8,
+    pub release_clause: Option<i64>,
+    pub counter_sell_on_pct: Option<u8>,
+    pub counter_release_clause: Option<i64>,
+    pub pre_contract: bool,
     pub message: String,
 }
 
@@ -92,6 +137,11 @@ impl From<&TransferNegotiation> for TransferNegotiationView {
             counter_years: counter.map(|terms| terms.contract_years),
             counter_role: counter.map(|terms| terms.role.code().to_string()),
             counter_role_label: counter.map(|terms| terms.role.label().to_string()),
+            sell_on_pct: negotiation.terms.sell_on_pct,
+            release_clause: negotiation.terms.release_clause,
+            counter_sell_on_pct: counter.map(|terms| terms.sell_on_pct),
+            counter_release_clause: counter.and_then(|terms| terms.release_clause),
+            pre_contract: negotiation.pre_contract,
             message: negotiation.message.clone(),
         }
     }
@@ -264,6 +314,60 @@ pub struct DeadlineDayView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct LoanView {
+    pub player_id: u32,
+    pub player_name: String,
+    pub parent_club_id: u32,
+    pub parent_club_name: String,
+    pub borrowing_club_id: u32,
+    pub borrowing_club_name: String,
+    pub wage_share_pct: u8,
+    pub optional_buy_fee: Option<i64>,
+    pub end_date: String,
+    pub can_recall: bool,
+    /// `in` when the user's club is borrowing, `out` when it is the parent.
+    pub direction: String,
+    pub option_pending: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LoanOfferView {
+    pub id: u64,
+    pub player_id: u32,
+    pub player_name: String,
+    pub from_club_id: u32,
+    pub from_club_name: String,
+    pub to_club_id: u32,
+    pub to_club_name: String,
+    pub wage_share_pct: u8,
+    pub optional_buy_fee: Option<i64>,
+    pub can_recall: bool,
+    pub playing_time: String,
+    pub playing_time_label: String,
+    pub received_on: String,
+    pub expires_on: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingTransferView {
+    pub player_id: u32,
+    pub player_name: String,
+    pub from_club_id: u32,
+    pub from_club_name: String,
+    pub to_club_id: u32,
+    pub to_club_name: String,
+    pub wage: u32,
+    pub contract_years: u8,
+    pub squad_role: String,
+    pub squad_role_label: String,
+    pub release_clause: Option<i64>,
+    pub effective_date: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct TransferMarketView {
     pub window_open: bool,
     pub balance: i64,
@@ -272,6 +376,12 @@ pub struct TransferMarketView {
     pub listed_count: u32,
     pub free_agent_count: u32,
     pub user_listed: Vec<u32>,
+    pub user_loan_listed: Vec<u32>,
+    pub incoming_loan_count: u32,
+    pub loan_cap: u32,
+    pub loans: Vec<LoanView>,
+    pub loan_offers: Vec<LoanOfferView>,
+    pub pending_transfers: Vec<PendingTransferView>,
     pub negotiations: Vec<TransferNegotiationView>,
     pub offers: Vec<TransferOfferView>,
     pub scouting: Vec<ScoutAssignmentView>,
@@ -286,16 +396,44 @@ pub struct TransferMarketView {
 
 pub fn market_view(game: &Game) -> TransferMarketView {
     let user_club = game.user_club();
-    let weekly_wage_spend = game
-        .world
-        .senior_players_of_club(game.user_club_id)
-        .map(|player| player.wage)
-        .sum();
+    let weekly_wage_spend = game.senior_player_wage_bill(game.user_club_id);
     let user_listed = game
         .world
         .senior_players_of_club(game.user_club_id)
         .filter(|player| game.transfer_list.contains(&player.id))
         .map(|player| player.id)
+        .collect();
+    let user_loan_listed = game
+        .loan_list
+        .iter()
+        .copied()
+        .filter(|player_id| {
+            game.world
+                .player(*player_id)
+                .is_some_and(|player| player.club_id == Some(game.user_club_id))
+        })
+        .collect();
+    let loans: Vec<LoanView> = game
+        .loans
+        .iter()
+        .filter(|loan| {
+            loan.parent_club_id == game.user_club_id || loan.borrowing_club_id == game.user_club_id
+        })
+        .map(|loan| loan_view(game, loan))
+        .collect();
+    let loan_offers: Vec<LoanOfferView> = game
+        .loan_offers
+        .iter()
+        .filter(|offer| offer.is_active_on(game.date))
+        .map(|offer| loan_offer_view(game, offer))
+        .collect();
+    let pending_transfers: Vec<PendingTransferView> = game
+        .pending_transfers
+        .iter()
+        .filter(|transfer| {
+            transfer.from_club_id == game.user_club_id || transfer.to_club_id == game.user_club_id
+        })
+        .map(|transfer| pending_transfer_view(game, transfer))
         .collect();
     let offers: Vec<TransferOfferView> = game
         .active_transfer_offers()
@@ -398,6 +536,12 @@ pub fn market_view(game: &Game) -> TransferMarketView {
         listed_count: game.transfer_list.len() as u32,
         free_agent_count: game.world.free_agents().count() as u32,
         user_listed,
+        user_loan_listed,
+        incoming_loan_count: game.incoming_loan_count(game.user_club_id),
+        loan_cap: MAX_INCOMING_LOANS_PER_CLUB,
+        loans,
+        loan_offers,
+        pending_transfers,
         negotiations,
         offers,
         scouting,
@@ -535,6 +679,64 @@ pub fn parse_position_group(code: &str) -> Result<ScoutingPositionGroup, String>
 pub fn parse_age_bracket(code: &str) -> Result<ScoutingAgeBracket, String> {
     ScoutingAgeBracket::from_code(code)
         .ok_or_else(|| format!("unsupported scouting age bracket {code}"))
+}
+
+fn loan_view(game: &Game, loan: &LoanAgreement) -> LoanView {
+    let direction = if loan.borrowing_club_id == game.user_club_id {
+        "in"
+    } else {
+        "out"
+    };
+    LoanView {
+        player_id: loan.player_id,
+        player_name: player_name(game, loan.player_id),
+        parent_club_id: loan.parent_club_id,
+        parent_club_name: club_name(game, loan.parent_club_id),
+        borrowing_club_id: loan.borrowing_club_id,
+        borrowing_club_name: club_name(game, loan.borrowing_club_id),
+        wage_share_pct: loan.wage_share_pct,
+        optional_buy_fee: loan.optional_buy_fee,
+        end_date: loan.end_date.to_iso(),
+        can_recall: loan.can_recall,
+        direction: direction.to_string(),
+        option_pending: game.loan_option_pending(loan),
+    }
+}
+
+fn loan_offer_view(game: &Game, offer: &LoanOffer) -> LoanOfferView {
+    LoanOfferView {
+        id: offer.id,
+        player_id: offer.player_id,
+        player_name: player_name(game, offer.player_id),
+        from_club_id: offer.from_club_id,
+        from_club_name: club_name(game, offer.from_club_id),
+        to_club_id: offer.to_club_id,
+        to_club_name: club_name(game, offer.to_club_id),
+        wage_share_pct: offer.wage_share_pct,
+        optional_buy_fee: offer.optional_buy_fee,
+        can_recall: offer.can_recall,
+        playing_time: offer.playing_time.code().to_string(),
+        playing_time_label: offer.playing_time.label().to_string(),
+        received_on: offer.received_on.to_iso(),
+        expires_on: offer.expires_on.to_iso(),
+    }
+}
+
+fn pending_transfer_view(game: &Game, transfer: &PendingTransfer) -> PendingTransferView {
+    PendingTransferView {
+        player_id: transfer.player_id,
+        player_name: player_name(game, transfer.player_id),
+        from_club_id: transfer.from_club_id,
+        from_club_name: club_name(game, transfer.from_club_id),
+        to_club_id: transfer.to_club_id,
+        to_club_name: club_name(game, transfer.to_club_id),
+        wage: transfer.wage,
+        contract_years: transfer.contract_years,
+        squad_role: transfer.squad_role.code().to_string(),
+        squad_role_label: transfer.squad_role.label().to_string(),
+        release_clause: transfer.release_clause,
+        effective_date: transfer.effective_date.to_iso(),
+    }
 }
 
 fn player_name(game: &Game, player_id: u32) -> String {

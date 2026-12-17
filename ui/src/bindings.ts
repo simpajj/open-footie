@@ -79,7 +79,7 @@ export const commands = {
 	/** Transfer window, budget, live negotiations, bids, and scouting briefs. */
 	getTransferMarket: (options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("get_transfer_market", undefined, options),
 	/** Submit a bid and contract terms in one request. Free agents use fee 0. */
-	submitTransferBid: (request: TransferBidRequest, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("submit_transfer_bid", { request }, options),
+	submitTransferBid: (request: TransferBidRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("submit_transfer_bid", { request }, options),
 	/** Accept the single counter-offer attached to a negotiation. */
 	acceptTransferCounter: (negotiationId: number, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("accept_transfer_counter", { negotiationId }, options),
 	/** Advance transfer deadline day to the next countdown beat. */
@@ -90,6 +90,21 @@ export const commands = {
 	respondTransferOffer: (request: TransferOfferResponse, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("respond_transfer_offer", { request }, options),
 	/** Transfer-list or unlist one of the user's players. */
 	setTransferListed: (request: TransferListRequest, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("set_transfer_listed", { request }, options),
+	/** List or unlist one of the user's players for loan. */
+	setLoanListed: (request: TransferListRequest, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("set_loan_listed", { request }, options),
+	/** Offer to take an AI player on loan. */
+	submitLoanOffer: (request: LoanOfferRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("submit_loan_offer", { request }, options),
+	/** Accept or reject an incoming AI loan offer for a managed player. */
+	respondLoanOffer: (request: LoanOfferResponse, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("respond_loan_offer", { request }, options),
+	/** Trigger or decline an optional buy on a managed incoming loan. */
+	resolveLoanOption: (request: LoanOptionRequest, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("resolve_loan_option", { request }, options),
+	/** Recall a loaned-out player when the loan includes a recall clause. */
+	recallLoan: (playerId: number, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("recall_loan", { playerId }, options),
+	/**
+	 * Approach a player inside the final six months of his contract with a
+	 * Bosman pre-contract.
+	 */
+	submitBosmanApproach: (request: BosmanApproachRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("submit_bosman_approach", { request }, options),
 	/** Send a three-to-seven-day scouting brief. Exact numbers stay hidden until it lands. */
 	startScouting: (request: ScoutRequest, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("start_scouting", { request }, options),
 	/** Assign or edit one hired scout's scouting focus. */
@@ -390,6 +405,24 @@ export type BadgeMotifView = "monogram" | "star" | "crown" | "ball" | "laurel" |
 export type BadgePatternView = "solid" | "halves" | "vertical_stripes" | "sash" | "quarters" | "chevron";
 
 export type BadgeShapeView = "heater" | "modern_crest" | "roundel" | "pointed" | "classic_shield";
+
+export type BosmanApproachRequest = BosmanApproachRequest_Serialize | BosmanApproachRequest_Deserialize;
+
+export type BosmanApproachRequest_Deserialize = {
+	playerId: number,
+	wage: number,
+	contractYears: number,
+	role: string,
+	releaseClause?: number | null,
+};
+
+export type BosmanApproachRequest_Serialize = {
+	playerId: number,
+	wage: number,
+	contractYears: number,
+	role: string,
+	releaseClause: number | null,
+};
 
 export type BulkEditorActionView = "restore_stamina" | "max_morale" | "heal_injuries";
 
@@ -1096,6 +1129,9 @@ export type ContractView_Deserialize = {
 	expires: string,
 	expiresIso: string,
 	squadNumber?: number | null,
+	releaseClause?: number | null,
+	sellOnPercentage?: number | null,
+	sellOnBeneficiaryClubName?: string | null,
 };
 
 export type ContractView_Serialize = {
@@ -1103,6 +1139,9 @@ export type ContractView_Serialize = {
 	expires: string,
 	expiresIso: string,
 	squadNumber: number | null,
+	releaseClause: number | null,
+	sellOnPercentage: number | null,
+	sellOnBeneficiaryClubName: string | null,
 };
 
 export type CupRoundView = CupRoundView_Serialize | CupRoundView_Deserialize;
@@ -2266,6 +2305,106 @@ export type LiveTeamView_Serialize = {
 	players: LivePlayerView_Serialize[],
 };
 
+export type LoanOfferRequest = LoanOfferRequest_Serialize | LoanOfferRequest_Deserialize;
+
+export type LoanOfferRequest_Deserialize = {
+	playerId: number,
+	wageSharePct: number,
+	optionalBuyFee?: number | null,
+	canRecall: boolean,
+	/**  `key_player`, `first_team`, `rotation`, `backup`, or `prospect`. */
+	role: string,
+};
+
+export type LoanOfferRequest_Serialize = {
+	playerId: number,
+	wageSharePct: number,
+	optionalBuyFee: number | null,
+	canRecall: boolean,
+	/**  `key_player`, `first_team`, `rotation`, `backup`, or `prospect`. */
+	role: string,
+};
+
+export type LoanOfferResponse = {
+	offerId: number,
+	accept: boolean,
+};
+
+export type LoanOfferView = LoanOfferView_Serialize | LoanOfferView_Deserialize;
+
+export type LoanOfferView_Deserialize = {
+	id: number,
+	playerId: number,
+	playerName: string,
+	fromClubId: number,
+	fromClubName: string,
+	toClubId: number,
+	toClubName: string,
+	wageSharePct: number,
+	optionalBuyFee?: number | null,
+	canRecall: boolean,
+	playingTime: string,
+	playingTimeLabel: string,
+	receivedOn: string,
+	expiresOn: string,
+};
+
+export type LoanOfferView_Serialize = {
+	id: number,
+	playerId: number,
+	playerName: string,
+	fromClubId: number,
+	fromClubName: string,
+	toClubId: number,
+	toClubName: string,
+	wageSharePct: number,
+	optionalBuyFee: number | null,
+	canRecall: boolean,
+	playingTime: string,
+	playingTimeLabel: string,
+	receivedOn: string,
+	expiresOn: string,
+};
+
+export type LoanOptionRequest = {
+	playerId: number,
+	trigger: boolean,
+};
+
+export type LoanView = LoanView_Serialize | LoanView_Deserialize;
+
+export type LoanView_Deserialize = {
+	playerId: number,
+	playerName: string,
+	parentClubId: number,
+	parentClubName: string,
+	borrowingClubId: number,
+	borrowingClubName: string,
+	wageSharePct: number,
+	optionalBuyFee?: number | null,
+	endDate: string,
+	canRecall: boolean,
+	/**  `in` when the user's club is borrowing, `out` when it is the parent. */
+	direction: string,
+	optionPending: boolean,
+};
+
+export type LoanView_Serialize = {
+	playerId: number,
+	playerName: string,
+	parentClubId: number,
+	parentClubName: string,
+	borrowingClubId: number,
+	borrowingClubName: string,
+	wageSharePct: number,
+	optionalBuyFee: number | null,
+	endDate: string,
+	canRecall: boolean,
+	/**  `in` when the user's club is borrowing, `out` when it is the parent. */
+	direction: string,
+	optionPending: boolean,
+};
+
 export type MatchIdentityPulseView = {
 	clubId: number,
 	preset: IdentityPresetView,
@@ -2688,6 +2827,38 @@ export type PendingFixtureView = {
 	leagueName: string,
 };
 
+export type PendingTransferView = PendingTransferView_Serialize | PendingTransferView_Deserialize;
+
+export type PendingTransferView_Deserialize = {
+	playerId: number,
+	playerName: string,
+	fromClubId: number,
+	fromClubName: string,
+	toClubId: number,
+	toClubName: string,
+	wage: number,
+	contractYears: number,
+	squadRole: string,
+	squadRoleLabel: string,
+	releaseClause?: number | null,
+	effectiveDate: string,
+};
+
+export type PendingTransferView_Serialize = {
+	playerId: number,
+	playerName: string,
+	fromClubId: number,
+	fromClubName: string,
+	toClubId: number,
+	toClubName: string,
+	wage: number,
+	contractYears: number,
+	squadRole: string,
+	squadRoleLabel: string,
+	releaseClause: number | null,
+	effectiveDate: string,
+};
+
 export type PitchProblemView = {
 	kind: string,
 	severity: string,
@@ -2827,6 +2998,38 @@ export type PlayerIdentityAuditView_Serialize = {
 	tacticalAlignment: number,
 	ethosAlignment: number,
 	reasons: string[],
+};
+
+export type PlayerLoanView = PlayerLoanView_Serialize | PlayerLoanView_Deserialize;
+
+export type PlayerLoanView_Deserialize = {
+	parentClubId: number,
+	parentClubName: string,
+	borrowingClubId: number,
+	borrowingClubName: string,
+	wageSharePct: number,
+	optionalBuyFee?: number | null,
+	endDate: string,
+	canRecall: boolean,
+};
+
+export type PlayerLoanView_Serialize = {
+	parentClubId: number,
+	parentClubName: string,
+	borrowingClubId: number,
+	borrowingClubName: string,
+	wageSharePct: number,
+	optionalBuyFee: number | null,
+	endDate: string,
+	canRecall: boolean,
+};
+
+export type PlayerPendingTransferView = {
+	fromClubId: number,
+	fromClubName: string,
+	toClubId: number,
+	toClubName: string,
+	effectiveDate: string,
 };
 
 export type PlayerProfileView = PlayerProfileView_Serialize | PlayerProfileView_Deserialize;
@@ -3022,6 +3225,14 @@ export type PlayerSummaryView_Deserialize = {
 	traits: PlayerTraitView[],
 	isCaptain: boolean,
 	isViceCaptain: boolean,
+	/**  Contract release clause, if one is written into the deal. */
+	releaseClause?: number | null,
+	sellOnPercentage?: number | null,
+	sellOnBeneficiaryClubName?: string | null,
+	loanInfo?: PlayerLoanView_Deserialize | null,
+	pendingTransfer?: PlayerPendingTransferView | null,
+	preContractEligible: boolean,
+	onLoanList: boolean,
 };
 
 export type PlayerSummaryView_Serialize = {
@@ -3095,6 +3306,14 @@ export type PlayerSummaryView_Serialize = {
 	traits: PlayerTraitView[],
 	isCaptain: boolean,
 	isViceCaptain: boolean,
+	/**  Contract release clause, if one is written into the deal. */
+	releaseClause: number | null,
+	sellOnPercentage: number | null,
+	sellOnBeneficiaryClubName: string | null,
+	loanInfo: PlayerLoanView_Serialize | null,
+	pendingTransfer: PlayerPendingTransferView | null,
+	preContractEligible: boolean,
+	onLoanList: boolean,
 };
 
 export type PlayerTraitView = {
@@ -3678,13 +3897,28 @@ export type TopScorerView = {
 	goals: number,
 };
 
-export type TransferBidRequest = {
+export type TransferBidRequest = TransferBidRequest_Serialize | TransferBidRequest_Deserialize;
+
+export type TransferBidRequest_Deserialize = {
 	playerId: number,
 	fee: number,
 	wage: number,
 	contractYears: number,
 	/**  `key_player`, `first_team`, `rotation`, `backup`, or `prospect`. */
 	role: string,
+	sellOnPct?: number,
+	releaseClause?: number | null,
+};
+
+export type TransferBidRequest_Serialize = {
+	playerId: number,
+	fee: number,
+	wage: number,
+	contractYears: number,
+	/**  `key_player`, `first_team`, `rotation`, `backup`, or `prospect`. */
+	role: string,
+	sellOnPct: number,
+	releaseClause: number | null,
 };
 
 /**  Serializable transfer-interest tier for Player Search rows. */
@@ -3705,6 +3939,12 @@ export type TransferMarketView_Deserialize = {
 	listedCount: number,
 	freeAgentCount: number,
 	userListed: number[],
+	userLoanListed: number[],
+	incomingLoanCount: number,
+	loanCap: number,
+	loans: LoanView_Deserialize[],
+	loanOffers: LoanOfferView_Deserialize[],
+	pendingTransfers: PendingTransferView_Deserialize[],
 	negotiations: TransferNegotiationView_Deserialize[],
 	offers: TransferOfferView[],
 	scouting: ScoutAssignmentView[],
@@ -3725,6 +3965,12 @@ export type TransferMarketView_Serialize = {
 	listedCount: number,
 	freeAgentCount: number,
 	userListed: number[],
+	userLoanListed: number[],
+	incomingLoanCount: number,
+	loanCap: number,
+	loans: LoanView_Serialize[],
+	loanOffers: LoanOfferView_Serialize[],
+	pendingTransfers: PendingTransferView_Serialize[],
 	negotiations: TransferNegotiationView_Serialize[],
 	offers: TransferOfferView[],
 	scouting: ScoutAssignmentView[],
@@ -3759,6 +4005,11 @@ export type TransferNegotiationView_Deserialize = {
 	counterYears?: number | null,
 	counterRole?: string | null,
 	counterRoleLabel?: string | null,
+	sellOnPct: number,
+	releaseClause?: number | null,
+	counterSellOnPct?: number | null,
+	counterReleaseClause?: number | null,
+	preContract: boolean,
 	message: string,
 };
 
@@ -3782,6 +4033,11 @@ export type TransferNegotiationView_Serialize = {
 	counterYears: number | null,
 	counterRole: string | null,
 	counterRoleLabel: string | null,
+	sellOnPct: number,
+	releaseClause: number | null,
+	counterSellOnPct: number | null,
+	counterReleaseClause: number | null,
+	preContract: boolean,
 	message: string,
 };
 

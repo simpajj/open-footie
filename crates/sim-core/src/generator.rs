@@ -423,6 +423,8 @@ fn build_player(draft: PlayerDraft, rng: &mut SplitMix64) -> Player {
         archetype,
         squad_tier: SquadTier::Senior,
         traits: Vec::new(),
+        release_clause: None,
+        sell_on_clause: None,
     }
 }
 
@@ -838,6 +840,8 @@ fn seed_world_support_with_legacy_names(
                 archetype,
                 squad_tier: SquadTier::Academy,
                 traits: Vec::new(),
+                release_clause: None,
+                sell_on_clause: None,
             });
             if let Some(player) = world.players.last_mut() {
                 player.traits = crate::personality::seed_player_traits(player, world_seed);
@@ -1086,6 +1090,8 @@ pub(crate) fn generate_youth_intake_with_legacy(
             archetype,
             squad_tier: SquadTier::Academy,
             traits: Vec::new(),
+            release_clause: None,
+            sell_on_clause: None,
         });
         if let Some(player) = world.players.last_mut() {
             player.traits = crate::personality::seed_player_traits(player, world_seed);
@@ -1274,6 +1280,8 @@ pub(crate) fn generate_emergency_player(
         archetype: PlayerArchetype::AcademyGraduate,
         squad_tier: SquadTier::Senior,
         traits: Vec::new(),
+        release_clause: None,
+        sell_on_clause: None,
     });
     if let Some(player) = world.players.last_mut() {
         player.traits = crate::personality::seed_player_traits(player, world_seed);

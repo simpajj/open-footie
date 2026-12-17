@@ -41,7 +41,8 @@ use crate::state::{AdvanceControl, AppState, LiveMatchState};
 use crate::stats_dto::{self, LeagueClubStatRowView, LeaguePlayerStatRowView};
 use crate::status::{build_status, AppStatus};
 use crate::transfer_dto::{
-    self, ScoutRequest, ScoutingAssignmentRequest, TransferBidRequest, TransferListRequest,
+    self, BosmanApproachRequest, LoanOfferRequest, LoanOfferResponse, LoanOptionRequest,
+    ScoutRequest, ScoutingAssignmentRequest, TransferBidRequest, TransferListRequest,
     TransferMarketView, TransferOfferResponse,
 };
 use crate::world_pack_dto::{
@@ -859,12 +860,14 @@ pub fn submit_transfer_bid(
     let role = transfer_dto::parse_role(&request.role)?;
     state
         .game
-        .submit_transfer_bid(
+        .submit_transfer_bid_with_options(
             request.player_id,
             request.fee,
             request.wage,
             request.contract_years,
             role,
+            request.sell_on_pct,
+            request.release_clause,
         )
         .map_err(|error| error.to_string())?;
     Ok(transfer_dto::market_view(&state.game))
@@ -944,6 +947,117 @@ pub fn set_transfer_listed(
     state
         .game
         .set_transfer_listed(request.player_id, request.listed)
+        .map_err(|error| error.to_string())?;
+    Ok(transfer_dto::market_view(&state.game))
+}
+
+/// List or unlist one of the user's players for loan.
+#[tauri::command]
+pub fn set_loan_listed(
+    state: State<'_, Mutex<AppState>>,
+    request: TransferListRequest,
+) -> Result<TransferMarketView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state
+        .game
+        .set_loan_listed(request.player_id, request.listed)
+        .map_err(|error| error.to_string())?;
+    Ok(transfer_dto::market_view(&state.game))
+}
+
+/// Offer to take an AI player on loan.
+#[tauri::command]
+pub fn submit_loan_offer(
+    state: State<'_, Mutex<AppState>>,
+    request: LoanOfferRequest,
+) -> Result<TransferMarketView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    let role = transfer_dto::parse_role(&request.role)?;
+    state
+        .game
+        .submit_loan_offer(
+            request.player_id,
+            request.wage_share_pct,
+            request.optional_buy_fee,
+            request.can_recall,
+            role,
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(transfer_dto::market_view(&state.game))
+}
+
+/// Accept or reject an incoming AI loan offer for a managed player.
+#[tauri::command]
+pub fn respond_loan_offer(
+    state: State<'_, Mutex<AppState>>,
+    request: LoanOfferResponse,
+) -> Result<TransferMarketView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state
+        .game
+        .respond_to_loan_offer(request.offer_id, request.accept)
+        .map_err(|error| error.to_string())?;
+    Ok(transfer_dto::market_view(&state.game))
+}
+
+/// Trigger or decline an optional buy on a managed incoming loan.
+#[tauri::command]
+pub fn resolve_loan_option(
+    state: State<'_, Mutex<AppState>>,
+    request: LoanOptionRequest,
+) -> Result<TransferMarketView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state
+        .game
+        .resolve_loan_option(request.player_id, request.trigger)
+        .map_err(|error| error.to_string())?;
+    Ok(transfer_dto::market_view(&state.game))
+}
+
+/// Recall a loaned-out player when the loan includes a recall clause.
+#[tauri::command]
+pub fn recall_loan(
+    state: State<'_, Mutex<AppState>>,
+    player_id: u32,
+) -> Result<TransferMarketView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state
+        .game
+        .recall_loan(player_id)
+        .map_err(|error| error.to_string())?;
+    Ok(transfer_dto::market_view(&state.game))
+}
+
+/// Approach a player inside the final six months of his contract with a
+/// Bosman pre-contract.
+#[tauri::command]
+pub fn submit_bosman_approach(
+    state: State<'_, Mutex<AppState>>,
+    request: BosmanApproachRequest,
+) -> Result<TransferMarketView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    let role = transfer_dto::parse_role(&request.role)?;
+    state
+        .game
+        .submit_pre_contract_offer(
+            request.player_id,
+            request.wage,
+            request.contract_years,
+            role,
+            request.release_clause,
+        )
         .map_err(|error| error.to_string())?;
     Ok(transfer_dto::market_view(&state.game))
 }
