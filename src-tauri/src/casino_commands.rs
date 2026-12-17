@@ -550,6 +550,9 @@ mod tests {
         assert_eq!(view.phase, "pre_match");
         assert!(view.opponent.is_some());
         assert!(view.perks.iter().any(|perk| perk.id == "rocket_boots"));
+        let run_json = serde_json::to_string(&view).expect("run view serializes");
+        assert!(run_json.contains("\"phase\":\"pre_match\""));
+        assert!(run_json.contains("\"archetypeIcon\""));
 
         let setup = run.match_setup().expect("match setup");
         let live_setup = live_setup_for_casino(&setup);
@@ -563,5 +566,7 @@ mod tests {
         assert!(live_view.casino.is_some());
         assert_eq!(live_view.max_substitutions, 5);
         assert!(live_view.fixture_id >= 900_000);
+        let live_json = serde_json::to_string(&live_view).expect("live view serializes");
+        assert!(live_json.contains("\"casino\":{"));
     }
 }
