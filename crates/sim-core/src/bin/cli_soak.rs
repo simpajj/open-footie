@@ -438,6 +438,7 @@ fn run_multi_season(seed: u64, seasons: u8) -> Result<(), String> {
     }
 
     print_phase7_checks(summaries, &game.economy_reports);
+    print_nation_dynamics(&game, summaries);
 
     println!();
     println!("LIVING WORLD — WORLD EVENTS & AI MANAGER MOVEMENT");
@@ -530,6 +531,80 @@ fn run_multi_season(seed: u64, seasons: u8) -> Result<(), String> {
     println!("  elapsed       {:.1} ms", elapsed.as_secs_f64() * 1_000.0);
     println!("soak: OK");
     Ok(())
+}
+
+fn print_nation_dynamics(game: &Game, summaries: &[SeasonSummary]) {
+    let Some(first_summary) = summaries.first() else {
+        return;
+    };
+    let Some(last_summary) = summaries.last() else {
+        return;
+    };
+    let first_season = first_summary.season_start_year;
+    let last_season = last_summary.season_start_year;
+    println!();
+    println!("DYNAMIC WORLD — NATION COEFFICIENTS & ECONOMIC WEATHER");
+    for (label, season) in [("Season 1", first_season), ("Season 10", last_season)] {
+        let mut snapshots: Vec<&sim_core::NationDynamicsSnapshot> = game
+            .nation_dynamics_history
+            .iter()
+            .filter(|snapshot| snapshot.season == season)
+            .collect();
+        if snapshots.is_empty() {
+            continue;
+        }
+        snapshots.sort_by_key(|snapshot| snapshot.rank);
+        println!("  {label} ({})", sim_core::Season::new(season).label());
+        for snapshot in snapshots {
+            let nation = game.world.nation(snapshot.nation_id);
+            let name = nation.map_or_else(
+                || format!("Nation {}", snapshot.nation_id),
+                |nation| nation.name.clone(),
+            );
+            let baseline_rep = game
+                .nation_dynamics
+                .get(&snapshot.nation_id)
+                .map_or(snapshot.reputation, |state| state.baseline_reputation);
+            let baseline_regen = game
+                .nation_dynamics
+                .get(&snapshot.nation_id)
+                .map_or(snapshot.regen_quality, |state| state.baseline_regen_quality);
+            let trend = if snapshot.rank < snapshot.previous_rank {
+                "↑"
+            } else if snapshot.rank > snapshot.previous_rank {
+                "↓"
+            } else {
+                "→"
+            };
+            println!(
+                "    #{} {:<8} {trend} 5-yr pts {:>5.1} · rep {}/20 ({:+}) · regen {}/20 ({:+}) · broadcast {:.3}x",
+                snapshot.rank,
+                name,
+                snapshot.five_year_points,
+                snapshot.reputation,
+                snapshot.reputation as i8 - baseline_rep as i8,
+                snapshot.regen_quality,
+                snapshot.regen_quality as i8 - baseline_regen as i8,
+                snapshot.broadcast_multiplier_bp as f64 / 10_000.0,
+            );
+        }
+    }
+    let weather: Vec<String> = game
+        .economic_weather_history()
+        .iter()
+        .map(|record| {
+            let scope = record
+                .nation_id
+                .and_then(|id| game.world.nation(id))
+                .map_or_else(|| "global".to_string(), |nation| nation.name.clone());
+            format!("{} {} ({})", record.season, record.kind.label(), scope)
+        })
+        .collect();
+    if weather.is_empty() {
+        println!("  Economic weather cycles  none");
+    } else {
+        println!("  Economic weather cycles  {}", weather.join(" · "));
+    }
 }
 
 fn print_phase7_checks(summaries: &[SeasonSummary], reports: &[SeasonEconomyReport]) {

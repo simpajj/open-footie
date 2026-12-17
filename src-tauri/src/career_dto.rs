@@ -935,6 +935,8 @@ pub struct CupsView {
     pub season_label: String,
     pub domestic: Vec<DomesticCupView>,
     pub continental: Option<ContinentalCupView>,
+    pub nation_coefficients: Vec<crate::dynamism_dto::NationCoefficientRowView>,
+    pub active_economic_weather: Option<crate::dynamism_dto::EconomicWeatherView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -1062,6 +1064,8 @@ pub struct ClubView {
     pub badge_text: Option<String>,
     pub is_user_club: bool,
     pub identity: ClubIdentitySummaryView,
+    pub charter: Option<crate::dynamism_dto::ClubCharterView>,
+    pub chapter_readout: Option<String>,
     pub manager: Option<crate::living_dto::ManagerBriefView>,
     pub records: ClubRecordsView,
     pub rivals: Vec<ClubRivalView>,
@@ -2327,6 +2331,10 @@ pub fn club_view(game: &Game, club_id: u32) -> Result<ClubView, String> {
         badge_text: club.badge_text.clone(),
         is_user_club: club.id == game.user_club_id,
         identity: identity_dto::club_identity_summary(game, club_id),
+        charter: crate::dynamism_dto::club_charter_view(club),
+        chapter_readout: (club.id == game.user_club_id)
+            .then(|| game.chapter_readout())
+            .flatten(),
         manager: game
             .ai_manager_for_club(club_id)
             .map(|manager| crate::living_dto::manager_brief_view(game, manager)),
@@ -2467,6 +2475,8 @@ pub fn cups_view(game: &Game) -> CupsView {
         season_label: game.season_label(),
         domestic,
         continental,
+        nation_coefficients: crate::dynamism_dto::nation_coefficient_rows(game),
+        active_economic_weather: crate::dynamism_dto::active_economic_weather(game),
     }
 }
 

@@ -91,6 +91,13 @@ export function SeasonWrappedCard({
         </div>
       </div>
 
+      {summary.chapterReadout ? (
+        <div className="flex flex-wrap items-center gap-2 border border-amber-400/25 bg-amber-400/[0.05] px-3 py-1.5 text-[12px] text-amber-200">
+          <span className="font-semibold uppercase tracking-[0.12em] text-amber-300">Board chapter</span>
+          <span>{summary.chapterReadout.replace(/^Board Chapter · /, "")}</span>
+        </div>
+      ) : null}
+
       <div className={cn("grid gap-2", compact ? "grid-cols-2 md:grid-cols-4" : "grid-cols-2 md:grid-cols-4")}>
         <Stat
           label="League finish"
@@ -282,7 +289,8 @@ export function SeasonWrappedCard({
               <div>
                 <p className="text-[15px] font-semibold text-paper">{summary.boardVerdict}</p>
                 <p className="mt-0.5 text-[12px] text-muted">
-                  Manager reputation {summary.managerReputation}/20
+                  Board confidence {summary.boardConfidence}/100 · Manager reputation{" "}
+                  {summary.managerReputation}/20
                 </p>
               </div>
               <span className={cn("text-[18px] font-semibold tabnum", deltaTone)}>

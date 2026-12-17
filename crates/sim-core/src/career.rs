@@ -16,6 +16,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::attributes::{AttributeDeltas, Attributes, PlayerArchetype, PositionGroup};
+use crate::board_chapter::{BoardChapter, BoardChapterKind, BoardChapterRecord, BoardConfidence};
 use crate::club_memory::{
     detect_player_milestones, ensure_world_rivalries, match_stakes, ClubRecordChange, ClubRecords,
     PlayerClubTotal, PlayerMilestone, PlayerMilestoneKind,
@@ -73,6 +74,9 @@ use crate::storyline::{FormerClubPlayer, JobOffer, RetiredPlayerSnapshot};
 use crate::synergy::{record_pair_starts, PairKey};
 use crate::visual::{derive_club_visual_identity, ClubVisualIdentity};
 use crate::world::RivalryKind;
+use crate::world_dynamics::{
+    NationCoefficientHistory, NationDynamicsSnapshot, NationDynamicsState,
+};
 use crate::world_events::WorldEventRecord;
 use crate::{
     Club, ClubId, Fixture, FixtureId, GameDate, LeagueId, MatchResult, Player, PlayerId, Season,
@@ -138,6 +142,10 @@ fn default_next_job_offer_id() -> u64 {
 
 fn default_manager_reputation() -> u8 {
     10
+}
+
+fn default_board_confidence() -> BoardConfidence {
+    BoardConfidence::default()
 }
 
 /// Errors raised by the career loop.
@@ -749,6 +757,37 @@ pub struct Game {
     /// Highlights of club records broken during the current season.
     #[serde(default)]
     pub season_record_breaks: Vec<String>,
+    /// Active three-year board chapter, if the manager has chosen one.
+    #[serde(default)]
+    pub active_chapter: Option<BoardChapter>,
+    /// Completed or expired board chapters, oldest first.
+    #[serde(default)]
+    pub completed_chapters: Vec<BoardChapterRecord>,
+    /// Context-appropriate chapter choices awaiting the manager's pick.
+    #[serde(default)]
+    pub pending_board_chapters: Vec<BoardChapterKind>,
+    /// Persistent board confidence fed by season reviews and chapter progress.
+    #[serde(default = "default_board_confidence")]
+    pub board_confidence: BoardConfidence,
+    /// Unlocked discount on the user's next Stadium expansion (percent).
+    #[serde(default)]
+    pub pending_stadium_discount_pct: u8,
+    /// Permanent commercial income bonus unlocked by IdentityPivot chapters.
+    #[serde(default)]
+    pub chapter_commercial_bonus_pct: u8,
+    /// Season the save began under this manager, used to trigger the Season 2
+    /// chapter offer for both new and veteran saves.
+    #[serde(default)]
+    pub initial_season_start_year: u16,
+    /// Rolling Continental Cup coefficient history by season and nation.
+    #[serde(default)]
+    pub nation_coefficients: Vec<NationCoefficientHistory>,
+    /// Persistent nation reputation, regen, and broadcast dynamic state.
+    #[serde(default)]
+    pub nation_dynamics: BTreeMap<u32, NationDynamicsState>,
+    /// Per-season snapshots of the dynamic nation state for UI and reports.
+    #[serde(default)]
+    pub nation_dynamics_history: Vec<NationDynamicsSnapshot>,
     /// Replay-only legacy names kept so the original RNG stream stays stable
     /// across rollovers. Not shown anywhere in the UI.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -958,6 +997,16 @@ impl Game {
             board_expectation_boost: BTreeMap::new(),
             fire_sale_listings: BTreeMap::new(),
             season_record_breaks: Vec::new(),
+            active_chapter: None,
+            completed_chapters: Vec::new(),
+            pending_board_chapters: Vec::new(),
+            board_confidence: BoardConfidence::default(),
+            pending_stadium_discount_pct: 0,
+            chapter_commercial_bonus_pct: 0,
+            initial_season_start_year: season_start_year,
+            nation_coefficients: Vec::new(),
+            nation_dynamics: BTreeMap::new(),
+            nation_dynamics_history: Vec::new(),
             legacy_player_names,
             rng: SplitMix64::new(seed ^ 0xC0DE_CAFE_1234_5678),
         };
@@ -969,6 +1018,7 @@ impl Game {
         game.ensure_attribute_baselines();
         game.ensure_club_memory();
         game.ensure_storyline_data();
+        game.ensure_nation_dynamics();
         game.initialize_finance_and_cups();
         game.finance.ledger_tracking_initialized = true;
         if game.finance.sponsor_offers.is_some() {
@@ -1196,6 +1246,13 @@ impl Game {
         &mut self,
         policy: crate::finance::TicketPricingPolicy,
     ) -> Result<(), CareerError> {
+        if policy == crate::finance::TicketPricingPolicy::Premium
+            && self.user_club().charter == Some(crate::charter::ClubCharter::FanOwned)
+        {
+            return Err(CareerError::InvalidState(
+                "Fan Owned clubs are locked to Low or Standard ticket pricing".to_string(),
+            ));
+        }
         self.finance.ticket_pricing = policy;
         Ok(())
     }
@@ -1375,6 +1432,17 @@ impl Game {
         ensure_world_rivalries(&mut self.world);
         self.ensure_club_memory();
         self.initialize_finance_and_cups();
+        self.ensure_nation_dynamics();
+        if self.initial_season_start_year == 0 {
+            self.initial_season_start_year = self.season_start_year;
+        }
+        self.board_confidence.score = self.board_confidence.score.clamp(0, 100);
+        self.pending_stadium_discount_pct = self.pending_stadium_discount_pct.min(25);
+        self.chapter_commercial_bonus_pct = self.chapter_commercial_bonus_pct.min(25);
+        self.nation_coefficients
+            .retain(|record| self.world.nation(record.nation_id).is_some());
+        self.nation_dynamics
+            .retain(|nation_id, _| self.world.nation(*nation_id).is_some());
         crate::finance::backfill_legacy_ledgers(self);
         let max_report_id = self
             .scouting_reports
@@ -1426,8 +1494,16 @@ impl Game {
             self.ai_managers.iter().map(|manager| manager.id).collect();
         self.manager_h2h
             .retain(|manager_id, _| manager_ids.contains(manager_id));
-        self.world_event_history
-            .retain(|record| self.world.club(record.club_id).is_some());
+        self.world_event_history.retain(|record| {
+            if record.kind.is_economic_weather() {
+                record.club_id == 0
+                    && record
+                        .nation_id
+                        .is_none_or(|nation_id| self.world.nation(nation_id).is_some())
+            } else {
+                self.world.club(record.club_id).is_some()
+            }
+        });
         self.fire_sale_listings.retain(|player_id, discount| {
             self.world
                 .player(*player_id)
@@ -2519,8 +2595,10 @@ impl Game {
                 track.label()
             )));
         }
-        let (target_level, added_seats, cost, days) =
+        let preview =
             facility_upgrade_preview(&facilities, club.reputation, club.stadium.capacity, track);
+        let (target_level, added_seats, cost, days) =
+            crate::board_chapter::discounted_stadium_preview(self, club_id, track, preview);
         if cost <= 0 {
             return Err(CareerError::InvalidState(format!(
                 "{} cannot be upgraded further",
@@ -2547,6 +2625,12 @@ impl Game {
         }
         let ledger = self.ledger_entry(club_id);
         ledger.facility_investment = ledger.facility_investment.saturating_add(cost);
+        if track == FacilityTrack::Stadium
+            && club_id == self.user_club_id
+            && self.pending_stadium_discount_pct > 0
+        {
+            self.pending_stadium_discount_pct = 0;
+        }
         facilities.projects.push(project.clone());
         if let Some(stored) = self
             .world
@@ -3300,6 +3384,12 @@ impl Game {
             self.world.club(borrowing_club_id),
             self.world.player(player_id),
         ) {
+            if !crate::charter::signing_nationality_allowed(borrower, player.nation_id) {
+                return Err(CareerError::InvalidState(format!(
+                    "{}'s Domestic Only charter blocks that loan",
+                    borrower.name
+                )));
+            }
             if borrower.balance < 0 {
                 return Err(CareerError::InvalidState(
                     "the borrowing club cannot afford to take on wages".to_string(),
@@ -5552,6 +5642,31 @@ impl Game {
         let ratings = rate_match(&played.report, &played.home_team, &played.away_team);
         self.track_retraining_minutes(&played, &ratings);
         self.record_match_identity(&played, &ratings);
+        let chapter_league_match = crate::board_chapter::is_league_match_for_chapter(
+            fixture_snapshot.competition,
+            fixture_snapshot.home_club_id,
+            fixture_snapshot.away_club_id,
+            self.user_club_id,
+        );
+        let chapter_youth_starters = if chapter_league_match {
+            let user_team = if fixture_snapshot.home_club_id == self.user_club_id {
+                &played.home_team
+            } else {
+                &played.away_team
+            };
+            user_team
+                .starters
+                .iter()
+                .filter(|player_id| {
+                    self.world.player(**player_id).is_some_and(|player| {
+                        player.age <= 21 || player.squad_tier == SquadTier::Academy
+                    })
+                })
+                .count()
+        } else {
+            0
+        };
+        self.record_chapter_youth_match(chapter_league_match, chapter_youth_starters);
         let (home_alignment, away_alignment) = self
             .match_identity_pulses
             .get(&played.fixture_id)
@@ -5666,13 +5781,16 @@ impl Game {
             .find(|fixture| fixture.id == played.fixture_id)
             .map(|fixture| fixture.date)
             .unwrap_or(self.date);
-        for (club_id, scored, conceded) in [
-            (played.home_club_id, home_goals, away_goals),
-            (played.away_club_id, away_goals, home_goals),
+        for (club_id, scored, conceded, is_home) in [
+            (played.home_club_id, home_goals, away_goals, true),
+            (played.away_club_id, away_goals, home_goals, false),
         ] {
             if scored >= conceded {
                 continue;
             }
+            let morale_charter_multiplier = self.world.club(club_id).map_or(1.0, |club| {
+                crate::charter::home_morale_dip_multiplier(club, is_home)
+            });
             let previous_streak =
                 self.previous_loss_streak(club_id, played.fixture_id, fixture_date);
             if previous_streak < 2 {
@@ -5704,7 +5822,8 @@ impl Game {
                 if player.morale <= 5 {
                     continue;
                 }
-                let mut multiplier = defeat_morale_dip_multiplier(player, leader_leadership);
+                let mut multiplier = defeat_morale_dip_multiplier(player, leader_leadership)
+                    * morale_charter_multiplier;
                 if cult_hero_active {
                     multiplier *= 0.85;
                 }
@@ -6542,7 +6661,7 @@ impl Game {
         high_potential || seller_prestige > buyer_prestige + 2
     }
 
-    fn evaluate_transfer_request(
+    pub(crate) fn evaluate_transfer_request(
         &self,
         negotiation: &TransferNegotiation,
         player: &Player,
@@ -6551,6 +6670,15 @@ impl Game {
         let mut needs_counter = false;
         let mut reason = String::new();
 
+        if !crate::charter::signing_nationality_allowed(self.user_club(), player.nation_id) {
+            return TransferVerdict::Reject(format!(
+                "{}'s Domestic Only charter restricts signings to {} players.",
+                self.user_club().name,
+                self.world
+                    .nation(player.nation_id)
+                    .map_or_else(|| "domestic".to_string(), |nation| nation.name.clone())
+            ));
+        }
         if negotiation.pre_contract {
             let Some(from_club_id) = negotiation.from_club_id else {
                 return TransferVerdict::Reject("A pre-contract needs a current club.".to_string());
@@ -6594,11 +6722,15 @@ impl Game {
                     .filter(|ability| *ability >= player.hidden.current_ability)
                     .count()
                     <= 3;
+                let academy_u23_sale = seller.charter
+                    == Some(crate::charter::ClubCharter::AcademyFactory)
+                    && player.age <= 23;
                 let willing = listed
                     || (shape.size >= 19
                         && group_count > minimum
                         && (!top_three
-                            || player.hidden.current_ability < shape.average_ability as u8));
+                            || player.hidden.current_ability < shape.average_ability as u8))
+                    || (academy_u23_sale && shape.size >= 17 && group_count > minimum);
                 if !willing || group_count <= minimum && shape.size <= 17 {
                     return TransferVerdict::Reject(format!(
                         "{} have no interest in selling {}.",
@@ -6622,6 +6754,9 @@ impl Game {
                 } else {
                     0.96
                 };
+                if academy_u23_sale && fire_sale_discount.is_none() {
+                    threshold = threshold.max(crate::charter::ACADEMY_FACTORY_SALE_THRESHOLD);
+                }
                 if let Some(discount) = deadline_discount {
                     threshold *= 1.0 - f64::from(discount) / 100.0;
                 }
@@ -7053,6 +7188,7 @@ impl Game {
             self.user_lineup.clear();
         }
         self.transfer_history.push(record.clone());
+        self.refresh_chapter_transfer_profit();
         self.record_player_transfer_stint(player_id, to_club_id, fee);
         if let Some(from_club_id) = from_club_id {
             self.record_former_player_departure(
@@ -7667,7 +7803,9 @@ impl Game {
         // for payroll. Free agents (fee 0) remain available when budget is zero.
         let wage_reserve = i64::from(shape.wage_bill) * 13;
         let available_cash = club.balance.saturating_sub(wage_reserve).max(0);
-        let budget = ((club.balance.max(0) as f64 * 0.45) as i64).min(available_cash);
+        let budget = (((club.balance.max(0) as f64 * 0.45)
+            * self.ai_transfer_budget_multiplier(&club)) as i64)
+            .min(available_cash);
         // Clubs in debt stop signing. Allowing free-agent churn while negative
         // turns a short cash dip into a wage spiral.
         if club.balance <= 0 {
@@ -7722,6 +7860,9 @@ impl Game {
             }
             let group = player.position.group();
             if !wanted.contains(&group) {
+                continue;
+            }
+            if !crate::charter::signing_nationality_allowed(&club, player.nation_id) {
                 continue;
             }
             if shape.count_for_group(group) >= SquadShape::maximum_for_group(group) {
@@ -7798,8 +7939,17 @@ impl Game {
                             crate::PositionGroup::Attack => 1,
                         };
                         let release_clause = player.release_clause.filter(|clause| *clause > 0);
+                        let seller_charter = target_club_id
+                            .and_then(|seller_id| self.world.club(seller_id))
+                            .and_then(|seller| seller.charter);
+                        let academy_u23_sale = seller_charter
+                            == Some(crate::charter::ClubCharter::AcademyFactory)
+                            && player.age <= 23;
                         let willing = shape.is_some_and(|shape| {
-                            shape.size >= 19 && shape.count_for_group(group) > sale_floor
+                            (shape.size >= 19 && shape.count_for_group(group) > sale_floor)
+                                || (academy_u23_sale
+                                    && shape.size >= 17
+                                    && shape.count_for_group(group) > sale_floor)
                         }) || release_clause.is_some_and(|clause| clause <= budget);
                         if !willing {
                             continue;
@@ -7809,7 +7959,7 @@ impl Game {
                                 && player.age <= 27
                                 && player.hidden.current_ability >= 125
                         });
-                        let factor = if let Some(discount) = fire_sale_discount {
+                        let mut factor = if let Some(discount) = fire_sale_discount {
                             f64::from(discount) / 100.0
                         } else if upward_elite {
                             1.10 + f64::from(
@@ -7820,6 +7970,9 @@ impl Game {
                                 (player.id.wrapping_mul(37) + u32::from(self.date.day())) % 29,
                             ) / 100.0
                         };
+                        if academy_u23_sale && fire_sale_discount.is_none() {
+                            factor = factor.max(crate::charter::ACADEMY_FACTORY_SALE_THRESHOLD);
+                        }
                         let fee = round_fee(value as f64 * factor);
                         if fee > budget {
                             continue;
@@ -8219,6 +8372,9 @@ impl Game {
                 let Some(borrower_club) = self.world.club(borrower_id).cloned() else {
                     continue;
                 };
+                if !crate::charter::signing_nationality_allowed(&borrower_club, player.nation_id) {
+                    continue;
+                }
                 let borrower_tier = self
                     .world
                     .league(borrower_club.league_id)
@@ -8354,6 +8510,9 @@ impl Game {
             let Some(borrower_club) = self.world.club(borrower_id).cloned() else {
                 continue;
             };
+            if !crate::charter::signing_nationality_allowed(&borrower_club, player.nation_id) {
+                continue;
+            }
             let shape = SquadShape::from_world(&self.world, borrower_id);
             if shape.size >= 25
                 || shape.count_for_group(group) >= SquadShape::maximum_for_group(group)
@@ -8533,6 +8692,9 @@ impl Game {
                 let Some(player) = self.world.player(*player_id) else {
                     continue;
                 };
+                if !crate::charter::signing_nationality_allowed(&club, player.nation_id) {
+                    continue;
+                }
                 let group = player.position.group();
                 if shape
                     .count_for_group(group)
@@ -8828,7 +8990,15 @@ impl Game {
             .map(|club| {
                 let baseline = crate::finance::annual_commercial_baseline(&self.world, club);
                 let contract = crate::finance::effective_sponsor_contract(self, club);
-                let commercial = baseline.saturating_add(contract.base_seasonal) / 52;
+                let chapter_bonus = if club.id == self.user_club_id {
+                    1.0 + f64::from(self.chapter_commercial_bonus_pct) / 100.0
+                } else {
+                    1.0
+                };
+                let commercial = ((baseline.saturating_add(contract.base_seasonal) as f64
+                    * chapter_bonus)
+                    .round() as i64)
+                    / 52;
                 let operations = crate::finance::annual_operations(club) / 52;
                 (club.id, (commercial, operations))
             })
@@ -10388,13 +10558,43 @@ impl Game {
                 *count = count.saturating_add(1);
             }
         }
+        let mut chapter_outcome = crate::board_chapter::ChapterOutcome::default();
         if summary.matches > 0 {
             self.add_season_review(&summary, report);
             self.add_season_awards(&summary.awards, report);
             self.archive_season_identity(&summary, report);
             self.record_season_rollover_records(&summary.season_label, report);
+            chapter_outcome = self.evaluate_board_chapter_at_rollover(&summary, report);
             let wrapped = self.build_season_wrapped_summary(&summary);
             self.season_wrapped_summaries.push(wrapped);
+        }
+        if chapter_outcome.completed {
+            if let Some(record) = self.completed_chapters.last().cloned() {
+                self.apply_board_chapter_completion_reward(record.kind, &record, report);
+                let readout = self.chapter_readout();
+                if let Some(wrapped) = self.season_wrapped_summaries.last_mut() {
+                    wrapped.manager_reputation = self.manager_reputation;
+                    wrapped.board_confidence = self.board_confidence.score;
+                    wrapped.chapter_readout = readout;
+                }
+            }
+        } else if chapter_outcome.finished {
+            if let Some(record) = self.completed_chapters.last().cloned() {
+                let club_name = self.user_club().name.clone();
+                self.push_inbox(
+                    report,
+                    InboxKind::BoardUpdate,
+                    format!("Chapter review — {}", record.title),
+                    vec![
+                        format!("Target missed: {}.", record.target_summary),
+                        format!(
+                            "Progress finished at {}%. The board has reset the chapter menu.",
+                            record.progress_pct
+                        ),
+                    ],
+                    vec![InboxEntity::club(self.user_club_id, club_name)],
+                );
+            }
         }
         let old_tables = self.tables.clone();
         let relegated_clubs = crate::managers::relegated_clubs_from_tables(self, &old_tables);
@@ -10408,6 +10608,7 @@ impl Game {
         // then the economy snapshot records post-revenue balances. That is the
         // number a club actually carries into the summer.
         self.pay_season_revenue(report);
+        self.update_nation_coefficients_and_dynamics(old_season);
         // AI boards spend part of their summer surplus before the economy
         // snapshot, so the soak sees the cash sink rather than a paper reserve.
         self.run_ai_facility_investment();
@@ -10427,7 +10628,9 @@ impl Game {
                     .map(|league| (club.id, league.tier))
             })
             .collect();
+        let user_tier_before_promotion = self.user_league().tier;
         self.apply_promotion_relegation(report);
+        let promoted_this_rollover = self.user_league().tier < user_tier_before_promotion;
         if season_had_matches {
             self.run_tactical_contagion(&old_tables, old_season, report);
             self.drift_club_fanbases(&old_tiers);
@@ -10457,10 +10660,23 @@ impl Game {
                         crate::operations::default_club_facilities(club.id, club.reputation)
                     });
                 let head = self.world.staff_rating(club.id, StaffRole::HeadOfYouth);
-                (
-                    club.id,
-                    youth_development_factor(facilities.youth_level, head),
-                )
+                let effective_youth =
+                    crate::charter::effective_youth_level(club, facilities.youth_level);
+                let nation_regen = self
+                    .world
+                    .nation(club.nation_id)
+                    .map_or(10, |nation| nation.regen_quality.max(1));
+                let baseline_regen = self
+                    .nation_dynamics
+                    .get(&club.nation_id)
+                    .map_or(nation_regen, |state| state.baseline_regen_quality.max(1));
+                let quality = youth_development_factor(effective_youth, head)
+                    * crate::charter::youth_intake_quality_multiplier(club)
+                    * crate::world_dynamics::nation_regen_quality_multiplier(
+                        nation_regen,
+                        baseline_regen,
+                    );
+                (club.id, quality)
             })
             .collect();
         let intake_target = self
@@ -10540,8 +10756,16 @@ impl Game {
             &relegated_clubs,
             report,
         );
+        let _ = self.maybe_trigger_economic_weather(report);
         self.generate_summer_job_offers(old_season, report);
         self.ensure_attribute_baselines();
+        let season_two = self.season_start_year == self.initial_season_start_year.saturating_add(1);
+        if (chapter_outcome.finished || promoted_this_rollover || season_two)
+            && self.active_chapter.is_none()
+            && self.pending_board_chapters.is_empty()
+        {
+            self.offer_board_chapters(report, false);
+        }
         report.season_changed = true;
         Ok(())
     }
@@ -11370,7 +11594,7 @@ impl Game {
 
     fn pay_season_revenue(&mut self, report: &mut DayReport) {
         use crate::finance::{
-            annual_broadcast, effective_sponsor_contract, league_position_prize, SponsorBonusResult,
+            effective_sponsor_contract, league_position_prize, SponsorBonusResult,
         };
         let mut prizes: HashMap<ClubId, i64> = HashMap::new();
         let mut tiers: HashMap<ClubId, u8> = HashMap::new();
@@ -11458,7 +11682,7 @@ impl Game {
         let mut awards: Vec<(ClubId, i64, i64, SponsorBonusResult)> = Vec::new();
         for club in &self.world.clubs {
             let tier = tiers.get(&club.id).copied().unwrap_or(2);
-            let broadcast = annual_broadcast(club, tier);
+            let broadcast = self.effective_annual_broadcast(club, tier);
             let prize = prizes.get(&club.id).copied().unwrap_or(0);
             let bonus = sponsor_bonuses.get(&club.id).copied().unwrap_or_default();
             awards.push((club.id, broadcast, prize, bonus));
@@ -11729,6 +11953,21 @@ impl Game {
                 )
             })
             .collect();
+        let u21_charter_multipliers: HashMap<ClubId, f64> = self
+            .world
+            .clubs
+            .iter()
+            .map(|club| {
+                (
+                    club.id,
+                    if club.charter == Some(crate::charter::ClubCharter::AcademyFactory) {
+                        crate::charter::ACADEMY_FACTORY_U21_DEVELOPMENT_MULTIPLIER
+                    } else {
+                        1.0
+                    },
+                )
+            })
+            .collect();
         for player in &mut self.world.players {
             let is_academy = player.squad_tier == SquadTier::Academy;
             let support = player
@@ -11736,13 +11975,21 @@ impl Game {
                 .and_then(|club_id| support.get(&club_id).cloned())
                 .unwrap_or_else(|| (crate::operations::default_club_facilities(0, 10), 0, 0, 0));
             let goalkeeper = player.position == crate::Position::Goalkeeper;
-            let development_factor = if is_academy {
+            let mut development_factor = if is_academy {
                 youth_development_factor(support.0.youth_level, support.3)
             } else if goalkeeper {
                 goalkeeper_development_factor(support.0.training_level, support.2)
             } else {
                 outfield_development_factor(support.0.training_level, support.1)
             };
+            if player.age <= 21 {
+                if let Some(multiplier) = player
+                    .club_id
+                    .and_then(|club_id| u21_charter_multipliers.get(&club_id).copied())
+                {
+                    development_factor *= multiplier;
+                }
+            }
             let potential = player.hidden.potential;
             let current = player.hidden.current_ability;
             if player.age >= 31 {
@@ -12216,7 +12463,7 @@ impl Game {
         }
     }
 
-    fn ensure_roster_minimums(&mut self) {
+    pub(crate) fn ensure_roster_minimums(&mut self) {
         let mut needed: Vec<(ClubId, crate::Position)> = Vec::new();
         for club in &self.world.clubs {
             let shape = SquadShape::from_world(&self.world, club.id);
@@ -12254,6 +12501,32 @@ impl Game {
         }
         let season = self.season_start_year;
         for (club_id, position) in needed {
+            let mut promoted = false;
+            if self
+                .world
+                .club(club_id)
+                .is_some_and(|club| club.charter == Some(crate::charter::ClubCharter::DomesticOnly))
+            {
+                let candidate = self
+                    .world
+                    .academy_players_of_club(club_id)
+                    .filter(|player| {
+                        player.nation_id
+                            == self.world.club(club_id).map_or(0, |club| club.nation_id)
+                            && (player.position == position
+                                || player.position.group() == position.group())
+                    })
+                    .map(|player| player.id)
+                    .min();
+                if let Some(player_id) = candidate {
+                    promoted = self
+                        .move_academy_player_for(club_id, player_id, true)
+                        .is_ok();
+                }
+            }
+            if promoted {
+                continue;
+            }
             crate::generator::generate_emergency_player(
                 &mut self.world,
                 &mut self.rng,
@@ -12262,7 +12535,24 @@ impl Game {
                 season,
                 &mut self.legacy_player_names,
             );
+            let domestic_only = self.world.club(club_id).is_some_and(|club| {
+                club.charter == Some(crate::charter::ClubCharter::DomesticOnly)
+            });
+            if domestic_only {
+                if let Some(club_nation) = self.world.club(club_id).map(|club| club.nation_id) {
+                    if let Some(player) = self
+                        .world
+                        .players
+                        .iter_mut()
+                        .rev()
+                        .find(|player| player.club_id == Some(club_id))
+                    {
+                        player.nation_id = club_nation;
+                    }
+                }
+            }
         }
+        ensure_world_club_captains(&mut self.world);
     }
 
     fn refresh_contracts(&mut self) {
@@ -13138,9 +13428,68 @@ impl Game {
             }
         }
         for record in &self.world_event_history {
-            if self.world.club(record.club_id).is_none() || record.season > self.season_start_year {
+            if record.season > self.season_start_year {
                 return Err(CareerError::InvalidState(
-                    "a world event record references an invalid club or season".to_string(),
+                    "a world event record references an invalid season".to_string(),
+                ));
+            }
+            if record.kind.is_economic_weather() {
+                if record.club_id != 0 {
+                    return Err(CareerError::InvalidState(
+                        "an economic weather record must not reference a club".to_string(),
+                    ));
+                }
+                if record
+                    .nation_id
+                    .is_some_and(|nation_id| self.world.nation(nation_id).is_none())
+                {
+                    return Err(CareerError::InvalidState(
+                        "an economic weather record references a missing nation".to_string(),
+                    ));
+                }
+            } else if self.world.club(record.club_id).is_none() {
+                return Err(CareerError::InvalidState(
+                    "a world event record references an invalid club".to_string(),
+                ));
+            }
+        }
+        if self.board_confidence.score < 0 || self.board_confidence.score > 100 {
+            return Err(CareerError::InvalidState(
+                "board confidence must be between 0 and 100".to_string(),
+            ));
+        }
+        if self.pending_stadium_discount_pct > 25 {
+            return Err(CareerError::InvalidState(
+                "stadium chapter discount must not exceed 25 percent".to_string(),
+            ));
+        }
+        if let Some(chapter) = &self.active_chapter {
+            if chapter.end_season < chapter.start_season
+                || chapter.end_season - chapter.start_season != 2
+                || chapter.progress_pct > 100
+            {
+                return Err(CareerError::InvalidState(
+                    "the active board chapter is malformed".to_string(),
+                ));
+            }
+        }
+        for coefficient in &self.nation_coefficients {
+            if self.world.nation(coefficient.nation_id).is_none()
+                || !coefficient.points.is_finite()
+                || coefficient.points < 0.0
+                || coefficient.season > self.season_start_year
+            {
+                return Err(CareerError::InvalidState(
+                    "a nation coefficient record is malformed".to_string(),
+                ));
+            }
+        }
+        for (nation_id, state) in &self.nation_dynamics {
+            if self.world.nation(*nation_id).is_none()
+                || !(8800..=11200).contains(&state.broadcast_multiplier_bp)
+            {
+                return Err(CareerError::InvalidState(
+                    "nation dynamic state is out of bounds".to_string(),
                 ));
             }
         }
@@ -13330,7 +13679,8 @@ impl Game {
     }
 }
 
-enum TransferVerdict {
+#[derive(Debug)]
+pub(crate) enum TransferVerdict {
     Accept,
     Counter(TransferTerms, String),
     Reject(String),
@@ -14375,8 +14725,15 @@ mod tests {
         }
         for record in &game.transfer_history {
             if record.kind == crate::market::TransferKind::Paid {
+                let academy_factory_sale = record.from_club_id.is_some_and(|seller_id| {
+                    game.world.club(seller_id).is_some_and(|seller| {
+                        seller.charter == Some(crate::charter::ClubCharter::AcademyFactory)
+                    })
+                }) && record.age <= 23;
+                let max_ratio = if academy_factory_sale { 2.2 } else { 1.6 };
+                let min_ratio = if academy_factory_sale { 1.75 } else { 0.5 };
                 assert!(
-                    (0.5..=1.6).contains(&record.fee_value_ratio()),
+                    (min_ratio..=max_ratio).contains(&record.fee_value_ratio()),
                     "{} moved for {:.2}x value",
                     record.player_name,
                     record.fee_value_ratio()

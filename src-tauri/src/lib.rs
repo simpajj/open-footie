@@ -7,6 +7,7 @@ pub mod advance;
 pub mod analytics_dto;
 pub mod career_dto;
 pub mod commands;
+pub mod dynamism_dto;
 pub mod editor;
 pub mod federation_dto;
 pub mod game_dto;
@@ -68,6 +69,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_inbox,
             commands::get_league_table,
             commands::get_cups,
+            commands::get_board_chapters,
+            commands::select_board_chapter,
             commands::get_squad,
             commands::get_player,
             commands::get_all_players,
@@ -251,6 +254,8 @@ mod tests {
             "getInbox",
             "getLeagueTable",
             "getCups",
+            "getBoardChapters",
+            "selectBoardChapter",
             "chooseSponsorDeal",
             "setTicketPricing",
             "getSquad",
