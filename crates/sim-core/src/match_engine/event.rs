@@ -400,6 +400,40 @@ pub struct ShootoutKick {
     pub scored: bool,
 }
 
+/// The outcome of one penalty in the structured shootout detail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PenaltyKickOutcome {
+    Goal,
+    Saved,
+    Woodwork,
+    Missed,
+}
+
+/// One penalty kick with presentation-ready names and running score.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PenaltyKickEvent {
+    pub round: u8,
+    pub side: TeamSide,
+    pub kicker_name: String,
+    pub keeper_name: String,
+    pub outcome: PenaltyKickOutcome,
+    pub perk_proc: Option<String>,
+    pub home_score_after: u8,
+    pub away_score_after: u8,
+    pub is_sudden_death: bool,
+}
+
+/// Structured kick-by-kick shootout detail used by the Casino arena.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PenaltyShootoutDetail {
+    pub home_penalties: u8,
+    pub away_penalties: u8,
+    pub winner: TeamSide,
+    pub sudden_death: bool,
+    pub kicks: Vec<PenaltyKickEvent>,
+}
+
 /// The result of a knockout penalty shootout.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShootoutResult {
@@ -408,6 +442,10 @@ pub struct ShootoutResult {
     pub winner: TeamSide,
     pub sudden_death: bool,
     pub kicks: Vec<ShootoutKick>,
+    /// Detailed kick sequence. Populated for Casino shootouts; omitted from
+    /// standard Career Mode JSON to keep its output byte-for-byte stable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<PenaltyShootoutDetail>,
 }
 
 impl ShootoutResult {

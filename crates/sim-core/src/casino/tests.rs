@@ -6,7 +6,9 @@ use crate::attributes::Position;
 use crate::casino::archetypes::archetype_def;
 use crate::casino::archetypes::StarterArchetype;
 use crate::casino::challenges::{challenge_def, evaluate_challenges, ChallengeId};
-use crate::casino::engine::CalloutKind;
+use crate::casino::engine::{
+    CalloutIntensity, CalloutKind, CasinoRuntime, FEVER_COOLDOWN_MINUTES, FEVER_DURATION_MINUTES,
+};
 use crate::casino::opponent::{build_opponent, BossKind};
 use crate::casino::perks::{
     all_perks, evolution_for_base, perk_def, perk_stats, perk_unlocked, ready_evolutions,
@@ -461,19 +463,33 @@ fn full_15_match_run_progression_bosses_and_endless_continuation() {
             assert!(meta
                 .completed_challenges
                 .contains(&ChallengeId::CasinoChampion));
+            assert_eq!(run.phase, RunPhase::AwaitingEndlessChoice);
+            assert!(run.advance_next_match(&mut meta).is_err());
+            continue;
         }
         if run.phase == RunPhase::PostMatch && !run.draft_picked {
             if let Some(offer) = run.draft_offers.first().copied() {
                 run.pick_draft_perk(&mut meta, offer).expect("draft");
             }
         }
-        if match_number < 15 {
-            run.advance_next_match(&mut meta).expect("advance");
+        run.advance_next_match(&mut meta).expect("advance");
+    }
+    assert_eq!(run.phase, RunPhase::AwaitingEndlessChoice);
+    assert!(run.draft_offers.len() <= 3);
+
+    // Enter Endless path: accept the victory, take the Match 15 draft, shop,
+    // and roll into Endless #1 (Match 16).
+    run.enter_endless(&mut meta).expect("enter endless");
+    assert_eq!(run.phase, RunPhase::PostMatch);
+    if !run.draft_picked {
+        if let Some(offer) = run.draft_offers.first().copied() {
+            run.pick_draft_perk(&mut meta, offer).expect("draft");
         }
     }
-    assert_eq!(run.phase, RunPhase::PostMatch);
-    run.advance_next_match(&mut meta).expect("enter endless");
+    run.advance_next_match(&mut meta)
+        .expect("after match 15 shop");
     assert_eq!(run.match_number, 16);
+    assert_eq!(run.phase, RunPhase::PreMatch);
     assert!(run.is_endless());
     assert_eq!(run.match_label(), "Endless #1");
     let report = fake_report(&run, 3, 1, 0);
@@ -486,6 +502,216 @@ fn full_15_match_run_progression_bosses_and_endless_continuation() {
     let endless_boss = build_opponent(42, 20);
     assert_eq!(endless_boss.boss_kind, Some(BossKind::Endless { tier: 2 }));
     assert!(endless_boss.boss_gimmick.is_some());
+}
+
+#[test]
+fn match_15_victory_can_bank_and_end_run() {
+    let mut meta = CasinoMeta::default();
+    let mut run = start_run(&mut meta, StarterArchetype::SetPieceBruisers, 77).expect("run");
+    for match_number in 1..=15u32 {
+        let report = fake_report(&run, 1, 0, 0);
+        run.finish_match(&mut meta, &report, None, None);
+        if match_number == 15 {
+            break;
+        }
+        if run.phase == RunPhase::PostMatch && !run.draft_picked {
+            if let Some(offer) = run.draft_offers.first().copied() {
+                run.pick_draft_perk(&mut meta, offer).expect("draft");
+            }
+        }
+        run.advance_next_match(&mut meta).expect("advance");
+    }
+    assert_eq!(run.phase, RunPhase::AwaitingEndlessChoice);
+    assert!(run.cleared_15);
+    assert!(meta.hall_of_fame.is_empty());
+    assert!(run.pick_draft_perk(&mut meta, PerkId::RocketBoots).is_err());
+    assert!(run.buy_pack(&mut meta, PackTier::Bronze).is_err());
+
+    run.bank_and_end(&mut meta).expect("bank victory");
+    assert_eq!(run.phase, RunPhase::RunOver);
+    assert_eq!(meta.hall_of_fame.len(), 1);
+    assert!(meta.hall_of_fame[0].cleared_15);
+    assert!(meta.hall_of_fame[0].crown);
+    assert_eq!(meta.hall_of_fame[0].matches_won, 15);
+    assert_eq!(meta.lifetime_stats.runs_completed, 1);
+    assert_eq!(meta.lifetime_stats.runs_cleared_15, 1);
+    assert!(run.enter_endless(&mut meta).is_err());
+    assert!(run.advance_next_match(&mut meta).is_err());
+    assert!(run.bank_and_end(&mut meta).is_err());
+}
+
+#[test]
+fn fever_cannot_retrigger_while_active_and_respects_cooldown() {
+    let mut runtime = CasinoRuntime::new(casino_modifiers(PerkStats::default(), &[]));
+    assert!(runtime.can_trigger_fever());
+    assert!(runtime.trigger_fever(1, "combo x4", CalloutIntensity::Big));
+    assert_eq!(runtime.live.fever_minutes_left, FEVER_DURATION_MINUTES);
+    assert_eq!(runtime.live.fever_triggers, 1);
+    // Active Fever blocks another combo trigger.
+    assert!(!runtime.trigger_fever(2, "combo x8", CalloutIntensity::Big));
+    assert_eq!(runtime.live.fever_triggers, 1);
+    for _ in 0..FEVER_DURATION_MINUTES {
+        runtime.tick_fever();
+    }
+    assert_eq!(runtime.live.fever_minutes_left, 0);
+    assert_eq!(runtime.fever_cooldown_minutes(), FEVER_COOLDOWN_MINUTES);
+    assert!(!runtime.can_trigger_fever());
+    assert!(!runtime.trigger_fever(20, "still cooling", CalloutIntensity::Big));
+    assert_eq!(runtime.live.fever_triggers, 1);
+    for _ in 0..FEVER_COOLDOWN_MINUTES {
+        runtime.tick_fever();
+    }
+    assert_eq!(runtime.fever_cooldown_minutes(), 0);
+    assert!(runtime.can_trigger_fever());
+    assert!(runtime.trigger_fever(30, "back again", CalloutIntensity::Big));
+    assert_eq!(runtime.live.fever_triggers, 2);
+
+    // Golden Touch is special: refreshes active Fever without double counting,
+    // and can start Fever even out of cooldown.
+    let mut golden = CasinoRuntime::new(casino_modifiers(PerkStats::default(), &[]));
+    assert!(golden.trigger_fever(1, "combo", CalloutIntensity::Big));
+    for _ in 0..4 {
+        golden.tick_fever();
+    }
+    let before = golden.live.fever_minutes_left;
+    golden.trigger_fever_special(5, "Golden Touch", CalloutIntensity::Jackpot);
+    assert_eq!(golden.live.fever_minutes_left, FEVER_DURATION_MINUTES);
+    assert!(golden.live.fever_minutes_left > before);
+    assert_eq!(golden.live.fever_triggers, 1);
+    for _ in 0..FEVER_DURATION_MINUTES {
+        golden.tick_fever();
+    }
+    assert_eq!(golden.fever_cooldown_minutes(), FEVER_COOLDOWN_MINUTES);
+    golden.trigger_fever_special(20, "Golden Touch", CalloutIntensity::Jackpot);
+    assert!(golden.fever_active());
+    assert_eq!(golden.live.fever_triggers, 2);
+    assert_eq!(golden.fever_cooldown_minutes(), 0);
+}
+
+#[test]
+fn structured_shootout_detail_matches_final_score_deterministically() {
+    let modifiers = casino_modifiers(PerkStats::default(), &[(PerkId::TheOctopus, 1)]);
+    let home = MatchTeam::uniform(1, "Casino XI", 12, Tactics::default());
+    let away = MatchTeam::uniform(2, "Rivals", 12, Tactics::default());
+    let mut found = None;
+    for seed in 1..=120u64 {
+        let config =
+            MatchConfig::new(seed, home.clone(), away.clone()).with_casino(Some(modifiers.clone()));
+        let report = crate::match_engine::simulate_match(config.clone()).expect("match");
+        if report.shootout.is_some() {
+            let replay = crate::match_engine::simulate_match(config).expect("replay");
+            assert_eq!(report, replay);
+            found = Some(report);
+            break;
+        }
+    }
+    let report = found.expect("a casino draw should reach a shootout within 120 seeds");
+    let shootout = report.shootout.as_ref().expect("shootout");
+    let detail = shootout.detail.as_ref().expect("casino shootout detail");
+    assert_eq!(detail.kicks.len(), shootout.kicks.len());
+    assert_eq!(detail.home_penalties, shootout.home_penalties);
+    assert_eq!(detail.away_penalties, shootout.away_penalties);
+    assert_eq!(detail.winner, shootout.winner);
+    let mut home_goals = 0u8;
+    let mut away_goals = 0u8;
+    for (index, (kick, raw)) in detail.kicks.iter().zip(&shootout.kicks).enumerate() {
+        assert_eq!(kick.side, raw.side);
+        assert!(!kick.kicker_name.is_empty());
+        assert!(!kick.keeper_name.is_empty());
+        assert_eq!(
+            kick.outcome == crate::match_engine::PenaltyKickOutcome::Goal,
+            raw.scored
+        );
+        if raw.scored {
+            match kick.side {
+                TeamSide::Home => home_goals = home_goals.saturating_add(1),
+                TeamSide::Away => away_goals = away_goals.saturating_add(1),
+            }
+        }
+        assert_eq!(kick.home_score_after, home_goals);
+        assert_eq!(kick.away_score_after, away_goals);
+        assert!(kick.round >= 1);
+        if index > 0 {
+            assert!(kick.round >= detail.kicks[index - 1].round);
+        }
+        if kick.is_sudden_death {
+            assert!(kick.round > 5);
+        }
+    }
+    assert_eq!(home_goals, shootout.home_penalties);
+    assert_eq!(away_goals, shootout.away_penalties);
+    assert_eq!(
+        detail.sudden_death,
+        detail.kicks.iter().any(|kick| kick.is_sudden_death)
+    );
+}
+
+#[test]
+fn pack_replacement_preview_matches_actual_squad_mutation() {
+    let mut meta = CasinoMeta::default();
+    let mut run = start_run(&mut meta, StarterArchetype::HighRollers, 99).expect("run");
+    run.phase = RunPhase::PostMatch;
+    run.draft_picked = true;
+    run.chips = 2_000;
+    run.buy_pack(&mut meta, PackTier::Gold).expect("pack");
+    let pack = run.pending_pack.clone().expect("pending pack");
+    let incoming = pack.players[0].clone();
+    let preview = run.replacement_preview_for(&incoming);
+    let old_squad = run.squad.clone();
+    let old_starters = run.starters.clone();
+    let old_player = preview
+        .replaces_player_id
+        .and_then(|id| old_squad.iter().find(|player| player.id == id).cloned());
+    run.pick_pack_player(0).expect("pick");
+    assert!(!preview.fills_bench);
+    assert_eq!(preview.new_overall, incoming.overall());
+    let replaced = old_player.expect("full squad replacement preview targets a player");
+    assert_eq!(
+        preview.replaces_name.as_deref(),
+        Some(replaced.name.as_str())
+    );
+    assert_eq!(preview.replaces_position, Some(replaced.position));
+    assert_eq!(preview.replaces_overall, Some(replaced.overall()));
+    assert_eq!(
+        preview.replaces_is_starter,
+        old_starters.contains(&replaced.id)
+    );
+    assert_eq!(
+        preview.overall_delta,
+        i16::from(incoming.overall()) - i16::from(replaced.overall())
+    );
+    assert!(!run.squad.iter().any(|player| player.id == replaced.id));
+    let signed = run
+        .squad
+        .iter()
+        .find(|player| player.id == incoming.id)
+        .expect("new player signed");
+    assert_eq!(signed.overall(), preview.new_overall);
+    assert_eq!(run.squad.len(), 18);
+    if preview.replaces_is_starter {
+        assert!(run.starters.contains(&incoming.id));
+    } else {
+        assert!(!run.starters.contains(&incoming.id));
+    }
+
+    // Removing a bench player opens a slot: preview must say ADDS TO BENCH.
+    let bench_id = run
+        .squad
+        .iter()
+        .find(|player| !run.starters.contains(&player.id))
+        .map(|player| player.id)
+        .expect("bench player");
+    run.squad.retain(|player| player.id != bench_id);
+    assert_eq!(run.squad.len(), 17);
+    run.buy_pack(&mut meta, PackTier::Bronze).expect("pack");
+    let pack = run.pending_pack.clone().expect("pending pack");
+    let incoming = pack.players[0].clone();
+    let preview = run.replacement_preview_for(&incoming);
+    assert!(preview.fills_bench);
+    assert!(preview.replaces_player_id.is_none());
+    run.pick_pack_player(0).expect("pick bench player");
+    assert_eq!(run.squad.len(), 18);
+    assert!(run.squad.iter().any(|player| player.id == incoming.id));
 }
 
 #[test]

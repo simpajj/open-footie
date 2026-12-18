@@ -11,6 +11,11 @@ use serde::{Deserialize, Serialize};
 
 use super::perks::{CasinoMatchModifiers, PerkId};
 
+/// Fever Time lasts ten match minutes.
+pub const FEVER_DURATION_MINUTES: u8 = 10;
+/// Combo-triggered Fever cannot restart until seven match minutes after expiry.
+pub const FEVER_COOLDOWN_MINUTES: u8 = 7;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CalloutKind {
@@ -109,6 +114,7 @@ pub(crate) struct CasinoRuntime {
     pub underdog_proc_done: bool,
     pub last_minute_proc_done: bool,
     pub twelfth_man_proc_done: bool,
+    fever_cooldown_minutes: u8,
     last_callout_minute: BTreeMap<PerkId, u8>,
     last_proc_minute: BTreeMap<PerkId, u8>,
 }
@@ -142,6 +148,7 @@ impl CasinoRuntime {
             underdog_proc_done: false,
             last_minute_proc_done: false,
             twelfth_man_proc_done: false,
+            fever_cooldown_minutes: 0,
             last_callout_minute: BTreeMap::new(),
             last_proc_minute: BTreeMap::new(),
         }
@@ -155,9 +162,23 @@ impl CasinoRuntime {
         self.live.fever_minutes_left > 0
     }
 
+    #[allow(dead_code)]
+    pub fn fever_cooldown_minutes(&self) -> u8 {
+        self.fever_cooldown_minutes
+    }
+
+    pub fn can_trigger_fever(&self) -> bool {
+        !self.fever_active() && self.fever_cooldown_minutes == 0
+    }
+
     pub fn tick_fever(&mut self) {
         if self.live.fever_minutes_left > 0 {
             self.live.fever_minutes_left -= 1;
+            if self.live.fever_minutes_left == 0 {
+                self.fever_cooldown_minutes = FEVER_COOLDOWN_MINUTES;
+            }
+        } else if self.fever_cooldown_minutes > 0 {
+            self.fever_cooldown_minutes -= 1;
         }
     }
 
@@ -339,7 +360,7 @@ impl CasinoRuntime {
                 false,
             );
             if new_tier >= 4 {
-                self.trigger_fever(
+                let _ = self.trigger_fever(
                     minute,
                     format!("Combo x{new_tier} ignites the arena!"),
                     if new_tier >= 16 {
@@ -379,14 +400,10 @@ impl CasinoRuntime {
         };
     }
 
-    pub fn trigger_fever(
-        &mut self,
-        minute: u8,
-        reason: impl Into<String>,
-        intensity: CalloutIntensity,
-    ) {
-        self.live.fever_minutes_left = 10;
+    fn start_fever(&mut self, minute: u8, reason: impl Into<String>, intensity: CalloutIntensity) {
+        self.live.fever_minutes_left = FEVER_DURATION_MINUTES;
         self.live.fever_triggers += 1;
+        self.fever_cooldown_minutes = 0;
         self.push_callout(
             minute,
             CalloutKind::FeverTriggered,
@@ -397,5 +414,45 @@ impl CasinoRuntime {
             intensity,
             false,
         );
+    }
+
+    /// Combo-driven Fever trigger. Blocked while Fever is active or cooling down.
+    pub fn trigger_fever(
+        &mut self,
+        minute: u8,
+        reason: impl Into<String>,
+        intensity: CalloutIntensity,
+    ) -> bool {
+        if !self.can_trigger_fever() {
+            return false;
+        }
+        self.start_fever(minute, reason, intensity);
+        true
+    }
+
+    /// Explicit Golden Touch proc: bypasses cooldown, refreshes an active Fever
+    /// without double-counting the burst, and starts Fever outside cooldown.
+    pub fn trigger_fever_special(
+        &mut self,
+        minute: u8,
+        reason: impl Into<String>,
+        intensity: CalloutIntensity,
+    ) {
+        if self.fever_active() {
+            self.live.fever_minutes_left = FEVER_DURATION_MINUTES;
+            self.fever_cooldown_minutes = 0;
+            self.push_callout(
+                minute,
+                CalloutKind::FeverTriggered,
+                format!("🔥 FEVER TIME x{}!", self.live.combo_multiplier.max(4)),
+                reason,
+                None,
+                0,
+                intensity,
+                false,
+            );
+        } else {
+            self.start_fever(minute, reason, intensity);
+        }
     }
 }

@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::attributes::{AttributeDeltas, Attributes, Position, PositionGroup};
 use crate::match_engine::{
-    MatchConfig, MatchPlayer, MatchPlayerState, MatchReport, MatchTeam, Tactics, TeamSide,
+    MatchConfig, MatchPlayer, MatchPlayerState, MatchReport, MatchTeam, PenaltyShootoutDetail,
+    Tactics, TeamSide,
 };
 use crate::rng::SplitMix64;
 use crate::PlayerId;
@@ -57,6 +58,7 @@ impl CasinoPlayer {
 pub enum RunPhase {
     PreMatch,
     PostMatch,
+    AwaitingEndlessChoice,
     RunOver,
 }
 
@@ -111,6 +113,19 @@ pub struct PendingPack {
     pub players: Vec<CasinoPlayer>,
 }
 
+/// Preview of exactly what signing a pack player will do to the squad.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackReplacementPreview {
+    pub fills_bench: bool,
+    pub replaces_player_id: Option<PlayerId>,
+    pub replaces_name: Option<String>,
+    pub replaces_position: Option<Position>,
+    pub replaces_overall: Option<u8>,
+    pub replaces_is_starter: bool,
+    pub new_overall: u8,
+    pub overall_delta: i16,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PayoutBreakdown {
     pub base_win_bonus: u32,
@@ -135,6 +150,7 @@ pub struct CasinoMatchSummary {
     pub won: bool,
     pub shootout_home: Option<u8>,
     pub shootout_away: Option<u8>,
+    pub shootout_detail: Option<PenaltyShootoutDetail>,
     pub user_yellow_cards: u8,
     pub user_goals: u8,
     pub opponent_goals: u8,
@@ -690,13 +706,9 @@ impl CasinoRun {
         Ok(chosen)
     }
 
-    fn add_or_replace_player(&mut self, player: CasinoPlayer) {
-        if self.squad.len() < 18 {
-            self.squad.push(player);
-            return;
-        }
-        // Replace the weakest player at the exact role first, then the broad
-        // position group, and finally anywhere in the squad.
+    /// Index that `add_or_replace_player` will replace for this incoming
+    /// player, using the exact same role -> group -> anywhere fallback order.
+    fn replacement_target_index(&self, player: &CasinoPlayer) -> Option<usize> {
         let mut weakest: Option<(usize, u8)> = None;
         for (index, existing) in self.squad.iter().enumerate() {
             if existing.position == player.position {
@@ -725,7 +737,56 @@ impl CasinoRun {
                 }
             }
         }
-        let Some((index, _)) = weakest else {
+        weakest.map(|(index, _)| index)
+    }
+
+    /// Compute the exact replacement preview for a candidate pack player.
+    pub fn replacement_preview_for(&self, player: &CasinoPlayer) -> PackReplacementPreview {
+        let new_overall = player.overall();
+        if self.squad.len() < 18 {
+            return PackReplacementPreview {
+                fills_bench: true,
+                replaces_player_id: None,
+                replaces_name: None,
+                replaces_position: None,
+                replaces_overall: None,
+                replaces_is_starter: false,
+                new_overall,
+                overall_delta: 0,
+            };
+        }
+        let Some(index) = self.replacement_target_index(player) else {
+            return PackReplacementPreview {
+                fills_bench: true,
+                replaces_player_id: None,
+                replaces_name: None,
+                replaces_position: None,
+                replaces_overall: None,
+                replaces_is_starter: false,
+                new_overall,
+                overall_delta: 0,
+            };
+        };
+        let existing = &self.squad[index];
+        let old_overall = existing.overall();
+        PackReplacementPreview {
+            fills_bench: false,
+            replaces_player_id: Some(existing.id),
+            replaces_name: Some(existing.name.clone()),
+            replaces_position: Some(existing.position),
+            replaces_overall: Some(old_overall),
+            replaces_is_starter: self.starters.contains(&existing.id),
+            new_overall,
+            overall_delta: i16::from(new_overall) - i16::from(old_overall),
+        }
+    }
+
+    fn add_or_replace_player(&mut self, player: CasinoPlayer) {
+        if self.squad.len() < 18 {
+            self.squad.push(player);
+            return;
+        }
+        let Some(index) = self.replacement_target_index(&player) else {
             return;
         };
         let old_id = self.squad[index].id;
@@ -924,6 +985,38 @@ impl CasinoRun {
         self.chips -= cost;
         self.chips_spent = self.chips_spent.saturating_add(cost);
         let _ = meta;
+        Ok(())
+    }
+
+    /// Bank the 15-match Gauntlet victory, record it to the Hall of Fame, and end.
+    pub fn bank_and_end(&mut self, meta: &mut CasinoMeta) -> Result<(), String> {
+        if self.phase != RunPhase::AwaitingEndlessChoice {
+            return Err("there is no Gauntlet victory waiting to be banked".to_string());
+        }
+        self.phase = RunPhase::RunOver;
+        self.draft_offers.clear();
+        self.draft_picked = true;
+        self.pending_pack = None;
+        record_hall_of_fame(meta, self);
+        evaluate_challenges(meta, Some(self));
+        Ok(())
+    }
+
+    /// Accept the Gauntlet victory and continue into the Match 15 draft/shop
+    /// before Endless #1 (Match 16+).
+    pub fn enter_endless(&mut self, meta: &mut CasinoMeta) -> Result<(), String> {
+        if self.phase != RunPhase::AwaitingEndlessChoice {
+            return Err("there is no Gauntlet victory waiting for an Endless choice".to_string());
+        }
+        self.phase = RunPhase::PostMatch;
+        self.draft_picked = false;
+        self.pending_pack = None;
+        self.rerolls_used_this_shop = 0;
+        self.free_rerolls_left = meta.free_shop_rerolls();
+        self.last_mutation = None;
+        if self.draft_offers.is_empty() {
+            self.generate_draft_offers(meta);
+        }
         Ok(())
     }
 
@@ -1183,6 +1276,10 @@ impl CasinoRun {
                 .shootout
                 .as_ref()
                 .map(|shootout| shootout.away_penalties),
+            shootout_detail: report
+                .shootout
+                .as_ref()
+                .and_then(|shootout| shootout.detail.clone()),
             user_yellow_cards,
             user_goals,
             opponent_goals,
@@ -1198,6 +1295,7 @@ impl CasinoRun {
         self.last_match = Some(summary);
         self.last_payout = Some(payout.clone());
 
+        let final_boss_victory = won && self.match_number == 15;
         if self.hearts == 0 {
             self.phase = RunPhase::RunOver;
             self.draft_offers.clear();
@@ -1205,7 +1303,11 @@ impl CasinoRun {
             self.pending_pack = None;
             record_hall_of_fame(meta, self);
         } else {
-            self.phase = RunPhase::PostMatch;
+            self.phase = if final_boss_victory {
+                RunPhase::AwaitingEndlessChoice
+            } else {
+                RunPhase::PostMatch
+            };
             self.draft_picked = false;
             self.pending_pack = None;
             self.rerolls_used_this_shop = 0;

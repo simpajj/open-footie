@@ -369,8 +369,8 @@ impl CasinoSoakReport {
                 self.smart_avg_goals_late >= 3.8,
             ),
             (
-                "Regular Fever triggers (>=0.5 per match)".to_string(),
-                self.smart_avg_fever_per_match >= 0.5,
+                "Fever triggers in clean 2-5 per match range".to_string(),
+                (2.0..=5.0).contains(&self.smart_avg_fever_per_match),
             ),
             (
                 "Every perk (24 base + 8 evolved) has >0 procs".to_string(),
@@ -827,6 +827,9 @@ fn play_run(
             }
             if run.matches_played >= max_matches {
                 break;
+            }
+            if run.phase == RunPhase::AwaitingEndlessChoice {
+                run.enter_endless(&mut meta)?;
             }
             bot_post_match(&mut run, &mut meta, profile, run_index, &target_recipe)?;
             if run.phase == RunPhase::PostMatch {

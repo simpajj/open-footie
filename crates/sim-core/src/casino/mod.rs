@@ -35,5 +35,6 @@ pub use run::{
     abandon_run, attribute_name, auto_starters, draft_card, perk_card_info, record_hall_of_fame,
     start_run, CasinoHallOfFameEntry, CasinoLifetimeStats, CasinoMatchSetup, CasinoMatchSummary,
     CasinoMeta, CasinoPlayer, CasinoRun, DraftCard, FinishOutcome, MutationOutcome, MutationResult,
-    PackTier, PayoutBreakdown, PendingPack, PerkCardViewData, RunPhase, TonicKind,
+    PackReplacementPreview, PackTier, PayoutBreakdown, PendingPack, PerkCardViewData, RunPhase,
+    TonicKind,
 };

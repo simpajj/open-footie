@@ -37,7 +37,8 @@ impl BossKind {
                 "20 Pace across the XI · Direct counters. Blink and they are gone.".to_string()
             }
             Self::Galacticos => {
-                "18+ attributes everywhere · starts 1-0 up. Good luck.".to_string()
+                "18+ attributes everywhere · starts 1-0 up · fades late. Good luck."
+                    .to_string()
             }
             Self::Endless { tier } => match tier % 3 {
                 0 => format!(
@@ -339,7 +340,13 @@ pub fn build_opponent(seed: u64, match_number: u32) -> OpponentSetup {
             attributes,
             form: 10,
             morale: 14,
-            fitness: 100,
+            // The Galacticos arrive with 18+ attributes everywhere, but their
+            // egos and conditioning leave them vulnerable late on.
+            fitness: if boss_kind == Some(BossKind::Galacticos) {
+                84
+            } else {
+                100
+            },
             injury_proneness: 10,
             traits: Vec::new(),
         });

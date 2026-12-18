@@ -1,4 +1,4 @@
-import type { CasinoCallout, LiveEvent, LiveTeam } from "./models";
+import type { CasinoCallout, CasinoPenaltyKick, LiveEvent, LiveTeam } from "./models";
 
 export type CasinoCommentaryTone =
   | "goal"
@@ -71,18 +71,47 @@ export function casinoCommentaryFor(
       };
     }
     case "goal": {
-      const isDouble = score.includes("–");
+      const homeScore = event.scoreHome ?? 0;
+      const awayScore = event.scoreAway ?? 0;
+      const matchesSelected = event.side === "home";
+      const ownScore = matchesSelected ? homeScore : awayScore;
+      const opponentScore = matchesSelected ? awayScore : homeScore;
+      const goalKind =
+        ownScore === opponentScore
+          ? "equaliser"
+          : ownScore < opponentScore
+            ? "pullback"
+            : ownScore === opponentScore + 1
+              ? "lead"
+              : "extend";
+      const lines =
+        goalKind === "equaliser"
+          ? [
+              `EQUALISER!! ${actor} makes it ${score} and the arena ERUPTS!`,
+              `${actor} ties it up at ${score}! The RNGezus Arena is SHAKING!`,
+              `LEVEL! ${actor} drags ${team} back to ${score} with a thunderbolt!`,
+            ]
+          : goalKind === "pullback"
+            ? [
+                `${actor} pulls one back for ${team}! It's ${score}, still work to do!`,
+                `CONSOLATION? ${actor} makes it ${score} — the crowd wants more!`,
+                `${actor} keeps hope alive at ${score}!`,
+              ]
+            : goalKind === "lead"
+              ? [
+                  `LEAD THE CHAOS!! ${actor} makes it ${score} for ${team}!`,
+                  `${actor} fires ${team} in front ${score}! The place goes berserk!`,
+                  `GET IN! ${actor} puts ${team} ahead ${score}!`,
+                ]
+              : [
+                  `${actor} EXTENDS the lead to ${score}! ${team} are running riot!`,
+                  `ANOTHER ONE! ${actor} makes it ${score} and this is turning into a rout!`,
+                  `${actor} piles it on! ${score} for ${team}!`,
+                ];
       return {
         tone: "goal",
         label: "GOAL!",
-        text: pick(seed, [
-          `GOAL! ${actor} rifles it home and the scoreboard screams ${score}!`,
-          `BANG! ${actor} cannot miss! ${team} lead the chaos ${score}!`,
-          `GET IN! ${actor} just cashed a massive ticket! ${score}!`,
-          `THE NET BULGES! ${actor} scores through sheer audacity! ${score}!`,
-          `JACKPOT ENERGY! ${actor} makes it ${score} and the arena is SHAKING!`,
-          isDouble ? "DOUBLE TROUBLE!! The scoreboard just went into meltdown!" : "",
-        ].filter(Boolean)),
+        text: pick(seed, lines),
       };
     }
     case "woodwork": {
@@ -341,23 +370,72 @@ export function casinoVisibleEvents(events: LiveEvent[]): LiveEvent[] {
   return selected.slice(-160).reverse();
 }
 
+export function calloutKindKey(kind: string): string {
+  return kind.replace(/_/g, "").toLowerCase();
+}
+
 export function calloutKindBadge(callout: CasinoCallout): string {
-  switch (callout.kind) {
-    case "crit_goal":
+  switch (calloutKindKey(callout.kind)) {
+    case "critgoal":
       return "CRITICAL!";
-    case "double_goal":
+    case "doublegoal":
       return "DOUBLE GOAL!";
-    case "woodwork_miracle":
+    case "woodworkmiracle":
       return "WOODWORK MIRACLE!";
-    case "bribed_ref":
+    case "bribedref":
       return "REF BRIBED!";
-    case "fever_triggered":
+    case "fevertriggered":
       return "FEVER TIME!";
-    case "jackpot_chips":
+    case "jackpotchips":
       return "JACKPOT!";
-    case "combo_milestone":
+    case "combomilestone":
       return "COMBO!";
     default:
       return "PERK PROC!";
+  }
+}
+
+
+export function casinoShootoutLine(
+  kick: CasinoPenaltyKick,
+  home: LiveTeam,
+  away: LiveTeam,
+  aiming: boolean,
+): string {
+  const team = kick.side === "home" ? home : away;
+  const seed = kick.round * 53 + kick.kickerName.length * 17 + (aiming ? 7 : 3);
+  if (aiming) {
+    return pick(seed, [
+      `${kick.kickerName} steps up for ${team.name}... ${kick.keeperName} bounces on the line!`,
+      `Round ${kick.round}: ${kick.kickerName} vs ${kick.keeperName}. The whole arena holds its breath!`,
+      `Here comes ${kick.kickerName}! ${kick.keeperName} stretches those gloves wide...`,
+    ]);
+  }
+  const prefix = kick.perkProc ? `${kick.perkProc} ` : "";
+  switch (kick.outcome) {
+    case "goal":
+      return `${prefix}${pick(seed, [
+        `SCORED!! ${kick.kickerName} buries it past ${kick.keeperName}!`,
+        `${kick.kickerName} smashes it home! ${kick.keeperName} had no chance!`,
+        `Ice cold from ${kick.kickerName}! ${team.name} cash in!`,
+      ])}`;
+    case "saved":
+      return `${prefix}${pick(seed, [
+        `SAVED!! ${kick.keeperName} guesses right and swats ${kick.kickerName}'s effort away!`,
+        `${kick.keeperName} is a WALL! ${kick.kickerName} is denied!`,
+        `Huge stop by ${kick.keeperName}! The shootout twists again!`,
+      ])}`;
+    case "woodwork":
+      return `${prefix}${pick(seed, [
+        `CLANG!! ${kick.kickerName} rattles the post! Millimetres from glory!`,
+        `OFF THE WOODWORK! ${kick.kickerName} stares at the crossbar in disbelief!`,
+        `The frame saves ${team.name}! ${kick.kickerName} hits the upright!`,
+      ])}`;
+    default:
+      return `${prefix}${pick(seed, [
+        `MISSED!! ${kick.kickerName} launches it into orbit!`,
+        `WIDE! ${kick.kickerName} drags it past the post under all that pressure!`,
+        `${kick.kickerName} skies it! The keeper ${kick.keeperName} can only grin.`,
+      ])}`;
   }
 }

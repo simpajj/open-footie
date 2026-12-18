@@ -20,8 +20,9 @@ use crate::synergy::{
 use crate::{ClubId, PlayerId};
 
 use super::event::{
-    CardReason, EventContext, InjurySeverity, MatchEvent, MatchReport, MatchStats, Score,
-    ShootoutKick, ShootoutResult, StatTag, TeamMatchStats, TeamSide,
+    CardReason, EventContext, InjurySeverity, MatchEvent, MatchReport, MatchStats,
+    PenaltyKickEvent, PenaltyKickOutcome, PenaltyShootoutDetail, Score, ShootoutKick,
+    ShootoutResult, StatTag, TeamMatchStats, TeamSide,
 };
 use super::pressure::{
     captain_dampen_factor, clamp_pressure, scale_delta, PressureState, PressureTrigger,
@@ -110,6 +111,8 @@ pub struct MatchPlayerState {
     pub player_id: PlayerId,
     pub name: String,
     pub position: Position,
+    /// The formation slot this player currently occupies (read-only snapshot).
+    pub slot_position: Position,
     /// `true` for the eleven currently on the pitch; substitutes are included
     /// with `false` so a UI can offer them without a second data source.
     pub on_pitch: bool,
@@ -280,6 +283,7 @@ impl MatchSession {
                 player_id: player.id,
                 name: player.name.clone(),
                 position: player.position,
+                slot_position: player.slot_position,
                 on_pitch: team.lineup.contains(&index),
                 on_bench: team.bench.contains(&index),
                 stamina: player.stamina.clamp(0.0, 100.0),
@@ -1049,7 +1053,7 @@ impl MatchCore {
                     "Instant Fever Time!",
                     CalloutIntensity::Big,
                 );
-                casino.trigger_fever(
+                casino.trigger_fever_special(
                     minute,
                     "Golden Touch ignites Fever Time!",
                     CalloutIntensity::Jackpot,
@@ -1898,17 +1902,52 @@ impl MatchCore {
             }
             _ => (0.0, 0.0),
         };
+        let build_detail = self.casino.is_some();
+        let casino_user_side = self.casino.as_ref().map(|c| c.modifiers.user_side);
+        let has_octopus = self
+            .casino
+            .as_ref()
+            .is_some_and(|c| c.has_perk(PerkId::TheOctopus));
+        let has_brick_wall = self
+            .casino
+            .as_ref()
+            .is_some_and(|c| c.has_perk(PerkId::BrickWallGk));
+        let has_aimbot = self
+            .casino
+            .as_ref()
+            .is_some_and(|c| c.has_perk(PerkId::AimbotProtocol));
+        let has_golden_touch = self
+            .casino
+            .as_ref()
+            .is_some_and(|c| c.has_perk(PerkId::GoldenTouch));
+        let has_clutch = self
+            .casino
+            .as_ref()
+            .is_some_and(|c| c.has_perk(PerkId::ClutchComposure));
+        let has_ghost = self
+            .casino
+            .as_ref()
+            .is_some_and(|c| c.has_perk(PerkId::GhostStriker));
+        let player_name = |team: &TeamRuntime, id: PlayerId| -> String {
+            team.players
+                .iter()
+                .find(|player| player.id == id)
+                .map_or_else(|| "Unknown".to_string(), |player| player.name.clone())
+        };
+        let home_keeper_name = player_name(&self.home, home_keeper);
+        let away_keeper_name = player_name(&self.away, away_keeper);
         let mut home_score = 0u8;
         let mut away_score = 0u8;
         let mut kicks = Vec::new();
+        let mut detail_kicks: Vec<PenaltyKickEvent> = Vec::new();
         let mut home_index = 0usize;
         let mut away_index = 0usize;
-        let scored_taker = |rng: &mut SplitMix64,
-                            taker: PlayerId,
-                            team: &TeamRuntime,
-                            keeper_skill: f32,
-                            penalty_bonus: f32|
-         -> bool {
+        let take_kick = |rng: &mut SplitMix64,
+                         taker: PlayerId,
+                         team: &TeamRuntime,
+                         keeper_skill: f32,
+                         penalty_bonus: f32|
+         -> (bool, f32, f32) {
             let taker_skill = team
                 .players
                 .iter()
@@ -1923,12 +1962,79 @@ impl MatchCore {
             } else {
                 (base + penalty_bonus).clamp(0.30, 0.97)
             };
-            rng.chance_f32(chance)
+            let roll = rng.next_f32();
+            let scored = roll < chance.clamp(0.0, 1.0);
+            (scored, roll, chance)
+        };
+        let classify = |scored: bool, roll: f32, chance: f32| -> PenaltyKickOutcome {
+            if scored {
+                PenaltyKickOutcome::Goal
+            } else {
+                let span = (1.0 - chance).max(0.0001);
+                let position = ((roll - chance) / span).clamp(0.0, 0.999);
+                if position < 0.55 {
+                    PenaltyKickOutcome::Saved
+                } else if position < 0.72 {
+                    PenaltyKickOutcome::Woodwork
+                } else {
+                    PenaltyKickOutcome::Missed
+                }
+            }
+        };
+        let perk_for = |kick_side: TeamSide,
+                        outcome: PenaltyKickOutcome,
+                        sudden_death: bool|
+         -> Option<String> {
+            let user_side = casino_user_side?;
+            if kick_side == user_side {
+                match outcome {
+                    PenaltyKickOutcome::Goal => {
+                        if has_aimbot {
+                            Some("🎯 AIMBOT PROTOCOL!".to_string())
+                        } else if has_golden_touch {
+                            Some("👑 GOLDEN TOUCH!".to_string())
+                        } else if sudden_death && has_clutch {
+                            Some("👑 CLUTCH!".to_string())
+                        } else {
+                            None
+                        }
+                    }
+                    PenaltyKickOutcome::Woodwork if has_ghost => {
+                        Some("👻 GHOST STRIKER!".to_string())
+                    }
+                    _ => None,
+                }
+            } else {
+                match outcome {
+                    PenaltyKickOutcome::Saved => {
+                        if has_octopus {
+                            Some("🧤 THE OCTOPUS!".to_string())
+                        } else if has_brick_wall {
+                            Some("🧱 BRICK WALL GK!".to_string())
+                        } else if has_clutch {
+                            Some("👑 CLUTCH!".to_string())
+                        } else {
+                            None
+                        }
+                    }
+                    PenaltyKickOutcome::Woodwork | PenaltyKickOutcome::Missed => {
+                        if has_brick_wall {
+                            Some("🧱 BRICK WALL GK!".to_string())
+                        } else if has_octopus {
+                            Some("🧤 THE OCTOPUS!".to_string())
+                        } else {
+                            None
+                        }
+                    }
+                    PenaltyKickOutcome::Goal => None,
+                }
+            }
         };
         for round in 0..5u8 {
+            let round_number = round + 1;
             let home_taker = home_takers[home_index % home_takers.len()];
             home_index += 1;
-            let scored = scored_taker(
+            let (scored, roll, chance) = take_kick(
                 &mut self.rng,
                 home_taker,
                 &self.home,
@@ -1943,13 +2049,27 @@ impl MatchCore {
                 taker: home_taker,
                 scored,
             });
+            if build_detail {
+                let outcome = classify(scored, roll, chance);
+                detail_kicks.push(PenaltyKickEvent {
+                    round: round_number,
+                    side: TeamSide::Home,
+                    kicker_name: player_name(&self.home, home_taker),
+                    keeper_name: away_keeper_name.clone(),
+                    outcome,
+                    perk_proc: perk_for(TeamSide::Home, outcome, false),
+                    home_score_after: home_score,
+                    away_score_after: away_score,
+                    is_sudden_death: false,
+                });
+            }
             let home_remaining = 4 - round;
             if away_score > home_score.saturating_add(home_remaining) {
                 break;
             }
             let away_taker = away_takers[away_index % away_takers.len()];
             away_index += 1;
-            let scored = scored_taker(
+            let (scored, roll, chance) = take_kick(
                 &mut self.rng,
                 away_taker,
                 &self.away,
@@ -1964,17 +2084,33 @@ impl MatchCore {
                 taker: away_taker,
                 scored,
             });
+            if build_detail {
+                let outcome = classify(scored, roll, chance);
+                detail_kicks.push(PenaltyKickEvent {
+                    round: round_number,
+                    side: TeamSide::Away,
+                    kicker_name: player_name(&self.away, away_taker),
+                    keeper_name: home_keeper_name.clone(),
+                    outcome,
+                    perk_proc: perk_for(TeamSide::Away, outcome, false),
+                    home_score_after: home_score,
+                    away_score_after: away_score,
+                    is_sudden_death: false,
+                });
+            }
             let away_remaining = 4 - round;
             if home_score > away_score.saturating_add(away_remaining) {
                 break;
             }
         }
         let mut sudden_death = false;
+        let mut sudden_round = 5u8;
         while home_score == away_score {
             sudden_death = true;
+            sudden_round = sudden_round.saturating_add(1);
             let home_taker = home_takers[home_index % home_takers.len()];
             home_index += 1;
-            let home_scored = scored_taker(
+            let (home_scored, roll, chance) = take_kick(
                 &mut self.rng,
                 home_taker,
                 &self.home,
@@ -1989,9 +2125,23 @@ impl MatchCore {
                 taker: home_taker,
                 scored: home_scored,
             });
+            if build_detail {
+                let outcome = classify(home_scored, roll, chance);
+                detail_kicks.push(PenaltyKickEvent {
+                    round: sudden_round,
+                    side: TeamSide::Home,
+                    kicker_name: player_name(&self.home, home_taker),
+                    keeper_name: away_keeper_name.clone(),
+                    outcome,
+                    perk_proc: perk_for(TeamSide::Home, outcome, true),
+                    home_score_after: home_score,
+                    away_score_after: away_score,
+                    is_sudden_death: true,
+                });
+            }
             let away_taker = away_takers[away_index % away_takers.len()];
             away_index += 1;
-            let away_scored = scored_taker(
+            let (away_scored, roll, chance) = take_kick(
                 &mut self.rng,
                 away_taker,
                 &self.away,
@@ -2006,6 +2156,20 @@ impl MatchCore {
                 taker: away_taker,
                 scored: away_scored,
             });
+            if build_detail {
+                let outcome = classify(away_scored, roll, chance);
+                detail_kicks.push(PenaltyKickEvent {
+                    round: sudden_round,
+                    side: TeamSide::Away,
+                    kicker_name: player_name(&self.away, away_taker),
+                    keeper_name: home_keeper_name.clone(),
+                    outcome,
+                    perk_proc: perk_for(TeamSide::Away, outcome, true),
+                    home_score_after: home_score,
+                    away_score_after: away_score,
+                    is_sudden_death: true,
+                });
+            }
         }
         let winner = if home_score > away_score {
             TeamSide::Home
@@ -2028,12 +2192,24 @@ impl MatchCore {
                 );
             }
         }
+        let detail = if build_detail {
+            Some(PenaltyShootoutDetail {
+                home_penalties: home_score,
+                away_penalties: away_score,
+                winner,
+                sudden_death,
+                kicks: detail_kicks,
+            })
+        } else {
+            None
+        };
         ShootoutResult {
             home_penalties: home_score,
             away_penalties: away_score,
             winner,
             sudden_death,
             kicks,
+            detail,
         }
     }
 
@@ -2639,7 +2815,7 @@ impl MatchCore {
                     multiplier *= stats.long_shot_frequency_mult;
                 }
                 if casino.fever_active() {
-                    multiplier *= 1.08;
+                    multiplier *= 1.12;
                 }
                 return (chance * multiplier).clamp(0.0, 0.92);
             }
@@ -2666,7 +2842,7 @@ impl MatchCore {
         let chance = (base + pace_bonus + chaos + own_half).clamp(0.03, 0.38);
         if let Some(casino) = &self.casino {
             if side == casino.modifiers.user_side && casino.fever_active() {
-                return (chance + 0.05).clamp(0.03, 0.45);
+                return (chance + 0.07).clamp(0.03, 0.48);
             }
         }
         chance
@@ -2715,7 +2891,7 @@ impl MatchCore {
             multiplier *= stats.home_advantage_mult;
         }
         if casino.fever_active() {
-            multiplier *= 1.12;
+            multiplier *= 1.20;
         }
         let (user_goals, opponent_goals) = match casino.modifiers.user_side {
             TeamSide::Home => (self.score.0, self.score.1),
