@@ -17,11 +17,15 @@ use crate::rng::SplitMix64;
 use crate::PlayerId;
 
 use super::archetypes::{
-    archetype_def, archetype_unlocked, generate_starter_squad, StarterArchetype,
+    archetype_def, archetype_unlocked, exclusive_signature_owner, generate_starter_squad,
+    StarterArchetype, FIRST_NAMES, LAST_NAMES,
 };
-use super::challenges::{evaluate_challenges, has_free_shop_reroll, ChallengeId};
+use super::challenges::{
+    evaluate_challenges, free_shop_reroll_count, mastery_challenge_for, ChallengeId,
+};
 use super::engine::{CalloutIntensity, CasinoLiveState};
-use super::opponent::{build_opponent, BossKind, OpponentSetup};
+use super::modifiers::{stage_payout_multiplier, BoosterKind, RunModifier};
+use super::opponent::{BossKind, OpponentSetup};
 use super::perks::{
     max_level as perk_max_level, perk_def, perk_level_summary, perk_stats, perk_unlocked,
     ready_evolutions, CasinoMatchModifiers, PerkId, PerkRarity,
@@ -100,9 +104,9 @@ impl PackTier {
 
     pub fn cost(self) -> u32 {
         match self {
-            Self::Bronze => 150,
-            Self::Gold => 350,
-            Self::Mythic => 700,
+            Self::Bronze => 250,
+            Self::Gold => 650,
+            Self::Mythic => 1_500,
         }
     }
 }
@@ -135,6 +139,8 @@ pub struct PayoutBreakdown {
     pub combo_bonus: u32,
     pub live_chips: u32,
     pub high_roller_bonus: u32,
+    #[serde(default)]
+    pub fortress_bonus_chips: u32,
     pub total: u32,
 }
 
@@ -172,6 +178,7 @@ pub enum MutationOutcome {
     RoleFlip,
     Supercharge,
     CursedKnees,
+    CleanseCurse,
 }
 
 impl MutationOutcome {
@@ -182,6 +189,7 @@ impl MutationOutcome {
             Self::RoleFlip => "role_flip",
             Self::Supercharge => "supercharge",
             Self::CursedKnees => "cursed_knees",
+            Self::CleanseCurse => "cleanse_curse",
         }
     }
 
@@ -192,6 +200,7 @@ impl MutationOutcome {
             Self::RoleFlip => "Role Flip",
             Self::Supercharge => "Supercharge",
             Self::CursedKnees => "Cursed Knees",
+            Self::CleanseCurse => "Curse Cleansed",
         }
     }
 }
@@ -210,6 +219,14 @@ pub struct MutationResult {
     pub outcome: MutationOutcome,
     pub title: String,
     pub detail: String,
+    pub changes: Vec<AttributeChange>,
+    pub cost: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StatClinicResult {
+    pub player_id: PlayerId,
+    pub player_name: String,
     pub changes: Vec<AttributeChange>,
     pub cost: u32,
 }
@@ -234,9 +251,21 @@ pub struct CasinoLifetimeStats {
     pub wins_after_trailing_two: u32,
     pub bosses_beaten: BTreeSet<u32>,
     pub total_fever_triggers: u64,
+    #[serde(default)]
+    pub max_evolutions_in_run: u32,
+    #[serde(default)]
+    pub cleared_archetypes_15: BTreeSet<StarterArchetype>,
+    #[serde(default)]
+    pub hyper_runs_cleared: u32,
+    #[serde(default)]
+    pub high_stakes_runs_cleared: u32,
+    #[serde(default)]
+    pub flawless_15_clears: u32,
+    #[serde(default)]
+    pub sudden_death_shootout_wins: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CasinoHallOfFameEntry {
     pub score: u32,
     pub archetype: StarterArchetype,
@@ -249,6 +278,14 @@ pub struct CasinoHallOfFameEntry {
     pub cleared_15: bool,
     pub crown: bool,
     pub seed: u64,
+    #[serde(default)]
+    pub run_modifiers: BTreeSet<RunModifier>,
+    #[serde(default = "default_score_multiplier")]
+    pub score_multiplier: f32,
+}
+
+fn default_score_multiplier() -> f32 {
+    1.0
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -296,7 +333,38 @@ impl CasinoMeta {
     }
 
     pub fn free_shop_rerolls(&self) -> u8 {
-        u8::from(has_free_shop_reroll(&self.completed_challenges))
+        free_shop_reroll_count(&self.completed_challenges)
+    }
+
+    pub fn starting_chips_bonus(&self) -> u32 {
+        super::challenges::all_challenges()
+            .iter()
+            .filter(|def| self.completed_challenges.contains(&def.id))
+            .map(|def| def.starting_chips_bonus)
+            .sum()
+    }
+
+    pub fn modifier_unlocked(&self, modifier: RunModifier) -> bool {
+        match modifier {
+            RunModifier::HyperMode => {
+                self.lifetime_stats.bosses_beaten.contains(&5)
+                    || self.completed_challenges.contains(&ChallengeId::BossSlayer)
+            }
+            RunModifier::HighStakes => {
+                self.lifetime_stats.bosses_beaten.contains(&15)
+                    || self
+                        .completed_challenges
+                        .contains(&ChallengeId::CasinoChampion)
+            }
+            RunModifier::GreedMode => self.completed_challenges.contains(&ChallengeId::HighRoller),
+            RunModifier::ChaosOverdrive => {
+                self.lifetime_stats.max_evolutions_in_run >= 2
+                    || self
+                        .completed_challenges
+                        .contains(&ChallengeId::EvolutionMaster)
+            }
+            RunModifier::NoSafetyNet => self.lifetime_stats.cleared_archetypes_15.len() >= 3,
+        }
     }
 }
 
@@ -336,6 +404,22 @@ pub struct CasinoRun {
     pub proc_totals: BTreeMap<PerkId, u32>,
     pub cleared_15: bool,
     pub endless_reached: u32,
+    #[serde(default)]
+    pub run_modifiers: BTreeSet<RunModifier>,
+    #[serde(default)]
+    pub packs_bought_this_shop: u32,
+    #[serde(default)]
+    pub perk_upgrades_bought: u32,
+    #[serde(default)]
+    pub clinics_bought: u32,
+    #[serde(default)]
+    pub active_booster: Option<BoosterKind>,
+    #[serde(default)]
+    pub perk_level_tokens: u32,
+    #[serde(default)]
+    pub hearts_lost: u32,
+    #[serde(default)]
+    pub last_clinic: Option<StatClinicResult>,
 }
 
 impl CasinoRun {
@@ -356,7 +440,123 @@ impl CasinoRun {
     }
 
     pub fn current_opponent(&self) -> OpponentSetup {
-        build_opponent(self.seed, self.match_number)
+        super::opponent::build_opponent_with_bonus(
+            self.seed,
+            self.match_number,
+            self.opponent_ovr_bonus(),
+        )
+    }
+
+    pub fn effective_perk_stats(&self) -> super::perks::PerkStats {
+        let mut stats = super::perks::PerkStats::default();
+        for (&perk, &level) in &self.perks {
+            if level > 0 {
+                stats.merge(&perk_stats(perk, level));
+            }
+        }
+        if self.archetype == StarterArchetype::HighRollers {
+            stats.chip_multiplier *= 1.20;
+        }
+        if self.archetype == StarterArchetype::TikiTakaArchitects {
+            stats.stamina_drain_mult *= 0.90;
+        }
+        if self.archetype == StarterArchetype::SixthManSyndicate {
+            stats.sub_slots_bonus = stats.sub_slots_bonus.saturating_add(2);
+        }
+        for modifier in &self.run_modifiers {
+            stats.chip_multiplier *= modifier.chip_multiplier();
+        }
+        stats
+    }
+
+    pub fn score_multiplier(&self) -> f32 {
+        self.run_modifiers
+            .iter()
+            .map(|modifier| modifier.score_multiplier())
+            .product::<f32>()
+            .max(1.0)
+    }
+
+    pub fn opponent_ovr_bonus(&self) -> f32 {
+        self.run_modifiers
+            .iter()
+            .map(|modifier| modifier.opponent_ovr_bonus())
+            .sum()
+    }
+
+    pub fn shop_price_multiplier(&self) -> f32 {
+        self.run_modifiers
+            .iter()
+            .map(|modifier| modifier.shop_price_multiplier())
+            .product::<f32>()
+            .max(1.0)
+    }
+
+    pub fn shop_price(&self, base: u32) -> u32 {
+        ((base as f32) * self.shop_price_multiplier())
+            .round()
+            .max(1.0) as u32
+    }
+
+    pub fn pack_cost(&self, tier: PackTier) -> u32 {
+        let repeat = 1.0 + 0.20 * self.packs_bought_this_shop as f32;
+        let marked = ((tier.cost() as f32) * repeat).round() as u32;
+        self.shop_price(marked)
+    }
+
+    pub fn mutation_cost(&self) -> u32 {
+        self.shop_price(100)
+    }
+
+    pub fn insured_mutation_cost(&self) -> u32 {
+        self.mutation_cost() + self.shop_price(150)
+    }
+
+    pub fn cleanse_curse_cost(&self) -> u32 {
+        self.shop_price(350)
+    }
+
+    pub fn perk_upgrade_cost(&self) -> u32 {
+        let n = self.perk_upgrades_bought as f32;
+        let base = 600.0 + 275.0 * n + 25.0 * n * n;
+        self.shop_price(base.round() as u32)
+    }
+
+    pub fn stat_clinic_cost(&self) -> u32 {
+        let base = 500 + self.clinics_bought.saturating_mul(250);
+        self.shop_price(base)
+    }
+
+    pub fn booster_cost(&self, kind: BoosterKind) -> u32 {
+        self.shop_price(kind.cost())
+    }
+
+    pub fn tonic_cost(&self, kind: TonicKind) -> u32 {
+        self.shop_price(kind.cost())
+    }
+
+    pub fn free_rerolls_for(&self, meta: &CasinoMeta) -> u8 {
+        meta.free_shop_rerolls()
+            + u8::from(self.archetype == StarterArchetype::HighRollers)
+            + u8::from(self.run_modifiers.contains(&RunModifier::HighStakes))
+    }
+
+    pub fn booster_offers(&self) -> Vec<BoosterKind> {
+        let count = if self.is_boss_match() || self.match_number >= 6 {
+            3
+        } else {
+            2
+        };
+        let offset = ((self.seed.wrapping_add(u64::from(self.match_number) * 7)) % 3) as usize;
+        (0..count)
+            .map(|index| BoosterKind::ALL[(offset + index) % BoosterKind::ALL.len()])
+            .collect()
+    }
+
+    pub fn has_non_maxed_base_perk(&self) -> bool {
+        self.perks
+            .iter()
+            .any(|(&perk, &level)| !perk.is_evolved() && level > 0 && level < perk_max_level(perk))
     }
 
     fn rng(&mut self) -> SplitMix64 {
@@ -500,7 +700,10 @@ impl CasinoRun {
         if self.free_rerolls_left > 0 {
             (true, 0)
         } else {
-            (false, 100 + 80 * self.rerolls_used_this_shop)
+            (
+                false,
+                self.shop_price(100 + 80 * self.rerolls_used_this_shop),
+            )
         }
     }
 
@@ -557,6 +760,10 @@ impl CasinoRun {
             self.perks.insert(perk_id, 1);
             self.evolutions_forged += 1;
             meta.lifetime_stats.evolutions_forged += 1;
+            meta.lifetime_stats.max_evolutions_in_run = meta
+                .lifetime_stats
+                .max_evolutions_in_run
+                .max(self.evolutions_forged);
         } else {
             let level = self.perks.get(&perk_id).copied().unwrap_or(0);
             if level >= def.max_level {
@@ -586,8 +793,18 @@ impl CasinoRun {
             if id.is_evolved() {
                 continue;
             }
-            if !perk_unlocked(id, &meta.completed_challenges) {
+            let starter_signature = archetype_def(self.archetype).starter_perk == id;
+            if !perk_unlocked(id, &meta.completed_challenges) && !starter_signature {
                 continue;
+            }
+            if let Some(owner) = exclusive_signature_owner(id) {
+                if owner != self.archetype
+                    && !meta
+                        .completed_challenges
+                        .contains(&mastery_challenge_for(owner))
+                {
+                    continue;
+                }
             }
             // If the evolution is already forged, its base components retire.
             if let Some(recipe) = super::perks::evolution_for_base(id) {
@@ -631,7 +848,12 @@ impl CasinoRun {
             } else {
                 weight
             };
-            candidates.push((id, weight));
+            let rarity_mult =
+                draft_rarity_multiplier(perk_def(id).rarity, level, self.match_number);
+            if rarity_mult <= 0.0 {
+                continue;
+            }
+            candidates.push((id, weight * rarity_mult));
         }
         let mut offers = Vec::new();
         if let Some(evolution) = ready.first() {
@@ -672,7 +894,7 @@ impl CasinoRun {
         if self.pending_pack.is_some() {
             return Err("choose a player from the open pack first".to_string());
         }
-        let cost = tier.cost();
+        let cost = self.pack_cost(tier);
         if self.chips < cost {
             return Err(format!(
                 "not enough Chips for {} ({cost} needed)",
@@ -682,8 +904,14 @@ impl CasinoRun {
         self.chips -= cost;
         self.chips_spent = self.chips_spent.saturating_add(cost);
         let mut rng = self.rng();
-        let players =
-            generate_pack_players(&mut rng, tier, self.match_number, &mut self.next_player_id);
+        let players = generate_pack_players_for_squad(
+            &mut rng,
+            tier,
+            self.match_number,
+            &mut self.next_player_id,
+            &self.squad,
+        );
+        self.packs_bought_this_shop = self.packs_bought_this_shop.saturating_add(1);
         self.pending_pack = Some(PendingPack { tier, players });
         let _ = meta;
         Ok(())
@@ -804,11 +1032,32 @@ impl CasinoRun {
         meta: &mut CasinoMeta,
         player_id: PlayerId,
     ) -> Result<MutationResult, String> {
+        self.spin_mutation_internal(meta, player_id, false)
+    }
+
+    pub fn spin_mutation_insured(
+        &mut self,
+        meta: &mut CasinoMeta,
+        player_id: PlayerId,
+    ) -> Result<MutationResult, String> {
+        self.spin_mutation_internal(meta, player_id, true)
+    }
+
+    fn spin_mutation_internal(
+        &mut self,
+        meta: &mut CasinoMeta,
+        player_id: PlayerId,
+        insured: bool,
+    ) -> Result<MutationResult, String> {
         self.ensure_shop_open()?;
-        const COST: u32 = 100;
-        if self.chips < COST {
+        let cost = if insured {
+            self.insured_mutation_cost()
+        } else {
+            self.mutation_cost()
+        };
+        if self.chips < cost {
             return Err(format!(
-                "not enough Chips for the Mutation Wheel ({COST} needed)"
+                "not enough Chips for the Mutation Wheel ({cost} needed)"
             ));
         }
         let player_index = self
@@ -817,10 +1066,15 @@ impl CasinoRun {
             .position(|player| player.id == player_id)
             .ok_or_else(|| "player is not in the squad".to_string())?;
         let team_max = team_attribute_max(&self.squad);
-        self.chips -= COST;
-        self.chips_spent = self.chips_spent.saturating_add(COST);
+        self.chips -= cost;
+        self.chips_spent = self.chips_spent.saturating_add(cost);
         let mut rng = self.rng();
-        let roll = rng.next_f32();
+        let raw_roll = rng.next_f32();
+        let roll = if insured && raw_roll >= 0.88 {
+            rng.next_f32() * 0.88
+        } else {
+            raw_roll
+        };
         let (outcome, changes, detail) = if roll < 0.30 {
             let attr = rng.range_usize(0, 14);
             let before = get_attribute(&self.squad[player_index].attributes, attr);
@@ -953,16 +1207,196 @@ impl CasinoRun {
             title: format!("🎡 {}", outcome.name()),
             detail,
             changes,
-            cost: COST,
+            cost,
         };
         self.last_mutation = Some(result.clone());
         let _ = meta;
         Ok(result)
     }
 
+    /// Remove a negative Cursed Knees mutation and restore max stamina.
+    pub fn cleanse_curse(
+        &mut self,
+        meta: &mut CasinoMeta,
+        player_id: PlayerId,
+    ) -> Result<MutationResult, String> {
+        self.ensure_shop_open()?;
+        let player_index = self
+            .squad
+            .iter()
+            .position(|player| player.id == player_id)
+            .ok_or_else(|| "player is not in the squad".to_string())?;
+        let has_curse = self.squad[player_index].max_stamina < 99.5
+            || self.squad[player_index].mutation_label.as_deref() == Some("Cursed Knees");
+        if !has_curse {
+            return Err("that player is not carrying a negative mutation".to_string());
+        }
+        let cost = self.cleanse_curse_cost();
+        if self.chips < cost {
+            return Err(format!(
+                "not enough Chips to cleanse the curse ({cost} needed)"
+            ));
+        }
+        let before = self.squad[player_index].max_stamina;
+        self.chips -= cost;
+        self.chips_spent = self.chips_spent.saturating_add(cost);
+        self.squad[player_index].max_stamina = 100.0;
+        self.squad[player_index].stamina = self.squad[player_index].stamina.min(100.0);
+        if self.squad[player_index].mutation_label.as_deref() == Some("Cursed Knees") {
+            self.squad[player_index].mutation_label = None;
+        }
+        let player_name = self.squad[player_index].name.clone();
+        let result = MutationResult {
+            player_id,
+            player_name,
+            outcome: MutationOutcome::CleanseCurse,
+            title: "🧼 CURSE CLEANSED".to_string(),
+            detail: format!("Max stamina {:.0}% -> 100%", before),
+            changes: Vec::new(),
+            cost,
+        };
+        self.last_mutation = Some(result.clone());
+        let _ = meta;
+        Ok(result)
+    }
+
+    /// Buy +1 level on any owned, non-maxed base perk.
+    pub fn buy_perk_level(&mut self, meta: &mut CasinoMeta, perk_id: PerkId) -> Result<(), String> {
+        self.ensure_shop_open()?;
+        if perk_id.is_evolved() {
+            return Err("evolved perks cannot be levelled directly".to_string());
+        }
+        let level = self.perks.get(&perk_id).copied().unwrap_or(0);
+        if level == 0 {
+            return Err("you must own the perk before upgrading it".to_string());
+        }
+        if level >= perk_max_level(perk_id) {
+            return Err(format!(
+                "{} is already at max level",
+                perk_def(perk_id).name
+            ));
+        }
+        let cost = self.perk_upgrade_cost();
+        if self.chips < cost {
+            return Err(format!(
+                "not enough Chips for a Perk Level-Up ({cost} needed)"
+            ));
+        }
+        self.chips -= cost;
+        self.chips_spent = self.chips_spent.saturating_add(cost);
+        self.perk_upgrades_bought = self.perk_upgrades_bought.saturating_add(1);
+        self.perks.insert(perk_id, level + 1);
+        meta.discovered_perks.insert(perk_id);
+        let _ = evaluate_challenges(meta, Some(self));
+        Ok(())
+    }
+
+    /// Spend a Fortress clean-sheet token for a free Perk Level-Up.
+    pub fn redeem_perk_level_token(
+        &mut self,
+        meta: &mut CasinoMeta,
+        perk_id: PerkId,
+    ) -> Result<(), String> {
+        self.ensure_shop_open()?;
+        if self.perk_level_tokens == 0 {
+            return Err("no free Perk Level-Up tokens available".to_string());
+        }
+        if perk_id.is_evolved() {
+            return Err("evolved perks cannot be levelled directly".to_string());
+        }
+        let level = self.perks.get(&perk_id).copied().unwrap_or(0);
+        if level == 0 {
+            return Err("you must own the perk before upgrading it".to_string());
+        }
+        if level >= perk_max_level(perk_id) {
+            return Err(format!(
+                "{} is already at max level",
+                perk_def(perk_id).name
+            ));
+        }
+        self.perk_level_tokens -= 1;
+        self.perks.insert(perk_id, level + 1);
+        meta.discovered_perks.insert(perk_id);
+        let _ = evaluate_challenges(meta, Some(self));
+        Ok(())
+    }
+
+    /// Targeted Stat Clinic: guaranteed +2 to the player's 3 key attributes.
+    pub fn buy_stat_clinic(
+        &mut self,
+        meta: &mut CasinoMeta,
+        player_id: PlayerId,
+    ) -> Result<StatClinicResult, String> {
+        self.ensure_shop_open()?;
+        let player_index = self
+            .squad
+            .iter()
+            .position(|player| player.id == player_id)
+            .ok_or_else(|| "player is not in the squad".to_string())?;
+        let cost = self.stat_clinic_cost();
+        if self.chips < cost {
+            return Err(format!(
+                "not enough Chips for the Stat Clinic ({cost} needed)"
+            ));
+        }
+        self.chips -= cost;
+        self.chips_spent = self.chips_spent.saturating_add(cost);
+        self.clinics_bought = self.clinics_bought.saturating_add(1);
+        let position = self.squad[player_index].position;
+        let player_name = self.squad[player_index].name.clone();
+        let mut changes = Vec::new();
+        for attr in key_attributes(position) {
+            let before = get_attribute(&self.squad[player_index].attributes, attr);
+            let after = (before + 2).min(20);
+            let mut attrs = self.squad[player_index].attributes;
+            set_attribute(&mut attrs, attr, after);
+            self.squad[player_index].attributes = attrs;
+            changes.push(AttributeChange {
+                attribute: attribute_name(attr).to_string(),
+                before,
+                after,
+            });
+        }
+        let result = StatClinicResult {
+            player_id,
+            player_name,
+            changes,
+            cost,
+        };
+        self.last_clinic = Some(result.clone());
+        let _ = meta;
+        Ok(result)
+    }
+
+    /// Buy one of the rotating one-match boosters (max one active).
+    pub fn buy_booster(&mut self, meta: &mut CasinoMeta, kind: BoosterKind) -> Result<(), String> {
+        self.ensure_shop_open()?;
+        if self.active_booster.is_some() {
+            return Err("a one-match booster is already active".to_string());
+        }
+        if !self.booster_offers().contains(&kind) {
+            return Err(format!("{} is not on offer right now", kind.name()));
+        }
+        let cost = self.booster_cost(kind);
+        if self.chips < cost {
+            return Err(format!(
+                "not enough Chips for {} ({cost} needed)",
+                kind.name()
+            ));
+        }
+        self.chips -= cost;
+        self.chips_spent = self.chips_spent.saturating_add(cost);
+        self.active_booster = Some(kind);
+        let _ = meta;
+        Ok(())
+    }
+
     pub fn buy_tonic(&mut self, meta: &mut CasinoMeta, tonic: TonicKind) -> Result<(), String> {
         self.ensure_shop_open()?;
-        let cost = tonic.cost();
+        if tonic == TonicKind::Heart && self.run_modifiers.contains(&RunModifier::NoSafetyNet) {
+            return Err("Medical Hearts are disabled by NO SAFETY NET".to_string());
+        }
+        let cost = self.tonic_cost(tonic);
         if self.chips < cost {
             return Err(format!(
                 "not enough Chips for {} ({cost} needed)",
@@ -1012,8 +1446,10 @@ impl CasinoRun {
         self.draft_picked = false;
         self.pending_pack = None;
         self.rerolls_used_this_shop = 0;
-        self.free_rerolls_left = meta.free_shop_rerolls();
+        self.packs_bought_this_shop = 0;
+        self.free_rerolls_left = self.free_rerolls_for(meta);
         self.last_mutation = None;
+        self.last_clinic = None;
         if self.draft_offers.is_empty() {
             self.generate_draft_offers(meta);
         }
@@ -1045,8 +1481,10 @@ impl CasinoRun {
         self.draft_picked = false;
         self.pending_pack = None;
         self.rerolls_used_this_shop = 0;
+        self.packs_bought_this_shop = 0;
         self.free_rerolls_left = 0;
         self.last_mutation = None;
+        self.last_clinic = None;
         self.last_challenges_completed.clear();
         let _ = meta;
         Ok(())
@@ -1059,7 +1497,7 @@ impl CasinoRun {
         live: Option<&CasinoLiveState>,
         final_states: Option<&[MatchPlayerState]>,
     ) -> FinishOutcome {
-        let opponent = build_opponent(self.seed, self.match_number);
+        let opponent = self.current_opponent();
         let user_side = TeamSide::Home;
         let user_goals = report.home_goals;
         let opponent_goals = report.away_goals;
@@ -1094,15 +1532,7 @@ impl CasinoRun {
 
         // Build proc counts from the live match plus run-level guarantees.
         let mut proc_counts = live.map_or(BTreeMap::new(), |state| state.proc_counts.clone());
-        let stats = {
-            let mut aggregated = super::perks::PerkStats::default();
-            for (&id, &level) in &self.perks {
-                if level > 0 {
-                    aggregated.merge(&perk_stats(id, level));
-                }
-            }
-            aggregated
-        };
+        let stats = self.effective_perk_stats();
         if self.perks.contains_key(&PerkId::HighRoller) {
             proc_counts.entry(PerkId::HighRoller).or_insert(0);
         }
@@ -1159,33 +1589,64 @@ impl CasinoRun {
             }
         }
 
-        // Payout.
-        let raw_base = if won { 150 } else { 0 };
-        let goals_bonus = u32::from(user_goals) * 25;
-        let clean_sheet_bonus = if clean_sheet {
-            100 + stats.clean_sheet_bonus_chips
+        // Wonderkid Factory: every U21 player grows +1 random attribute after a win.
+        if won && self.archetype == StarterArchetype::WonderkidFactory {
+            let mut rng = self.rng();
+            for index in 0..self.squad.len() {
+                if self.squad[index].age <= 21 {
+                    let attr = rng.range_usize(0, 14);
+                    let before = get_attribute(&self.squad[index].attributes, attr);
+                    let after = (before + 1).min(20);
+                    let mut attrs = self.squad[index].attributes;
+                    set_attribute(&mut attrs, attr, after);
+                    self.squad[index].attributes = attrs;
+                }
+            }
+        }
+
+        // The Fortress: clean sheets mint a Perk Level-Up token (or +400 Chips
+        // when every owned perk is already maxed).
+        let mut fortress_bonus_chips = 0u32;
+        if clean_sheet && self.archetype == StarterArchetype::TheFortress {
+            if self.has_non_maxed_base_perk() {
+                self.perk_level_tokens = self.perk_level_tokens.saturating_add(1);
+            } else {
+                fortress_bonus_chips = 400;
+            }
+        }
+
+        // Payout, scaled by match stage so early wins stay modest.
+        let stage = stage_payout_multiplier(self.match_number);
+        let scale = |value: u32| -> u32 { ((value as f32) * stage).round() as u32 };
+        let base_win_bonus = scale(if won { 150 } else { 0 });
+        let goals_bonus = scale(u32::from(user_goals) * 25);
+        let raw_clean = if clean_sheet {
+            100 + stats.clean_sheet_bonus_chips + fortress_bonus_chips
         } else {
             0
         };
-        let boss_bonus = if opponent.boss_kind.is_some() && won {
+        let clean_sheet_bonus = scale(raw_clean);
+        let boss_bonus = scale(if opponent.boss_kind.is_some() && won {
             250 + self.match_number.saturating_sub(5) * 10
         } else {
             0
-        };
-        let combo_bonus = peak_combo * 25;
-        let raw_total = raw_base + goals_bonus + clean_sheet_bonus + boss_bonus + combo_bonus;
+        });
+        let combo_bonus = scale(peak_combo * 25);
+        let raw_total = base_win_bonus + goals_bonus + clean_sheet_bonus + boss_bonus + combo_bonus;
         let high_roller_bonus = ((raw_total as f32) * (stats.chip_multiplier - 1.0))
             .round()
             .max(0.0) as u32;
-        let total = live_chips + raw_total + high_roller_bonus;
+        let live_chips_scaled = scale(live_chips);
+        let total = live_chips_scaled + raw_total + high_roller_bonus;
         let payout = PayoutBreakdown {
-            base_win_bonus: raw_base,
+            base_win_bonus,
             goals_bonus,
             clean_sheet_bonus,
             boss_bonus,
             combo_bonus,
-            live_chips,
+            live_chips: live_chips_scaled,
             high_roller_bonus,
+            fortress_bonus_chips: scale(fortress_bonus_chips),
             total,
         };
         self.chips = self.chips.saturating_add(total);
@@ -1202,6 +1663,7 @@ impl CasinoRun {
             self.wins += 1;
         } else {
             self.hearts = self.hearts.saturating_sub(1);
+            self.hearts_lost = self.hearts_lost.saturating_add(1);
         }
         if clean_sheet {
             self.clean_sheets_run += 1;
@@ -1218,8 +1680,32 @@ impl CasinoRun {
         if won && opponent.boss_kind.is_some() {
             meta.lifetime_stats.bosses_beaten.insert(self.match_number);
         }
+        meta.lifetime_stats.max_evolutions_in_run = meta
+            .lifetime_stats
+            .max_evolutions_in_run
+            .max(self.evolutions_forged);
         if won && self.match_number == 15 {
             self.cleared_15 = true;
+            meta.lifetime_stats
+                .cleared_archetypes_15
+                .insert(self.archetype);
+            if self.hearts_lost == 0 {
+                meta.lifetime_stats.flawless_15_clears += 1;
+            }
+            if self.run_modifiers.contains(&RunModifier::HyperMode) {
+                meta.lifetime_stats.hyper_runs_cleared += 1;
+            }
+            if self.run_modifiers.contains(&RunModifier::HighStakes) {
+                meta.lifetime_stats.high_stakes_runs_cleared += 1;
+            }
+        }
+        if won
+            && report
+                .shootout
+                .as_ref()
+                .is_some_and(|shootout| shootout.sudden_death && shootout.winner == user_side)
+        {
+            meta.lifetime_stats.sudden_death_shootout_wins += 1;
         }
         meta.lifetime_stats.matches_played += 1;
         if won {
@@ -1295,6 +1781,9 @@ impl CasinoRun {
         self.last_match = Some(summary);
         self.last_payout = Some(payout.clone());
 
+        self.active_booster = None;
+        self.packs_bought_this_shop = 0;
+        self.last_clinic = None;
         let final_boss_victory = won && self.match_number == 15;
         if self.hearts == 0 {
             self.phase = RunPhase::RunOver;
@@ -1311,7 +1800,7 @@ impl CasinoRun {
             self.draft_picked = false;
             self.pending_pack = None;
             self.rerolls_used_this_shop = 0;
-            self.free_rerolls_left = meta.free_shop_rerolls();
+            self.free_rerolls_left = self.free_rerolls_for(meta);
             self.last_mutation = None;
             self.generate_draft_offers(meta);
         }
@@ -1451,11 +1940,31 @@ pub fn start_run(
     archetype: StarterArchetype,
     seed: u64,
 ) -> Result<CasinoRun, String> {
+    start_run_with_modifiers(meta, archetype, seed, &[])
+}
+
+/// Create a fresh Casino run with unlocked run modifiers enabled.
+pub fn start_run_with_modifiers(
+    meta: &mut CasinoMeta,
+    archetype: StarterArchetype,
+    seed: u64,
+    modifiers: &[RunModifier],
+) -> Result<CasinoRun, String> {
     if !meta.archetype_available(archetype) {
         return Err(format!(
             "{} is still locked by a challenge",
             archetype_def(archetype).name
         ));
+    }
+    let run_modifiers: BTreeSet<RunModifier> = modifiers.iter().copied().collect();
+    for modifier in &run_modifiers {
+        if !meta.modifier_unlocked(*modifier) {
+            return Err(format!(
+                "{} is still locked: {}",
+                modifier.name(),
+                modifier.unlock_hint()
+            ));
+        }
     }
     meta.normalize();
     meta.lifetime_stats.runs_started += 1;
@@ -1467,13 +1976,24 @@ pub fn start_run(
     let mut perks = BTreeMap::new();
     perks.insert(def.starter_perk, 1);
     meta.discovered_perks.insert(def.starter_perk);
-    let mut run = CasinoRun {
+    let starting_hearts = if archetype == StarterArchetype::HighRollers {
+        2u8
+    } else {
+        3u8
+    };
+    let hearts = if run_modifiers.contains(&RunModifier::HighStakes) {
+        starting_hearts.saturating_sub(1).max(1)
+    } else {
+        starting_hearts
+    };
+    let starting_chips = def.starting_chips + meta.starting_chips_bonus();
+    let run = CasinoRun {
         seed,
         rng_counter: 0,
         archetype,
-        hearts: 3,
-        chips: def.starting_chips,
-        max_chips_held: def.starting_chips,
+        hearts,
+        chips: starting_chips,
+        max_chips_held: starting_chips,
         match_number: 1,
         matches_played: 0,
         wins: 0,
@@ -1501,12 +2021,19 @@ pub fn start_run(
         proc_totals: BTreeMap::new(),
         cleared_15: false,
         endless_reached: 0,
+        run_modifiers,
+        packs_bought_this_shop: 0,
+        perk_upgrades_bought: 0,
+        clinics_bought: 0,
+        active_booster: None,
+        perk_level_tokens: 0,
+        hearts_lost: 0,
+        last_clinic: None,
     };
     meta.lifetime_stats.best_chips_held =
         meta.lifetime_stats.best_chips_held.max(run.max_chips_held);
     // Ensure the active codex reflects starter ownership.
     meta.normalize();
-    let _ = &mut run;
     Ok(run)
 }
 
@@ -1515,7 +2042,16 @@ pub fn record_hall_of_fame(meta: &mut CasinoMeta, run: &CasinoRun) {
     if run.cleared_15 {
         meta.lifetime_stats.runs_cleared_15 += 1;
     }
-    let score = run
+    meta.lifetime_stats.max_evolutions_in_run = meta
+        .lifetime_stats
+        .max_evolutions_in_run
+        .max(run.evolutions_forged);
+    if run.cleared_15 {
+        meta.lifetime_stats
+            .cleared_archetypes_15
+            .insert(run.archetype);
+    }
+    let base_score = run
         .matches_played
         .saturating_mul(100)
         .saturating_add(run.wins.saturating_mul(60))
@@ -1524,6 +2060,8 @@ pub fn record_hall_of_fame(meta: &mut CasinoMeta, run: &CasinoRun) {
         .saturating_add(if run.cleared_15 { 750 } else { 0 })
         .saturating_add(u32::from(run.hearts).saturating_mul(100))
         .saturating_add(run.endless_reached.saturating_sub(15).saturating_mul(50));
+    let score_multiplier = run.score_multiplier();
+    let score = ((base_score as f32) * score_multiplier).round() as u32;
     let entry = CasinoHallOfFameEntry {
         score,
         archetype: run.archetype,
@@ -1536,6 +2074,8 @@ pub fn record_hall_of_fame(meta: &mut CasinoMeta, run: &CasinoRun) {
         cleared_15: run.cleared_15,
         crown: run.cleared_15,
         seed: run.seed,
+        run_modifiers: run.run_modifiers.clone(),
+        score_multiplier,
     };
     meta.hall_of_fame.push(entry);
     meta.hall_of_fame.sort_by(|first, second| {
@@ -1577,6 +2117,8 @@ pub fn abandon_run(meta: &mut CasinoMeta, run: &CasinoRun) -> CasinoHallOfFameEn
             cleared_15: run.cleared_15,
             crown: run.cleared_15,
             seed: run.seed,
+            run_modifiers: run.run_modifiers.clone(),
+            score_multiplier: run.score_multiplier(),
         });
     meta.hall_of_fame.push(entry.clone());
     meta.hall_of_fame.sort_by(|first, second| {
@@ -1627,8 +2169,11 @@ fn home_short(archetype: StarterArchetype) -> &'static str {
         StarterArchetype::PaceMerchants => "PAC",
         StarterArchetype::SetPieceBruisers => "SET",
         StarterArchetype::HighRollers => "HIG",
+        StarterArchetype::TikiTakaArchitects => "TIK",
         StarterArchetype::ChaosCult => "CHA",
         StarterArchetype::WonderkidFactory => "WON",
+        StarterArchetype::TheFortress => "FOR",
+        StarterArchetype::SixthManSyndicate => "SIX",
     }
 }
 
@@ -1653,19 +2198,64 @@ fn away_palette(match_number: u32, boss: Option<BossKind>) -> (String, String) {
     (palette.0.to_string(), palette.1.to_string())
 }
 
+fn pack_base_rating(tier: PackTier, match_number: u32) -> f32 {
+    let m = match_number.max(1) as f32;
+    let rating = match tier {
+        PackTier::Bronze => {
+            if m <= 3.0 {
+                9.2 + 0.15 * (m - 1.0)
+            } else if m <= 10.0 {
+                9.5 + (11.5 - 9.5) * (m - 3.0) / 7.0
+            } else if m <= 15.0 {
+                11.5 + (12.5 - 11.5) * (m - 10.0) / 5.0
+            } else {
+                12.5 + (m - 15.0).min(20.0) * 0.04
+            }
+        }
+        PackTier::Gold => {
+            if m <= 3.0 {
+                10.8 + 0.20 * (m - 1.0)
+            } else if m <= 10.0 {
+                11.2 + (14.2 - 11.2) * (m - 3.0) / 7.0
+            } else if m <= 15.0 {
+                14.2 + (15.4 - 14.2) * (m - 10.0) / 5.0
+            } else {
+                15.4 + (m - 15.0).min(20.0) * 0.05
+            }
+        }
+        PackTier::Mythic => {
+            if m <= 3.0 {
+                12.8 + 0.35 * (m - 1.0)
+            } else if m <= 10.0 {
+                13.5 + (16.8 - 13.5) * (m - 3.0) / 7.0
+            } else if m <= 15.0 {
+                16.8 + (17.8 - 16.8) * (m - 10.0) / 5.0
+            } else {
+                17.8 + (m - 15.0).min(20.0) * 0.06
+            }
+        }
+    };
+    rating.clamp(5.0, 19.3)
+}
+
+#[allow(dead_code)]
 pub(crate) fn generate_pack_players(
     rng: &mut SplitMix64,
     tier: PackTier,
     match_number: u32,
     next_id: &mut PlayerId,
 ) -> Vec<CasinoPlayer> {
-    let growth = match_number.min(35) as f32 * 0.18;
-    let base = match tier {
-        PackTier::Bronze => 9.4 + growth,
-        PackTier::Gold => 12.4 + growth,
-        PackTier::Mythic => 15.2 + growth,
-    }
-    .min(19.4);
+    generate_pack_players_for_squad(rng, tier, match_number, next_id, &[])
+}
+
+pub(crate) fn generate_pack_players_for_squad(
+    rng: &mut SplitMix64,
+    tier: PackTier,
+    match_number: u32,
+    next_id: &mut PlayerId,
+    squad: &[CasinoPlayer],
+) -> Vec<CasinoPlayer> {
+    let base = pack_base_rating(tier, match_number);
     let positions = [
         Position::Goalkeeper,
         Position::CentreBack,
@@ -1678,18 +2268,23 @@ pub(crate) fn generate_pack_players(
         Position::RightWing,
         Position::Striker,
     ];
-    let first_names = [
-        "Rio", "Kai", "Zed", "Nova", "Jude", "Ace", "Mika", "Lux", "Dex", "Onyx", "Remy", "Sage",
-    ];
-    let last_names = [
-        "Blitz", "Storm", "Vega", "Crown", "Dynamo", "Fable", "Hazard", "Jet", "King", "Lynx",
-        "Mirage", "Nitro",
-    ];
+    let mut used_first: BTreeSet<String> = squad
+        .iter()
+        .filter_map(|player| player.name.split_whitespace().next())
+        .map(str::to_string)
+        .collect();
+    let mut used_last: BTreeSet<String> = squad
+        .iter()
+        .filter_map(|player| player.name.split_whitespace().last())
+        .map(str::to_string)
+        .collect();
     let mut players = Vec::with_capacity(3);
-    for index in 0..3 {
+    for _ in 0..3 {
         let position = positions[rng.range_usize(0, positions.len() - 1)];
-        let rating = (base + rng.next_f32() * 3.0 - 1.5).clamp(5.0, 19.8);
-        let attributes = pack_attributes(position, rating, rng);
+        let rating = (base + rng.next_f32() * 1.2 - 0.6).clamp(5.0, 19.6);
+        let mut attributes = pack_attributes(position, rating, rng);
+        let (overall_min, overall_max) = pack_overall_window(tier, match_number);
+        nudge_overall_window(&mut attributes, position, overall_min, overall_max);
         let age = if rng.chance(32) {
             17 + rng.range_u8(0, 4)
         } else {
@@ -1697,8 +2292,8 @@ pub(crate) fn generate_pack_players(
         };
         let id = *next_id;
         *next_id = next_id.saturating_add(1);
-        let first = first_names[rng.range_usize(0, first_names.len() - 1)];
-        let last = last_names[rng.range_usize(0, last_names.len() - 1)];
+        let first = pick_unique_name(FIRST_NAMES, rng, &mut used_first);
+        let last = pick_unique_name(LAST_NAMES, rng, &mut used_last);
         players.push(CasinoPlayer {
             id,
             name: format!("{first} {last}"),
@@ -1709,16 +2304,117 @@ pub(crate) fn generate_pack_players(
             max_stamina: 100.0,
             mutation_label: None,
         });
-        let _ = index;
     }
     players
+}
+
+fn pick_unique_name(pool: &[&str], rng: &mut SplitMix64, used: &mut BTreeSet<String>) -> String {
+    let mut index = rng.range_usize(0, pool.len() - 1);
+    for _ in 0..pool.len() {
+        let candidate = pool[index];
+        if !used.contains(candidate) {
+            used.insert(candidate.to_string());
+            return candidate.to_string();
+        }
+        index = (index + 1) % pool.len();
+    }
+    pool[index].to_string()
+}
+
+fn pack_overall_window(tier: PackTier, match_number: u32) -> (u8, u8) {
+    let m = match_number.max(1);
+    match tier {
+        PackTier::Mythic => {
+            if m <= 3 {
+                (138, 152)
+            } else if m <= 5 {
+                (146, 166)
+            } else if m <= 9 {
+                (160, 182)
+            } else if m <= 15 {
+                (180, 196)
+            } else {
+                (188, 200)
+            }
+        }
+        PackTier::Gold => {
+            if m <= 3 {
+                (114, 134)
+            } else if m <= 9 {
+                (128, 156)
+            } else {
+                (144, 170)
+            }
+        }
+        PackTier::Bronze => {
+            if m <= 3 {
+                (100, 122)
+            } else if m <= 9 {
+                (110, 136)
+            } else {
+                (122, 148)
+            }
+        }
+    }
+}
+
+fn position_attribute_order(position: Position) -> [usize; 15] {
+    match position {
+        Position::Goalkeeper => [6, 7, 9, 11, 8, 1, 10, 13, 14, 12, 2, 5, 3, 4, 0],
+        Position::CentreBack => [3, 4, 14, 7, 9, 12, 13, 1, 5, 8, 10, 11, 2, 0, 6],
+        Position::LeftBack | Position::RightBack => {
+            [12, 3, 5, 4, 1, 13, 9, 7, 8, 2, 14, 10, 11, 0, 6]
+        }
+        Position::DefensiveMidfielder => [3, 4, 1, 14, 7, 9, 12, 13, 8, 2, 5, 10, 11, 0, 6],
+        Position::CentreMidfielder => [1, 8, 13, 7, 9, 3, 12, 2, 14, 5, 10, 11, 4, 0, 6],
+        Position::AttackingMidfielder => [8, 1, 2, 9, 7, 0, 12, 13, 5, 3, 14, 10, 11, 4, 6],
+        Position::LeftWing | Position::RightWing => {
+            [12, 2, 0, 5, 9, 1, 8, 13, 14, 7, 3, 10, 11, 4, 6]
+        }
+        Position::Striker => [0, 12, 9, 2, 7, 1, 14, 5, 13, 8, 10, 11, 3, 4, 6],
+    }
+}
+
+fn nudge_overall_window(
+    attrs: &mut Attributes,
+    position: Position,
+    min_overall: u8,
+    max_overall: u8,
+) {
+    let order = position_attribute_order(position);
+    let mut cursor = 0usize;
+    for _ in 0..600 {
+        let overall = attrs.position_ability(position);
+        if overall >= min_overall {
+            break;
+        }
+        let attr = order[cursor % order.len()];
+        cursor += 1;
+        let value = get_attribute(attrs, attr);
+        if value < 20 {
+            set_attribute(attrs, attr, value + 1);
+        }
+    }
+    cursor = 0;
+    for _ in 0..600 {
+        let overall = attrs.position_ability(position);
+        if overall <= max_overall {
+            break;
+        }
+        let attr = order[order.len() - 1 - (cursor % order.len())];
+        cursor += 1;
+        let value = get_attribute(attrs, attr);
+        if value > 1 {
+            set_attribute(attrs, attr, value - 1);
+        }
+    }
 }
 
 fn pack_attributes(position: Position, rating: f32, rng: &mut SplitMix64) -> Attributes {
     let base = (rating.round() as i32).clamp(1, 20);
     let mut vals = [base; 15];
     for value in &mut vals {
-        *value = (base + rng.range_i32(-2, 2)).clamp(1, 20);
+        *value = (base + rng.range_i32(-1, 1)).clamp(1, 20);
     }
     let bumps: [(usize, i32); 7] = match position {
         Position::Goalkeeper => [(6, 5), (9, 2), (0, -5), (3, -4), (2, -4), (5, -3), (12, -1)],
@@ -1755,6 +2451,52 @@ fn pack_attributes(position: Position, rating: f32, rng: &mut SplitMix64) -> Att
         pace: vals[12] as u8,
         stamina: vals[13] as u8,
         strength: vals[14] as u8,
+    }
+}
+
+/// Draft rarity weighting by match stage. Early matches are Common-heavy and
+/// never offer an unowned Epic until Match 4.
+pub fn draft_rarity_multiplier(rarity: PerkRarity, level: u8, match_number: u32) -> f32 {
+    match rarity {
+        PerkRarity::Common => match match_number {
+            0..=3 => 6.0,
+            4..=5 => 3.5,
+            6..=15 => 1.5,
+            _ => 1.0,
+        },
+        PerkRarity::Rare => match match_number {
+            0..=3 => 0.45,
+            4..=5 => 1.0,
+            6..=10 => 1.25,
+            _ => 1.5,
+        },
+        PerkRarity::Epic => {
+            if match_number <= 3 && level == 0 {
+                0.0
+            } else {
+                match match_number {
+                    0..=3 => 0.25,
+                    4..=5 => 0.55,
+                    6..=10 => 1.0,
+                    _ => 1.5,
+                }
+            }
+        }
+        PerkRarity::Evolved => 1.0,
+    }
+}
+
+/// The three key attributes improved by the Targeted Stat Clinic.
+pub(crate) fn key_attributes(position: Position) -> [usize; 3] {
+    match position {
+        Position::Goalkeeper => [6, 7, 9],
+        Position::CentreBack => [3, 4, 14],
+        Position::LeftBack | Position::RightBack => [3, 5, 12],
+        Position::DefensiveMidfielder => [3, 4, 14],
+        Position::CentreMidfielder => [1, 8, 13],
+        Position::AttackingMidfielder => [1, 8, 2],
+        Position::LeftWing | Position::RightWing => [12, 0, 2],
+        Position::Striker => [0, 12, 9],
     }
 }
 

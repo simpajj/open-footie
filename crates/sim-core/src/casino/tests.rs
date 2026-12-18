@@ -3,18 +3,21 @@
 use std::collections::BTreeMap;
 
 use crate::attributes::Position;
-use crate::casino::archetypes::archetype_def;
-use crate::casino::archetypes::StarterArchetype;
+use crate::casino::archetypes::{archetype_def, StarterArchetype, FIRST_NAMES, LAST_NAMES};
 use crate::casino::challenges::{challenge_def, evaluate_challenges, ChallengeId};
 use crate::casino::engine::{
     CalloutIntensity, CalloutKind, CasinoRuntime, FEVER_COOLDOWN_MINUTES, FEVER_DURATION_MINUTES,
 };
+use crate::casino::modifiers::{BoosterKind, RunModifier};
 use crate::casino::opponent::{build_opponent, BossKind};
 use crate::casino::perks::{
     all_perks, evolution_for_base, perk_def, perk_stats, perk_unlocked, ready_evolutions,
     CasinoMatchModifiers, PerkId, PerkRarity, PerkStats, EVOLUTION_RECIPES,
 };
-use crate::casino::run::{start_run, CasinoMeta, CasinoRun, PackTier, RunPhase, TonicKind};
+use crate::casino::run::{
+    draft_rarity_multiplier, record_hall_of_fame, start_run, start_run_with_modifiers, CasinoMeta,
+    CasinoRun, MutationOutcome, PackTier, RunPhase, TonicKind,
+};
 use crate::casino::soak::{run_casino_soak, CasinoSoakOptions};
 use crate::match_engine::{
     Formation, Marking, MatchConfig, MatchEvent, MatchReport, MatchSession, MatchStats, MatchTeam,
@@ -44,6 +47,9 @@ fn casino_modifiers(stats: PerkStats, perks: &[(PerkId, u8)]) -> CasinoMatchModi
         active_perks: perks.to_vec(),
         u21_player_ids: Vec::new(),
         u21_bonus: stats.u21_all_stats_bonus,
+        archetype: None,
+        run_modifiers: Default::default(),
+        active_booster: None,
     }
 }
 
@@ -202,14 +208,14 @@ fn challenge_unlocks_and_codex_discovery_track_correctly() {
         PerkId::VampireFang,
         &CasinoMeta::default().completed_challenges
     ));
+    assert_eq!(ChallengeId::ALL.len(), 24);
     for challenge in ChallengeId::ALL {
         let mut meta = CasinoMeta::default();
         match challenge {
-            ChallengeId::FirstBlood => meta.lifetime_stats.match_wins = 1,
+            ChallengeId::FirstBlood | ChallengeId::DirtyDozen => unreachable!("legacy"),
             ChallengeId::HatTrickHero => meta.lifetime_stats.max_goals_by_player = 3,
-            ChallengeId::ComboGod => meta.lifetime_stats.best_peak_combo = 16,
-            ChallengeId::DirtyDozen => meta.lifetime_stats.max_yellow_cards_in_win = 4,
-            ChallengeId::Goalfest => meta.lifetime_stats.max_user_goals_in_match = 7,
+            ChallengeId::ComboGod => meta.lifetime_stats.best_peak_combo = 32,
+            ChallengeId::Goalfest => meta.lifetime_stats.max_user_goals_in_match = 8,
             ChallengeId::ComebackKid => meta.lifetime_stats.wins_after_trailing_two = 1,
             ChallengeId::BrickWall => meta.lifetime_stats.best_clean_sheets_in_run = 3,
             ChallengeId::Evolutionist => meta.lifetime_stats.evolutions_forged = 1,
@@ -219,10 +225,56 @@ fn challenge_unlocks_and_codex_discovery_track_correctly() {
             ChallengeId::GiantKiller => {
                 meta.lifetime_stats.bosses_beaten.insert(10);
             }
-            ChallengeId::HighRoller => meta.lifetime_stats.best_chips_held = 3_000,
+            ChallengeId::HighRoller => meta.lifetime_stats.best_chips_held = 5_000,
             ChallengeId::CasinoChampion => {
                 meta.lifetime_stats.bosses_beaten.insert(15);
             }
+            ChallengeId::PaceMerchantsMastery => {
+                meta.lifetime_stats
+                    .cleared_archetypes_15
+                    .insert(StarterArchetype::PaceMerchants);
+            }
+            ChallengeId::SetPieceBruisersMastery => {
+                meta.lifetime_stats
+                    .cleared_archetypes_15
+                    .insert(StarterArchetype::SetPieceBruisers);
+            }
+            ChallengeId::HighRollersMastery => {
+                meta.lifetime_stats
+                    .cleared_archetypes_15
+                    .insert(StarterArchetype::HighRollers);
+            }
+            ChallengeId::TikiTakaMastery => {
+                meta.lifetime_stats
+                    .cleared_archetypes_15
+                    .insert(StarterArchetype::TikiTakaArchitects);
+            }
+            ChallengeId::ChaosCultMastery => {
+                meta.lifetime_stats
+                    .cleared_archetypes_15
+                    .insert(StarterArchetype::ChaosCult);
+            }
+            ChallengeId::WonderkidFactoryMastery => {
+                meta.lifetime_stats
+                    .cleared_archetypes_15
+                    .insert(StarterArchetype::WonderkidFactory);
+            }
+            ChallengeId::TheFortressMastery => {
+                meta.lifetime_stats
+                    .cleared_archetypes_15
+                    .insert(StarterArchetype::TheFortress);
+            }
+            ChallengeId::SixthManSyndicateMastery => {
+                meta.lifetime_stats
+                    .cleared_archetypes_15
+                    .insert(StarterArchetype::SixthManSyndicate);
+            }
+            ChallengeId::EvolutionMaster => meta.lifetime_stats.max_evolutions_in_run = 3,
+            ChallengeId::EndlessAce => meta.lifetime_stats.best_endless_match = 20,
+            ChallengeId::HyperRunner => meta.lifetime_stats.hyper_runs_cleared = 1,
+            ChallengeId::HighStakesWinner => meta.lifetime_stats.high_stakes_runs_cleared = 1,
+            ChallengeId::FlawlessChampion => meta.lifetime_stats.flawless_15_clears = 1,
+            ChallengeId::SuddenDeathHero => meta.lifetime_stats.sudden_death_shootout_wins = 1,
         }
         let completed = evaluate_challenges(&mut meta, None);
         assert!(completed.contains(&challenge));
@@ -231,7 +283,7 @@ fn challenge_unlocks_and_codex_discovery_track_correctly() {
         if let Some(perk) = def.unlock_perk {
             assert!(
                 perk_unlocked(perk, &meta.completed_challenges),
-                "{} reward perch",
+                "{} reward perk",
                 def.name
             );
         }
@@ -239,7 +291,7 @@ fn challenge_unlocks_and_codex_discovery_track_correctly() {
             assert!(meta.archetype_available(archetype));
         }
         if def.unlock_free_reroll {
-            assert_eq!(meta.free_shop_rerolls(), 1);
+            assert!(meta.free_shop_rerolls() >= 1);
         }
     }
 
@@ -755,7 +807,7 @@ fn boss_fixtures_apply_their_telegraphed_gimmicks() {
 #[test]
 fn losing_matches_costs_hearts_and_run_over_records_hall_of_fame() {
     let mut meta = CasinoMeta::default();
-    let mut run = start_run(&mut meta, StarterArchetype::HighRollers, 9).expect("run");
+    let mut run = start_run(&mut meta, StarterArchetype::PaceMerchants, 9).expect("run");
     for expected_hearts in [2u8, 1] {
         let report = fake_report(&run, 0, 1, 0);
         let outcome = run.finish_match(&mut meta, &report, None, None);
@@ -797,9 +849,9 @@ fn draft_offers_guarantee_ready_evolutions_and_shop_loop_works() {
     run.generate_draft_offers(&mut meta);
     assert_eq!(run.draft_offers[0], PerkId::LightspeedBlitz);
 
-    // Free reroll from Evolutionist completed challenge.
-    run.free_rerolls_left = meta.free_shop_rerolls();
-    assert_eq!(run.free_rerolls_left, 1);
+    // Free reroll from completed challenges, then paid reroll at 180.
+    run.free_rerolls_left = 1;
+    assert_eq!(meta.free_shop_rerolls(), 3);
     run.reroll_draft(&mut meta).expect("free reroll");
     assert_eq!(run.draft_offers[0], PerkId::LightspeedBlitz);
     let second_quote = run.shop_reroll_quote();
@@ -876,7 +928,721 @@ fn small_casino_soak_runs_and_reports_all_metrics() {
     });
     assert_eq!(report.runs, 12);
     assert!(report.perk_audit.len() == 32);
-    assert_eq!(report.challenge_counts.len(), 12);
+    assert_eq!(report.challenge_counts.len(), 24);
     let printed = format!("{:?}", report.gates());
     assert!(printed.contains("Smart 15-match clear rate"));
+}
+
+fn veteran_test_meta() -> CasinoMeta {
+    let mut meta = CasinoMeta::default();
+    for challenge in ChallengeId::ALL {
+        meta.completed_challenges.insert(challenge);
+    }
+    meta.normalize();
+    for archetype in StarterArchetype::ALL {
+        meta.unlocked_archetypes.insert(archetype);
+        meta.lifetime_stats.cleared_archetypes_15.insert(archetype);
+    }
+    meta.lifetime_stats.max_evolutions_in_run = 2;
+    meta.lifetime_stats.bosses_beaten.insert(5);
+    meta.lifetime_stats.bosses_beaten.insert(15);
+    meta
+}
+
+#[test]
+fn match_1_payout_bounds_and_pack_scaling_prevent_early_snowball() {
+    assert_eq!(PackTier::Bronze.cost(), 250);
+    assert_eq!(PackTier::Gold.cost(), 650);
+    assert_eq!(PackTier::Mythic.cost(), 1_500);
+
+    let mut meta = CasinoMeta::default();
+    let mut run = start_run(&mut meta, StarterArchetype::PaceMerchants, 42).expect("run");
+    assert_eq!(run.chips, 250);
+    let setup = run.match_setup().expect("setup");
+    let mut session = MatchSession::new(setup.config).expect("session");
+    session.advance_to(90).expect("finish");
+    let report = session.report();
+    let live = session.casino_live().cloned();
+    let states = session.player_states(TeamSide::Home);
+    let outcome = run.finish_match(&mut meta, &report, live.as_ref(), Some(&states));
+    assert!(outcome.match_summary.won, "seed 42 opener should win");
+    assert!(
+        (350..=550).contains(&outcome.payout.total),
+        "Match 1 payout {} outside 350-550: {:?}",
+        outcome.payout.total,
+        outcome.payout
+    );
+    assert!(
+        run.chips < 2 * PackTier::Mythic.cost(),
+        "Match 1 must never fund two Mythic packs"
+    );
+
+    // Match 2 uses the same early-stage curve.
+    if let Some(offer) = run.draft_offers.first().copied() {
+        run.pick_draft_perk(&mut meta, offer).expect("draft");
+    }
+    run.advance_next_match(&mut meta).expect("advance to M2");
+    let setup = run.match_setup().expect("M2 setup");
+    let mut session = MatchSession::new(setup.config).expect("M2 session");
+    session.advance_to(90).expect("M2 finish");
+    let report = session.report();
+    let live = session.casino_live().cloned();
+    let states = session.player_states(TeamSide::Home);
+    let outcome = run.finish_match(&mut meta, &report, live.as_ref(), Some(&states));
+    if outcome.match_summary.won {
+        assert!(
+            (350..=550).contains(&outcome.payout.total),
+            "Match 2 payout {} outside 350-550: {:?}",
+            outcome.payout.total,
+            outcome.payout
+        );
+    }
+
+    // Repeat markup on extra packs in one shop visit.
+    run.phase = RunPhase::PostMatch;
+    run.draft_picked = true;
+    run.pending_pack = None;
+    run.chips = 10_000;
+    assert_eq!(run.pack_cost(PackTier::Bronze), 250);
+    run.buy_pack(&mut meta, PackTier::Bronze).expect("pack");
+    run.pick_pack_player(0).expect("pick");
+    assert_eq!(run.pack_cost(PackTier::Bronze), 300);
+
+    // Stage-bounded Mythic OVR windows.
+    let mut rng = crate::rng::SplitMix64::new(7);
+    let mut next_id = 19;
+    for match_number in 1..=3u32 {
+        for _ in 0..8 {
+            for player in super::run::generate_pack_players(
+                &mut rng,
+                PackTier::Mythic,
+                match_number,
+                &mut next_id,
+            ) {
+                assert!(
+                    (138..=152).contains(&player.overall()),
+                    "M{match_number} Mythic OVR {} outside 138-152",
+                    player.overall()
+                );
+            }
+        }
+    }
+    for match_number in 10..=15u32 {
+        for _ in 0..8 {
+            for player in super::run::generate_pack_players(
+                &mut rng,
+                PackTier::Mythic,
+                match_number,
+                &mut next_id,
+            ) {
+                assert!(
+                    (180..=196).contains(&player.overall()),
+                    "M{match_number} Mythic OVR {} outside 180-196",
+                    player.overall()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn draft_rarity_is_gated_early_and_unlocks_epics_later() {
+    assert_eq!(draft_rarity_multiplier(PerkRarity::Epic, 0, 1), 0.0);
+    assert_eq!(draft_rarity_multiplier(PerkRarity::Epic, 0, 3), 0.0);
+    assert!(
+        draft_rarity_multiplier(PerkRarity::Common, 0, 1)
+            > 6.0 * draft_rarity_multiplier(PerkRarity::Rare, 0, 1)
+    );
+    assert!(draft_rarity_multiplier(PerkRarity::Epic, 0, 4) > 0.0);
+    assert!(
+        draft_rarity_multiplier(PerkRarity::Epic, 0, 10)
+            > draft_rarity_multiplier(PerkRarity::Epic, 0, 4)
+    );
+
+    let mut meta = veteran_test_meta();
+    let mut run = start_run(&mut meta, StarterArchetype::PaceMerchants, 9).expect("run");
+    run.match_number = 1;
+    run.phase = RunPhase::PostMatch;
+    run.draft_picked = false;
+    for _ in 0..50 {
+        run.generate_draft_offers(&mut meta);
+        for offer in &run.draft_offers {
+            let level = run.perks.get(offer).copied().unwrap_or(0);
+            if level == 0 {
+                assert_ne!(
+                    perk_def(*offer).rarity,
+                    PerkRarity::Epic,
+                    "unowned Epic leaked into a Match 1 draft"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn late_game_chip_sinks_and_one_match_boosters_work() {
+    let mut meta = veteran_test_meta();
+    let mut run = start_run(&mut meta, StarterArchetype::PaceMerchants, 5).expect("run");
+    run.phase = RunPhase::PostMatch;
+    run.draft_picked = true;
+    run.chips = 25_000;
+    run.perks.insert(PerkId::RocketBoots, 1);
+
+    // Perk Upgrade Terminal: 600 -> 900 -> 1250 escalation.
+    let before = run.chips;
+    run.buy_perk_level(&mut meta, PerkId::RocketBoots)
+        .expect("perk level");
+    assert_eq!(run.perks[&PerkId::RocketBoots], 2);
+    assert_eq!(before - run.chips, 600);
+    assert_eq!(run.perk_upgrade_cost(), 900);
+    run.buy_perk_level(&mut meta, PerkId::RocketBoots)
+        .expect("perk level 2");
+    assert_eq!(run.perks[&PerkId::RocketBoots], 3);
+    assert_eq!(run.perk_upgrade_cost(), 1_250);
+
+    // Targeted Stat Clinic: +2 to the 3 key attributes, capped at 20.
+    let clinic_player = run.squad[0].clone();
+    let key_attrs = super::run::key_attributes(clinic_player.position);
+    let result = run
+        .buy_stat_clinic(&mut meta, clinic_player.id)
+        .expect("clinic");
+    assert_eq!(result.cost, 500);
+    assert_eq!(result.changes.len(), 3);
+    for (index, change) in result.changes.iter().enumerate() {
+        let attr = key_attrs[index];
+        let before_val = super::run::attribute_name(attr);
+        assert_eq!(change.attribute, before_val);
+        assert_eq!(change.after, (change.before + 2).min(20));
+    }
+    assert!(run
+        .player(clinic_player.id)
+        .unwrap()
+        .mutation_label
+        .is_none());
+    assert_eq!(run.stat_clinic_cost(), 750);
+
+    // Cleanse Curse restores max stamina and clears Cursed Knees.
+    let curse_id = run.squad[0].id;
+    run.squad[0].max_stamina = 81.0;
+    run.squad[0].stamina = 70.0;
+    run.squad[0].mutation_label = Some("Cursed Knees".to_string());
+    let cleanse = run.cleanse_curse(&mut meta, curse_id).expect("cleanse");
+    assert_eq!(cleanse.outcome, MutationOutcome::CleanseCurse);
+    assert_eq!(cleanse.cost, 350);
+    assert_eq!(run.squad[0].max_stamina, 100.0);
+    assert!(run.squad[0].mutation_label.is_none());
+
+    // Insured Spin costs 250 and can never roll Cursed Knees.
+    let spin_target = run.squad[1].id;
+    for _ in 0..24 {
+        let before = run.chips;
+        let result = run
+            .spin_mutation_insured(&mut meta, spin_target)
+            .expect("insured spin");
+        assert_ne!(result.outcome, MutationOutcome::CursedKnees);
+        assert_eq!(result.cost, 250);
+        assert_eq!(before - run.chips, 250);
+    }
+
+    // One-match booster purchase (max one active).
+    let offers = run.booster_offers();
+    assert!((2..=3).contains(&offers.len()));
+    let boost_kind = offers[0];
+    let boost_cost = run.booster_cost(boost_kind);
+    let before = run.chips;
+    run.buy_booster(&mut meta, boost_kind).expect("booster");
+    assert_eq!(run.active_booster, Some(boost_kind));
+    assert_eq!(before - run.chips, boost_cost);
+    assert!(run.buy_booster(&mut meta, boost_kind).is_err());
+
+    // Booster effects apply to the next match.
+    for kind in BoosterKind::ALL {
+        let mut meta = veteran_test_meta();
+        let mut run = start_run(&mut meta, StarterArchetype::PaceMerchants, 21).expect("run");
+        run.active_booster = Some(kind);
+        let setup = run.match_setup().expect("setup");
+        let config = setup.config.clone();
+        assert_eq!(config.casino.as_ref().unwrap().active_booster, Some(kind));
+        let mut session = MatchSession::new(setup.config).expect("session");
+        match kind {
+            BoosterKind::HotStart => {
+                assert_eq!(session.casino_live().unwrap().combo_multiplier, 4);
+            }
+            BoosterKind::OverdriveSerum => {
+                session.advance_to(60).expect("advance");
+                let live = session.casino_live().unwrap();
+                assert!(live.fever_triggers >= 1);
+                assert!(live.fever_minutes_left > 0);
+            }
+            BoosterKind::BossBreaker => {
+                // Structural check + match plays cleanly with boosted attributes.
+                assert_eq!(
+                    config.casino.as_ref().unwrap().active_booster,
+                    Some(BoosterKind::BossBreaker)
+                );
+                session.advance_to(15).expect("advance");
+            }
+        }
+    }
+    let report = fake_report(&run, 1, 0, 0);
+    run.active_booster = Some(BoosterKind::HotStart);
+    run.finish_match(&mut meta, &report, None, None);
+    assert!(
+        run.active_booster.is_none(),
+        "booster consumed after fixture"
+    );
+}
+
+#[test]
+fn all_eight_archetypes_have_distinct_passives_and_signature_perks() {
+    let mut seen_passives = std::collections::BTreeSet::new();
+    let mut seen_perks = std::collections::BTreeSet::new();
+    for archetype in StarterArchetype::ALL {
+        let def = archetype_def(archetype);
+        assert!(!def.passive_name.is_empty());
+        assert!(!def.passive_description.is_empty());
+        assert!(seen_passives.insert(def.passive_name));
+        assert!(seen_perks.insert(def.starter_perk));
+        let mut meta = veteran_test_meta();
+        let run = start_run(&mut meta, archetype, 33).expect("run");
+        assert!(run.perks.contains_key(&def.starter_perk));
+        if archetype == StarterArchetype::HighRollers {
+            assert_eq!(run.hearts, 2);
+        } else {
+            assert_eq!(run.hearts, 3);
+        }
+    }
+
+    // High-Rollers: free shop reroll + 20% chip payout passive.
+    let mut meta = veteran_test_meta();
+    let high = start_run(&mut meta, StarterArchetype::HighRollers, 44).expect("run");
+    assert_eq!(high.free_rerolls_for(&meta), meta.free_shop_rerolls() + 1);
+    let high_stats = high.effective_perk_stats();
+    assert!((high_stats.chip_multiplier - 1.32).abs() < 1e-4);
+
+    // Tiki-Taka Architects: -10% stamina drain + +35% short pass Combo.
+    let tiki = start_run(&mut meta, StarterArchetype::TikiTakaArchitects, 44).expect("run");
+    assert!((tiki.effective_perk_stats().stamina_drain_mult - 0.9).abs() < 1e-4);
+    let tiki_tactics = Tactics::with_marking(
+        Formation::FourThreeThree,
+        Mentality::Balanced,
+        PassingStyle::Short,
+        Pressing::Normal,
+        Marking::Mixed,
+    );
+    let home = MatchTeam::uniform(1, "Tiki", 14, tiki_tactics);
+    let away = MatchTeam::uniform(2, "Rivals", 14, Tactics::default());
+    let mut tiki_mods = casino_modifiers(PerkStats::default(), &[]);
+    tiki_mods.archetype = Some(StarterArchetype::TikiTakaArchitects);
+    let mut base_mods = tiki_mods.clone();
+    base_mods.archetype = None;
+    let mut tiki_session = MatchSession::new(
+        MatchConfig::new(55, home.clone(), away.clone()).with_casino(Some(tiki_mods)),
+    )
+    .expect("session");
+    let mut base_session =
+        MatchSession::new(MatchConfig::new(55, home, away).with_casino(Some(base_mods)))
+            .expect("session");
+    let mut tiki_max = 0;
+    let mut base_max = 0;
+    for minute in 1..=90u8 {
+        tiki_session.advance_to(minute).expect("advance");
+        base_session.advance_to(minute).expect("advance");
+        tiki_max = tiki_max.max(tiki_session.casino_live().unwrap().combo_points);
+        base_max = base_max.max(base_session.casino_live().unwrap().combo_points);
+    }
+    assert!(
+        tiki_max > base_max,
+        "Tiki short passing should build more combo"
+    );
+
+    // Pace Merchants: counter-attack combo gets +25%.
+    let pace = start_run(&mut meta, StarterArchetype::PaceMerchants, 44).expect("run");
+    let pace_mods = CasinoMatchModifiers::from_run(&pace, None, None, 0, 0.0, 0.0);
+    let mut pace_runtime = CasinoRuntime::new(pace_mods.clone());
+    pace_runtime.pace_counter_active = true;
+    pace_runtime.gain_combo(4, 10);
+    let mut plain_runtime = CasinoRuntime::new(pace_mods);
+    plain_runtime.gain_combo(4, 10);
+    assert_eq!(pace_runtime.live.combo_points, 5);
+    assert_eq!(plain_runtime.live.combo_points, 4);
+
+    // Wonderkid Factory: U21 players grow +1 random attribute after every win.
+    let mut meta = veteran_test_meta();
+    let mut wonder = start_run(&mut meta, StarterArchetype::WonderkidFactory, 17).expect("run");
+    let u21_before: u32 = wonder
+        .squad
+        .iter()
+        .filter(|player| player.is_u21())
+        .map(|player| {
+            player
+                .attributes
+                .entries()
+                .iter()
+                .map(|(_, value)| u32::from(*value))
+                .sum::<u32>()
+        })
+        .sum();
+    let report = fake_report(&wonder, 2, 0, 0);
+    wonder.finish_match(&mut meta, &report, None, None);
+    let u21_after: u32 = wonder
+        .squad
+        .iter()
+        .filter(|player| player.is_u21())
+        .map(|player| {
+            player
+                .attributes
+                .entries()
+                .iter()
+                .map(|(_, value)| u32::from(*value))
+                .sum::<u32>()
+        })
+        .sum();
+    assert!(u21_after > u21_before);
+
+    // The Fortress: clean sheet grants a Perk Level-Up token (or +400 chips).
+    let mut meta = veteran_test_meta();
+    let mut fortress = start_run(&mut meta, StarterArchetype::TheFortress, 18).expect("run");
+    assert_eq!(fortress.perk_level_tokens, 0);
+    let report = fake_report(&fortress, 1, 0, 0);
+    fortress.finish_match(&mut meta, &report, None, None);
+    assert_eq!(fortress.perk_level_tokens, 1);
+    assert_eq!(
+        fortress.last_payout.as_ref().unwrap().fortress_bonus_chips,
+        0
+    );
+
+    let mut meta = veteran_test_meta();
+    let mut fortress = start_run(&mut meta, StarterArchetype::TheFortress, 19).expect("run");
+    fortress.perks.clear();
+    fortress.perks.insert(PerkId::BrickWallGk, 5);
+    let report = fake_report(&fortress, 1, 0, 0);
+    fortress.finish_match(&mut meta, &report, None, None);
+    assert!(fortress.last_payout.as_ref().unwrap().fortress_bonus_chips > 0);
+
+    // Sixth-Man Syndicate: 7 substitutions and mini-Fever on every sub.
+    let mut meta = veteran_test_meta();
+    let sixth = start_run(&mut meta, StarterArchetype::SixthManSyndicate, 20).expect("run");
+    assert!(sixth.effective_perk_stats().sub_slots_bonus >= 2);
+    let setup = sixth.match_setup().expect("setup");
+    let mut session = MatchSession::new(setup.config).expect("session");
+    assert_eq!(session.max_substitutions(TeamSide::Home), 7);
+    session.advance_to(15).expect("advance");
+    let states = session.player_states(TeamSide::Home);
+    let off = states
+        .iter()
+        .find(|state| state.on_pitch && !state.sent_off && !state.injured)
+        .expect("starter")
+        .player_id;
+    let on = states
+        .iter()
+        .find(|state| state.on_bench && !state.sent_off && !state.injured)
+        .expect("bench")
+        .player_id;
+    session
+        .substitute(TeamSide::Home, off, on)
+        .expect("substitution");
+    let live = session.casino_live().unwrap();
+    assert!(live.fever_minutes_left >= 5 || live.fever_triggers >= 1);
+
+    // Chaos Cult: cards dealt to either team pay Chips and add Combo.
+    let mut meta = veteran_test_meta();
+    let mut chaos = start_run(&mut meta, StarterArchetype::ChaosCult, 1).expect("run");
+    let card_tactics = Tactics::with_marking(
+        Formation::FourFourTwo,
+        Mentality::Overload,
+        PassingStyle::Direct,
+        Pressing::High,
+        Marking::ManMarking,
+    );
+    chaos
+        .update_lineup_tactics(Some(card_tactics), None)
+        .expect("tactics");
+    let mut found_card_chips = false;
+    for seed in 1..=60u64 {
+        chaos.seed = seed;
+        let setup = chaos.match_setup().expect("setup");
+        let mut session = MatchSession::new(setup.config).expect("session");
+        session.advance_to(90).expect("finish");
+        let live = session.casino_live().unwrap();
+        if live
+            .callouts
+            .iter()
+            .any(|callout| callout.title.contains("CARD OFFERING"))
+        {
+            found_card_chips = true;
+            break;
+        }
+    }
+    assert!(found_card_chips, "Chaos Cult card offering should trigger");
+
+    // Set-Piece Bruisers: set-piece goal pays +100 bonus Chips.
+    let mut meta = veteran_test_meta();
+    let mut bruisers = start_run(&mut meta, StarterArchetype::SetPieceBruisers, 1).expect("run");
+    bruisers.perks.insert(PerkId::PinpointDelivery, 5);
+    bruisers.perks.insert(PerkId::ToweringPresence, 5);
+    let mut found_set_piece = false;
+    for seed in 1..=80u64 {
+        bruisers.seed = seed;
+        let setup = bruisers.match_setup().expect("setup");
+        let mut session = MatchSession::new(setup.config).expect("session");
+        session.advance_to(90).expect("finish");
+        let live = session.casino_live().unwrap();
+        if live
+            .callouts
+            .iter()
+            .any(|callout| callout.title.contains("SET-PIECE BONUS"))
+        {
+            found_set_piece = true;
+            break;
+        }
+    }
+    assert!(found_set_piece, "Set-Piece Bruisers bonus should trigger");
+}
+
+#[test]
+fn all_five_run_modifiers_unlock_and_apply() {
+    let mut meta = veteran_test_meta();
+    for modifier in RunModifier::ALL {
+        assert!(meta.modifier_unlocked(modifier));
+    }
+    let base_rating = build_opponent(77, 1).rating;
+    for modifier in RunModifier::ALL {
+        let run =
+            start_run_with_modifiers(&mut meta, StarterArchetype::PaceMerchants, 77, &[modifier])
+                .expect("run");
+        assert!(run.run_modifiers.contains(&modifier));
+        assert!((run.score_multiplier() - modifier.score_multiplier()).abs() < 1e-4);
+        if modifier.opponent_ovr_bonus() > 0.0 {
+            assert!(run.current_opponent().rating > base_rating);
+        } else {
+            assert!((run.current_opponent().rating - base_rating).abs() < 1e-4);
+        }
+    }
+
+    // Hyper: +35% combo gain, +25% chips.
+    let hyper = start_run_with_modifiers(
+        &mut meta,
+        StarterArchetype::PaceMerchants,
+        88,
+        &[RunModifier::HyperMode],
+    )
+    .expect("hyper");
+    let mods = CasinoMatchModifiers::from_run(&hyper, None, None, 0, 0.0, 0.0);
+    assert!((mods.stats.chip_multiplier - 1.25).abs() < 1e-4);
+    let mut runtime = CasinoRuntime::new(mods);
+    runtime.gain_combo(10, 10);
+    assert_eq!(runtime.live.combo_points, 14);
+
+    // High Stakes: start -1 Heart (min 1), +1 free reroll, +2.5 OVR.
+    let high_stakes = start_run_with_modifiers(
+        &mut meta,
+        StarterArchetype::HighRollers,
+        88,
+        &[RunModifier::HighStakes],
+    )
+    .expect("high stakes");
+    assert_eq!(high_stakes.hearts, 1);
+    assert!(high_stakes.free_rerolls_for(&meta) >= meta.free_shop_rerolls() + 1);
+    assert!((high_stakes.opponent_ovr_bonus() - 2.5).abs() < 1e-4);
+
+    // Greed: +40% chips, shop prices +25%.
+    let greed = start_run_with_modifiers(
+        &mut meta,
+        StarterArchetype::PaceMerchants,
+        88,
+        &[RunModifier::GreedMode],
+    )
+    .expect("greed");
+    assert_eq!(greed.pack_cost(PackTier::Bronze), 313);
+    assert_eq!(greed.mutation_cost(), 125);
+    assert!((greed.effective_perk_stats().chip_multiplier - 1.4).abs() < 1e-4);
+
+    // Chaos Overdrive flows into the match config.
+    let chaos = start_run_with_modifiers(
+        &mut meta,
+        StarterArchetype::PaceMerchants,
+        88,
+        &[RunModifier::ChaosOverdrive],
+    )
+    .expect("chaos");
+    let setup = chaos.match_setup().expect("setup");
+    assert!(setup
+        .config
+        .casino
+        .as_ref()
+        .unwrap()
+        .has_modifier(RunModifier::ChaosOverdrive));
+
+    // No Safety Net disables Medical Hearts.
+    let mut meta = veteran_test_meta();
+    let mut no_safety = start_run_with_modifiers(
+        &mut meta,
+        StarterArchetype::PaceMerchants,
+        88,
+        &[RunModifier::NoSafetyNet],
+    )
+    .expect("no safety");
+    no_safety.phase = RunPhase::PostMatch;
+    no_safety.draft_picked = true;
+    no_safety.hearts = 2;
+    no_safety.chips = 10_000;
+    assert!(no_safety.buy_tonic(&mut meta, TonicKind::Heart).is_err());
+
+    // Toggles combine multiplicatively.
+    let combined = start_run_with_modifiers(
+        &mut veteran_test_meta(),
+        StarterArchetype::PaceMerchants,
+        88,
+        &RunModifier::ALL,
+    )
+    .expect("combined");
+    assert_eq!(combined.run_modifiers.len(), 5);
+    let expected_score: f32 = RunModifier::ALL
+        .iter()
+        .map(|modifier| modifier.score_multiplier())
+        .product();
+    assert!((combined.score_multiplier() - expected_score).abs() < 1e-4);
+    assert!((combined.opponent_ovr_bonus() - 5.5).abs() < 1e-4);
+
+    // Locked modifiers are rejected on a fresh save.
+    let mut fresh = CasinoMeta::default();
+    assert!(start_run_with_modifiers(
+        &mut fresh,
+        StarterArchetype::PaceMerchants,
+        88,
+        &[RunModifier::HyperMode]
+    )
+    .is_err());
+}
+
+#[test]
+fn name_generator_is_unique_and_large_enough() {
+    assert!(FIRST_NAMES.len() >= 100);
+    assert!(LAST_NAMES.len() >= 120);
+    let unique_first: std::collections::BTreeSet<&str> = FIRST_NAMES.iter().copied().collect();
+    let unique_last: std::collections::BTreeSet<&str> = LAST_NAMES.iter().copied().collect();
+    assert_eq!(unique_first.len(), FIRST_NAMES.len());
+    assert_eq!(unique_last.len(), LAST_NAMES.len());
+
+    for index in 0..100usize {
+        let archetype = StarterArchetype::ALL[index % StarterArchetype::ALL.len()];
+        let squad = super::archetypes::generate_starter_squad(archetype, 1000 + index as u64);
+        let surnames: std::collections::BTreeSet<&str> = squad
+            .iter()
+            .filter_map(|player| player.name.split_whitespace().last())
+            .collect();
+        assert_eq!(surnames.len(), 18, "duplicate surname in squad {index}");
+        let starters = super::run::auto_starters(&squad, Tactics::default());
+        let starter_first_names: std::collections::BTreeSet<&str> = starters
+            .iter()
+            .filter_map(|id| squad.iter().find(|player| player.id == *id))
+            .filter_map(|player| player.name.split_whitespace().next())
+            .collect();
+        assert_eq!(
+            starter_first_names.len(),
+            starters.len(),
+            "duplicate first name in starting XI {index}"
+        );
+    }
+
+    let mut rng = crate::rng::SplitMix64::new(4242);
+    let mut next_id = 100;
+    let existing = super::archetypes::generate_starter_squad(StarterArchetype::PaceMerchants, 7);
+    let existing_last: std::collections::BTreeSet<String> = existing
+        .iter()
+        .filter_map(|player| player.name.split_whitespace().last())
+        .map(str::to_string)
+        .collect();
+    for _ in 0..40 {
+        let pack = super::run::generate_pack_players_for_squad(
+            &mut rng,
+            PackTier::Mythic,
+            8,
+            &mut next_id,
+            &existing,
+        );
+        let pack_last: std::collections::BTreeSet<&str> = pack
+            .iter()
+            .filter_map(|player| player.name.split_whitespace().last())
+            .collect();
+        assert_eq!(pack_last.len(), pack.len(), "duplicate pack surname");
+        assert!(
+            pack_last.iter().all(|name| !existing_last.contains(*name)),
+            "pack surname collided with squad surname"
+        );
+    }
+}
+
+#[test]
+fn legacy_casino_payloads_upgrade_with_serde_defaults() {
+    let mut meta = veteran_test_meta();
+    let mut run = start_run(&mut meta, StarterArchetype::PaceMerchants, 4).expect("run");
+    let report = fake_report(&run, 1, 0, 0);
+    run.finish_match(&mut meta, &report, None, None);
+    let mut run_value = serde_json::to_value(&run).expect("run json");
+    if let Some(object) = run_value.as_object_mut() {
+        for key in [
+            "run_modifiers",
+            "packs_bought_this_shop",
+            "perk_upgrades_bought",
+            "clinics_bought",
+            "active_booster",
+            "perk_level_tokens",
+            "hearts_lost",
+            "last_clinic",
+        ] {
+            object.remove(key);
+        }
+        if let Some(payout) = object
+            .get_mut("last_payout")
+            .and_then(|v| v.as_object_mut())
+        {
+            payout.remove("fortress_bonus_chips");
+        }
+    }
+    let upgraded_run: CasinoRun = serde_json::from_value(run_value).expect("legacy run");
+    assert!(upgraded_run.run_modifiers.is_empty());
+    assert_eq!(upgraded_run.packs_bought_this_shop, 0);
+    assert_eq!(upgraded_run.hearts_lost, 0);
+    assert!(upgraded_run.active_booster.is_none());
+    assert_eq!(
+        upgraded_run
+            .last_payout
+            .as_ref()
+            .unwrap()
+            .fortress_bonus_chips,
+        0
+    );
+
+    let mut stats_value = serde_json::to_value(&meta.lifetime_stats).expect("lifetime stats json");
+    if let Some(object) = stats_value.as_object_mut() {
+        for key in [
+            "max_evolutions_in_run",
+            "cleared_archetypes_15",
+            "hyper_runs_cleared",
+            "high_stakes_runs_cleared",
+            "flawless_15_clears",
+            "sudden_death_shootout_wins",
+        ] {
+            object.remove(key);
+        }
+    }
+    let upgraded_stats: super::run::CasinoLifetimeStats =
+        serde_json::from_value(stats_value).expect("legacy stats");
+    assert_eq!(upgraded_stats.max_evolutions_in_run, 0);
+    assert!(upgraded_stats.cleared_archetypes_15.is_empty());
+    assert_eq!(upgraded_stats.hyper_runs_cleared, 0);
+
+    record_hall_of_fame(&mut meta, &upgraded_run);
+    let entry = meta.hall_of_fame[0].clone();
+    let mut entry_value = serde_json::to_value(&entry).expect("entry json");
+    if let Some(object) = entry_value.as_object_mut() {
+        object.remove("run_modifiers");
+        object.remove("score_multiplier");
+    }
+    let upgraded_entry: super::run::CasinoHallOfFameEntry =
+        serde_json::from_value(entry_value).expect("legacy entry");
+    assert!(upgraded_entry.run_modifiers.is_empty());
+    assert_eq!(upgraded_entry.score_multiplier, 1.0);
 }

@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::modifiers::BoosterKind;
 use super::perks::{CasinoMatchModifiers, PerkId};
 
 /// Fever Time lasts ten match minutes.
@@ -114,6 +115,9 @@ pub(crate) struct CasinoRuntime {
     pub underdog_proc_done: bool,
     pub last_minute_proc_done: bool,
     pub twelfth_man_proc_done: bool,
+    pub booster_overdrive_done: bool,
+    pub pace_counter_active: bool,
+    pub pass_combo_fraction: f32,
     fever_cooldown_minutes: u8,
     last_callout_minute: BTreeMap<PerkId, u8>,
     last_proc_minute: BTreeMap<PerkId, u8>,
@@ -138,9 +142,15 @@ pub fn combo_tier_for_points(points: u32) -> u32 {
 
 impl CasinoRuntime {
     pub fn new(modifiers: CasinoMatchModifiers) -> Self {
+        let mut live = CasinoLiveState::new();
+        if modifiers.active_booster == Some(BoosterKind::HotStart) {
+            live.combo_points = 6;
+            live.combo_multiplier = 4;
+            live.peak_combo_multiplier = 4;
+        }
         Self {
             modifiers,
-            live: CasinoLiveState::new(),
+            live,
             combo_shield_used: [0, 0],
             bribed_ref_used: false,
             sixth_man_crit_pending: false,
@@ -148,6 +158,9 @@ impl CasinoRuntime {
             underdog_proc_done: false,
             last_minute_proc_done: false,
             twelfth_man_proc_done: false,
+            booster_overdrive_done: false,
+            pace_counter_active: false,
+            pass_combo_fraction: 0.0,
             fever_cooldown_minutes: 0,
             last_callout_minute: BTreeMap::new(),
             last_proc_minute: BTreeMap::new(),
@@ -327,7 +340,10 @@ impl CasinoRuntime {
         } else {
             1
         };
-        let points = raw_points.saturating_mul(bonus_mult);
+        let run_mult = self.modifiers.combo_gain_multiplier();
+        let pace_mult = if self.pace_counter_active { 1.25 } else { 1.0 };
+        let scaled = ((raw_points as f32) * run_mult.max(1.0) * pace_mult).round() as u32;
+        let points = scaled.max(1).saturating_mul(bonus_mult);
         let old_tier = self.live.combo_multiplier;
         self.live.combo_points = self.live.combo_points.saturating_add(points);
         if self.modifiers.stats.combo_floor_x4 && self.live.combo_points < 6 {
@@ -412,6 +428,26 @@ impl CasinoRuntime {
             None,
             0,
             intensity,
+            false,
+        );
+    }
+
+    /// Five-minute mini-Fever surge triggered by Sixth-Man Syndicate subs.
+    pub fn trigger_mini_fever(&mut self, minute: u8, reason: impl Into<String>) {
+        let was_active = self.fever_active();
+        self.live.fever_minutes_left = self.live.fever_minutes_left.max(5);
+        self.fever_cooldown_minutes = 0;
+        if !was_active {
+            self.live.fever_triggers += 1;
+        }
+        self.push_callout(
+            minute,
+            CalloutKind::FeverTriggered,
+            format!("🔥 MINI-FEVER x{}!", self.live.combo_multiplier.max(4)),
+            reason,
+            None,
+            0,
+            CalloutIntensity::Big,
             false,
         );
     }

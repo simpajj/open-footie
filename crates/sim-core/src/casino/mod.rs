@@ -7,6 +7,7 @@
 pub mod archetypes;
 pub mod challenges;
 pub mod engine;
+pub mod modifiers;
 pub mod opponent;
 pub mod perks;
 pub mod run;
@@ -19,12 +20,13 @@ pub use archetypes::{
     StarterArchetype,
 };
 pub use challenges::{
-    all_challenges, challenge_def, challenge_progress, evaluate_challenges, ChallengeDef,
-    ChallengeId,
+    all_challenges, challenge_def, challenge_progress, evaluate_challenges, mastery_challenge_for,
+    ChallengeDef, ChallengeGroup, ChallengeId,
 };
 pub use engine::{
     combo_tier_for_points, CalloutIntensity, CalloutKind, CasinoLiveState, CasinoMatchCallout,
 };
+pub use modifiers::{BoosterKind, RunModifier};
 pub use opponent::{build_opponent, BossKind, OpponentSetup};
 pub use perks::{
     all_perks, evolution_for_base, evolution_partner, max_level, perk_def, perk_level_summary,
@@ -32,9 +34,10 @@ pub use perks::{
     EvolutionRecipe, PerkDef, PerkId, PerkRarity, PerkStats, EVOLUTION_RECIPES,
 };
 pub use run::{
-    abandon_run, attribute_name, auto_starters, draft_card, perk_card_info, record_hall_of_fame,
-    start_run, CasinoHallOfFameEntry, CasinoLifetimeStats, CasinoMatchSetup, CasinoMatchSummary,
-    CasinoMeta, CasinoPlayer, CasinoRun, DraftCard, FinishOutcome, MutationOutcome, MutationResult,
+    abandon_run, attribute_name, auto_starters, draft_card, draft_rarity_multiplier,
+    perk_card_info, record_hall_of_fame, start_run, start_run_with_modifiers,
+    CasinoHallOfFameEntry, CasinoLifetimeStats, CasinoMatchSetup, CasinoMatchSummary, CasinoMeta,
+    CasinoPlayer, CasinoRun, DraftCard, FinishOutcome, MutationOutcome, MutationResult,
     PackReplacementPreview, PackTier, PayoutBreakdown, PendingPack, PerkCardViewData, RunPhase,
-    TonicKind,
+    StatClinicResult, TonicKind,
 };
