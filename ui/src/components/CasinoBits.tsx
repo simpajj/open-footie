@@ -80,28 +80,52 @@ export function PerkBadge({
   badge,
   active = false,
   compact = false,
+  mini = false,
   className,
+  nativeTitle = true,
 }: {
   badge: CasinoPerkBadge;
   active?: boolean;
   compact?: boolean;
+  mini?: boolean;
   className?: string;
+  nativeTitle?: boolean;
 }) {
   const rarityClass = RARITY_CLASS[badge.rarity] ?? RARITY_CLASS.common;
   return (
     <span
-      title={`${badge.name} Lv ${badge.level}/${badge.maxLevel} — ${badge.levelSummary}`}
+      title={
+        nativeTitle
+          ? `${badge.name} Lv ${badge.level}/${badge.maxLevel} — ${badge.levelSummary}`
+          : undefined
+      }
+      aria-label={`${badge.name} Lv ${badge.level}/${badge.maxLevel} — ${badge.description}`}
       className={cn(
-        "relative inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 transition-transform",
+        "arcade-perk-badge relative inline-flex shrink-0 items-center rounded-md border transition-transform",
+        mini ? "gap-1 px-1.5 py-0.5" : "gap-1.5 px-2 py-1",
         rarityClass,
-        active && "casino-perk-proc z-20",
-        compact ? "text-[11px]" : "text-[12px]",
+        active && "arcade-perk-proc z-20",
+        mini ? "text-[10px]" : compact ? "text-[12px]" : "text-[13px]",
         className,
       )}
     >
-      <span className="text-[14px] leading-none">{badge.icon}</span>
-      <span className="max-w-[110px] truncate font-semibold text-paper">{badge.name}</span>
-      <span className="rounded bg-black/40 px-1 text-[10px] font-semibold tabnum text-amber-200">
+      <span className={mini ? "text-[12px] leading-none" : "text-[14px] leading-none"}>
+        {badge.icon}
+      </span>
+      <span
+        className={cn(
+          "truncate font-bold text-paper",
+          mini ? "max-w-[92px]" : "max-w-[126px]",
+        )}
+      >
+        {badge.name}
+      </span>
+      <span
+        className={cn(
+          "arcade-display rounded bg-black/60 px-1 font-black tabnum text-[#FFD60A]",
+          mini ? "text-[9px]" : "text-[10px]",
+        )}
+      >
         Lv {badge.level}/{badge.maxLevel}
       </span>
     </span>
@@ -120,7 +144,7 @@ export function PositionChip({ group, position }: { group: string; position: str
   return (
     <span
       className={cn(
-        "inline-flex h-[18px] min-w-[30px] items-center justify-center rounded border px-1 text-[10px] font-bold",
+        "inline-flex h-[19px] min-w-[32px] items-center justify-center rounded border-2 px-1 text-[11px] font-black",
         tone,
       )}
       title={position}
@@ -152,9 +176,9 @@ export function CasinoPlayerRow({
       type={onClick ? "button" : undefined}
       onClick={onClick}
       className={cn(
-        "flex w-full items-center gap-2 rounded-md border px-2 py-1.5 text-left text-[12px] transition-colors",
+        "arcade-player-row flex w-full items-center gap-2 rounded-md border px-2 py-1.5 text-left text-[13px] transition-colors",
         selected
-          ? "border-amber-400/70 bg-amber-400/15 text-amber-100"
+          ? "arcade-player-row-selected border-amber-400/70 bg-amber-400/15 text-amber-100"
           : "border-line bg-ink-900/60 text-paper hover:border-line hover:bg-ink-850",
         onClick && "cursor-pointer",
         className,
@@ -175,7 +199,7 @@ export function CasinoPlayerRow({
             </span>
           ) : null}
         </span>
-        <span className="mt-0.5 flex items-center gap-2 text-[10px] text-faint">
+        <span className="mt-0.5 flex items-center gap-2 text-[13px] text-faint">
           <span>Ovr {player.overall}</span>
           <span>Age {player.age}</span>
           <span className="inline-flex flex-1 items-center gap-1">

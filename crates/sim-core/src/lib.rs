@@ -160,10 +160,11 @@ pub use match_engine::{
     balanced_bench_order, role_attribute_score, season_soak, simulate_match, CardReason,
     Commentary, EventContext, Formation, FormationLine, FormationSlot, InjurySeverity, Marking,
     MatchConfig, MatchError, MatchEvent, MatchPlayer, MatchPlayerState, MatchReport, MatchSession,
-    MatchStats, MatchTeam, Mentality, PassingStyle, PitchProblem, PitchProblemKind,
-    PitchProblemSeverity, PositionalGoalShare, Pressing, PressureState, PressureTrigger, Score,
-    ScorerTally, SeasonSoakReport, ShootoutKick, ShootoutResult, ShotRoleShare, StatTag,
-    TacticalMatrixReport, Tactics, TeamMatchStats, TeamSide, Zone, LENGTH_ZONES, WIDTH_LANES,
+    MatchStats, MatchTeam, Mentality, PassingStyle, PenaltyKickEvent, PenaltyKickOutcome,
+    PenaltyShootoutDetail, PitchProblem, PitchProblemKind, PitchProblemSeverity,
+    PositionalGoalShare, Pressing, PressureState, PressureTrigger, Score, ScorerTally,
+    SeasonSoakReport, ShootoutKick, ShootoutResult, ShotRoleShare, StatTag, TacticalMatrixReport,
+    Tactics, TeamMatchStats, TeamSide, Zone, LENGTH_ZONES, WIDTH_LANES,
 };
 pub use operations::{
     assistant_morale_bonus, assistant_recovery_bonus, best_scout_for_club, default_club_facilities,

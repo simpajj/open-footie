@@ -10,10 +10,10 @@ use sim_core::attributes::Attributes;
 use sim_core::casino::{
     all_challenges, archetype_def, build_opponent, challenge_def, challenge_progress, draft_card,
     perk_card_info, perk_def, perk_level_summary, CasinoMatchSetup, CasinoMatchSummary, CasinoMeta,
-    CasinoPlayer, CasinoRun, PackTier, PayoutBreakdown, PerkId, RunPhase, StarterArchetype,
-    TonicKind,
+    CasinoPlayer, CasinoRun, PackReplacementPreview, PackTier, PayoutBreakdown, PerkId, RunPhase,
+    StarterArchetype, TonicKind,
 };
-use sim_core::PositionGroup;
+use sim_core::{PenaltyKickOutcome, PenaltyShootoutDetail, PositionGroup, TeamSide};
 
 use crate::live_dto::{tactics_view, LiveTacticsView};
 
@@ -342,6 +342,7 @@ pub fn phase_code(phase: RunPhase) -> &'static str {
     match phase {
         RunPhase::PreMatch => "pre_match",
         RunPhase::PostMatch => "post_match",
+        RunPhase::AwaitingEndlessChoice => "awaiting_endless_choice",
         RunPhase::RunOver => "run_over",
     }
 }
@@ -474,10 +475,45 @@ pub struct CasinoDraftCardView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct CasinoPackReplacementView {
+    pub fills_bench: bool,
+    pub replaces_player_id: Option<u32>,
+    pub replaces_name: Option<String>,
+    pub replaces_position: Option<String>,
+    pub replaces_position_label: Option<String>,
+    pub replaces_overall: Option<u8>,
+    pub replaces_is_starter: bool,
+    pub new_overall: u8,
+    pub overall_delta: i16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CasinoPendingPackPlayerView {
+    pub player: CasinoPlayerView,
+    pub replacement: CasinoPackReplacementView,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct CasinoPendingPackView {
     pub tier: String,
     pub tier_name: String,
-    pub players: Vec<CasinoPlayerView>,
+    pub players: Vec<CasinoPendingPackPlayerView>,
+}
+
+fn pack_replacement_view(preview: &PackReplacementPreview) -> CasinoPackReplacementView {
+    CasinoPackReplacementView {
+        fills_bench: preview.fills_bench,
+        replaces_player_id: preview.replaces_player_id,
+        replaces_name: preview.replaces_name.clone(),
+        replaces_position: preview.replaces_position.map(|pos| pos.code().to_string()),
+        replaces_position_label: preview.replaces_position.map(|pos| pos.label().to_string()),
+        replaces_overall: preview.replaces_overall,
+        replaces_is_starter: preview.replaces_is_starter,
+        new_overall: preview.new_overall,
+        overall_delta: preview.overall_delta,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -519,6 +555,67 @@ impl From<&PayoutBreakdown> for CasinoPayoutView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct CasinoPenaltyKickView {
+    pub round: u8,
+    pub side: String,
+    pub kicker_name: String,
+    pub keeper_name: String,
+    pub outcome: String,
+    pub perk_proc: Option<String>,
+    pub home_score_after: u8,
+    pub away_score_after: u8,
+    pub is_sudden_death: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CasinoShootoutView {
+    pub home_penalties: u8,
+    pub away_penalties: u8,
+    pub winner: String,
+    pub sudden_death: bool,
+    pub kicks: Vec<CasinoPenaltyKickView>,
+}
+
+pub fn shootout_view(detail: &PenaltyShootoutDetail) -> CasinoShootoutView {
+    CasinoShootoutView {
+        home_penalties: detail.home_penalties,
+        away_penalties: detail.away_penalties,
+        winner: side_code(detail.winner).to_string(),
+        sudden_death: detail.sudden_death,
+        kicks: detail
+            .kicks
+            .iter()
+            .map(|kick| CasinoPenaltyKickView {
+                round: kick.round,
+                side: side_code(kick.side).to_string(),
+                kicker_name: kick.kicker_name.clone(),
+                keeper_name: kick.keeper_name.clone(),
+                outcome: match kick.outcome {
+                    PenaltyKickOutcome::Goal => "goal",
+                    PenaltyKickOutcome::Saved => "saved",
+                    PenaltyKickOutcome::Woodwork => "woodwork",
+                    PenaltyKickOutcome::Missed => "missed",
+                }
+                .to_string(),
+                perk_proc: kick.perk_proc.clone(),
+                home_score_after: kick.home_score_after,
+                away_score_after: kick.away_score_after,
+                is_sudden_death: kick.is_sudden_death,
+            })
+            .collect(),
+    }
+}
+
+fn side_code(side: TeamSide) -> &'static str {
+    match side {
+        TeamSide::Home => "home",
+        TeamSide::Away => "away",
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct CasinoProcCountView {
     pub perk_id: String,
     pub perk_name: String,
@@ -539,6 +636,7 @@ pub struct CasinoMatchSummaryView {
     pub won: bool,
     pub shootout_home: Option<u8>,
     pub shootout_away: Option<u8>,
+    pub shootout_detail: Option<CasinoShootoutView>,
     pub user_yellow_cards: u8,
     pub user_goals: u8,
     pub opponent_goals: u8,
@@ -578,6 +676,7 @@ fn match_summary_view(summary: &CasinoMatchSummary) -> CasinoMatchSummaryView {
         won: summary.won,
         shootout_home: summary.shootout_home,
         shootout_away: summary.shootout_away,
+        shootout_detail: summary.shootout_detail.as_ref().map(shootout_view),
         user_yellow_cards: summary.user_yellow_cards,
         user_goals: summary.user_goals,
         opponent_goals: summary.opponent_goals,
@@ -713,7 +812,10 @@ pub fn run_view(run: &CasinoRun, meta: &CasinoMeta) -> CasinoRunView {
         players: pack
             .players
             .iter()
-            .map(|player| player_view(player, &run.starters))
+            .map(|player| CasinoPendingPackPlayerView {
+                player: player_view(player, &run.starters),
+                replacement: pack_replacement_view(&run.replacement_preview_for(player)),
+            })
             .collect(),
     });
     let (reroll_free, reroll_cost) = run.shop_reroll_quote();

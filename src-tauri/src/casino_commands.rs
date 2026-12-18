@@ -136,13 +136,22 @@ fn live_view_for_state(state: &AppState) -> Result<LiveMatchView, String> {
         .as_ref()
         .ok_or_else(|| "no Casino live match is in progress".to_string())?;
     let overlay = casino_live_overlay(run, &live.casino_setup, &live.session);
-    Ok(live_match_view_with_casino(
+    let mut view = live_match_view_with_casino(
         &live.live_setup,
         &live.session,
         live.paused,
         false,
         Some(overlay),
-    ))
+    );
+    for team in [&mut view.home, &mut view.away] {
+        for player in &mut team.players {
+            if let Some(squad_player) = run.player(player.id) {
+                player.overall = Some(squad_player.overall());
+                player.mutation_label = squad_player.mutation_label.clone();
+            }
+        }
+    }
+    Ok(view)
 }
 
 /// Hub payload: active run summary, Codex discovery, Challenges, Hall of Fame.
@@ -440,6 +449,34 @@ pub fn casino_finish_match(state: State<'_, Mutex<AppState>>) -> Result<CasinoRu
     state.casino_live = None;
     persist_casino(&mut state)?;
     Ok(view)
+}
+
+/// Bank the Match 15 Gauntlet victory, record it to the Hall of Fame, and clear
+/// the active run.
+#[tauri::command]
+pub fn casino_bank_and_end(state: State<'_, Mutex<AppState>>) -> Result<CasinoHubView, String> {
+    let mut state = lock_state(&state)?;
+    let Some(mut run) = state.casino_run.take() else {
+        return Err("no active Casino run".to_string());
+    };
+    {
+        let AppState { casino_meta, .. } = &mut *state;
+        if let Err(error) = run.bank_and_end(casino_meta) {
+            state.casino_run = Some(run);
+            return Err(error);
+        }
+    }
+    state.casino_live = None;
+    persist_casino(&mut state)?;
+    Ok(hub_view(&state.casino_meta, state.casino_run.as_ref()))
+}
+
+/// Accept the Gauntlet victory and proceed to the Match 15 draft/shop before
+/// Endless #1.
+#[tauri::command]
+pub fn casino_enter_endless(state: State<'_, Mutex<AppState>>) -> Result<CasinoRunView, String> {
+    let mut state = lock_state(&state)?;
+    casino_run_mutation(&mut state, |run, meta| run.enter_endless(meta))
 }
 
 /// Pick one of the three Level-Up Draft offers, including ready Evolutions.

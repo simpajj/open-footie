@@ -114,6 +114,10 @@ import type {
   CasinoOpponentView_Serialize,
   CasinoRunSummaryView_Serialize,
   CasinoPendingPackView_Serialize,
+  CasinoPackReplacementView_Serialize,
+  CasinoPendingPackPlayerView_Serialize,
+  CasinoPenaltyKickView_Serialize,
+  CasinoShootoutView_Serialize,
 } from "../bindings";
 
 export type AppStatus = AppStatus_Serialize;
@@ -236,6 +240,10 @@ export type CasinoMutationResult = CasinoMutationResultView;
 export type CasinoOpponent = CasinoOpponentView_Serialize;
 export type CasinoRunSummary = CasinoRunSummaryView_Serialize;
 export type CasinoPendingPack = CasinoPendingPackView_Serialize;
+export type CasinoPackReplacement = CasinoPackReplacementView_Serialize;
+export type CasinoPendingPackPlayer = CasinoPendingPackPlayerView_Serialize;
+export type CasinoPenaltyKick = CasinoPenaltyKickView_Serialize;
+export type CasinoShootout = CasinoShootoutView_Serialize;
 
 export type BadgeShape = BadgeShapeView;
 export type BadgePattern = BadgePatternView;

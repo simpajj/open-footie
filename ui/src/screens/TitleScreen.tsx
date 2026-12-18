@@ -130,13 +130,13 @@ export function TitleScreen({
                 type="button"
                 onClick={onCasino}
                 disabled={loading}
-                className="group relative flex w-full items-center gap-3 overflow-hidden rounded-lg border border-amber-400/55 bg-gradient-to-r from-amber-400/15 via-ink-850 to-fuchsia-500/15 px-3 py-3 text-left transition-colors hover:from-amber-400/25 hover:to-fuchsia-500/25 disabled:opacity-50"
+                className="casino-launch-btn group relative flex w-full items-center gap-3 overflow-hidden px-3 py-3 text-left disabled:opacity-50"
               >
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-amber-400/40 bg-ink-950/60 text-[20px] shadow-[0_0_20px_-8px_rgba(245,158,11,0.9)]">
                   🎰
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-2 text-[13px] font-bold text-amber-100">
+                  <span className="arcade-display flex items-center gap-2 text-[14px] font-black text-[#FFD60A]">
                     Casino Mode
                     {casinoRun ? (
                       <span className="rounded border border-emerald-400/50 bg-emerald-400/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-emerald-200">

@@ -275,6 +275,16 @@ export const commands = {
 	 * first.
 	 */
 	casinoFinishMatch: (options?: InvokeOptions) => __TAURI_INVOKE<CasinoRunView_Serialize>("casino_finish_match", undefined, options),
+	/**
+	 * Bank the Match 15 Gauntlet victory, record it to the Hall of Fame, and clear
+	 * the active run.
+	 */
+	casinoBankAndEnd: (options?: InvokeOptions) => __TAURI_INVOKE<CasinoHubView_Serialize>("casino_bank_and_end", undefined, options),
+	/**
+	 * Accept the Gauntlet victory and proceed to the Match 15 draft/shop before
+	 * Endless #1.
+	 */
+	casinoEnterEndless: (options?: InvokeOptions) => __TAURI_INVOKE<CasinoRunView_Serialize>("casino_enter_endless", undefined, options),
 	/** Pick one of the three Level-Up Draft offers, including ready Evolutions. */
 	casinoPickDraftPerk: (perkId: string, options?: InvokeOptions) => __TAURI_INVOKE<CasinoRunView_Serialize>("casino_pick_draft_perk", { perkId }, options),
 	/** Buy a Mystery Player Pack in the post-match shop. */
@@ -808,6 +818,7 @@ export type CasinoMatchSummaryView_Deserialize = {
 	won: boolean,
 	shootoutHome?: number | null,
 	shootoutAway?: number | null,
+	shootoutDetail?: CasinoShootoutView_Deserialize | null,
 	userYellowCards: number,
 	userGoals: number,
 	opponentGoals: number,
@@ -832,6 +843,7 @@ export type CasinoMatchSummaryView_Serialize = {
 	won: boolean,
 	shootoutHome: number | null,
 	shootoutAway: number | null,
+	shootoutDetail: CasinoShootoutView_Serialize | null,
 	userYellowCards: number,
 	userGoals: number,
 	opponentGoals: number,
@@ -881,6 +893,32 @@ export type CasinoOpponentView_Serialize = {
 	isEndless: boolean,
 };
 
+export type CasinoPackReplacementView = CasinoPackReplacementView_Serialize | CasinoPackReplacementView_Deserialize;
+
+export type CasinoPackReplacementView_Deserialize = {
+	fillsBench: boolean,
+	replacesPlayerId?: number | null,
+	replacesName?: string | null,
+	replacesPosition?: string | null,
+	replacesPositionLabel?: string | null,
+	replacesOverall?: number | null,
+	replacesIsStarter: boolean,
+	newOverall: number,
+	overallDelta: number,
+};
+
+export type CasinoPackReplacementView_Serialize = {
+	fillsBench: boolean,
+	replacesPlayerId: number | null,
+	replacesName: string | null,
+	replacesPosition: string | null,
+	replacesPositionLabel: string | null,
+	replacesOverall: number | null,
+	replacesIsStarter: boolean,
+	newOverall: number,
+	overallDelta: number,
+};
+
 export type CasinoPackTierView = {
 	tier: string,
 	name: string,
@@ -899,18 +937,56 @@ export type CasinoPayoutView = {
 	total: number,
 };
 
+export type CasinoPenaltyKickView = CasinoPenaltyKickView_Serialize | CasinoPenaltyKickView_Deserialize;
+
+export type CasinoPenaltyKickView_Deserialize = {
+	round: number,
+	side: string,
+	kickerName: string,
+	keeperName: string,
+	outcome: string,
+	perkProc?: string | null,
+	homeScoreAfter: number,
+	awayScoreAfter: number,
+	isSuddenDeath: boolean,
+};
+
+export type CasinoPenaltyKickView_Serialize = {
+	round: number,
+	side: string,
+	kickerName: string,
+	keeperName: string,
+	outcome: string,
+	perkProc: string | null,
+	homeScoreAfter: number,
+	awayScoreAfter: number,
+	isSuddenDeath: boolean,
+};
+
+export type CasinoPendingPackPlayerView = CasinoPendingPackPlayerView_Serialize | CasinoPendingPackPlayerView_Deserialize;
+
+export type CasinoPendingPackPlayerView_Deserialize = {
+	player: CasinoPlayerView_Deserialize,
+	replacement: CasinoPackReplacementView_Deserialize,
+};
+
+export type CasinoPendingPackPlayerView_Serialize = {
+	player: CasinoPlayerView_Serialize,
+	replacement: CasinoPackReplacementView_Serialize,
+};
+
 export type CasinoPendingPackView = CasinoPendingPackView_Serialize | CasinoPendingPackView_Deserialize;
 
 export type CasinoPendingPackView_Deserialize = {
 	tier: string,
 	tierName: string,
-	players: CasinoPlayerView_Deserialize[],
+	players: CasinoPendingPackPlayerView_Deserialize[],
 };
 
 export type CasinoPendingPackView_Serialize = {
 	tier: string,
 	tierName: string,
-	players: CasinoPlayerView_Serialize[],
+	players: CasinoPendingPackPlayerView_Serialize[],
 };
 
 export type CasinoPerkBadgeView = {
@@ -1136,6 +1212,24 @@ export type CasinoRunView_Serialize = {
 	staminaTonicHelpful: boolean,
 	evolutionsForged: number,
 	maxChipsHeld: number,
+};
+
+export type CasinoShootoutView = CasinoShootoutView_Serialize | CasinoShootoutView_Deserialize;
+
+export type CasinoShootoutView_Deserialize = {
+	homePenalties: number,
+	awayPenalties: number,
+	winner: string,
+	suddenDeath: boolean,
+	kicks: CasinoPenaltyKickView_Deserialize[],
+};
+
+export type CasinoShootoutView_Serialize = {
+	homePenalties: number,
+	awayPenalties: number,
+	winner: string,
+	suddenDeath: boolean,
+	kicks: CasinoPenaltyKickView_Serialize[],
 };
 
 export type ClubAnalyticsView = ClubAnalyticsView_Serialize | ClubAnalyticsView_Deserialize;
@@ -3158,6 +3252,8 @@ export type LiveMatchView_Deserialize = {
 	extraTime: boolean,
 	shootoutHome?: number | null,
 	shootoutAway?: number | null,
+	/**  Structured kick sequence for Casino shootouts. */
+	shootoutDetail?: CasinoShootoutView_Deserialize | null,
 	finished: boolean,
 	paused: boolean,
 	committed: boolean,
@@ -3191,6 +3287,8 @@ export type LiveMatchView_Serialize = {
 	extraTime: boolean,
 	shootoutHome: number | null,
 	shootoutAway: number | null,
+	/**  Structured kick sequence for Casino shootouts. */
+	shootoutDetail: CasinoShootoutView_Serialize | null,
 	finished: boolean,
 	paused: boolean,
 	committed: boolean,
@@ -3223,6 +3321,8 @@ export type LivePlayerView_Deserialize = {
 	id: number,
 	name: string,
 	position: string,
+	/**  Exact formation slot currently occupied (e.g. DL, DC, AMR, ST). */
+	slotPosition: string,
 	positionLabel: string,
 	positionGroup: string,
 	onPitch: boolean,
@@ -3235,12 +3335,18 @@ export type LivePlayerView_Deserialize = {
 	injured: boolean,
 	/**  Derived live pressure state: `composed`, `rattled`, or `locked_in`. */
 	pressureState: string,
+	/**  Casino squad overall (1–200). `None` in Career Mode matches. */
+	overall?: number | null,
+	/**  Casino mutation label, if any. */
+	mutationLabel?: string | null,
 };
 
 export type LivePlayerView_Serialize = {
 	id: number,
 	name: string,
 	position: string,
+	/**  Exact formation slot currently occupied (e.g. DL, DC, AMR, ST). */
+	slotPosition: string,
 	positionLabel: string,
 	positionGroup: string,
 	onPitch: boolean,
@@ -3253,6 +3359,10 @@ export type LivePlayerView_Serialize = {
 	injured: boolean,
 	/**  Derived live pressure state: `composed`, `rattled`, or `locked_in`. */
 	pressureState: string,
+	/**  Casino squad overall (1–200). `None` in Career Mode matches. */
+	overall: number | null,
+	/**  Casino mutation label, if any. */
+	mutationLabel: string | null,
 };
 
 export type LiveStatsView = {

@@ -649,7 +649,11 @@ export default function App() {
     route.kind === "casino_post_match";
 
   const openCasinoView = (view: CasinoRunView) => {
-    if (view.phase === "post_match" || view.runOver) {
+    if (
+      view.phase === "post_match" ||
+      view.phase === "awaiting_endless_choice" ||
+      view.runOver
+    ) {
       cacheCasinoRunView(view);
       push({ kind: "casino_post_match" });
     } else {
@@ -660,13 +664,13 @@ export default function App() {
 
   if (inCasinoRoute) {
     return (
-      <div className="casino-shell flex h-dvh flex-col overflow-hidden bg-ink-950 text-paper">
-        <header className="flex h-[52px] shrink-0 items-center gap-2 border-b border-amber-400/25 bg-ink-900/85 px-3">
+      <div className="casino-arcade casino-shell flex h-dvh flex-col overflow-hidden text-paper">
+        <header className="arcade-topbar flex h-[58px] shrink-0 items-center gap-2 border-b-[3px] border-black bg-[#130D2A] px-3 shadow-[0_4px_0_rgba(0,0,0,0.85)]">
           <button
             type="button"
             onClick={back}
             disabled={!canBack}
-            className="flex h-8 w-8 items-center justify-center rounded-md border border-line bg-ink-850 text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-30"
+            className="arcade-btn arcade-btn-dark flex h-9 w-9 items-center justify-center text-paper disabled:opacity-30"
             title="Back"
             aria-label="Back"
           >
@@ -680,12 +684,14 @@ export default function App() {
             }}
             className="flex items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-ink-850"
           >
-            <span className="text-[20px]">🎰</span>
+            <span className="flex h-9 w-9 items-center justify-center rounded border-2 border-black bg-[#090616] text-[22px] shadow-[2px_2px_0_rgba(0,0,0,0.85)]">
+              🎰
+            </span>
             <span>
-              <span className="block text-[13px] font-black leading-tight text-amber-100">
+              <span className="arcade-display block text-[15px] font-black leading-tight text-[#FFD60A]">
                 Casino Mode
               </span>
-              <span className="block text-[10px] uppercase tracking-[0.16em] text-faint">
+              <span className="arcade-display block text-[11px] tracking-[0.18em] text-[#00F5D4]">
                 RNGezus Arena
               </span>
             </span>
@@ -698,7 +704,7 @@ export default function App() {
                   cacheCasinoRunView(null);
                   push({ kind: "casino_hub" });
                 }}
-                className="h-8 rounded-md border border-line bg-ink-850 px-3 text-[12px] font-semibold text-muted hover:text-paper"
+                className="arcade-btn arcade-btn-cyan h-9 px-3 text-[12px]"
               >
                 Casino Hub
               </button>
@@ -706,7 +712,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => reset({ kind: "title" })}
-              className="h-8 rounded-md border border-line bg-ink-850 px-3 text-[12px] font-semibold text-muted hover:text-paper"
+              className="arcade-btn arcade-btn-dark h-9 px-3 text-[12px]"
             >
               ← Back to Title
             </button>
