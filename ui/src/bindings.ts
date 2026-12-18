@@ -247,7 +247,7 @@ export const commands = {
 	/** Hub payload: active run summary, Codex discovery, Challenges, Hall of Fame. */
 	casinoGetHub: (options?: InvokeOptions) => __TAURI_INVOKE<CasinoHubView_Serialize>("casino_get_hub", undefined, options),
 	/** Start a fresh run with a selected starter archetype and seed. */
-	casinoStartRun: (archetypeId: string, seed: number, options?: InvokeOptions) => __TAURI_INVOKE<CasinoRunView_Serialize>("casino_start_run", { archetypeId, seed }, options),
+	casinoStartRun: (archetypeId: string, seed: number, runModifiers: string[], options?: InvokeOptions) => __TAURI_INVOKE<CasinoRunView_Serialize>("casino_start_run", { archetypeId, seed, runModifiers }, options),
 	/** Abandon the active run, record it to the Hall of Fame, and return to the hub. */
 	casinoAbandonRun: (options?: InvokeOptions) => __TAURI_INVOKE<CasinoHubView_Serialize>("casino_abandon_run", undefined, options),
 	/** Return the active run view and next opponent info without starting the clock. */
@@ -293,6 +293,18 @@ export const commands = {
 	casinoPickPackPlayer: (index: number, options?: InvokeOptions) => __TAURI_INVOKE<CasinoRunView_Serialize>("casino_pick_pack_player", { index }, options),
 	/** Spin the Mutation Wheel for one squad player. */
 	casinoSpinMutation: (playerId: number, options?: InvokeOptions) => __TAURI_INVOKE<CasinoRunView_Serialize>("casino_spin_mutation", { playerId }, options),
+	/** Spin the Mutation Wheel with Insured Spin safety (+150 Chips). */
+	casinoSpinMutationInsured: (playerId: number, options?: InvokeOptions) => __TAURI_INVOKE<CasinoRunView_Serialize>("casino_spin_mutation_insured", { playerId }, options),
+	/** Buy +1 level on an owned non-maxed base perk in the shop. */
+	casinoBuyPerkLevel: (perkId: string, options?: InvokeOptions) => __TAURI_INVOKE<CasinoRunView_Serialize>("casino_buy_perk_level", { perkId }, options),
+	/** Redeem a Fortress clean-sheet token for a free Perk Level-Up. */
+	casinoRedeemPerkLevelToken: (perkId: string, options?: InvokeOptions) => __TAURI_INVOKE<CasinoRunView_Serialize>("casino_redeem_perk_level_token", { perkId }, options),
+	/** Buy a guaranteed +2 to a squad player's 3 key attributes. */
+	casinoBuyStatClinic: (playerId: number, options?: InvokeOptions) => __TAURI_INVOKE<CasinoRunView_Serialize>("casino_buy_stat_clinic", { playerId }, options),
+	/** Cleanse a negative Cursed Knees mutation off a squad player. */
+	casinoCleanseCurse: (playerId: number, options?: InvokeOptions) => __TAURI_INVOKE<CasinoRunView_Serialize>("casino_cleanse_curse", { playerId }, options),
+	/** Buy a rotating one-match booster for the next fixture. */
+	casinoBuyBooster: (kind: string, options?: InvokeOptions) => __TAURI_INVOKE<CasinoRunView_Serialize>("casino_buy_booster", { kind }, options),
 	/** Reroll the pending Level-Up Draft offers for escalating Chips. */
 	casinoShopReroll: (options?: InvokeOptions) => __TAURI_INVOKE<CasinoRunView_Serialize>("casino_shop_reroll", undefined, options),
 	/** Buy a Stamina Tonic ("stamina") or Medical Heart ("heart"). */
@@ -594,6 +606,8 @@ export type CasinoArchetypeView_Deserialize = {
 	icon: string,
 	tagline: string,
 	description: string,
+	passiveName: string,
+	passiveDescription: string,
 	startingChips: number,
 	starterPerk: string,
 	starterPerkName: string,
@@ -611,6 +625,8 @@ export type CasinoArchetypeView_Serialize = {
 	icon: string,
 	tagline: string,
 	description: string,
+	passiveName: string,
+	passiveDescription: string,
 	startingChips: number,
 	starterPerk: string,
 	starterPerkName: string,
@@ -644,6 +660,15 @@ export type CasinoAttributesView = {
 	pace: number,
 	stamina: number,
 	strength: number,
+};
+
+export type CasinoBoosterView = {
+	id: string,
+	name: string,
+	icon: string,
+	description: string,
+	cost: number,
+	affordable: boolean,
 };
 
 export type CasinoCalloutView = CasinoCalloutView_Serialize | CasinoCalloutView_Deserialize;
@@ -683,6 +708,8 @@ export type CasinoChallengeView = {
 	icon: string,
 	description: string,
 	rewardLabel: string,
+	group: string,
+	groupLabel: string,
 	completed: boolean,
 	progress: number | null,
 	progressPct: number,
@@ -720,6 +747,8 @@ export type CasinoHallOfFameView = {
 	cleared15: boolean,
 	crown: boolean,
 	seed: number,
+	runModifiers: string[],
+	scoreMultiplier: number | null,
 };
 
 export type CasinoHubView = CasinoHubView_Serialize | CasinoHubView_Deserialize;
@@ -734,9 +763,11 @@ export type CasinoHubView_Deserialize = {
 	challengeTotal: number,
 	completedChallengeIds: string[],
 	archetypes: CasinoArchetypeView_Deserialize[],
+	modifiers: CasinoRunModifierView[],
 	hallOfFame: CasinoHallOfFameView[],
 	lifetime: CasinoLifetimeStatsView,
 	freeRerolls: number,
+	startingChipsBonus: number,
 };
 
 export type CasinoHubView_Serialize = {
@@ -749,9 +780,11 @@ export type CasinoHubView_Serialize = {
 	challengeTotal: number,
 	completedChallengeIds: string[],
 	archetypes: CasinoArchetypeView_Serialize[],
+	modifiers: CasinoRunModifierView[],
 	hallOfFame: CasinoHallOfFameView[],
 	lifetime: CasinoLifetimeStatsView,
 	freeRerolls: number,
+	startingChipsBonus: number,
 };
 
 export type CasinoLifetimeStatsView = {
@@ -934,6 +967,7 @@ export type CasinoPayoutView = {
 	comboBonus: number,
 	liveChips: number,
 	highRollerBonus: number,
+	fortressBonusChips: number,
 	total: number,
 };
 
@@ -1096,12 +1130,26 @@ export type CasinoProcCountView = {
 	count: number,
 };
 
+export type CasinoRunModifierView = {
+	id: string,
+	name: string,
+	icon: string,
+	description: string,
+	unlockHint: string,
+	scoreMultiplier: number | null,
+	unlocked: boolean,
+};
+
 export type CasinoRunSummaryView = CasinoRunSummaryView_Serialize | CasinoRunSummaryView_Deserialize;
 
 export type CasinoRunSummaryView_Deserialize = {
 	archetype: string,
 	archetypeName: string,
 	archetypeIcon: string,
+	archetypePassiveName: string,
+	archetypePassiveDescription: string,
+	runModifiers: string[],
+	scoreMultiplier: number | null,
 	matchNumber: number,
 	matchLabel: string,
 	isEndless: boolean,
@@ -1123,6 +1171,10 @@ export type CasinoRunSummaryView_Serialize = {
 	archetype: string,
 	archetypeName: string,
 	archetypeIcon: string,
+	archetypePassiveName: string,
+	archetypePassiveDescription: string,
+	runModifiers: string[],
+	scoreMultiplier: number | null,
 	matchNumber: number,
 	matchLabel: string,
 	isEndless: boolean,
@@ -1170,6 +1222,14 @@ export type CasinoRunView_Deserialize = {
 	cleared15: boolean,
 	runOver: boolean,
 	mutationCost: number,
+	insuredMutationCost: number,
+	cleanseCurseCost: number,
+	perkUpgradeCost: number,
+	statClinicCost: number,
+	perkLevelTokens: number,
+	boosters: CasinoBoosterView[],
+	activeBooster?: CasinoBoosterView | null,
+	lastClinic?: CasinoStatClinicResultView | null,
 	tonicStaminaCost: number,
 	tonicHeartCost: number,
 	canBuyHeart: boolean,
@@ -1206,6 +1266,14 @@ export type CasinoRunView_Serialize = {
 	cleared15: boolean,
 	runOver: boolean,
 	mutationCost: number,
+	insuredMutationCost: number,
+	cleanseCurseCost: number,
+	perkUpgradeCost: number,
+	statClinicCost: number,
+	perkLevelTokens: number,
+	boosters: CasinoBoosterView[],
+	activeBooster: CasinoBoosterView | null,
+	lastClinic: CasinoStatClinicResultView | null,
 	tonicStaminaCost: number,
 	tonicHeartCost: number,
 	canBuyHeart: boolean,
@@ -1230,6 +1298,13 @@ export type CasinoShootoutView_Serialize = {
 	winner: string,
 	suddenDeath: boolean,
 	kicks: CasinoPenaltyKickView_Serialize[],
+};
+
+export type CasinoStatClinicResultView = {
+	playerId: number,
+	playerName: string,
+	changes: CasinoAttributeChangeView[],
+	cost: number,
 };
 
 export type ClubAnalyticsView = ClubAnalyticsView_Serialize | ClubAnalyticsView_Deserialize;

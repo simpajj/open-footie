@@ -6,8 +6,8 @@ use std::sync::Mutex;
 use tauri::State;
 
 use sim_core::casino::{
-    abandon_run, start_run, CasinoMatchSetup, CasinoMeta, CasinoRun, PackTier, PerkId, RunPhase,
-    StarterArchetype, TonicKind,
+    abandon_run, start_run_with_modifiers, BoosterKind, CasinoMatchSetup, CasinoMeta, CasinoRun,
+    PackTier, PerkId, RunModifier, RunPhase, StarterArchetype, TonicKind,
 };
 use sim_core::{
     derive_club_visual_identity_with_name, ClubColors, Color, GameDate, LiveMatchSetup,
@@ -167,6 +167,7 @@ pub fn casino_start_run(
     state: State<'_, Mutex<AppState>>,
     archetype_id: String,
     seed: u64,
+    run_modifiers: Vec<String>,
 ) -> Result<CasinoRunView, String> {
     let mut state = lock_state(&state)?;
     if state.casino_run.is_some() {
@@ -174,9 +175,15 @@ pub fn casino_start_run(
     }
     let archetype = StarterArchetype::from_code(&archetype_id)
         .ok_or_else(|| format!("unknown archetype: {archetype_id}"))?;
+    let parsed_modifiers: Vec<RunModifier> = run_modifiers
+        .iter()
+        .map(|code| {
+            RunModifier::from_code(code).ok_or_else(|| format!("unknown run modifier: {code}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let run = {
         let AppState { casino_meta, .. } = &mut *state;
-        start_run(casino_meta, archetype, seed)?
+        start_run_with_modifiers(casino_meta, archetype, seed, &parsed_modifiers)?
     };
     state.casino_run = Some(run);
     state.casino_live = None;
@@ -527,6 +534,77 @@ pub fn casino_spin_mutation(
     })
 }
 
+/// Buy +1 level on an owned non-maxed base perk in the shop.
+#[tauri::command]
+pub fn casino_buy_perk_level(
+    state: State<'_, Mutex<AppState>>,
+    perk_id: String,
+) -> Result<CasinoRunView, String> {
+    let perk = PerkId::from_code(&perk_id).ok_or_else(|| format!("unknown perk: {perk_id}"))?;
+    let mut state = lock_state(&state)?;
+    casino_run_mutation(&mut state, |run, meta| run.buy_perk_level(meta, perk))
+}
+
+/// Redeem a Fortress clean-sheet token for a free Perk Level-Up.
+#[tauri::command]
+pub fn casino_redeem_perk_level_token(
+    state: State<'_, Mutex<AppState>>,
+    perk_id: String,
+) -> Result<CasinoRunView, String> {
+    let perk = PerkId::from_code(&perk_id).ok_or_else(|| format!("unknown perk: {perk_id}"))?;
+    let mut state = lock_state(&state)?;
+    casino_run_mutation(&mut state, |run, meta| {
+        run.redeem_perk_level_token(meta, perk)
+    })
+}
+
+/// Buy a guaranteed +2 to a squad player's 3 key attributes.
+#[tauri::command]
+pub fn casino_buy_stat_clinic(
+    state: State<'_, Mutex<AppState>>,
+    player_id: u32,
+) -> Result<CasinoRunView, String> {
+    let mut state = lock_state(&state)?;
+    casino_run_mutation(&mut state, |run, meta| {
+        run.buy_stat_clinic(meta, player_id).map(|_| ())
+    })
+}
+
+/// Cleanse a negative Cursed Knees mutation off a squad player.
+#[tauri::command]
+pub fn casino_cleanse_curse(
+    state: State<'_, Mutex<AppState>>,
+    player_id: u32,
+) -> Result<CasinoRunView, String> {
+    let mut state = lock_state(&state)?;
+    casino_run_mutation(&mut state, |run, meta| {
+        run.cleanse_curse(meta, player_id).map(|_| ())
+    })
+}
+
+/// Spin the Mutation Wheel with Insured Spin safety (+150 Chips).
+#[tauri::command]
+pub fn casino_spin_mutation_insured(
+    state: State<'_, Mutex<AppState>>,
+    player_id: u32,
+) -> Result<CasinoRunView, String> {
+    let mut state = lock_state(&state)?;
+    casino_run_mutation(&mut state, |run, meta| {
+        run.spin_mutation_insured(meta, player_id).map(|_| ())
+    })
+}
+
+/// Buy a rotating one-match booster for the next fixture.
+#[tauri::command]
+pub fn casino_buy_booster(
+    state: State<'_, Mutex<AppState>>,
+    kind: String,
+) -> Result<CasinoRunView, String> {
+    let kind = BoosterKind::from_code(&kind).ok_or_else(|| format!("unknown booster: {kind}"))?;
+    let mut state = lock_state(&state)?;
+    casino_run_mutation(&mut state, |run, meta| run.buy_booster(meta, kind))
+}
+
 /// Reroll the pending Level-Up Draft offers for escalating Chips.
 #[tauri::command]
 pub fn casino_shop_reroll(state: State<'_, Mutex<AppState>>) -> Result<CasinoRunView, String> {
@@ -572,6 +650,7 @@ pub fn casino_update_lineup_tactics(
 mod tests {
     use super::*;
     use crate::casino_dto::{hub_view, run_view};
+    use sim_core::casino::start_run;
 
     #[test]
     fn casino_dto_and_live_setup_build_from_a_real_run() {
@@ -579,7 +658,8 @@ mod tests {
         let run = start_run(&mut meta, StarterArchetype::PaceMerchants, 42).expect("run");
         let hub = hub_view(&meta, Some(&run));
         assert_eq!(hub.codex_total, 32);
-        assert_eq!(hub.challenge_total, 12);
+        assert_eq!(hub.challenge_total, 24);
+        assert_eq!(hub.modifiers.len(), 5);
         assert!(hub.active_run.is_some());
         let view = run_view(&run, &meta);
         assert_eq!(view.squad.len(), 18);

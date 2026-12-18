@@ -4,12 +4,14 @@
 //! [`PerkStats`] table below. Keeping the scaling in one table makes the Codex,
 //! the draft weighting, the match modifiers, and the soak audits agree.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use super::archetypes::StarterArchetype;
 use super::challenges::ChallengeId;
 use super::engine::CalloutIntensity;
+use super::modifiers::{BoosterKind, RunModifier};
 use super::opponent::BossKind;
 use super::run::CasinoRun;
 use crate::match_engine::TeamSide;
@@ -318,7 +320,7 @@ const PERK_DEFS: [PerkDef; 32] = [
         description: "Yellow cards pay Chips and add a bite of tackling.",
         rarity: PerkRarity::Rare,
         max_level: 5,
-        unlock_challenge: Some(ChallengeId::DirtyDozen),
+        unlock_challenge: Some(ChallengeId::ChaosCultMastery),
     },
     PerkDef {
         id: PerkId::AnkleBreaker,
@@ -444,7 +446,7 @@ const PERK_DEFS: [PerkDef; 32] = [
         description: "Scoring restores squad stamina. Drain the opposition dry.",
         rarity: PerkRarity::Rare,
         max_level: 5,
-        unlock_challenge: Some(ChallengeId::FirstBlood),
+        unlock_challenge: Some(ChallengeId::PaceMerchantsMastery),
     },
     PerkDef {
         id: PerkId::ChaosReferee,
@@ -1079,6 +1081,12 @@ pub struct CasinoMatchModifiers {
     pub active_perks: Vec<(PerkId, u8)>,
     pub u21_player_ids: Vec<crate::PlayerId>,
     pub u21_bonus: i8,
+    #[serde(default)]
+    pub archetype: Option<StarterArchetype>,
+    #[serde(default)]
+    pub run_modifiers: BTreeSet<RunModifier>,
+    #[serde(default)]
+    pub active_booster: Option<BoosterKind>,
 }
 
 impl CasinoMatchModifiers {
@@ -1090,15 +1098,13 @@ impl CasinoMatchModifiers {
         boss_keeper_boost: f32,
         boss_counter_bonus: f32,
     ) -> Self {
-        let mut stats = PerkStats::default();
-        let mut active_perks = Vec::new();
-        for (&perk, &level) in &run.perks {
-            if level == 0 {
-                continue;
-            }
-            stats.merge(&perk_stats(perk, level));
-            active_perks.push((perk, level));
-        }
+        let stats = run.effective_perk_stats();
+        let active_perks: Vec<(PerkId, u8)> = run
+            .perks
+            .iter()
+            .filter(|(_, level)| **level > 0)
+            .map(|(&perk, &level)| (perk, level))
+            .collect();
         let u21_player_ids: Vec<crate::PlayerId> = run
             .starters
             .iter()
@@ -1121,11 +1127,30 @@ impl CasinoMatchModifiers {
             active_perks,
             u21_player_ids,
             u21_bonus: stats.u21_all_stats_bonus,
+            archetype: Some(run.archetype),
+            run_modifiers: run.run_modifiers.clone(),
+            active_booster: run.active_booster,
         }
     }
 
     pub fn has_active(&self, id: PerkId) -> bool {
         self.active_perks.iter().any(|(perk, _)| *perk == id)
+    }
+
+    pub fn has_archetype(&self, archetype: StarterArchetype) -> bool {
+        self.archetype == Some(archetype)
+    }
+
+    pub fn has_modifier(&self, modifier: RunModifier) -> bool {
+        self.run_modifiers.contains(&modifier)
+    }
+
+    pub fn combo_gain_multiplier(&self) -> f32 {
+        self.run_modifiers
+            .iter()
+            .map(|modifier| modifier.combo_multiplier())
+            .product::<f32>()
+            .max(1.0)
     }
 }
 
@@ -1143,9 +1168,18 @@ pub fn ready_evolutions(levels: &BTreeMap<PerkId, u8>) -> Vec<EvolutionRecipe> {
 
 /// Perks unlocked by default or through a completed challenge.
 pub fn perk_unlocked(id: PerkId, completed: &std::collections::BTreeSet<ChallengeId>) -> bool {
-    match perk_def(id).unlock_challenge {
-        Some(challenge) => completed.contains(&challenge),
-        None => true,
+    if let Some(challenge) = perk_def(id).unlock_challenge {
+        if completed.contains(&challenge) {
+            return true;
+        }
+    } else {
+        return true;
+    }
+    // Preserve rewards earned under legacy challenge IDs on existing saves.
+    match id {
+        PerkId::CardShark => completed.contains(&ChallengeId::DirtyDozen),
+        PerkId::VampireFang => completed.contains(&ChallengeId::FirstBlood),
+        _ => false,
     }
 }
 

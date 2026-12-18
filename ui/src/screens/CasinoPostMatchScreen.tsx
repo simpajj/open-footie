@@ -28,6 +28,8 @@ export function CasinoPostMatchScreen({
   const [error, setError] = useState<string | null>(null);
   const [showPayout, setShowPayout] = useState(false);
   const [mutationPlayerId, setMutationPlayerId] = useState<number | null>(null);
+  const [clinicPlayerId, setClinicPlayerId] = useState<number | null>(null);
+  const [insuredSpin, setInsuredSpin] = useState(false);
   const [spinning, setSpinning] = useState(false);
   const countedTotal = useCountUp(view?.lastPayout?.total ?? 0);
   const payoutSfxKeyRef = useRef<string | null>(null);
@@ -39,6 +41,7 @@ export function CasinoPostMatchScreen({
       setView(cached);
       setShowPayout(Boolean(cached.lastPayout));
       setMutationPlayerId(cached.squad[0]?.id ?? null);
+      setClinicPlayerId(cached.squad[0]?.id ?? null);
       setLoading(false);
       return;
     }
@@ -47,6 +50,7 @@ export function CasinoPostMatchScreen({
       setView(next);
       setShowPayout(Boolean(next.lastPayout));
       setMutationPlayerId(next.squad[0]?.id ?? null);
+      setClinicPlayerId(next.squad[0]?.id ?? null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -104,7 +108,9 @@ export function CasinoPostMatchScreen({
       sfx.casinoWheelSpin();
       // Let the wheel animation breathe before showing the RNGezus verdict.
       await new Promise((resolve) => window.setTimeout(resolve, 520));
-      const next = await commands.casinoSpinMutation(mutationPlayerId);
+      const next = insuredSpin
+        ? await commands.casinoSpinMutationInsured(mutationPlayerId)
+        : await commands.casinoSpinMutation(mutationPlayerId);
       setView(next);
       sfx.casinoWheelResult(next.lastMutation?.outcome === "cursed_knees");
     } catch (cause) {
@@ -146,6 +152,21 @@ export function CasinoPostMatchScreen({
   const selectedPlayer = useMemo<CasinoPlayer | null>(
     () => view?.squad.find((player) => player.id === mutationPlayerId) ?? null,
     [mutationPlayerId, view],
+  );
+  const clinicPlayer = useMemo<CasinoPlayer | null>(
+    () => view?.squad.find((player) => player.id === clinicPlayerId) ?? null,
+    [clinicPlayerId, view],
+  );
+  const selectedHasCurse =
+    selectedPlayer !== null &&
+    ((selectedPlayer.maxStamina ?? 100) < 99.5 ||
+      selectedPlayer.mutationLabel === "Cursed Knees");
+  const upgradeablePerks = useMemo(
+    () =>
+      (view?.perks ?? []).filter(
+        (badge) => badge.maxLevel > 1 && badge.level < badge.maxLevel,
+      ),
+    [view],
   );
 
   if (loading && !view) {
@@ -503,12 +524,63 @@ export function CasinoPostMatchScreen({
               </div>
 
               <div className="arcade-panel p-3">
+                <div className="arcade-panel-strip arcade-panel-strip-cyan">
+                  <span>⚡ ONE-MATCH BOOSTERS</span>
+                  <span className="text-[11px]">NEXT FIXTURE ONLY · MAX 1</span>
+                </div>
+                <p className="mb-2 text-[13px] text-[#c6bfe0]">
+                  Rotating high-roller power-ups for the next match only. Buy one before you advance.
+                </p>
+                {view.activeBooster ? (
+                  <div className="arcade-subpanel flex items-center gap-2 border-[#39FF14]/60 px-3 py-2 text-[13px]">
+                    <span className="text-[20px]">{view.activeBooster.icon}</span>
+                    <div>
+                      <p className="font-black text-[#39FF14]">
+                        {view.activeBooster.name} ACTIVE NEXT MATCH
+                      </p>
+                      <p className="text-[12px] text-[#c6bfe0]">{view.activeBooster.description}</p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    {view.boosters.map((booster) => (
+                      <button
+                        key={booster.id}
+                        type="button"
+                        disabled={
+                          busy !== null ||
+                          !booster.affordable ||
+                          view.run.chips < booster.cost
+                        }
+                        onClick={() =>
+                          void mutate(`booster-${booster.id}`, () =>
+                            commands.casinoBuyBooster(booster.id),
+                          )
+                        }
+                        className="arcade-btn arcade-btn-cyan flex flex-col items-start gap-0.5 px-2.5 py-2 text-left disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <span className="text-[15px] font-black">
+                          {booster.icon} {booster.name}
+                        </span>
+                        <span className="text-[11px] font-medium normal-case text-paper/80">
+                          {booster.description}
+                        </span>
+                        <span className="text-[11px] font-black tabnum text-[#FFD60A]">
+                          🪙 {booster.cost}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="arcade-panel p-3">
                 <div className="arcade-panel-strip arcade-panel-strip-magenta">
                   <span>🎡 MUTATION WHEEL</span>
                   <span className="text-[11px]">RNGezus EDITION</span>
                 </div>
                 <p className="mb-2 text-[13px] text-[#c6bfe0]">
-                  Pick any squad player and spin for: +5 random attribute · Stat Clone · Role Flip · Supercharge +3 all · or Cursed Knees (-10% max stamina).
+                  Pick any squad player and spin for: +5 random attribute · Stat Clone · Role Flip · Supercharge +3 all · or Cursed Knees (-10% max stamina). Insured Spin (+150 Chips) blocks negative outcomes; Cleanse Curse removes Cursed Knees.
                 </p>
                 <div className="grid gap-2 md:grid-cols-[1fr_220px]">
                   <div className="max-h-[230px] overflow-y-auto pr-1">
@@ -546,12 +618,24 @@ export function CasinoPostMatchScreen({
                     ) : null}
                     <button
                       type="button"
+                      onClick={() => setInsuredSpin((current) => !current)}
+                      className={cn(
+                        "rounded border-2 px-2.5 py-1.5 text-[12px] font-bold transition-colors",
+                        insuredSpin
+                          ? "border-[#39FF14] bg-[#39FF14]/15 text-[#39FF14]"
+                          : "border-black bg-[#090616]/70 text-[#c6bfe0]",
+                      )}
+                    >
+                      {insuredSpin ? "✅ INSURED SPIN ON (+150)" : "🛡️ Insured Spin (+150 Chips)"}
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => void spinMutation()}
                       disabled={
                         selectedPlayer === null ||
                         spinning ||
                         busy !== null ||
-                        view.run.chips < view.mutationCost
+                        view.run.chips < (insuredSpin ? view.insuredMutationCost : view.mutationCost)
                       }
                       className="arcade-btn arcade-btn-magenta flex h-11 items-center justify-center gap-2 px-3 text-[13px]"
                     >
@@ -560,8 +644,24 @@ export function CasinoPostMatchScreen({
                       </span>
                       {spinning
                         ? "Spinning the wheel…"
-                        : `Spin Wheel · ${view.mutationCost} Chips`}
+                        : `Spin Wheel · ${insuredSpin ? view.insuredMutationCost : view.mutationCost} Chips`}
                     </button>
+                    {selectedHasCurse && selectedPlayer ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void mutate("cleanse", () =>
+                            commands.casinoCleanseCurse(selectedPlayer.id),
+                          )
+                        }
+                        disabled={
+                          busy !== null || view.run.chips < view.cleanseCurseCost
+                        }
+                        className="arcade-btn arcade-btn-gold h-10 px-3 text-[12px]"
+                      >
+                        🧼 Cleanse Curse · {view.cleanseCurseCost} Chips
+                      </button>
+                    ) : null}
                     {view.lastMutation ? (
                       <div
                         key={`${view.lastMutation.title}-${view.lastMutation.changes.length}-${view.lastMutation.detail}`}
@@ -593,6 +693,125 @@ export function CasinoPostMatchScreen({
             </div>
 
             <div className="flex flex-col gap-3">
+              <div className="arcade-panel p-3">
+                <div className="arcade-panel-strip arcade-panel-strip-gold">
+                  <span>⬆️ PERK UPGRADE TERMINAL</span>
+                  <span className="text-[11px]">
+                    NEXT +1 LV · {view.perkUpgradeCost} CHIPS
+                    {view.perkLevelTokens > 0 ? ` · ${view.perkLevelTokens} FREE TOKEN${view.perkLevelTokens === 1 ? "" : "S"}` : ""}
+                  </span>
+                </div>
+                <p className="mb-2 text-[13px] text-[#c6bfe0]">
+                  Buy +1 Lv on any owned non-maxed base perk. Cost escalates each purchase; push a Lv 4 core to Lv 5 to unlock its Evolution.
+                </p>
+                {upgradeablePerks.length === 0 ? (
+                  <p className="arcade-subpanel px-2.5 py-2 text-[12px] text-muted">
+                    No owned base perks can be upgraded right now.
+                  </p>
+                ) : (
+                  <div className="flex max-h-[190px] flex-col gap-1 overflow-y-auto pr-1">
+                    {upgradeablePerks.map((badge) => (
+                      <div
+                        key={badge.id}
+                        className="arcade-subpanel flex items-center justify-between gap-2 px-2 py-1.5"
+                      >
+                        <span className="min-w-0 truncate text-[12px] font-bold text-paper">
+                          {badge.icon} {badge.name}{" "}
+                          <span className="text-[#FFD60A]">Lv {badge.level} → {badge.level + 1}</span>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={
+                              busy !== null || view.run.chips < view.perkUpgradeCost
+                            }
+                            onClick={() =>
+                              void mutate(`upgrade-${badge.id}`, () =>
+                                commands.casinoBuyPerkLevel(badge.id),
+                              )
+                            }
+                            className="arcade-btn arcade-btn-gold h-7 px-2 text-[11px]"
+                          >
+                            🪙 {view.perkUpgradeCost}
+                          </button>
+                          {view.perkLevelTokens > 0 ? (
+                            <button
+                              type="button"
+                              disabled={busy !== null}
+                              onClick={() =>
+                                void mutate(`token-${badge.id}`, () =>
+                                  commands.casinoRedeemPerkLevelToken(badge.id),
+                                )
+                              }
+                              className="arcade-btn arcade-btn-green h-7 px-2 text-[11px]"
+                            >
+                              Free token
+                            </button>
+                          ) : null}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="arcade-panel p-3">
+                <div className="arcade-panel-strip arcade-panel-strip-cyan">
+                  <span>🏥 TARGETED STAT CLINIC</span>
+                  <span className="text-[11px]">SAFE TRAINING · {view.statClinicCost} CHIPS</span>
+                </div>
+                <p className="mb-2 text-[13px] text-[#c6bfe0]">
+                  Pick any squad player for a guaranteed +2 to their 3 key position attributes (capped at 20, zero curse risk). Cost escalates each visit.
+                </p>
+                <div className="grid gap-2 md:grid-cols-[1fr_170px]">
+                  <select
+                    value={clinicPlayerId ?? ""}
+                    onChange={(event) => setClinicPlayerId(Number(event.target.value))}
+                    className="rounded border-2 border-black bg-[#090616] px-2 py-2 text-[13px] font-semibold text-paper"
+                  >
+                    {view.squad.map((player) => (
+                      <option key={player.id} value={player.id}>
+                        {player.name} · {player.positionLabel} · OVR {player.overall}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={
+                      clinicPlayer === null ||
+                      busy !== null ||
+                      view.run.chips < view.statClinicCost
+                    }
+                    onClick={() =>
+                      clinicPlayer &&
+                      void mutate("clinic", () =>
+                        commands.casinoBuyStatClinic(clinicPlayer.id),
+                      )
+                    }
+                    className="arcade-btn arcade-btn-cyan h-10 px-2 text-[12px]"
+                  >
+                    💉 Train · 🪙 {view.statClinicCost}
+                  </button>
+                </div>
+                {view.lastClinic ? (
+                  <div className="arcade-subpanel mt-2 px-2.5 py-1.5 text-[12px]">
+                    <p className="font-black text-[#00F5D4]">
+                      {view.lastClinic.playerName} trained for {view.lastClinic.cost} Chips
+                    </p>
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {view.lastClinic.changes.map((change) => (
+                        <span
+                          key={change.attribute}
+                          className="rounded border-2 border-black bg-[#090616] px-1.5 py-0.5 text-[11px] font-bold tabnum text-[#39FF14]"
+                        >
+                          {change.attribute} {change.before} → {change.after}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
               <div className="arcade-panel p-3">
                 <div className="arcade-panel-strip arcade-panel-strip-green">
                   <span>💉 TONICS &amp; HEARTS</span>
@@ -724,6 +943,9 @@ export function CasinoPostMatchScreen({
               <PayoutRow label="Peak Combo Multiplier" value={payout.comboBonus} index={4} />
               <PayoutRow label="Live Chaos Chips" value={payout.liveChips} index={5} />
               <PayoutRow label="High Roller Bonus" value={payout.highRollerBonus} index={6} />
+              {payout.fortressBonusChips > 0 ? (
+                <PayoutRow label="Fortress Clean Sheet Bonus" value={payout.fortressBonusChips} index={7} />
+              ) : null}
               <div
                 className="mt-2 flex items-center justify-between border-t-[3px] border-black pt-3"
               >

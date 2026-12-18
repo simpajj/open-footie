@@ -134,6 +134,10 @@ const LAST_NAMES: [&str; 20] = [
 ];
 
 pub fn build_opponent(seed: u64, match_number: u32) -> OpponentSetup {
+    build_opponent_with_bonus(seed, match_number, 0.0)
+}
+
+pub fn build_opponent_with_bonus(seed: u64, match_number: u32, rating_bonus: f32) -> OpponentSetup {
     let mut rng = SplitMix64::new(
         seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)
             ^ u64::from(match_number).wrapping_mul(0xBF58_476D_1CE4_E5B9),
@@ -299,6 +303,10 @@ pub fn build_opponent(seed: u64, match_number: u32) -> OpponentSetup {
                 .to_uppercase()
         };
         boss_title = Some(title);
+    }
+
+    if rating_bonus != 0.0 {
+        rating = (rating + rating_bonus).min(20.0);
     }
 
     let starters: Vec<Position> = formation.slots().iter().map(|slot| slot.position).collect();

@@ -267,6 +267,37 @@ export function CasinoPreMatchScreen({
 
       {error ? <ErrorBlock message={error} /> : null}
 
+      <section className="arcade-panel arcade-panel-cyan flex flex-wrap items-center gap-3 px-4 py-2.5">
+        <span className="flex h-10 w-10 items-center justify-center rounded border-2 border-black bg-[#090616] text-[22px] shadow-[2px_2px_0_rgba(0,0,0,0.85)]">
+          {view.run.archetypeIcon}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="arcade-display text-[12px] font-black uppercase tracking-[0.12em] text-[#00F5D4]">
+            TEAM PASSIVE · {view.run.archetypePassiveName}
+          </p>
+          <p className="mt-0.5 text-[13px] font-semibold leading-snug text-paper">
+            {view.run.archetypePassiveDescription}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {view.run.runModifiers.map((id) => (
+            <span key={id} className="arcade-chip border-[#FF2A85]/50 text-[#FF2A85]">
+              {id.replaceAll("_", " ").toUpperCase()}
+            </span>
+          ))}
+          {view.run.runModifiers.length > 0 ? (
+            <span className="arcade-chip border-[#FFD60A]/60 text-[#FFD60A]">
+              x{(view.run.scoreMultiplier ?? 1).toFixed(2)} SCORE
+            </span>
+          ) : null}
+          {view.activeBooster ? (
+            <span className="arcade-chip border-[#39FF14]/60 text-[#39FF14]">
+              {view.activeBooster.icon} {view.activeBooster.name} ACTIVE
+            </span>
+          ) : null}
+        </div>
+      </section>
+
       {isBoss && opponent ? (
         <section className="arcade-boss-banner">
           <div className="arcade-boss-stripe">
