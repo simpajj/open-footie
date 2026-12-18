@@ -6,6 +6,8 @@
 pub mod advance;
 pub mod analytics_dto;
 pub mod career_dto;
+pub mod casino_commands;
+pub mod casino_dto;
 pub mod commands;
 pub mod dynamism_dto;
 pub mod editor;
@@ -152,6 +154,29 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             world_pack_commands::inspect_world_pack,
             world_pack_commands::new_game_from_world_pack,
             world_pack_commands::export_current_world_pack,
+            casino_commands::casino_get_hub,
+            casino_commands::casino_start_run,
+            casino_commands::casino_abandon_run,
+            casino_commands::casino_prepare_match,
+            casino_commands::casino_start_live_match,
+            casino_commands::casino_get_live_match_state,
+            casino_commands::casino_step_live_match,
+            casino_commands::casino_pause_live_match,
+            casino_commands::casino_resume_live_match,
+            casino_commands::casino_set_live_tactics,
+            casino_commands::casino_substitute_live,
+            casino_commands::casino_instant_result_live_match,
+            casino_commands::casino_finish_match,
+            casino_commands::casino_bank_and_end,
+            casino_commands::casino_enter_endless,
+            casino_commands::casino_pick_draft_perk,
+            casino_commands::casino_buy_pack,
+            casino_commands::casino_pick_pack_player,
+            casino_commands::casino_spin_mutation,
+            casino_commands::casino_shop_reroll,
+            casino_commands::casino_buy_tonic,
+            casino_commands::casino_advance_next_match,
+            casino_commands::casino_update_lineup_tactics,
         ])
 }
 
@@ -332,6 +357,29 @@ mod tests {
             "inspectWorldPack",
             "newGameFromWorldPack",
             "exportCurrentWorldPack",
+            "casinoGetHub",
+            "casinoStartRun",
+            "casinoAbandonRun",
+            "casinoPrepareMatch",
+            "casinoStartLiveMatch",
+            "casinoGetLiveMatchState",
+            "casinoStepLiveMatch",
+            "casinoPauseLiveMatch",
+            "casinoResumeLiveMatch",
+            "casinoSetLiveTactics",
+            "casinoSubstituteLive",
+            "casinoInstantResultLiveMatch",
+            "casinoFinishMatch",
+            "casinoBankAndEnd",
+            "casinoEnterEndless",
+            "casinoPickDraftPerk",
+            "casinoBuyPack",
+            "casinoPickPackPlayer",
+            "casinoSpinMutation",
+            "casinoShopReroll",
+            "casinoBuyTonic",
+            "casinoAdvanceNextMatch",
+            "casinoUpdateLineupTactics",
         ] {
             assert!(
                 bindings.contains(command),

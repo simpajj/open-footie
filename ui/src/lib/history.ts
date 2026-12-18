@@ -17,7 +17,11 @@ export type Route =
   | { kind: "pre_match"; fixtureId: number }
   | { kind: "live"; fixtureId: number }
   | { kind: "menu" }
-  | { kind: "new_game"; mode?: "procedural" | "pack" };
+  | { kind: "new_game"; mode?: "procedural" | "pack" }
+  | { kind: "casino_hub" }
+  | { kind: "casino_pre_match" }
+  | { kind: "casino_live" }
+  | { kind: "casino_post_match" };
 
 type HistoryState = {
   entries: Route[];
