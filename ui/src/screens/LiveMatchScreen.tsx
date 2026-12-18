@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
+import { sfx } from "../audio/sfx";
 import { BallIcon } from "../components/icons";
 import { commands } from "../bindings";
 import { ClubBadge } from "../components/ClubBadge";
+import { SfxControls } from "../components/SfxControls";
 import {
   Badge,
   ConditionBar,
@@ -181,6 +183,9 @@ export function LiveMatchScreen({
   const seenEventIdRef = useRef<number | null>(null);
   const seenFixtureRef = useRef<number | null>(null);
   const scoreRef = useRef({ home: 0, away: 0, initialised: false });
+  const sfxSeenEventIdRef = useRef<number | null>(null);
+  const sfxSeenFixtureRef = useRef<number | null>(null);
+  const sfxHalfTimeRef = useRef(false);
   const requestSeq = useRef(0);
   const appliedSeq = useRef(0);
 
@@ -219,6 +224,9 @@ export function LiveMatchScreen({
     goalHoldRef.current = false;
     seenEventIdRef.current = null;
     seenFixtureRef.current = null;
+    sfxSeenEventIdRef.current = null;
+    sfxSeenFixtureRef.current = null;
+    sfxHalfTimeRef.current = false;
     scoreRef.current = { home: 0, away: 0, initialised: false };
     requestSeq.current = 0;
     appliedSeq.current = 0;
@@ -349,6 +357,43 @@ export function LiveMatchScreen({
       void run(() => commands.pauseLiveMatch()).finally(() => setClockHold(false));
     }
   }, [live, run]);
+
+  // Career audio: strict per-event mapping with per-minute priority dedupe.
+  useEffect(() => {
+    if (!live) return;
+    const events = live.events ?? [];
+    const firstSnapshot =
+      sfxSeenFixtureRef.current !== live.fixtureId || sfxSeenEventIdRef.current === null;
+    if (firstSnapshot) {
+      sfxSeenFixtureRef.current = live.fixtureId;
+      sfxSeenEventIdRef.current =
+        events.length > 0 ? events[events.length - 1].id : -1;
+      const atHalfTime =
+        !live.finished && !live.committed && live.paused && live.minute === 45;
+      sfxHalfTimeRef.current = atHalfTime;
+      if (live.minute === 0 && !live.finished && !live.committed && !live.paused) {
+        sfx.whistle("kickoff");
+      }
+    } else {
+      const lastId = sfxSeenEventIdRef.current ?? -1;
+      const fresh = events.filter((event) => event.id > lastId);
+      if (fresh.length > 0) {
+        sfxSeenEventIdRef.current = fresh.reduce(
+          (highest, event) => Math.max(highest, event.id),
+          lastId,
+        );
+        sfx.playMatchEvents("career", fresh, live.userSide);
+      }
+    }
+    const atHalfTime =
+      !live.finished && !live.committed && live.paused && live.minute === 45;
+    if (atHalfTime && !sfxHalfTimeRef.current) {
+      sfxHalfTimeRef.current = true;
+      sfx.whistle("halftime");
+    } else if (!atHalfTime) {
+      sfxHalfTimeRef.current = false;
+    }
+  }, [live]);
 
   const togglePause = useCallback(() => {
     if (!live || live.finished || live.committed) return;
@@ -1140,14 +1185,17 @@ function ControlBar({
         active={mode}
         onChange={(value) => onMode(value as CommentaryMode)}
       />
-      <button
-        type="button"
-        onClick={onSimulate}
-        disabled={locked}
-        className="ml-auto h-7 border border-line bg-ink-850 px-2.5 text-[12px] tracking-[0.1em] text-muted hover:border-gold/40 hover:text-gold disabled:opacity-40"
-      >
-        Simulate to full time
-      </button>
+      <div className="ml-auto flex items-center gap-2">
+        <SfxControls variant="career" />
+        <button
+          type="button"
+          onClick={onSimulate}
+          disabled={locked}
+          className="h-7 border border-line bg-ink-850 px-2.5 text-[12px] tracking-[0.1em] text-muted hover:border-gold/40 hover:text-gold disabled:opacity-40"
+        >
+          Simulate to full time
+        </button>
+      </div>
     </div>
   );
 }

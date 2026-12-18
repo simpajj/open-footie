@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { sfx } from "../audio/sfx";
 import { commands } from "../bindings";
 import { CasinoChipAmount, CasinoHearts, PerkBadge } from "../components/CasinoBits";
 import { CasinoShootoutStage } from "../components/CasinoShootoutStage";
@@ -8,6 +9,7 @@ import {
   getFormationSlots,
   type TacticalPitchPlayer,
 } from "../components/CasinoTacticalPitch";
+import { SfxControls } from "../components/SfxControls";
 import { ErrorBlock, LoadingBlock } from "../components/ui";
 import {
   calloutKindBadge,
@@ -58,6 +60,11 @@ const MARKING = [
   { value: "mixed", label: "Mixed" },
   { value: "man_marking", label: "Man-Marking" },
 ];
+
+/** Multiplier tiers x2 -> x4 -> x8 -> x16 -> x32. */
+function comboRank(combo: number): number {
+  return combo >= 32 ? 4 : combo >= 16 ? 3 : combo >= 8 ? 2 : combo >= 4 ? 1 : combo >= 2 ? 0 : -1;
+}
 
 const TONE_DOT: Record<CasinoCommentaryTone, string> = {
   goal: "bg-[#FFD60A]",
@@ -138,6 +145,9 @@ export function CasinoLiveScreen({
   const autoSlowMoRef = useRef(true);
   const seenCalloutId = useRef(0);
   const seenEventId = useRef(-1);
+  const sfxSeenEventIdRef = useRef<number | null>(null);
+  const sfxSeenFixtureRef = useRef<number | null>(null);
+  const sfxHalfTimeRef = useRef(false);
   const staminaWarned = useRef(false);
   const lateTension = useRef(false);
   const previousCombo = useRef(1);
@@ -277,6 +287,9 @@ export function CasinoLiveScreen({
     setError(null);
     seenCalloutId.current = 0;
     seenEventId.current = -1;
+    sfxSeenEventIdRef.current = null;
+    sfxSeenFixtureRef.current = null;
+    sfxHalfTimeRef.current = false;
     staminaWarned.current = false;
     lateTension.current = false;
     previousCombo.current = 1;
@@ -405,6 +418,7 @@ export function CasinoLiveScreen({
       const isUser = event.side === userSide;
       const tags = event.tags ?? [];
       const xg = event.xg ?? 0;
+      const bigChance = tags.includes("big_chance") || xg >= 0.16;
       switch (event.kind) {
         case "goal": {
           const isConceded = event.side !== null && event.side !== undefined && !isUser;
@@ -431,8 +445,11 @@ export function CasinoLiveScreen({
           break;
         }
         case "save": {
-          const big = xg >= 0.16 || tags.includes("big_chance");
-          considerBanner(big ? "wild" : "action", big ? "BIG SAVE!" : "SAVE", 3);
+          considerBanner(
+            bigChance ? "wild" : "action",
+            bigChance ? "BIG SAVE!" : "SAVE",
+            3,
+          );
           break;
         }
         case "shot_on_target":
@@ -491,6 +508,7 @@ export function CasinoLiveScreen({
 
     for (const callout of freshCallouts) {
       if (callout.chipsDelta > 0) {
+        sfx.casinoChipTick();
         popupKey.current += 1;
         const key = popupKey.current;
         setChipPopups((current) => [
@@ -507,6 +525,9 @@ export function CasinoLiveScreen({
         perkTimer.current = window.setTimeout(() => setFlashingPerkId(null), 860);
       }
       const kind = calloutKindKey(callout.kind);
+      if (kind === "doublegoal") sfx.casinoDoubleGoal();
+      else if (kind === "bribedref") sfx.casinoBribedRef();
+      else if (kind === "fevertriggered") sfx.casinoFever();
       const isBig = callout.intensity === "big" || callout.intensity === "jackpot";
       const tierOneSpecial = ["doublegoal", "woodworkmiracle", "bribedref"].includes(kind);
       const impactSpecial = [
@@ -633,11 +654,51 @@ export function CasinoLiveScreen({
     triggerTacticalSlow,
   ]);
 
-  // Combo tier-up slam animation.
+  // Strict event audio: highest-priority event per minute, never re-fired.
+  useEffect(() => {
+    if (!live) return;
+    const events = live.events ?? [];
+    const firstSnapshot =
+      sfxSeenFixtureRef.current !== live.fixtureId || sfxSeenEventIdRef.current === null;
+    if (firstSnapshot) {
+      sfxSeenFixtureRef.current = live.fixtureId;
+      sfxSeenEventIdRef.current =
+        events.length > 0 ? events[events.length - 1].id : -1;
+      const atHalfTime = !live.finished && live.paused && live.minute === 45;
+      sfxHalfTimeRef.current = atHalfTime;
+      if (live.minute === 0 && !live.finished && !live.paused) {
+        sfx.whistle("kickoff");
+      }
+    } else {
+      const lastId = sfxSeenEventIdRef.current ?? -1;
+      const fresh = events.filter((event) => event.id > lastId);
+      if (fresh.length > 0) {
+        sfxSeenEventIdRef.current = fresh.reduce(
+          (highest, event) => Math.max(highest, event.id),
+          lastId,
+        );
+        sfx.playMatchEvents("casino", fresh, live.userSide);
+      }
+    }
+    const atHalfTime = !live.finished && live.paused && live.minute === 45;
+    if (atHalfTime && !sfxHalfTimeRef.current) {
+      sfxHalfTimeRef.current = true;
+      sfx.whistle("halftime");
+    } else if (!atHalfTime) {
+      sfxHalfTimeRef.current = false;
+    }
+  }, [live]);
+
+  // Combo tier-up slam animation + chime only when the tier actually climbs.
   useEffect(() => {
     const combo = live?.casino?.combo ?? 1;
-    if (combo > previousCombo.current) {
+    const rank = comboRank(combo);
+    const previousRank = comboRank(previousCombo.current);
+    if (rank > previousRank) {
       setComboPulse((value) => value + 1);
+      sfx.casinoComboUp(combo);
+    } else if (rank < previousRank && previousRank >= 0) {
+      sfx.casinoComboBreak();
     }
     previousCombo.current = combo;
   }, [live?.casino?.combo]);
@@ -798,7 +859,7 @@ export function CasinoLiveScreen({
 
   if (loading && !live) {
     return (
-      <div className="casino-arcade mx-auto w-full max-w-[1000px] p-4">
+      <div className="casino-arcade mx-auto w-full max-w-[1520px] px-3 py-4 lg:px-6">
         <div className="arcade-panel p-5">
           <LoadingBlock label="Warming up the RNGezus Arena" />
         </div>
@@ -808,7 +869,7 @@ export function CasinoLiveScreen({
 
   if (!live) {
     return (
-      <div className="casino-arcade mx-auto w-full max-w-[900px] p-4">
+      <div className="casino-arcade mx-auto w-full max-w-[1520px] px-3 py-4 lg:px-6">
         <div className="arcade-panel p-4">
           <ErrorBlock message={error ?? "The Casino live match could not start."} />
           <button
@@ -829,7 +890,7 @@ export function CasinoLiveScreen({
     live.shootoutDetail.kicks.length > 0
   ) {
     return (
-      <div className="flex h-full min-h-0 w-full flex-col overflow-y-auto p-2 lg:p-3">
+      <div className="mx-auto flex h-full min-h-0 w-full max-w-[1520px] flex-col overflow-y-auto px-3 py-3 lg:px-6">
         <CasinoShootoutStage
           live={live}
           detail={live.shootoutDetail}
@@ -907,115 +968,18 @@ export function CasinoLiveScreen({
   const slowMoActive = impactHold || impactSlow;
 
   return (
-    <div
-      className={cn(
-        "casino-arcade relative mx-auto flex h-full min-h-0 w-full max-w-[1380px] flex-col gap-2 overflow-y-auto rounded-md p-2 lg:p-3",
-        feverActive && "arcade-fever-frame",
-        shaking && "arcade-screen-shake",
-      )}
-    >
+    <div className="casino-arcade relative mx-auto flex h-full min-h-0 w-full max-w-[1520px] flex-col gap-2.5 overflow-y-auto rounded-md px-3 py-3 sm:px-4 lg:px-6 xl:overflow-hidden">
       {error ? <ErrorBlock message={error} /> : null}
 
-      <div className="relative flex shrink-0 flex-col gap-2">
-      {/* Unified Top Banner: HUD + scoreboard + controls */}
-      <section className="arcade-panel top-banner shrink-0">
-        {/* Scoreboard + match context */}
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 px-4 py-2.5">
-          <div className="min-w-0">
-            <div className="mb-1.5 flex flex-wrap items-center gap-2">
-              <span className="arcade-display text-[13px] font-black leading-none text-[#FFD60A]">
-                {casino
-                  ? casino.isEndless
-                    ? `ENDLESS #${Math.max(1, casino.matchNumber - 15)}`
-                    : `MATCH ${casino.matchNumber} / 15`
-                  : "CASINO LIVE"}
-              </span>
-              {casino?.isBoss ? (
-                <span className="inline-flex w-fit rounded border-2 border-black bg-[#FF3344] px-2 py-0.5 text-[10px] font-black uppercase tracking-[0.04em] text-white shadow-[2px_2px_0_#000]">
-                  ☠ BOSS · {casino.bossTitle ?? "Unknown"}
-                </span>
-              ) : null}
-              <CasinoHearts hearts={casino?.hearts ?? 0} />
-              <span className="relative inline-flex items-center">
-                <span
-                  key={chipsPulse}
-                  className="inline-flex items-center rounded border-2 border-black bg-[#090616] px-2 py-0.5 shadow-[2px_2px_0_#000]"
-                >
-                  <CasinoChipAmount value={liveChips} className="text-[13px]" />
-                </span>
-                {casino && casino.chipsEarnedLive > 0 ? (
-                  <span className="ml-1.5 text-[11px] font-black text-[#39FF14]">
-                    +{casino.chipsEarnedLive.toLocaleString()}
-                  </span>
-                ) : null}
-                <span className="pointer-events-none absolute left-1/2 top-full z-40 flex -translate-x-1/2 flex-col items-center">
-                  {chipPopups.map((popup) => (
-                    <span
-                      key={popup.key}
-                      className="casino-chip-float text-[17px] font-black text-[#FFD60A] drop-shadow-[0_0_12px_rgba(255,214,10,0.95)]"
-                    >
-                      +{popup.amount.toLocaleString()}
-                    </span>
-                  ))}
-                </span>
-              </span>
-            </div>
-            <TeamHeader
-              team={live.home}
-              align="left"
-              possessing={live.ball.possession === "home"}
-            />
-          </div>
-
-          <div className="flex min-w-[210px] flex-col items-center gap-1">
-            <p className="arcade-display text-4xl font-black leading-none tracking-[0.04em] text-white">
-              {live.home.score}
-              <span className="mx-2 text-[#FF2A85]">–</span>
-              {live.away.score}
-            </p>
-            <MatchClock live={live} clock={clock} slowMoActive={slowMoActive} />
-          </div>
-
-          <div className="min-w-0">
-            <div className="mb-1.5 flex items-center justify-end gap-2">
-              {casino?.isBoss && casino.bossGimmick ? (
-                <span className="hidden max-w-[260px] truncate text-[11px] font-bold text-[#ff8d96] xl:inline">
-                  ⚠ {casino.bossGimmick}
-                </span>
-              ) : null}
-            </div>
-            <TeamHeader
-              team={live.away}
-              align="right"
-              possessing={live.ball.possession === "away"}
-            />
-          </div>
-        </div>
-
-        {/* Fever strip only expands the top banner while Fever Time is active */}
-        {casino && feverActive ? (
-          <div className="flex flex-wrap items-center gap-2 border-t-2 border-[#2b1c5c] bg-[#130d2a] px-4 py-1.5">
-            <span className="arcade-fever-banner">
-              🔥 FEVER TIME · {casino.feverMinutesLeft}&apos; · 0% DRAIN · CASH RAIN · PACE
-            </span>
-            <div className="arcade-fever-bar min-w-[140px] flex-1">
-              <div
-                style={{
-                  width: `${Math.max(0, Math.min(100, (casino.feverMinutesLeft / 10) * 100))}%`,
-                }}
-              />
-            </div>
-          </div>
-        ) : null}
-
-        {/* Controls */}
-        <div className="flex flex-wrap items-center gap-2 border-t-[3px] border-black bg-[#1a1238] px-3 py-2">
+      {/* Zone 1 — Rock-Steady Control Bar */}
+      <section className="arcade-panel shrink-0 overflow-hidden">
+        <div className="flex h-[52px] items-center gap-2 overflow-hidden border-b-2 border-black bg-[#1a1238] px-3">
           <button
             type="button"
             onClick={togglePause}
             disabled={live.finished || busy || (live.paused && selectedOff !== null)}
             className={cn(
-              "arcade-btn flex h-8 min-w-[132px] items-center justify-center gap-2 px-3 text-[12px]",
+              "arcade-btn flex h-8 min-w-[132px] shrink-0 items-center justify-center gap-2 px-3 text-[12px]",
               live.finished
                 ? "arcade-btn-dark"
                 : live.paused
@@ -1032,11 +996,6 @@ export function CasinoLiveScreen({
                   : "❚❚ Pause"}
             <span className="text-[10px] font-bold opacity-75">SPACE</span>
           </button>
-          {live.paused && !live.finished && live.minute === 45 ? (
-            <span className="arcade-display text-[12px] font-black text-[#FFD60A]">
-              HALF TIME
-            </span>
-          ) : null}
           <Segmented
             label="Speed"
             values={(["slow", "normal", "fast", "veryFast"] as const).map((value) => ({
@@ -1050,20 +1009,35 @@ export function CasinoLiveScreen({
             type="button"
             onClick={toggleAutoSlowMo}
             aria-pressed={autoSlowMo}
-            className={cn("arcade-toggle", autoSlowMo && "arcade-toggle-on")}
+            className={cn("arcade-toggle shrink-0", autoSlowMo && "arcade-toggle-on")}
             title="Automatically slow the clock on big moments and tactical reactions"
           >
             <span className="arcade-toggle-dot" />
             AUTO SLOW-MO {autoSlowMo ? "ON" : "OFF"}
           </button>
-          {slowMoActive && impactLabel ? (
-            <span className="arcade-chip border-[#00F5D4] text-[11px] text-[#00F5D4]">
-              SLOW-MO · {impactLabel}
+          <span className="arcade-chip hidden shrink-0 text-[11px] sm:inline-flex">
+            🎙 WILD COMMENTARY
+          </span>
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <SfxControls variant="casino" />
+            <button
+              type="button"
+              onClick={() => void simulateToFullTime()}
+              disabled={live.finished || busy}
+              className="arcade-btn arcade-btn-dark h-8 shrink-0 px-3 text-[12px]"
+            >
+              ⚡ Simulate to Full Time
+            </button>
+          </div>
+        </div>
+        <div className="flex h-[32px] items-center gap-2 overflow-hidden whitespace-nowrap bg-[#120b28] px-3 text-[11px] font-bold uppercase tracking-[0.08em] text-[#9a90bd]">
+          {hardPauseNotice ? (
+            <span className="arcade-chip h-6 shrink-0 border-[#FF3344] text-[11px] text-[#ffc2c7]">
+              ⚠ {hardPauseNotice} — MATCH PAUSED
             </span>
-          ) : null}
-          {tacticalSlow ? (
-            <div className="arcade-tactical-pill">
-              <span>⏱ TACTICAL SLOW-DOWN · {tacticalSlow.reason}</span>
+          ) : tacticalSlow ? (
+            <span className="inline-flex shrink-0 items-center gap-2 text-[#00F5D4]">
+              ⏱ TACTICAL SLOW-DOWN · {tacticalSlow.reason}
               <button
                 type="button"
                 onClick={resumeFromTactical}
@@ -1071,202 +1045,273 @@ export function CasinoLiveScreen({
               >
                 Resume {SPEEDS[speed].label}
               </button>
-            </div>
-          ) : null}
-          {hardPauseNotice ? (
-            <div className="arcade-hardpause-pill">⚠ {hardPauseNotice} — MATCH PAUSED</div>
-          ) : null}
-          <span className="arcade-chip hidden text-[11px] sm:inline-flex">
-            🎙 WILD COMMENTARY
-          </span>
-          <button
-            type="button"
-            onClick={() => void simulateToFullTime()}
-            disabled={live.finished || busy}
-            className="arcade-btn arcade-btn-dark ml-auto h-8 px-3 text-[12px]"
-          >
-            ⚡ Simulate to Full Time
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-0.5 border-t-2 border-[#2b1c5c] px-3 py-1 text-[11px] font-bold uppercase tracking-[0.1em] text-[#9a90bd]">
-          <span>{live.leagueName}</span>
-          <span>{live.venue}</span>
-          {live.shootoutHome !== null && live.shootoutHome !== undefined ? (
-            <span className="text-[#FFD60A]">
-              Penalties {live.shootoutHome}–{live.shootoutAway ?? 0}
             </span>
-          ) : null}
+          ) : slowMoActive && impactLabel ? (
+            <span className="arcade-chip h-6 shrink-0 border-[#00F5D4] text-[11px] text-[#00F5D4]">
+              SLOW-MO · {impactLabel}
+            </span>
+          ) : (
+            <span className="min-w-0 truncate">
+              {live.leagueName} · {live.venue}
+              {live.shootoutHome !== null && live.shootoutHome !== undefined
+                ? ` · PENALTIES ${live.shootoutHome}–${live.shootoutAway ?? 0}`
+                : ""}
+              {" · "}SPACE pause · control deck steady
+            </span>
+          )}
         </div>
       </section>
 
-      {/* Oversized arcade callout splash confined to the upper stage (never covers commentary/feed) */}
-      {splash ? (
-        <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center overflow-hidden p-2">
-          <div
-            key={splash.key}
-            className={cn(
-              "arcade-callout-splash max-w-[min(760px,94%)]",
-              splash.intensity === "jackpot"
-                ? "arcade-callout-jackpot bg-gradient-to-br from-[#5c1a00]/95 via-[#ff2a85]/90 to-[#ffd60a]/95 text-[#160c00]"
-                : "arcade-callout-big bg-gradient-to-br from-[#061b3a]/95 via-[#0d3b5b]/92 to-[#ff2a85]/90 text-white",
-            )}
-          >
-            <p
-              className={cn(
-                "arcade-display text-[14px] font-black tracking-[0.22em]",
-                splash.intensity === "jackpot" ? "text-black/80" : "text-[#00F5D4]",
-              )}
-            >
-              {splash.badge}
-              {splash.minute !== undefined ? ` · ${splash.minute}'` : ""}
-            </p>
-            <p className="arcade-callout-title mt-1">{splash.title}</p>
-            <p className="arcade-display mt-1.5 text-[16px] font-black leading-snug opacity-95">
-              {splash.subtitle}
-            </p>
-            {splash.chipsDelta && splash.chipsDelta > 0 ? (
-              <p className="arcade-display mt-2 inline-flex rounded border-4 border-black bg-black/85 px-3 py-0.5 text-[19px] font-black tabnum text-[#FFD60A] shadow-[3px_3px_0_rgba(0,0,0,0.85)]">
-                +{splash.chipsDelta.toLocaleString()} CHIPS
-              </p>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
-      </div>
+      {/* Zone 2 — The Contained Chaos Stage */}
+      <section className="arcade-chaos-frame relative shrink-0 overflow-hidden rounded-md">
+        <div
+          className={cn(
+            "arcade-chaos-stage relative overflow-hidden",
+            shaking && "arcade-screen-shake",
+          )}
+        >
+          {feverActive ? (
+            <div className="arcade-fever-overlay pointer-events-none absolute inset-0 z-30" />
+          ) : null}
+          {splash?.intensity === "jackpot" ? (
+            <div
+              key={`strobe-${splash.key}`}
+              className="arcade-goal-strobe absolute inset-0 z-20"
+            />
+          ) : null}
 
-      {/* Wild commentary banner */}
-      <section
-        key={`${bannerBoost.intensity}-${bannerBoost.nonce}`}
-        className={cn(
-          "arcade-live-banner shrink-0",
-          bannerBoost.intensity === "wild"
-            ? "arcade-banner-wild arcade-live-banner-wild"
-            : bannerBoost.intensity === "action"
-              ? "arcade-banner-action arcade-live-banner-action"
-              : "",
-        )}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <span className="arcade-display text-[16px] font-black tracking-[0.1em] text-[#FFD60A]">
-              📡 RNGezus Live Wire
-            </span>
-            <span
-              className="inline-flex max-w-full items-center gap-1.5 rounded border-2 bg-[#090616] px-2 py-0.5"
-              style={{
-                borderColor: possessionTeam.primaryColor,
-                boxShadow: `3px 3px 0 #000, 0 0 0 1px ${possessionTeam.primaryColor}`,
-              }}
-              title={`${possessionTeam.name} currently has possession`}
-            >
-              <span
-                className="h-2.5 w-2.5 shrink-0 rounded-full border border-white/60"
-                style={{ backgroundColor: possessionTeam.primaryColor }}
-              />
-              <span className="arcade-display shrink-0 text-[11px] font-black tracking-[0.08em] text-[#00F5D4]">
-                IN POSSESSION
-              </span>
-              <span className="truncate text-[13px] font-black uppercase text-white">
-                {possessionTeam.name}
-              </span>
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            {bannerBoost.label ? (
-              <span className="arcade-chip arcade-tilt-badge border-[#FFD60A] text-[13px] font-black text-[#FFD60A]">
-                {bannerBoost.label}
-              </span>
-            ) : null}
-            <span className="arcade-display text-[13px] font-black tabnum text-[#c6bfe0]">
-              {live.paused
-                ? live.minute === 45
-                  ? "HALF TIME"
-                  : "PAUSED"
-                : `LIVE · ${live.minute}'`}
-            </span>
-          </div>
-        </div>
-        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
-          <p className="arcade-live-banner-body min-w-0 flex-1">
-            {latestLine ? (
-              <>
-                <span
-                  className={cn(
-                    "arcade-banner-tag mr-2 align-middle",
-                    TONE_LABEL[latestLine.tone],
-                  )}
-                >
-                  {latestLine.label}
+          <div className="relative z-10 grid gap-x-4 gap-y-3 px-4 py-3 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_minmax(230px,270px)] lg:items-center">
+            <div className="min-w-0">
+              <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                <span className="arcade-display text-[13px] font-black leading-none text-[#FFD60A]">
+                  {casino
+                    ? casino.isEndless
+                      ? `ENDLESS #${Math.max(1, casino.matchNumber - 15)}`
+                      : `MATCH ${casino.matchNumber} / 15`
+                    : "CASINO LIVE"}
                 </span>
-                {latestLine.text}
-              </>
-            ) : (
-              "The RNGezus Arena is buzzing. First whistle is moments away…"
-            )}
-          </p>
-
-          {casino ? (
-            <div className="flex shrink-0 items-center gap-2">
-              <div className={cn("arcade-combo-box arcade-combo-box-compact", comboClass)}>
-                <span className="text-[9px] font-black uppercase tracking-[0.14em] text-[#9a90bd]">
-                  COMBO · {casino.comboPoints ?? 0} PTS
-                </span>
-                <div key={comboPulse} className="arcade-combo-tier-up">
-                  <span className="arcade-combo-value">x{combo}</span>
-                </div>
-                <span
-                  className={cn(
-                    "arcade-combo-sub",
-                    combo >= 16
-                      ? "text-[#FFD60A]"
-                      : combo >= 8
-                        ? "text-[#FF8A1F]"
-                        : combo >= 4
-                          ? "text-[#FFD60A]"
-                          : "text-[#00F5D4]",
-                  )}
-                >
-                  {comboSub}
+                {casino?.isBoss ? (
+                  <span className="inline-flex w-fit rounded border-2 border-black bg-[#FF3344] px-2 py-0.5 text-[10px] font-black uppercase tracking-[0.04em] text-white shadow-[2px_2px_0_#000]">
+                    ☠ BOSS · {casino.bossTitle ?? "Unknown"}
+                  </span>
+                ) : null}
+                <CasinoHearts hearts={casino?.hearts ?? 0} />
+                <span className="relative inline-flex items-center">
+                  <span
+                    key={chipsPulse}
+                    className="inline-flex items-center rounded border-2 border-black bg-[#090616] px-2 py-0.5 shadow-[2px_2px_0_#000]"
+                  >
+                    <CasinoChipAmount value={liveChips} className="text-[13px]" />
+                  </span>
+                  {casino && casino.chipsEarnedLive > 0 ? (
+                    <span className="ml-1.5 text-[11px] font-black text-[#39FF14]">
+                      +{casino.chipsEarnedLive.toLocaleString()}
+                    </span>
+                  ) : null}
+                  <span className="pointer-events-none absolute left-1/2 top-full z-40 flex -translate-x-1/2 flex-col items-center">
+                    {chipPopups.map((popup) => (
+                      <span
+                        key={popup.key}
+                        className="casino-chip-float text-[17px] font-black text-[#FFD60A] drop-shadow-[0_0_12px_rgba(255,214,10,0.95)]"
+                      >
+                        +{popup.amount.toLocaleString()}
+                      </span>
+                    ))}
+                  </span>
                 </span>
               </div>
-              <div className="flex max-w-[430px] flex-col gap-1">
-                <div className="flex max-h-[48px] flex-wrap items-center justify-end gap-1 overflow-y-auto">
-                  <span className="arcade-chip arcade-tilt-badge text-[10px]">
-                    PEAK x{casino.peakCombo}
+              <TeamHeader
+                team={live.home}
+                align="left"
+                possessing={live.ball.possession === "home"}
+              />
+            </div>
+
+            <div className="flex min-w-[200px] flex-col items-center gap-1">
+              <p className="arcade-display text-4xl font-black leading-none tracking-[0.04em] text-white">
+                {live.home.score}
+                <span className="mx-2 text-[#FF2A85]">–</span>
+                {live.away.score}
+              </p>
+              <MatchClock live={live} clock={clock} slowMoActive={slowMoActive} />
+            </div>
+
+            <div className="min-w-0">
+              <div className="mb-1.5 flex items-center justify-end gap-2">
+                {casino?.isBoss && casino.bossGimmick ? (
+                  <span className="hidden max-w-[260px] truncate text-[11px] font-bold text-[#ff8d96] xl:inline">
+                    ⚠ {casino.bossGimmick}
                   </span>
-                  {casino.perks.map((badge) => (
-                    <span
-                      key={badge.id}
-                      tabIndex={0}
-                      onMouseEnter={() => setHoveredPerk(badge)}
-                      onMouseLeave={() => setHoveredPerk(null)}
-                      onFocus={() => setHoveredPerk(badge)}
-                      onBlur={() => setHoveredPerk(null)}
-                      className="inline-flex rounded outline-none"
-                    >
-                      <PerkBadge
-                        badge={badge}
-                        mini
-                        nativeTitle={false}
-                        active={flashingPerkId === badge.id}
-                      />
-                    </span>
-                  ))}
+                ) : null}
+              </div>
+              <TeamHeader
+                team={live.away}
+                align="right"
+                possessing={live.ball.possession === "away"}
+              />
+            </div>
+
+            {casino ? (
+              <aside className="flex min-w-0 flex-col gap-1.5">
+                <div className={cn("arcade-combo-box arcade-combo-box-stage", comboClass)}>
+                  <span className="text-[9px] font-black uppercase tracking-[0.14em] text-[#9a90bd]">
+                    COMBO · {casino.comboPoints ?? 0} PTS
+                  </span>
+                  <div key={comboPulse} className="arcade-combo-tier-up">
+                    <span className="arcade-combo-value">x{combo}</span>
+                  </div>
+                  <span
+                    className={cn(
+                      "arcade-combo-sub",
+                      combo >= 16
+                        ? "text-[#FFD60A]"
+                        : combo >= 8
+                          ? "text-[#FF8A1F]"
+                          : combo >= 4
+                            ? "text-[#FFD60A]"
+                            : "text-[#00F5D4]",
+                    )}
+                  >
+                    {comboSub}
+                  </span>
                 </div>
-                {hoveredPerk ? (
-                  <div className="arcade-perk-detail arcade-perk-detail-compact">
-                    <span className="text-[14px] leading-none">{hoveredPerk.icon}</span>
-                    <span className="min-w-0 flex-1">
-                      <b className="text-white">
-                        {hoveredPerk.name} Lv {hoveredPerk.level}/{hoveredPerk.maxLevel}
-                      </b>{" "}
-                      — {hoveredPerk.description}{" "}
-                      <span className="font-bold text-[#FFD60A]">
-                        · {hoveredPerk.levelSummary}
-                      </span>
+                <div
+                  className={cn(
+                    "arcade-fever-strip",
+                    feverActive && "arcade-fever-strip-active",
+                  )}
+                  title="Fever Time: 0% drain, cash rain, pace boost"
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span
+                      className={cn(
+                        "arcade-fever-label",
+                        feverActive && "arcade-fever-label-active",
+                      )}
+                    >
+                      {feverActive
+                        ? `🔥 FEVER TIME · ${casino.feverMinutesLeft}'`
+                        : "🔥 FEVER STANDBY"}
+                    </span>
+                    <span className="arcade-display text-[10px] font-black tabnum text-[#FFD60A]">
+                      PEAK x{casino.peakCombo}
                     </span>
                   </div>
+                  <div className="arcade-fever-bar">
+                    <div
+                      style={{
+                        width: feverActive
+                          ? `${Math.max(0, Math.min(100, (casino.feverMinutesLeft / 10) * 100))}%`
+                          : "0%",
+                      }}
+                    />
+                  </div>
+                </div>
+              </aside>
+            ) : null}
+          </div>
+
+          {/* Prominent RNGEZUS LIVE WIRE commentary banner spanning full width */}
+          <div
+            key={`${bannerBoost.intensity}-${bannerBoost.nonce}`}
+            className={cn(
+              "arcade-chaos-banner relative z-10",
+              bannerBoost.intensity === "wild"
+                ? "arcade-banner-wild"
+                : bannerBoost.intensity === "action"
+                  ? "arcade-banner-action"
+                  : "",
+            )}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <span className="arcade-display text-[16px] font-black tracking-[0.1em] text-[#FFD60A]">
+                  📡 RNGezus Live Wire
+                </span>
+                <span
+                  className="inline-flex max-w-full items-center gap-1.5 rounded border-2 bg-[#090616] px-2 py-0.5"
+                  style={{
+                    borderColor: possessionTeam.primaryColor,
+                    boxShadow: `3px 3px 0 #000, 0 0 0 1px ${possessionTeam.primaryColor}`,
+                  }}
+                  title={`${possessionTeam.name} currently has possession`}
+                >
+                  <span
+                    className="h-2.5 w-2.5 shrink-0 rounded-full border border-white/60"
+                    style={{ backgroundColor: possessionTeam.primaryColor }}
+                  />
+                  <span className="arcade-display shrink-0 text-[11px] font-black tracking-[0.08em] text-[#00F5D4]">
+                    IN POSSESSION
+                  </span>
+                  <span className="truncate text-[13px] font-black uppercase text-white">
+                    {possessionTeam.name}
+                  </span>
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                {bannerBoost.label ? (
+                  <span className="arcade-chip arcade-tilt-badge border-[#FFD60A] text-[13px] font-black text-[#FFD60A]">
+                    {bannerBoost.label}
+                  </span>
+                ) : null}
+                <span className="arcade-display text-[13px] font-black tabnum text-[#c6bfe0]">
+                  {live.paused
+                    ? live.minute === 45
+                      ? "HALF TIME"
+                      : "PAUSED"
+                    : `LIVE · ${live.minute}'`}
+                </span>
+              </div>
+            </div>
+            <div className="mt-1.5 flex min-w-0 items-start">
+              <p className="arcade-chaos-banner-body min-w-0 flex-1">
+                {latestLine ? (
+                  <>
+                    <span
+                      className={cn(
+                        "arcade-banner-tag mr-2 align-middle",
+                        TONE_LABEL[latestLine.tone],
+                      )}
+                    >
+                      {latestLine.label}
+                    </span>
+                    {latestLine.text}
+                  </>
+                ) : (
+                  "The RNGezus Arena is buzzing. First whistle is moments away…"
+                )}
+              </p>
+            </div>
+          </div>
+
+          {splash ? (
+            <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center overflow-hidden p-2">
+              <div
+                key={splash.key}
+                className={cn(
+                  "arcade-callout-splash max-w-[min(760px,94%)]",
+                  splash.intensity === "jackpot"
+                    ? "arcade-callout-jackpot bg-gradient-to-br from-[#5c1a00]/95 via-[#ff2a85]/90 to-[#ffd60a]/95 text-[#160c00]"
+                    : "arcade-callout-big bg-gradient-to-br from-[#061b3a]/95 via-[#0d3b5b]/92 to-[#ff2a85]/90 text-white",
+                )}
+              >
+                <p
+                  className={cn(
+                    "arcade-display text-[14px] font-black tracking-[0.22em]",
+                    splash.intensity === "jackpot" ? "text-black/80" : "text-[#00F5D4]",
+                  )}
+                >
+                  {splash.badge}
+                  {splash.minute !== undefined ? ` · ${splash.minute}'` : ""}
+                </p>
+                <p className="arcade-callout-title mt-1">{splash.title}</p>
+                <p className="arcade-display mt-1.5 text-[16px] font-black leading-snug opacity-95">
+                  {splash.subtitle}
+                </p>
+                {splash.chipsDelta && splash.chipsDelta > 0 ? (
+                  <p className="arcade-display mt-2 inline-flex rounded border-4 border-black bg-black/85 px-3 py-0.5 text-[19px] font-black tabnum text-[#FFD60A] shadow-[3px_3px_0_rgba(0,0,0,0.85)]">
+                    +{splash.chipsDelta.toLocaleString()} CHIPS
+                  </p>
                 ) : null}
               </div>
             </div>
@@ -1274,9 +1319,9 @@ export function CasinoLiveScreen({
         </div>
       </section>
 
-      {/* Touchline + feed */}
-      <div className="grid gap-2 xl:min-h-[520px] xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,1fr)]">
-        <section className="arcade-panel flex min-h-[420px] flex-col">
+      {/* Zone 3 — Steady Tactical Command Deck */}
+      <div className="grid min-h-0 flex-1 gap-2.5 overflow-y-auto xl:overflow-hidden xl:grid-cols-[minmax(0,1.62fr)_minmax(360px,1fr)]">
+        <section className="arcade-panel flex min-h-[420px] flex-col overflow-hidden xl:min-h-0">
           <div className="flex shrink-0 items-center justify-between gap-2 border-b-[3px] border-black bg-gradient-to-r from-[#ff2a85] to-[#d11363] px-3 py-2 shadow-[0_2px_0_rgba(0,0,0,0.75)]">
             <div className="flex items-center gap-1.5">
               {(["team", "tactics"] as const).map((entry) => (
@@ -1293,7 +1338,7 @@ export function CasinoLiveScreen({
                 </button>
               ))}
             </div>
-            <span className="arcade-chip text-[12px]">
+            <span className="arcade-chip shrink-0 text-[12px]">
               SUBS {substitutionsUsed}/{live.maxSubstitutions} · LEFT {live.substitutionsLeft}
             </span>
           </div>
@@ -1366,7 +1411,7 @@ export function CasinoLiveScreen({
               </div>
             </div>
           ) : (
-            <div className="flex flex-col gap-3 p-3">
+            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
               <div className="flex flex-wrap items-start gap-x-4 gap-y-2.5">
                 <LiveTacticSelect
                   label="Formation"
@@ -1433,7 +1478,58 @@ export function CasinoLiveScreen({
           )}
         </section>
 
-        <aside className="flex flex-col gap-2">
+        <aside className="flex min-h-[360px] flex-col gap-2 xl:min-h-0">
+          {casino ? (
+            <div className="arcade-panel shrink-0 p-2.5">
+              <div className="arcade-panel-strip arcade-panel-strip-gold">
+                <span>ACTIVE PERKS</span>
+                <span className="text-[11px]">
+                  PEAK x{casino.peakCombo} · {casino.perks.length} OWNED
+                </span>
+              </div>
+              <div className="grid max-h-[124px] grid-cols-2 gap-1.5 overflow-y-auto pr-1">
+                {casino.perks.map((badge) => (
+                  <span
+                    key={badge.id}
+                    tabIndex={0}
+                    onMouseEnter={() => setHoveredPerk(badge)}
+                    onMouseLeave={() => setHoveredPerk(null)}
+                    onFocus={() => setHoveredPerk(badge)}
+                    onBlur={() => setHoveredPerk(null)}
+                    className="inline-flex min-w-0 rounded outline-none"
+                  >
+                    <PerkBadge
+                      badge={badge}
+                      mini
+                      nativeTitle={false}
+                      active={flashingPerkId === badge.id}
+                      className="w-full"
+                    />
+                  </span>
+                ))}
+              </div>
+              <div className="arcade-perk-rail-detail mt-2">
+                {hoveredPerk ? (
+                  <>
+                    <span className="text-[14px] leading-none">{hoveredPerk.icon}</span>
+                    <span className="min-w-0 flex-1">
+                      <b className="text-white">
+                        {hoveredPerk.name} Lv {hoveredPerk.level}/{hoveredPerk.maxLevel}
+                      </b>{" "}
+                      — {hoveredPerk.description}{" "}
+                      <span className="font-bold text-[#FFD60A]">
+                        · {hoveredPerk.levelSummary}
+                      </span>
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-[11px] text-[#9a90bd]">
+                    Hover or focus a perk chip to inspect its live effect.
+                  </span>
+                )}
+              </div>
+            </div>
+          ) : null}
           <div className="arcade-panel shrink-0 p-2.5">
             <div className="arcade-panel-strip arcade-panel-strip-cyan">
               <span>MATCH STATS</span>
@@ -1441,12 +1537,12 @@ export function CasinoLiveScreen({
             </div>
             <MiniStats live={live} />
           </div>
-          <div className="arcade-panel flex min-h-[260px] flex-col">
-            <div className="arcade-panel-strip arcade-panel-strip-magenta arcade-panel-strip-flush">
+          <div className="arcade-panel flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="arcade-panel-strip arcade-panel-strip-magenta arcade-panel-strip-flush shrink-0">
               <span>CHAOS FEED</span>
               <span className="text-[11px]">{feed.length} MOMENTS</span>
             </div>
-            <div className="max-h-[440px] min-h-[220px] overflow-y-auto">
+            <div className="min-h-0 flex-1 overflow-y-auto">
               {feed.length === 0 ? (
                 <div className="flex h-full min-h-32 items-center justify-center px-4 text-center text-[13px] text-faint">
                   WAITING FOR THE RNGezus TO WAKE UP…
