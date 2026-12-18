@@ -8,9 +8,9 @@ use specta::Type;
 
 use sim_core::attributes::Attributes;
 use sim_core::casino::{
-    all_challenges, archetype_def, build_opponent, challenge_def, challenge_progress, draft_card,
-    perk_card_info, perk_def, perk_level_summary, CasinoMatchSetup, CasinoMatchSummary, CasinoMeta,
-    CasinoPlayer, CasinoRun, PackReplacementPreview, PackTier, PayoutBreakdown, PerkId, RunPhase,
+    all_challenges, archetype_def, challenge_def, challenge_progress, draft_card, perk_card_info,
+    perk_def, perk_level_summary, CasinoMatchSetup, CasinoMatchSummary, CasinoMeta, CasinoPlayer,
+    CasinoRun, PackReplacementPreview, PackTier, PayoutBreakdown, PerkId, RunModifier, RunPhase,
     StarterArchetype, TonicKind,
 };
 use sim_core::{PenaltyKickOutcome, PenaltyShootoutDetail, PositionGroup, TeamSide};
@@ -214,6 +214,8 @@ pub struct CasinoArchetypeView {
     pub icon: String,
     pub tagline: String,
     pub description: String,
+    pub passive_name: String,
+    pub passive_description: String,
     pub starting_chips: u32,
     pub starter_perk: String,
     pub starter_perk_name: String,
@@ -233,9 +235,34 @@ pub struct CasinoChallengeView {
     pub icon: String,
     pub description: String,
     pub reward_label: String,
+    pub group: String,
+    pub group_label: String,
     pub completed: bool,
     pub progress: f32,
     pub progress_pct: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CasinoRunModifierView {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub description: String,
+    pub unlock_hint: String,
+    pub score_multiplier: f32,
+    pub unlocked: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CasinoBoosterView {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub description: String,
+    pub cost: u32,
+    pub affordable: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -254,6 +281,8 @@ pub struct CasinoHallOfFameView {
     pub cleared_15: bool,
     pub crown: bool,
     pub seed: u64,
+    pub run_modifiers: Vec<String>,
+    pub score_multiplier: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -279,6 +308,10 @@ pub struct CasinoRunSummaryView {
     pub archetype: String,
     pub archetype_name: String,
     pub archetype_icon: String,
+    pub archetype_passive_name: String,
+    pub archetype_passive_description: String,
+    pub run_modifiers: Vec<String>,
+    pub score_multiplier: f32,
     pub match_number: u32,
     pub match_label: String,
     pub is_endless: bool,
@@ -308,18 +341,28 @@ pub struct CasinoHubView {
     pub challenge_total: u32,
     pub completed_challenge_ids: Vec<String>,
     pub archetypes: Vec<CasinoArchetypeView>,
+    pub modifiers: Vec<CasinoRunModifierView>,
     pub hall_of_fame: Vec<CasinoHallOfFameView>,
     pub lifetime: CasinoLifetimeStatsView,
     pub free_rerolls: u8,
+    pub starting_chips_bonus: u32,
 }
 
 fn run_summary(run: &CasinoRun) -> CasinoRunSummaryView {
     let def = archetype_def(run.archetype);
-    let opponent = build_opponent(run.seed, run.match_number);
+    let opponent = run.current_opponent();
     CasinoRunSummaryView {
         archetype: run.archetype.code().to_string(),
         archetype_name: def.name.to_string(),
         archetype_icon: def.icon.to_string(),
+        archetype_passive_name: def.passive_name.to_string(),
+        archetype_passive_description: def.passive_description.to_string(),
+        run_modifiers: run
+            .run_modifiers
+            .iter()
+            .map(|modifier| modifier.code().to_string())
+            .collect(),
+        score_multiplier: run.score_multiplier(),
         match_number: run.match_number,
         match_label: run.match_label(),
         is_endless: run.is_endless(),
@@ -366,6 +409,8 @@ pub fn hub_view(meta: &CasinoMeta, run: Option<&CasinoRun>) -> CasinoHubView {
                 icon: def.icon.to_string(),
                 description: def.description.to_string(),
                 reward_label: def.reward_label.to_string(),
+                group: def.group.code().to_string(),
+                group_label: def.group.label().to_string(),
                 completed: meta.completed_challenges.contains(&def.id),
                 progress,
                 progress_pct: (progress * 100.0).round().clamp(0.0, 100.0) as u8,
@@ -389,6 +434,8 @@ pub fn hub_view(meta: &CasinoMeta, run: Option<&CasinoRun>) -> CasinoHubView {
                 icon: def.icon.to_string(),
                 tagline: def.tagline.to_string(),
                 description: def.description.to_string(),
+                passive_name: def.passive_name.to_string(),
+                passive_description: def.passive_description.to_string(),
                 starting_chips: def.starting_chips,
                 starter_perk: def.starter_perk.code().to_string(),
                 starter_perk_name: perk_def(def.starter_perk).name.to_string(),
@@ -399,6 +446,18 @@ pub fn hub_view(meta: &CasinoMeta, run: Option<&CasinoRun>) -> CasinoHubView {
                 primary_color: def.primary_color.to_string(),
                 secondary_color: def.secondary_color.to_string(),
             }
+        })
+        .collect();
+    let modifiers: Vec<CasinoRunModifierView> = RunModifier::ALL
+        .into_iter()
+        .map(|modifier| CasinoRunModifierView {
+            id: modifier.code().to_string(),
+            name: modifier.name().to_string(),
+            icon: modifier.icon().to_string(),
+            description: modifier.description().to_string(),
+            unlock_hint: modifier.unlock_hint().to_string(),
+            score_multiplier: modifier.score_multiplier(),
+            unlocked: meta.modifier_unlocked(modifier),
         })
         .collect();
     let hall_of_fame: Vec<CasinoHallOfFameView> = meta
@@ -420,6 +479,12 @@ pub fn hub_view(meta: &CasinoMeta, run: Option<&CasinoRun>) -> CasinoHubView {
                 cleared_15: entry.cleared_15,
                 crown: entry.crown,
                 seed: entry.seed,
+                run_modifiers: entry
+                    .run_modifiers
+                    .iter()
+                    .map(|modifier| modifier.code().to_string())
+                    .collect(),
+                score_multiplier: entry.score_multiplier,
             }
         })
         .collect();
@@ -434,6 +499,7 @@ pub fn hub_view(meta: &CasinoMeta, run: Option<&CasinoRun>) -> CasinoHubView {
         challenge_total: all_challenges().len() as u32,
         completed_challenge_ids,
         archetypes,
+        modifiers,
         hall_of_fame,
         lifetime: CasinoLifetimeStatsView {
             runs_started: stats.runs_started,
@@ -450,6 +516,7 @@ pub fn hub_view(meta: &CasinoMeta, run: Option<&CasinoRun>) -> CasinoHubView {
             bosses_beaten: stats.bosses_beaten.iter().copied().collect(),
         },
         free_rerolls: meta.free_shop_rerolls(),
+        starting_chips_bonus: meta.starting_chips_bonus(),
     }
 }
 
@@ -535,6 +602,7 @@ pub struct CasinoPayoutView {
     pub combo_bonus: u32,
     pub live_chips: u32,
     pub high_roller_bonus: u32,
+    pub fortress_bonus_chips: u32,
     pub total: u32,
 }
 
@@ -548,6 +616,7 @@ impl From<&PayoutBreakdown> for CasinoPayoutView {
             combo_bonus: payout.combo_bonus,
             live_chips: payout.live_chips,
             high_roller_bonus: payout.high_roller_bonus,
+            fortress_bonus_chips: payout.fortress_bonus_chips,
             total: payout.total,
         }
     }
@@ -713,6 +782,15 @@ pub struct CasinoMutationResultView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct CasinoStatClinicResultView {
+    pub player_id: u32,
+    pub player_name: String,
+    pub changes: Vec<CasinoAttributeChangeView>,
+    pub cost: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct CasinoChallengeUnlockView {
     pub id: String,
     pub name: String,
@@ -764,6 +842,14 @@ pub struct CasinoRunView {
     pub cleared_15: bool,
     pub run_over: bool,
     pub mutation_cost: u32,
+    pub insured_mutation_cost: u32,
+    pub cleanse_curse_cost: u32,
+    pub perk_upgrade_cost: u32,
+    pub stat_clinic_cost: u32,
+    pub perk_level_tokens: u32,
+    pub boosters: Vec<CasinoBoosterView>,
+    pub active_booster: Option<CasinoBoosterView>,
+    pub last_clinic: Option<CasinoStatClinicResultView>,
     pub tonic_stamina_cost: u32,
     pub tonic_heart_cost: u32,
     pub can_buy_heart: bool,
@@ -775,7 +861,7 @@ pub struct CasinoRunView {
 pub fn run_view(run: &CasinoRun, meta: &CasinoMeta) -> CasinoRunView {
     let summary = run_summary(run);
     let opponent = if run.phase == RunPhase::PreMatch {
-        let setup = build_opponent(run.seed, run.match_number);
+        let setup = run.current_opponent();
         Some(CasinoOpponentView {
             name: setup.name,
             short_name: setup.short_name,
@@ -821,11 +907,14 @@ pub fn run_view(run: &CasinoRun, meta: &CasinoMeta) -> CasinoRunView {
     let (reroll_free, reroll_cost) = run.shop_reroll_quote();
     let packs: Vec<CasinoPackTierView> = PackTier::ALL
         .into_iter()
-        .map(|tier| CasinoPackTierView {
-            tier: tier.code().to_string(),
-            name: tier.name().to_string(),
-            cost: tier.cost(),
-            affordable: run.chips >= tier.cost(),
+        .map(|tier| {
+            let cost = run.pack_cost(tier);
+            CasinoPackTierView {
+                tier: tier.code().to_string(),
+                name: tier.name().to_string(),
+                cost,
+                affordable: run.chips >= cost,
+            }
         })
         .collect();
     let last_mutation = run
@@ -861,6 +950,46 @@ pub fn run_view(run: &CasinoRun, meta: &CasinoMeta) -> CasinoRunView {
             }
         })
         .collect();
+    let last_clinic = run
+        .last_clinic
+        .as_ref()
+        .map(|result| CasinoStatClinicResultView {
+            player_id: result.player_id,
+            player_name: result.player_name.clone(),
+            changes: result
+                .changes
+                .iter()
+                .map(|change| CasinoAttributeChangeView {
+                    attribute: change.attribute.clone(),
+                    before: change.before,
+                    after: change.after,
+                })
+                .collect(),
+            cost: result.cost,
+        });
+    let boosters: Vec<CasinoBoosterView> = run
+        .booster_offers()
+        .into_iter()
+        .map(|kind| {
+            let cost = run.booster_cost(kind);
+            CasinoBoosterView {
+                id: kind.code().to_string(),
+                name: kind.name().to_string(),
+                icon: kind.icon().to_string(),
+                description: kind.description().to_string(),
+                cost,
+                affordable: run.chips >= cost,
+            }
+        })
+        .collect();
+    let active_booster = run.active_booster.map(|kind| CasinoBoosterView {
+        id: kind.code().to_string(),
+        name: kind.name().to_string(),
+        icon: kind.icon().to_string(),
+        description: kind.description().to_string(),
+        cost: run.booster_cost(kind),
+        affordable: false,
+    });
     let stamina_tonic_helpful = run
         .squad
         .iter()
@@ -892,10 +1021,18 @@ pub fn run_view(run: &CasinoRun, meta: &CasinoMeta) -> CasinoRunView {
         total_fever_triggers: run.total_fever_triggers,
         cleared_15: run.cleared_15,
         run_over: run.phase == RunPhase::RunOver,
-        mutation_cost: 100,
-        tonic_stamina_cost: TonicKind::Stamina.cost(),
-        tonic_heart_cost: TonicKind::Heart.cost(),
-        can_buy_heart: run.hearts < 3,
+        mutation_cost: run.mutation_cost(),
+        insured_mutation_cost: run.insured_mutation_cost(),
+        cleanse_curse_cost: run.cleanse_curse_cost(),
+        perk_upgrade_cost: run.perk_upgrade_cost(),
+        stat_clinic_cost: run.stat_clinic_cost(),
+        perk_level_tokens: run.perk_level_tokens,
+        boosters,
+        active_booster,
+        last_clinic,
+        tonic_stamina_cost: run.tonic_cost(TonicKind::Stamina),
+        tonic_heart_cost: run.tonic_cost(TonicKind::Heart),
+        can_buy_heart: run.hearts < 3 && !run.run_modifiers.contains(&RunModifier::NoSafetyNet),
         stamina_tonic_helpful,
         evolutions_forged: run.evolutions_forged,
         max_chips_held: run.max_chips_held,
