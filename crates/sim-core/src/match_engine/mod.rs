@@ -24,8 +24,9 @@ mod zone;
 
 pub use commentary::Commentary;
 pub use event::{
-    CardReason, EventContext, InjurySeverity, MatchEvent, MatchReport, MatchStats, Score,
-    ShootoutKick, ShootoutResult, StatTag, TeamMatchStats, TeamSide,
+    CardReason, EventContext, InjurySeverity, MatchEvent, MatchReport, MatchStats,
+    PenaltyKickEvent, PenaltyKickOutcome, PenaltyShootoutDetail, Score, ShootoutKick,
+    ShootoutResult, StatTag, TeamMatchStats, TeamSide,
 };
 pub use pressure::{PressureState, PressureTrigger};
 pub use problems::{PitchProblem, PitchProblemKind, PitchProblemSeverity};

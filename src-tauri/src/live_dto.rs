@@ -16,6 +16,7 @@ use sim_core::{
 
 use specta::Type;
 
+use crate::casino_dto::{shootout_view, CasinoLiveView, CasinoShootoutView};
 use crate::visual_dto::{BadgeMotifView, BadgePatternView, BadgeShapeView, KitPatternView};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -24,6 +25,8 @@ pub struct LivePlayerView {
     pub id: u32,
     pub name: String,
     pub position: String,
+    /// Exact formation slot currently occupied (e.g. DL, DC, AMR, ST).
+    pub slot_position: String,
     pub position_label: String,
     pub position_group: String,
     pub on_pitch: bool,
@@ -36,6 +39,12 @@ pub struct LivePlayerView {
     pub injured: bool,
     /// Derived live pressure state: `composed`, `rattled`, or `locked_in`.
     pub pressure_state: String,
+    /// Casino squad overall (1–200). `None` in Career Mode matches.
+    #[serde(default)]
+    pub overall: Option<u8>,
+    /// Casino mutation label, if any.
+    #[serde(default)]
+    pub mutation_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -175,6 +184,9 @@ pub struct LiveMatchView {
     pub extra_time: bool,
     pub shootout_home: Option<u8>,
     pub shootout_away: Option<u8>,
+    /// Structured kick sequence for Casino shootouts.
+    #[serde(default)]
+    pub shootout_detail: Option<CasinoShootoutView>,
     pub finished: bool,
     pub paused: bool,
     pub committed: bool,
@@ -189,6 +201,9 @@ pub struct LiveMatchView {
     pub user_tactics: LiveTacticsView,
     /// At most two active, read-only touchline diagnoses for the user's side.
     pub pitch_problems: Vec<PitchProblemView>,
+    /// Present only in Casino Mode live matches: RNGezus HUD and callouts.
+    #[serde(default)]
+    pub casino: Option<CasinoLiveView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -226,8 +241,18 @@ pub fn live_match_view(
     paused: bool,
     committed: bool,
 ) -> LiveMatchView {
+    live_match_view_with_casino(setup, session, paused, committed, None)
+}
+
+pub fn live_match_view_with_casino(
+    setup: &LiveMatchSetup,
+    session: &MatchSession,
+    paused: bool,
+    committed: bool,
+    casino: Option<CasinoLiveView>,
+) -> LiveMatchView {
     let report = session.report();
-    live_match_view_from_report(setup, session, &report, paused, committed)
+    live_match_view_from_report(setup, session, &report, paused, committed, casino)
 }
 
 fn live_match_view_from_report(
@@ -236,6 +261,7 @@ fn live_match_view_from_report(
     report: &MatchReport,
     paused: bool,
     committed: bool,
+    casino: Option<CasinoLiveView>,
 ) -> LiveMatchView {
     let home_ratings = ratings_by_player(report, &setup.config.home, &setup.config.away, true);
     let away_ratings = ratings_by_player(report, &setup.config.home, &setup.config.away, false);
@@ -283,11 +309,16 @@ fn live_match_view_from_report(
             .shootout
             .as_ref()
             .map(|shootout| shootout.away_penalties),
+        shootout_detail: report
+            .shootout
+            .as_ref()
+            .and_then(|shootout| shootout.detail.as_ref())
+            .map(shootout_view),
         finished: report.finished,
         paused,
         committed,
         user_side: side_code(user_side).to_string(),
-        max_substitutions: 5,
+        max_substitutions: session.max_substitutions(user_side),
         substitutions_left: session.substitutions_left(user_side),
         home: LiveTeamView {
             club_id: setup.home_club_id,
@@ -345,6 +376,7 @@ fn live_match_view_from_report(
             .into_iter()
             .map(pitch_problem_view)
             .collect(),
+        casino,
     }
 }
 
@@ -366,6 +398,7 @@ fn player_views(states: Vec<MatchPlayerState>, ratings: &HashMap<u32, f64>) -> V
             id: state.player_id,
             name: state.name,
             position: state.position.code().to_string(),
+            slot_position: state.slot_position.code().to_string(),
             position_label: state.position.label().to_string(),
             position_group: position_group(state.position).to_string(),
             on_pitch: state.on_pitch,
@@ -376,6 +409,8 @@ fn player_views(states: Vec<MatchPlayerState>, ratings: &HashMap<u32, f64>) -> V
             sent_off: state.sent_off,
             injured: state.injured,
             pressure_state: state.pressure_state.code().to_string(),
+            overall: None,
+            mutation_label: None,
         })
         .collect();
     views.sort_by(|first, second| {

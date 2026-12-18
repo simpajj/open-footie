@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
+import { commands } from "../bindings";
 import { cn, formatDate } from "../lib/format";
-import type { DeleteSaveResult, SaveSummary } from "../lib/models";
+import type { CasinoRunSummary, DeleteSaveResult, SaveSummary } from "../lib/models";
 import { ArrowRightIcon, FolderIcon, PlayIcon, ShieldIcon } from "../components/icons";
 import { ClubBadge } from "../components/ClubBadge";
 import { EmptyState, LoadingBlock } from "../components/ui";
@@ -14,6 +15,7 @@ export function TitleScreen({
   onLoad,
   onDeleteSave,
   onImportWorldPack,
+  onCasino,
 }: {
   saves: SaveSummary[];
   loading: boolean;
@@ -22,14 +24,31 @@ export function TitleScreen({
   onLoad: (saveId: number) => void;
   onDeleteSave: (saveId: number) => Promise<DeleteSaveResult>;
   onImportWorldPack: () => void;
+  onCasino: () => void;
 }) {
   const [showLoad, setShowLoad] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [casinoRun, setCasinoRun] = useState<CasinoRunSummary | null>(null);
   const latest = saves[0] ?? null;
   const primaryNewCareer = !latest;
+
+  useEffect(() => {
+    let cancelled = false;
+    void commands
+      .casinoGetHub()
+      .then((hub) => {
+        if (!cancelled) {
+          setCasinoRun(hub.activeRun && hub.activeRun.phase !== "run_over" ? hub.activeRun : null);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const removeSave = async (save: SaveSummary) => {
     if (deletingId !== null) return;
@@ -107,6 +126,35 @@ export function TitleScreen({
             ) : null}
 
             <div className="mt-2 space-y-2">
+              <button
+                type="button"
+                onClick={onCasino}
+                disabled={loading}
+                className="casino-launch-btn group relative flex w-full items-center gap-3 overflow-hidden px-3 py-3 text-left disabled:opacity-50"
+              >
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-amber-400/40 bg-ink-950/60 text-[20px] shadow-[0_0_20px_-8px_rgba(245,158,11,0.9)]">
+                  🎰
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="arcade-display flex items-center gap-2 text-[14px] font-black text-[#FFD60A]">
+                    Casino Mode
+                    {casinoRun ? (
+                      <span className="rounded border border-emerald-400/50 bg-emerald-400/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-emerald-200">
+                        Resume ready
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="mt-0.5 block text-[12px] leading-snug text-muted">
+                    {casinoRun
+                      ? `${casinoRun.archetypeIcon} ${casinoRun.archetypeName} · ${casinoRun.matchLabel} · ♥${casinoRun.hearts} · 🪙 ${casinoRun.chips.toLocaleString()}${casinoRun.phase === "post_match" ? " · Shop open" : ""}`
+                      : "24 Perks · 8 Evolutions · Boss Fixtures · Endless Mode"}
+                  </span>
+                </span>
+                <ArrowRightIcon
+                  size={15}
+                  className="shrink-0 text-amber-300/80 transition-colors group-hover:text-amber-200"
+                />
+              </button>
               <MenuButton
                 label="New Career"
                 icon={PlayIcon}
