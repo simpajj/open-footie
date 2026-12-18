@@ -115,7 +115,7 @@ export function CasinoHubScreen({
 
   if (loading && !hub) {
     return (
-      <div className="mx-auto w-full max-w-[1240px] p-4">
+      <div className="mx-auto w-full max-w-[1520px] px-3 py-4 lg:px-6">
         <LoadingBlock label="Opening the Casino floor" />
       </div>
     );
@@ -123,7 +123,7 @@ export function CasinoHubScreen({
 
   if (!hub) {
     return (
-      <div className="mx-auto w-full max-w-[900px] p-4">
+      <div className="mx-auto w-full max-w-[1520px] px-3 py-4 lg:px-6">
         <ErrorBlock message={error ?? "Casino Hub could not load."} />
       </div>
     );
@@ -134,7 +134,7 @@ export function CasinoHubScreen({
   const selectedLocked = selectedArchetypeView?.unlocked === false;
 
   return (
-    <div className="casino-arcade mx-auto flex h-full min-h-0 w-full max-w-[1320px] flex-col gap-3 overflow-hidden p-3 lg:p-4">
+    <div className="casino-arcade mx-auto flex h-full min-h-0 w-full max-w-[1520px] flex-col gap-3 overflow-hidden px-3 py-3 sm:px-4 lg:px-6 lg:py-4">
       <header className="arcade-panel flex shrink-0 flex-wrap items-center gap-3 px-4 py-3">
         <div className="flex items-center gap-3">
           <span className="flex h-12 w-12 items-center justify-center rounded border-[3px] border-black bg-[#090616] text-[28px] shadow-[3px_3px_0_rgba(0,0,0,0.85)]">
@@ -265,7 +265,7 @@ export function CasinoHubScreen({
                   </p>
                 </div>
               </div>
-              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
                 {hub.archetypes.map((archetype) => {
                   const selected = selectedArchetype === archetype.id;
                   return (
@@ -369,7 +369,7 @@ export function CasinoHubScreen({
                 <span className="arcade-chip text-[#FFD60A]">🧬 {hub.codex.filter((entry) => entry.isEvolved).length} EVOLUTIONS</span>
               </div>
             </div>
-            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-4">
               {hub.codex.map((card) => {
                 const discovered = card.discovered;
                 const rarityClass = RARITY_CLASS[card.rarity] ?? RARITY_CLASS.common;
@@ -438,7 +438,7 @@ export function CasinoHubScreen({
                 Progress is tracked permanently across runs. Rewards unlock perks, archetypes, and shop perks.
               </p>
             </div>
-            <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-4">
               {hub.challenges.map((challenge) => (
                 <article
                   key={challenge.id}
