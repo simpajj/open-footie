@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { sfx } from "../audio/sfx";
 import { commands } from "../bindings";
 import {
   CasinoChipAmount,
@@ -29,6 +30,8 @@ export function CasinoPostMatchScreen({
   const [mutationPlayerId, setMutationPlayerId] = useState<number | null>(null);
   const [spinning, setSpinning] = useState(false);
   const countedTotal = useCountUp(view?.lastPayout?.total ?? 0);
+  const payoutSfxKeyRef = useRef<string | null>(null);
+  const packSfxKeyRef = useRef<string | null>(null);
 
   const load = useCallback(async () => {
     const cached = peekCachedCasinoRunView();
@@ -55,6 +58,26 @@ export function CasinoPostMatchScreen({
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (!showPayout || !view?.lastPayout) return;
+    const key = `${view.lastMatch?.matchNumber ?? 0}:${view.lastPayout.total}`;
+    if (payoutSfxKeyRef.current === key) return;
+    payoutSfxKeyRef.current = key;
+    sfx.casinoPayoutTally();
+  }, [showPayout, view]);
+
+  useEffect(() => {
+    const pack = view?.pendingPack;
+    if (!pack) {
+      packSfxKeyRef.current = null;
+      return;
+    }
+    const key = `${pack.tier}:${pack.players.map((entry) => entry.player.id).join("-")}`;
+    if (packSfxKeyRef.current === key) return;
+    packSfxKeyRef.current = key;
+    sfx.casinoPackReveal();
+  }, [view?.pendingPack]);
+
   const mutate = async (
     key: string,
     operation: () => Promise<CasinoRunView>,
@@ -78,10 +101,12 @@ export function CasinoPostMatchScreen({
     setSpinning(true);
     setError(null);
     try {
+      sfx.casinoWheelSpin();
       // Let the wheel animation breathe before showing the RNGezus verdict.
       await new Promise((resolve) => window.setTimeout(resolve, 520));
       const next = await commands.casinoSpinMutation(mutationPlayerId);
       setView(next);
+      sfx.casinoWheelResult(next.lastMutation?.outcome === "cursed_knees");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -125,7 +150,7 @@ export function CasinoPostMatchScreen({
 
   if (loading && !view) {
     return (
-      <div className="mx-auto w-full max-w-[1000px] p-4">
+      <div className="mx-auto w-full max-w-[1520px] px-3 py-4 lg:px-6">
         <LoadingBlock label="Counting the Chips" />
       </div>
     );
@@ -133,7 +158,7 @@ export function CasinoPostMatchScreen({
 
   if (!view) {
     return (
-      <div className="mx-auto w-full max-w-[900px] p-4">
+      <div className="mx-auto w-full max-w-[1520px] px-3 py-4 lg:px-6">
         <ErrorBlock message={error ?? "Post-match view could not load."} />
         <button
           type="button"
@@ -153,7 +178,7 @@ export function CasinoPostMatchScreen({
   const pendingPack = view.pendingPack;
 
   return (
-    <div className="casino-arcade relative mx-auto flex h-full min-h-0 w-full max-w-[1320px] flex-col gap-3 overflow-y-auto p-3 lg:p-4">
+    <div className="casino-arcade relative mx-auto flex h-full min-h-0 w-full max-w-[1520px] flex-col gap-3 overflow-y-auto px-3 py-3 sm:px-4 lg:px-6 lg:py-4">
       <header className="arcade-panel flex shrink-0 flex-wrap items-center gap-3 px-4 py-3">
         <div className="min-w-0 flex-1">
           <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-amber-300">
@@ -408,9 +433,10 @@ export function CasinoPostMatchScreen({
                   </p>
                   <button
                     type="button"
-                    onClick={() =>
-                      void mutate("draft", () => commands.casinoPickDraftPerk(card.perkId))
-                    }
+                    onClick={() => {
+                      if (evolution) sfx.casinoEvolution();
+                      void mutate("draft", () => commands.casinoPickDraftPerk(card.perkId));
+                    }}
                     disabled={busy !== null}
                     className={cn(
                       "arcade-btn mt-3 h-11 px-4 text-[14px]",
@@ -449,9 +475,12 @@ export function CasinoPostMatchScreen({
                         key={pack.tier}
                         type="button"
                         disabled={!pack.affordable || busy !== null || pendingPack !== null}
-                        onClick={() =>
-                          void mutate(`pack-${pack.tier}`, () => commands.casinoBuyPack(pack.tier))
-                        }
+                        onClick={() => {
+                          sfx.casinoPackOpen();
+                          void mutate(`pack-${pack.tier}`, () =>
+                            commands.casinoBuyPack(pack.tier),
+                          );
+                        }}
                         className={cn(
                           "arcade-pack-card flex flex-col items-center gap-1 px-2 py-3 text-center disabled:cursor-not-allowed disabled:opacity-40",
                           tone,

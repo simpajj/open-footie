@@ -197,7 +197,7 @@ export function CasinoPreMatchScreen({
 
   if (loading && !view) {
     return (
-      <div className="mx-auto w-full max-w-[1000px] p-4">
+      <div className="mx-auto w-full max-w-[1520px] px-3 py-4 lg:px-6">
         <LoadingBlock label="Walking out of the tunnel" />
       </div>
     );
@@ -205,7 +205,7 @@ export function CasinoPreMatchScreen({
 
   if (!view) {
     return (
-      <div className="mx-auto w-full max-w-[900px] p-4">
+      <div className="mx-auto w-full max-w-[1520px] px-3 py-4 lg:px-6">
         <ErrorBlock message={error ?? "Pre-match view could not load."} />
         <button
           type="button"
@@ -229,7 +229,7 @@ export function CasinoPreMatchScreen({
   const u21Count = view.squad.filter((player) => player.isU21).length;
 
   return (
-    <div className="casino-arcade mx-auto flex h-full min-h-0 w-full max-w-[1320px] flex-col gap-3 overflow-y-auto p-3 lg:p-4">
+    <div className="casino-arcade mx-auto flex h-full min-h-0 w-full max-w-[1520px] flex-col gap-3 overflow-y-auto px-3 py-3 sm:px-4 lg:px-6 lg:py-4">
       <div className="flex flex-wrap items-center gap-3">
         <button
           type="button"
@@ -293,7 +293,7 @@ export function CasinoPreMatchScreen({
         </section>
       ) : null}
 
-      <section className="grid gap-3 lg:grid-cols-[1.15fr_1fr]">
+      <section className="grid gap-3 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
         <div className="arcade-panel p-4">
           <div className="arcade-panel-strip">
             <span>
@@ -337,7 +337,7 @@ export function CasinoPreMatchScreen({
         </div>
       </section>
 
-      <section className="grid gap-3 xl:grid-cols-[1.35fr_0.95fr_1fr]">
+      <section className="grid gap-3 xl:grid-cols-[minmax(0,1.35fr)_minmax(280px,0.9fr)_minmax(300px,1fr)]">
         <div className="arcade-panel p-3">
           <div className="arcade-panel-strip arcade-panel-strip-cyan">
             <span>FORMATION PITCH · INTERACTIVE XI</span>

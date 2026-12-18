@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
+import { sfx } from "../audio/sfx";
+import { SfxControls } from "./SfxControls";
 import type { CasinoPenaltyKick, CasinoShootout, LiveMatch } from "../lib/models";
 import { casinoShootoutLine } from "../lib/casinoCommentary";
 import { cn } from "../lib/format";
@@ -59,6 +61,7 @@ export function CasinoShootoutStage({
   const [aiming, setAiming] = useState(kicks.length > 0);
   const [shaking, setShaking] = useState(false);
   const shakeTimer = useRef<number | null>(null);
+  const playedRevealRef = useRef(0);
 
   const lastKick = revealed > 0 ? kicks[revealed - 1] : null;
   const upcomingKick = revealed < kicks.length ? kicks[revealed] : null;
@@ -82,6 +85,18 @@ export function CasinoShootoutStage({
     }, 1150);
     return () => window.clearTimeout(timer);
   }, [autoPlay, aiming, kicks.length, revealed]);
+
+  useEffect(() => {
+    if (!aiming || revealed >= kicks.length) return;
+    sfx.casinoShootoutRunup();
+  }, [aiming, revealed, kicks.length]);
+
+  useEffect(() => {
+    if (revealed <= 0 || playedRevealRef.current === revealed) return;
+    playedRevealRef.current = revealed;
+    const kick = kicks[revealed - 1];
+    if (kick) sfx.casinoShootoutResult(kick.outcome);
+  }, [revealed, kicks]);
 
   useEffect(() => {
     if (revealed === 0) return;
@@ -127,7 +142,7 @@ export function CasinoShootoutStage({
   return (
     <div
       className={cn(
-        "casino-arcade arcade-shootout-stage mx-auto flex min-h-full w-full max-w-[1380px] flex-col gap-3",
+        "casino-arcade arcade-shootout-stage mx-auto flex min-h-full w-full max-w-[1520px] flex-col gap-3",
         shaking && "arcade-screen-shake",
       )}
     >
@@ -139,6 +154,7 @@ export function CasinoShootoutStage({
           <h1 className="arcade-shootout-title mt-1">PENALTY SHOOTOUT!</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <SfxControls variant="casino" />
           <button
             type="button"
             onClick={() => setAutoPlay((value) => !value)}
