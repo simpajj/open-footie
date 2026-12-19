@@ -7,6 +7,12 @@ import { ArrowRightIcon, FolderIcon, PlayIcon, ShieldIcon } from "../components/
 import { ClubBadge } from "../components/ClubBadge";
 import { EmptyState, LoadingBlock } from "../components/ui";
 
+type ActiveCareer = {
+  clubName: string;
+  managerName: string;
+  seasonLabel: string;
+};
+
 export function TitleScreen({
   saves,
   loading,
@@ -16,6 +22,8 @@ export function TitleScreen({
   onDeleteSave,
   onImportWorldPack,
   onCasino,
+  activeCareer,
+  onResumeActive,
 }: {
   saves: SaveSummary[];
   loading: boolean;
@@ -25,6 +33,8 @@ export function TitleScreen({
   onDeleteSave: (saveId: number) => Promise<DeleteSaveResult>;
   onImportWorldPack: () => void;
   onCasino: () => void;
+  activeCareer: ActiveCareer | null;
+  onResumeActive: () => void;
 }) {
   const [showLoad, setShowLoad] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
@@ -33,7 +43,23 @@ export function TitleScreen({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [casinoRun, setCasinoRun] = useState<CasinoRunSummary | null>(null);
   const latest = saves[0] ?? null;
-  const primaryNewCareer = !latest;
+  const primaryNewCareer = !latest && !activeCareer;
+  const careerBadge = activeCareer ? "In progress" : latest ? "Resume ready" : null;
+  const careerSubtitle = activeCareer
+    ? `${activeCareer.clubName} · ${activeCareer.managerName} · ${activeCareer.seasonLabel}`
+    : latest
+      ? `${latest.clubName} · ${latest.managerName} · ${latest.seasonLabel}`
+      : "Take charge of any club · Transfers · Tactics · Matchday";
+
+  const openCareer = () => {
+    if (activeCareer) {
+      onResumeActive();
+    } else if (latest) {
+      onResume(latest.id);
+    } else {
+      onNewCareer();
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -88,44 +114,49 @@ export function TitleScreen({
               <div className="px-2 py-3">
                 <LoadingBlock label="Checking your saves" />
               </div>
-            ) : latest ? (
-              <button
-                type="button"
-                onClick={() => onResume(latest.id)}
-                disabled={loading}
-                className="group w-full rounded-lg border border-emerald-400/35 bg-emerald-400/[0.08] px-3 py-3 text-left transition-colors hover:bg-emerald-400/[0.13] disabled:opacity-60"
-              >
-                <div className="flex items-center gap-3">
-                  <ClubBadge
-                    shortName={latest.clubName.slice(0, 3)}
-                    primaryColor="#10b981"
-                    secondaryColor="#0b0f14"
-                    badgeShape="heater"
-                    badgePattern="halves"
-                    badgeMotif="monogram"
-                    size="md"
-                    title={latest.clubName}
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-[12px] font-semibold text-paper">
-                      Continue Latest Save
-                    </span>
-                    <span className="mt-0.5 block truncate text-[13px] text-muted">
-                      {latest.clubName} · {latest.managerName}
-                    </span>
-                    <span className="block truncate text-[13px] tabnum text-faint">
-                      {latest.seasonLabel} · {formatDate(latest.gameDate)}
-                    </span>
-                  </span>
-                  <ArrowRightIcon
-                    size={15}
-                    className="shrink-0 text-emerald-300/70 transition-colors group-hover:text-emerald-300"
-                  />
-                </div>
-              </button>
             ) : null}
 
-            <div className="mt-2 space-y-2">
+            <div className={cn("space-y-2", loading ? "mt-0" : "mt-2")}>
+              <button
+                type="button"
+                onClick={openCareer}
+                disabled={loading}
+                className="group flex w-full items-center gap-3 rounded-lg border border-emerald-400/35 bg-emerald-400/[0.08] px-3 py-3 text-left transition-colors hover:bg-emerald-400/[0.13] disabled:opacity-60"
+              >
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-emerald-400/35 bg-ink-950/60 text-emerald-300">
+                  {activeCareer || latest ? (
+                    <ClubBadge
+                      shortName={(activeCareer?.clubName ?? latest?.clubName ?? "OFT").slice(0, 3)}
+                      primaryColor="#10b981"
+                      secondaryColor="#0b0f14"
+                      badgeShape="heater"
+                      badgePattern="halves"
+                      badgeMotif="monogram"
+                      size="sm"
+                      title={activeCareer?.clubName ?? latest?.clubName}
+                    />
+                  ) : (
+                    <ShieldIcon size={18} />
+                  )}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2 text-[14px] font-semibold text-paper">
+                    Career Mode
+                    {careerBadge ? (
+                      <span className="rounded border border-emerald-400/50 bg-emerald-400/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-emerald-200">
+                        {careerBadge}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="mt-0.5 block truncate text-[12px] leading-snug text-muted">
+                    {careerSubtitle}
+                  </span>
+                </span>
+                <ArrowRightIcon
+                  size={15}
+                  className="shrink-0 text-emerald-300/70 transition-colors group-hover:text-emerald-300"
+                />
+              </button>
               <button
                 type="button"
                 onClick={onCasino}

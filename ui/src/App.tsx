@@ -543,7 +543,9 @@ export default function App() {
         !event.repeat &&
         route.kind !== "live" &&
         route.kind !== "pre_match" &&
-        route.kind !== "new_game"
+        route.kind !== "new_game" &&
+        route.kind !== "title" &&
+        !route.kind.startsWith("casino_")
       ) {
         event.preventDefault();
         onContinue();
@@ -758,8 +760,8 @@ export default function App() {
     );
   }
 
-  if (!careerActive) {
-    if (route.kind === "new_game") {
+  if (!careerActive || route.kind === "title") {
+    if (!careerActive && route.kind === "new_game") {
       return (
         <div className="flex h-dvh flex-col overflow-hidden bg-ink-950 p-4 lg:p-6">
           {error ? (
@@ -793,6 +795,16 @@ export default function App() {
           onDeleteSave={deleteSave}
           onImportWorldPack={() => push({ kind: "new_game", mode: "pack" })}
           onCasino={() => push({ kind: "casino_hub" })}
+          activeCareer={
+            careerActive && engine
+              ? {
+                  clubName: engine.clubName,
+                  managerName: engine.managerName,
+                  seasonLabel: engine.season,
+                }
+              : null
+          }
+          onResumeActive={() => reset(unread > 0 ? { kind: "inbox" } : { kind: "squad" })}
         />
       </div>
     );
@@ -1206,6 +1218,20 @@ export default function App() {
         </div>
 
         <div className="ml-auto flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setPaletteOpen(false);
+              reset({ kind: "title" });
+              void loadSaves();
+            }}
+            disabled={advancing}
+            title="Back to Title"
+            className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-line bg-ink-850 px-2.5 text-[12px] text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-45"
+          >
+            <ArrowLeftIcon size={13} />
+            <span className="hidden sm:inline">Back to Title</span>
+          </button>
           {deadline ? (
             <button
               type="button"
