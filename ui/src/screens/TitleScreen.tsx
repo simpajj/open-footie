@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { commands } from "../bindings";
 import { cn, formatDate } from "../lib/format";
 import type { CasinoRunSummary, DeleteSaveResult, SaveSummary } from "../lib/models";
-import { ArrowRightIcon, FolderIcon, PlayIcon, ShieldIcon } from "../components/icons";
+import { ArrowRightIcon, FolderIcon, ShieldIcon } from "../components/icons";
 import { ClubBadge } from "../components/ClubBadge";
 import { EmptyState, LoadingBlock } from "../components/ui";
 
@@ -43,7 +43,6 @@ export function TitleScreen({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [casinoRun, setCasinoRun] = useState<CasinoRunSummary | null>(null);
   const latest = saves[0] ?? null;
-  const primaryNewCareer = !latest && !activeCareer;
   const careerBadge = activeCareer ? "In progress" : latest ? "Resume ready" : null;
   const careerSubtitle = activeCareer
     ? `${activeCareer.clubName} · ${activeCareer.managerName} · ${activeCareer.seasonLabel}`
@@ -187,13 +186,6 @@ export function TitleScreen({
                 />
               </button>
               <MenuButton
-                label="New Career"
-                icon={PlayIcon}
-                primary={primaryNewCareer}
-                disabled={loading}
-                onClick={onNewCareer}
-              />
-              <MenuButton
                 label="Load Career"
                 icon={FolderIcon}
                 active={showLoad}
@@ -313,14 +305,12 @@ function MenuButton({
   icon: Icon,
   onClick,
   disabled = false,
-  primary = false,
   active = false,
 }: {
   label: string;
-  icon: typeof PlayIcon;
+  icon: typeof FolderIcon;
   onClick: () => void;
   disabled?: boolean;
-  primary?: boolean;
   active?: boolean;
 }) {
   return (
@@ -330,14 +320,12 @@ function MenuButton({
       disabled={disabled}
       className={cn(
         "flex h-[46px] w-full items-center gap-3 rounded-lg border px-3 text-left text-[12px] font-semibold transition-colors disabled:opacity-45",
-        primary
-          ? "border-emerald-400/40 bg-emerald-400/12 text-emerald-300 hover:bg-emerald-400/20"
-          : active
-            ? "border-emerald-400/35 bg-ink-800 text-paper"
-            : "border-line bg-ink-850 text-muted hover:bg-ink-800 hover:text-paper",
+        active
+          ? "border-emerald-400/35 bg-ink-800 text-paper"
+          : "border-line bg-ink-850 text-muted hover:bg-ink-800 hover:text-paper",
       )}
     >
-      <Icon size={14} className={primary ? "text-emerald-300" : "text-faint"} />
+      <Icon size={14} className="text-faint" />
       <span className="min-w-0 flex-1 truncate">{label}</span>
     </button>
   );
