@@ -21,7 +21,6 @@ import {
   Panel,
   PositionBadge,
   SectionLabel,
-  Segmented,
   type Navigate,
 } from "../components/ui";
 import { attributeClass, cn, formatCompactMoney, formatMoney } from "../lib/format";
@@ -31,13 +30,6 @@ import { ScoutingTab } from "./ScoutingTab";
 type Tab = "search" | "shortlist" | "centre" | "scouting";
 type SortKey = "name" | "age" | "ability" | "value" | "rating" | "goals";
 type SortDirection = "asc" | "desc";
-
-const TABS: Array<{ value: Tab; label: string }> = [
-  { value: "search", label: "Player search" },
-  { value: "shortlist", label: "Shortlist" },
-  { value: "centre", label: "Transfer centre" },
-  { value: "scouting", label: "Scouting" },
-];
 
 const POSITION_OPTIONS = [
   ["", "Any position"],
@@ -75,7 +67,6 @@ export function SearchScreen({
   initialTab,
   initialPosition,
   initialFitsIdentity,
-  onTabChange,
   onChanged,
   onMarketChanged,
 }: {
@@ -91,11 +82,10 @@ export function SearchScreen({
   initialTab?: Tab;
   initialPosition?: string;
   initialFitsIdentity?: boolean;
-  onTabChange?: (tab: Tab) => void;
   onChanged: () => void;
   onMarketChanged: (market: TransferMarket) => void;
 }) {
-  const [tab, setTab] = useState<Tab>(initialTab ?? "search");
+  const tab = initialTab ?? "search";
   const [query, setQuery] = useState("");
   const [position, setPosition] = useState(initialPosition ?? "");
   const [ageMin, setAgeMin] = useState("15");
@@ -121,10 +111,6 @@ export function SearchScreen({
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [marketError, setMarketError] = useState<string | null>(null);
   const [scoutError, setScoutError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setTab(initialTab ?? "search");
-  }, [initialTab]);
 
   useEffect(() => {
     if (initialPosition !== undefined) setPosition(initialPosition);
@@ -366,26 +352,6 @@ export function SearchScreen({
     return leagues.filter((league) => league.nationId === Number(nationId));
   }, [market?.scoutingLeagues, nationId]);
 
-  const tabOptions = TABS.map((entry) => ({
-    ...entry,
-    label:
-      entry.value === "search"
-        ? `${entry.label}${players ? ` · ${players.length.toLocaleString("en-GB")}` : ""}`
-        : entry.value === "shortlist"
-          ? `${entry.label} · ${shortlist.size}`
-          : entry.value === "scouting"
-            ? `${entry.label}${
-                market
-                  ? ` · ${market.scoutingReports.filter((report) => !report.dismissed).length}`
-                  : ""
-              }`
-            : `${entry.label}${
-                market
-                  ? ` · ${market.offers.length + market.negotiations.length}`
-                  : ""
-              }`,
-  }));
-
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -416,16 +382,6 @@ export function SearchScreen({
               "Loading market…"
             )}
           </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Segmented
-            options={tabOptions}
-            value={tab}
-            onChange={(next) => {
-              setTab(next);
-              onTabChange?.(next);
-            }}
-          />
         </div>
       </div>
 

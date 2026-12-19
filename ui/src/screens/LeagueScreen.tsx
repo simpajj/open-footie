@@ -16,7 +16,6 @@ import {
   PositionBadge,
   SavedPill,
   SectionLabel,
-  Segmented,
   dirtyFieldClass,
   type Navigate,
 } from "../components/ui";
@@ -659,7 +658,7 @@ export function LeagueScreen({
         </Panel>
       ) : null}
 
-      {cupSelection !== "none" ? (
+      {view === "standings" && cupSelection !== "none" ? (
         <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
           <CupCompetitionView
             cups={cups}
@@ -671,23 +670,11 @@ export function LeagueScreen({
         </div>
       ) : (
       <>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Segmented
-          options={[
-            { value: "standings", label: "Standings" },
-            { value: "player_stats", label: "Player Stats" },
-            { value: "club_stats", label: "Club Stats" },
-          ]}
-          value={view}
-          onChange={(next) => {
-            setView(next);
-            onViewChange?.(next);
-          }}
-        />
-        {view !== "standings" && statsLoading ? (
+      {view !== "standings" && statsLoading ? (
+        <div className="flex justify-end">
           <span className="text-[12px] text-faint">Loading stats…</span>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
 
       <div
         className={cn(

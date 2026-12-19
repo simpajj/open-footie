@@ -146,7 +146,6 @@ export function SquadScreen({
   onSquadChanged,
   editorEnabled,
   initialView,
-  onViewChange,
 }: {
   squad: Squad | null;
   tactics: Tactics | null;
@@ -160,9 +159,8 @@ export function SquadScreen({
   onSquadChanged: () => void | Promise<void>;
   editorEnabled: boolean;
   initialView?: SquadViewTab;
-  onViewChange?: (view: SquadViewTab) => void;
 }) {
-  const [view, setView] = useState<SquadViewTab>(initialView ?? "first");
+  const view = initialView ?? "first";
   const [academy, setAcademy] = useState<AcademySquad | null>(null);
   const [academyError, setAcademyError] = useState<string | null>(null);
   const [academyBusy, setAcademyBusy] = useState<string | null>(null);
@@ -236,10 +234,6 @@ export function SquadScreen({
     },
     [],
   );
-
-  useEffect(() => {
-    setView(initialView ?? "first");
-  }, [initialView]);
 
   useEffect(() => {
     if (view === "academy" && academy === null) void refreshAcademy();
@@ -522,19 +516,7 @@ export function SquadScreen({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Segmented
-          options={[
-            { value: "first", label: "First Team" },
-            { value: "depth", label: "Squad Depth" },
-            { value: "academy", label: "Academy" },
-          ]}
-          value={view}
-          onChange={(next) => {
-            setView(next);
-            onViewChange?.(next);
-          }}
-        />
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <div className="flex flex-wrap items-center gap-2">
           {editorEnabled && view !== "depth" ? (
             <div className="inline-flex items-center gap-1 rounded-md border border-amber-400/20 bg-amber-400/[0.04] px-1 py-0.5">

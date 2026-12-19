@@ -10,6 +10,7 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   CalendarIcon,
+  ChevronDownIcon,
   InboxIcon,
   MenuIcon,
   PlayIcon,
@@ -90,6 +91,42 @@ type TacticsChange = {
   lineup: number[] | null;
 };
 
+type NavLink = {
+  key: string;
+  label: string;
+  route: Route;
+  active: boolean;
+  children?: NavLink[];
+};
+
+function NavSubmenu({
+  links,
+  onNavigate,
+}: {
+  links: NavLink[];
+  onNavigate: (route: Route) => void;
+}) {
+  return (
+    <div className="ml-[26px] mt-0.5 flex flex-col gap-0.5 border-l border-line pl-2">
+      {links.map((link) => (
+        <button
+          key={link.key}
+          type="button"
+          onClick={() => onNavigate(link.route)}
+          className={cn(
+            "flex h-[26px] w-full items-center rounded px-2 text-left text-[12px] transition-colors",
+            link.active
+              ? "bg-emerald-400/[0.08] font-medium text-emerald-200"
+              : "text-muted hover:bg-ink-800 hover:text-paper",
+          )}
+        >
+          <span className="truncate">{link.label}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 type ActiveMatch = {
   fixtureId: number;
   minute: number;
@@ -154,6 +191,7 @@ export default function App() {
   const [seasonWrapped, setSeasonWrapped] = useState<SeasonWrapped | null>(null);
   const [jobOffers, setJobOffers] = useState<JobOffer[]>([]);
   const [jobOfferBusy, setJobOfferBusy] = useState<number | null>(null);
+  const [expandedNav, setExpandedNav] = useState<Record<string, boolean>>({});
 
   const activeMatchRef = useRef<ActiveMatch | null>(null);
   const previousRouteKindRef = useRef(route.kind);
@@ -819,14 +857,28 @@ export default function App() {
           ? "club_ops"
           : route.kind;
 
-  const navItems: Array<{
-    route: Route;
-    label: string;
-    active: boolean;
-    icon: typeof InboxIcon;
-    badge?: number;
-  }> = [
+  const squadView =
+    route.kind === "squad" || route.kind === "tactics" ? (route.view ?? "first") : null;
+  const leagueView = route.kind === "league" ? (route.view ?? "standings") : null;
+  const fixtureScope = route.kind === "fixtures" ? (route.scope ?? "club") : null;
+  const fixtureFilter: "all" | "results" | "upcoming" =
+    route.kind === "fixtures" ? (route.filter ?? "all") : "all";
+  const transferTab = route.kind === "search" ? (route.tab ?? "search") : null;
+  const transferExtras: { position?: string; fitsIdentity?: boolean } =
+    route.kind === "search"
+      ? { position: route.position, fitsIdentity: route.fitsIdentity }
+      : {};
+  const leagueExtras: { leagueId?: number } =
+    route.kind === "league" && route.leagueId !== undefined ? { leagueId: route.leagueId } : {};
+  const clubTab =
+    route.kind === "club_ops"
+      ? (route.tab ?? "profile")
+      : route.kind === "finances"
+        ? "finances"
+        : null;
+  const navItems: Array<NavLink & { icon: typeof InboxIcon; badge?: number }> = [
     {
+      key: "inbox",
       route: { kind: "inbox" },
       label: "Inbox",
       active: activeKind === "inbox",
@@ -834,36 +886,160 @@ export default function App() {
       badge: unread,
     },
     {
-      route: { kind: "squad" },
+      key: "squad",
+      route: { kind: "squad", view: "first" },
       label: "Squad & Tactics",
       active: activeKind === "squad",
       icon: SquadIcon,
+      children: [
+        {
+          key: "first",
+          route: { kind: "squad", view: "first" },
+          label: "First Team",
+          active: squadView === "first",
+        },
+        {
+          key: "depth",
+          route: { kind: "squad", view: "depth" },
+          label: "Squad Depth",
+          active: squadView === "depth",
+        },
+        {
+          key: "academy",
+          route: { kind: "squad", view: "academy" },
+          label: "Academy",
+          active: squadView === "academy",
+        },
+      ],
     },
     {
-      route: { kind: "league" },
+      key: "league",
+      route: { kind: "league", view: "standings", ...leagueExtras },
       label: "League Table",
       active: activeKind === "league",
       icon: TableIcon,
+      children: [
+        {
+          key: "standings",
+          route: { kind: "league", view: "standings", ...leagueExtras },
+          label: "Standings",
+          active: leagueView === "standings",
+        },
+        {
+          key: "player_stats",
+          route: { kind: "league", view: "player_stats", ...leagueExtras },
+          label: "Player Stats",
+          active: leagueView === "player_stats",
+        },
+        {
+          key: "club_stats",
+          route: { kind: "league", view: "club_stats", ...leagueExtras },
+          label: "Club Stats",
+          active: leagueView === "club_stats",
+        },
+      ],
     },
     {
-      route: { kind: "fixtures" },
+      key: "fixtures",
+      route: { kind: "fixtures", scope: "club", filter: fixtureFilter },
       label: "Fixtures",
       active: activeKind === "fixtures",
       icon: CalendarIcon,
+      children: [
+        {
+          key: "club",
+          route: { kind: "fixtures", scope: "club", filter: fixtureFilter },
+          label: "My club",
+          active: fixtureScope === "club",
+        },
+        {
+          key: "league",
+          route: { kind: "fixtures", scope: "league", filter: fixtureFilter },
+          label: "League matchdays",
+          active: fixtureScope === "league",
+        },
+      ],
     },
     {
-      route: { kind: "search" },
+      key: "transfers",
+      route: { kind: "search", tab: "search", ...transferExtras },
       label: "Transfers",
       active: activeKind === "search",
       icon: TransferIcon,
+      children: [
+        {
+          key: "search",
+          route: { kind: "search", tab: "search", ...transferExtras },
+          label: "Player search",
+          active: transferTab === "search",
+        },
+        {
+          key: "shortlist",
+          route: { kind: "search", tab: "shortlist", ...transferExtras },
+          label: "Shortlist",
+          active: transferTab === "shortlist",
+        },
+        {
+          key: "centre",
+          route: { kind: "search", tab: "centre", ...transferExtras },
+          label: "Transfer centre",
+          active: transferTab === "centre",
+        },
+        {
+          key: "scouting",
+          route: { kind: "search", tab: "scouting", ...transferExtras },
+          label: "Scouting",
+          active: transferTab === "scouting",
+        },
+      ],
     },
     {
+      key: "club",
       route: { kind: "club_ops", tab: "profile" },
       label: "Club",
       active: activeKind === "club_ops",
       icon: WalletIcon,
+      children: [
+        {
+          key: "profile",
+          route: { kind: "club_ops", tab: "profile" },
+          label: "Profile",
+          active: clubTab === "profile",
+        },
+        {
+          key: "identity",
+          route: { kind: "club_ops", tab: "identity" },
+          label: "Identity",
+          active: clubTab === "identity",
+        },
+        {
+          key: "analytics",
+          route: { kind: "club_ops", tab: "analytics" },
+          label: "Analytics",
+          active: clubTab === "analytics",
+        },
+        {
+          key: "facilities",
+          route: { kind: "club_ops", tab: "facilities" },
+          label: "Facilities",
+          active: clubTab === "facilities",
+        },
+        {
+          key: "staff",
+          route: { kind: "club_ops", tab: "staff" },
+          label: "Staff",
+          active: clubTab === "staff",
+        },
+        {
+          key: "finances",
+          route: { kind: "club_ops", tab: "finances" },
+          label: "Finances",
+          active: clubTab === "finances",
+        },
+      ],
     },
     {
+      key: "menu",
       route: { kind: "menu" },
       label: "Game Menu",
       active: activeKind === "menu",
@@ -935,7 +1111,6 @@ export default function App() {
             }
             editorEnabled={editorEnabled}
             initialView={route.view}
-            onViewChange={(view) => replace({ ...route, view })}
           />
         );
       case "league":
@@ -968,7 +1143,6 @@ export default function App() {
             userClubId={status.engine.clubId}
             initialScope={route.scope}
             initialFilter={route.filter}
-            onScopeChange={(scope) => replace({ ...route, scope })}
             onFilterChange={(filter) => replace({ ...route, filter })}
             onNavigate={push}
           />
@@ -988,7 +1162,6 @@ export default function App() {
             initialTab={route.tab}
             initialPosition={route.position}
             initialFitsIdentity={route.fitsIdentity}
-            onTabChange={(tab) => replace({ ...route, tab })}
             onMarketChanged={setMarket}
             onChanged={() => {
               void loadSearch();
@@ -1007,9 +1180,6 @@ export default function App() {
             editorEnabled={editorEnabled}
             initialTab={route.kind === "club_ops" ? route.tab : "finances"}
             initialAnalyticsTab={route.kind === "club_ops" ? route.analyticsTab : undefined}
-            onTabChange={(tab) =>
-              replace(route.kind === "club_ops" ? { ...route, tab } : { kind: "club_ops", tab })
-            }
             onAnalyticsTabChange={(analyticsTab) =>
               replace(
                 route.kind === "club_ops"
@@ -1449,41 +1619,74 @@ export default function App() {
             </p>
           </div>
 
-          <nav className="flex flex-col gap-0.5 px-2 py-1" aria-label="Sections">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.label}
-                  type="button"
-                  onClick={() => push(item.route)}
-                  className={cn(
-                    "flex h-[34px] items-center gap-2.5 rounded-md px-2.5 text-left text-[12px] transition-colors",
-                    item.active
-                      ? "bg-emerald-400/10 text-emerald-200"
-                      : "text-muted hover:bg-ink-800 hover:text-paper",
-                  )}
-                >
-                  <Icon
-                    size={15}
-                    className={cn("shrink-0", item.active ? "text-emerald-300" : "text-faint")}
-                  />
-                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                  {item.badge && item.badge > 0 ? (
-                    <span
+          <nav
+            className="min-h-0 flex-1 overflow-y-auto px-2 py-1"
+            aria-label="Sections"
+          >
+            <div className="flex flex-col gap-0.5">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const open = expandedNav[item.key] ?? item.active;
+                return (
+                  <div key={item.key} className="flex flex-col">
+                    <div
                       className={cn(
-                        "inline-flex h-[22px] min-w-[22px] items-center justify-center rounded-full px-1 text-[12px] font-semibold tabnum",
+                        "flex h-[34px] items-center rounded-md transition-colors",
                         item.active
-                          ? "bg-emerald-400/20 text-emerald-200"
-                          : "bg-ink-800 text-muted",
+                          ? "bg-emerald-400/10 text-emerald-200"
+                          : "text-muted hover:bg-ink-800 hover:text-paper",
                       )}
                     >
-                      {item.badge}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
+                      <button
+                        type="button"
+                        onClick={() => push(item.route)}
+                        className="flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-md px-2.5 text-left text-[12px]"
+                      >
+                        <Icon
+                          size={15}
+                          className={cn(
+                            "shrink-0",
+                            item.active ? "text-emerald-300" : "text-faint",
+                          )}
+                        />
+                        <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                        {item.badge && item.badge > 0 ? (
+                          <span
+                            className={cn(
+                              "inline-flex h-[22px] min-w-[22px] items-center justify-center rounded-full px-1 text-[12px] font-semibold tabnum",
+                              item.active
+                                ? "bg-emerald-400/20 text-emerald-200"
+                                : "bg-ink-800 text-muted",
+                            )}
+                          >
+                            {item.badge}
+                          </span>
+                        ) : null}
+                      </button>
+                      {item.children ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedNav((current) => ({ ...current, [item.key]: !open }))
+                          }
+                          aria-label={open ? `Collapse ${item.label}` : `Expand ${item.label}`}
+                          aria-expanded={open}
+                          className="mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded text-faint hover:bg-ink-800 hover:text-paper"
+                        >
+                          <ChevronDownIcon
+                            size={12}
+                            className={cn("transition-transform", !open && "-rotate-90")}
+                          />
+                        </button>
+                      ) : null}
+                    </div>
+                    {item.children && open ? (
+                      <NavSubmenu links={item.children} onNavigate={push} />
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
           </nav>
 
           <div className="mt-auto border-t border-line px-3 py-2.5">

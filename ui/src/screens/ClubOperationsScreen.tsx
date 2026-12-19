@@ -20,7 +20,6 @@ import {
   PencilButton,
   PositionBadge,
   SavedPill,
-  Segmented,
   SectionLabel,
   dirtyFieldClass,
   type Navigate,
@@ -33,15 +32,6 @@ import { IdentityTab } from "./IdentityTab";
 
 type Tab = "profile" | "identity" | "analytics" | "facilities" | "staff" | "finances";
 type StaffRole = StaffMember["role"];
-
-const TABS: Array<{ value: Tab; label: string }> = [
-  { value: "profile", label: "Profile" },
-  { value: "identity", label: "Identity" },
-  { value: "analytics", label: "Analytics" },
-  { value: "facilities", label: "Facilities" },
-  { value: "staff", label: "Staff" },
-  { value: "finances", label: "Finances" },
-];
 
 const ROLE_FILTERS: Array<{ value: "all" | StaffRole; label: string }> = [
   { value: "all", label: "All roles" },
@@ -106,7 +96,6 @@ export function ClubOperationsScreen({
   editorEnabled,
   initialTab = "profile",
   initialAnalyticsTab,
-  onTabChange,
   onAnalyticsTabChange,
   onNavigate,
   onClubUpdated,
@@ -116,12 +105,11 @@ export function ClubOperationsScreen({
   editorEnabled: boolean;
   initialTab?: Tab;
   initialAnalyticsTab?: "audit" | "contracts";
-  onTabChange?: (tab: Tab) => void;
   onAnalyticsTabChange?: (tab: "audit" | "contracts") => void;
   onNavigate: Navigate;
   onClubUpdated: () => void;
 }) {
-  const [tab, setTab] = useState<Tab>(initialTab);
+  const tab = initialTab;
   const [operations, setOperations] = useState<ClubOperations | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -129,7 +117,6 @@ export function ClubOperationsScreen({
   const [savedNotice, setSavedNotice] = useState(false);
 
   useEffect(() => {
-    setTab(initialTab);
     setLevelsEditorOpen(false);
   }, [initialTab]);
 
@@ -276,15 +263,6 @@ export function ClubOperationsScreen({
         </div>
         <div className="flex items-center gap-2">
           {savedNotice ? <SavedPill /> : null}
-          <Segmented
-            options={TABS}
-            value={tab}
-            onChange={(next) => {
-              setTab(next);
-              setLevelsEditorOpen(false);
-              onTabChange?.(next);
-            }}
-          />
           {editorEnabled && tab === "facilities" ? (
             <PencilButton
               label={levelsEditorOpen ? "Close editor" : "Edit facilities"}

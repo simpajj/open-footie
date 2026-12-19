@@ -103,7 +103,6 @@ export function FixturesScreen({
   userClubId,
   initialScope,
   initialFilter,
-  onScopeChange,
   onFilterChange,
   onNavigate,
 }: {
@@ -113,7 +112,6 @@ export function FixturesScreen({
   userClubId: number;
   initialScope?: Scope;
   initialFilter?: ResultFilter;
-  onScopeChange?: (scope: Scope) => void;
   onFilterChange?: (filter: ResultFilter) => void;
   onNavigate: Navigate;
 }) {
@@ -128,12 +126,12 @@ export function FixturesScreen({
   const [clubCompetition, setClubCompetition] = useState("all");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [scope, setScope] = useState<Scope>(initialScope ?? "club");
+  const scope = initialScope ?? "club";
   const [filter, setFilter] = useState<ResultFilter>(initialFilter ?? "all");
 
   useEffect(() => {
-    setScope(initialScope ?? "club");
-  }, [initialScope]);
+    if (scope === "club") setCupSelection("none");
+  }, [scope]);
 
   useEffect(() => {
     setFilter(initialFilter ?? "all");
@@ -383,20 +381,6 @@ export function FixturesScreen({
           <p className="mt-1 text-[13px] tabnum text-muted">{headerSubtitle}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {!viewingCup ? (
-            <Segmented
-              options={[
-                { value: "club", label: "My club" },
-                { value: "league", label: "League matchdays" },
-              ]}
-              value={scope}
-              onChange={(next) => {
-                setScope(next);
-                if (next === "club") setCupSelection("none");
-                onScopeChange?.(next);
-              }}
-            />
-          ) : null}
           <label className="flex items-center gap-2 text-[13px] text-faint">
             Competition
             {scope === "club" ? (
