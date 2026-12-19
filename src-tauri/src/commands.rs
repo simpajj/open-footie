@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use db::{LiveMatchRecord, LoadedGame};
 use sim_core::{
-    Game, LiveMatchSetup, MatchResult, MatchSession, MatchTeam, NewGameConfig, ScoutingAssignment,
-    TeamSide,
+    Game, LiveMatchSetup, MatchPlayerState, MatchResult, MatchSession, MatchTeam, Mentality,
+    NewGameConfig, PassingStyle, Position, Pressing, ScoutingAssignment, StaffRole, TeamSide,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -485,7 +485,85 @@ pub fn substitute_live(
     Ok(live_view(live))
 }
 
-/// Simulate the remainder in one call and commit the final numbers.
+/// Simulated-assistant decisions used when the manager leaves the rest of a
+/// match to the bench: react to the score and rotate tired or injured starters.
+fn assistant_manager_tick(live: &mut LiveMatchState, assistant_rating: u8) {
+    if live.session.is_finished() {
+        return;
+    }
+    let side = live.setup.user_side;
+    let minute = live.session.minute();
+    let (goals_for, goals_against) = match side {
+        TeamSide::Home => (live.session.score().0, live.session.score().1),
+        TeamSide::Away => (live.session.score().1, live.session.score().0),
+    };
+
+    let current = live.session.tactics(side);
+    let mut next = current;
+    if minute >= 60 {
+        if goals_for < goals_against {
+            next.mentality = Mentality::Attacking;
+            next.pressing = Pressing::High;
+            next.passing = PassingStyle::Direct;
+        } else if goals_for > goals_against && minute >= 75 {
+            next.mentality = Mentality::Defensive;
+            next.pressing = Pressing::Low;
+            next.passing = PassingStyle::Short;
+        } else if goals_for == goals_against && minute >= 80 {
+            next.mentality = Mentality::Attacking;
+            next.pressing = Pressing::High;
+            next.passing = PassingStyle::Direct;
+        }
+    }
+    if next != current {
+        let _ = live.session.apply_tactics(side, next);
+    }
+
+    if minute < 55 || live.session.substitutions_left(side) == 0 {
+        return;
+    }
+    let states = live.session.player_states(side);
+    let stamina_threshold = 64.0 + f32::from(assistant_rating) * 0.3;
+    let mut tired: Vec<&MatchPlayerState> = states
+        .iter()
+        .filter(|player| {
+            player.on_pitch
+                && !player.sent_off
+                && player.position != Position::Goalkeeper
+                && (player.injured || player.stamina <= stamina_threshold)
+        })
+        .collect();
+    tired.sort_by(|first, second| {
+        second.injured.cmp(&first.injured).then_with(|| {
+            first
+                .stamina
+                .partial_cmp(&second.stamina)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+    });
+    let Some(outgoing) = tired.first() else {
+        return;
+    };
+    let slot = outgoing.slot_position;
+    let incoming = states
+        .iter()
+        .filter(|player| {
+            player.on_bench
+                && !player.injured
+                && !player.sent_off
+                && player.position.group() == slot.group()
+        })
+        .max_by_key(|player| if player.position == slot { 2 } else { 1 });
+    if let Some(incoming) = incoming {
+        let _ = live
+            .session
+            .substitute(side, outgoing.player_id, incoming.player_id);
+    }
+}
+
+/// Simulate the remainder in one call and commit the final numbers. The
+/// assistant manager takes over the touchline at half-time and regular
+/// second-half checkpoints, making tactical and substitution decisions.
 #[tauri::command]
 pub fn instant_result_live_match(
     state: State<'_, Mutex<AppState>>,
@@ -493,6 +571,22 @@ pub fn instant_result_live_match(
     let mut state = state
         .lock()
         .map_err(|_| "application state is unavailable".to_string())?;
+    let assistant_rating = {
+        let live = state
+            .live_match
+            .as_ref()
+            .ok_or_else(|| "no live match is in progress".to_string())?;
+        if live.committed {
+            return Ok(live_view(live));
+        }
+        let user_club_id = match live.setup.user_side {
+            TeamSide::Home => live.setup.home_club_id,
+            TeamSide::Away => live.setup.away_club_id,
+        };
+        state
+            .game
+            .staff_rating(user_club_id, StaffRole::AssistantManager)
+    };
     let finished = {
         let live = state
             .live_match
@@ -503,10 +597,26 @@ pub fn instant_result_live_match(
         }
         live.paused = false;
         live.session.resume();
+        // In-match assistant decisions must not replace the club's saved
+        // default tactics at full time.
+        live.persist_tactics = false;
         let max_minute = live.session.max_minute();
-        live.session
-            .advance_to(max_minute)
-            .map_err(|error| error.to_string())?;
+        let mut checkpoints = vec![45u8, 60, 70, 80, 85];
+        if max_minute > 90 {
+            checkpoints.extend([90, 105]);
+        }
+        checkpoints.push(max_minute);
+
+        assistant_manager_tick(live, assistant_rating);
+        for target in checkpoints {
+            if live.session.minute() >= target {
+                continue;
+            }
+            live.session
+                .advance_to(target)
+                .map_err(|error| error.to_string())?;
+            assistant_manager_tick(live, assistant_rating);
+        }
         live.paused = true;
         live.session.is_finished()
     };

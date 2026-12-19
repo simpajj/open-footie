@@ -583,6 +583,7 @@ export default function App() {
         route.kind !== "pre_match" &&
         route.kind !== "new_game" &&
         route.kind !== "title" &&
+        (route.kind !== "inbox" || unread === 0) &&
         !route.kind.startsWith("casino_")
       ) {
         event.preventDefault();
@@ -591,7 +592,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [advancing, back, forward, careerActive, paletteOpen, route.kind, onContinue]);
+  }, [advancing, back, forward, careerActive, paletteOpen, route.kind, onContinue, unread]);
 
   const toggleShortlist = (playerId: number) => {
     setShortlist((current) => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { commands } from "../bindings";
 import { ClubBadge } from "../components/ClubBadge";
@@ -84,6 +84,7 @@ export function PreMatchScreen({
   const [lineup, setLineup] = useState<number[]>([]);
   const [tactics, setTactics] = useState<JitTactics | null>(null);
   const [selectedSwap, setSelectedSwap] = useState<SwapSelection | null>(null);
+  const kickOffRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
     let cancelled = false;
@@ -149,6 +150,23 @@ export function PreMatchScreen({
     }
     return map;
   }, [previewSide]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== "Space" || event.repeat || confirmInstant) return;
+      const target = event.target as HTMLElement | null;
+      const typing =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        target?.isContentEditable === true;
+      if (typing || target?.closest("button, [role='button']")) return;
+      event.preventDefault();
+      kickOffRef.current();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [confirmInstant]);
 
   if (loading && !preview) {
     return (
@@ -265,6 +283,9 @@ export function PreMatchScreen({
     } finally {
       setBusy(false);
     }
+  };
+  kickOffRef.current = () => {
+    void kickOff();
   };
 
   const instantResult = async () => {

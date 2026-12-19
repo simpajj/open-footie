@@ -920,7 +920,9 @@ pub fn league_club_stats(game: &crate::Game, league_id: LeagueId) -> Vec<LeagueC
                 capacity_fill_percent: normalised.capacity_fill_percent(),
                 yellow_cards: normalised.yellow_cards,
                 red_cards: normalised.red_cards,
-                identity_alignment: normalised.identity_alignment(),
+                // Use the same rolling style profile as Club -> Identity so the
+                // league table and identity screen never disagree.
+                identity_alignment: f64::from(game.club_style_profile(club.id).alignment_score),
             }
         })
         .collect();
@@ -1123,6 +1125,27 @@ mod tests {
         assert_eq!(line.yellow_cards, 1);
         assert_eq!(line.red_cards, 0);
         assert!((line.average_rating() - 7.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn league_identity_column_matches_the_club_style_profile() {
+        let mut game = crate::Game::new(crate::NewGameConfig::default()).expect("game");
+        for _ in 0..20 {
+            let report = game.advance_day().expect("advance");
+            if report.stop == Some(crate::StopReason::UserMatch) {
+                break;
+            }
+        }
+        let rows = league_club_stats(&game, game.user_league_id());
+        let user_row = rows
+            .iter()
+            .find(|row| row.club_id == game.user_club_id)
+            .expect("user club row");
+        let profile = game.club_style_profile(game.user_club_id);
+        assert_eq!(
+            user_row.identity_alignment,
+            f64::from(profile.alignment_score)
+        );
     }
 
     #[test]

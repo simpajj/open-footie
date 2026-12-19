@@ -58,7 +58,11 @@ export const commands = {
 	 * automatically when the manager opens the substitution picker.
 	 */
 	substituteLive: (request: LiveSubstitutionRequest, options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize>("substitute_live", { request }, options),
-	/** Simulate the remainder in one call and commit the final numbers. */
+	/**
+	 * Simulate the remainder in one call and commit the final numbers. The
+	 * assistant manager takes over the touchline at half-time and regular
+	 * second-half checkpoints, making tactical and substitution decisions.
+	 */
 	instantResultLiveMatch: (options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize>("instant_result_live_match", undefined, options),
 	/** Read a finished live snapshot persisted in SQLite. */
 	getLiveMatchReport: (fixtureId: number, options?: InvokeOptions) => __TAURI_INVOKE<LiveMatchView_Serialize | null>("get_live_match_report", { fixtureId }, options),

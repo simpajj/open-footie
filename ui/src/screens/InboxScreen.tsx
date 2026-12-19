@@ -98,6 +98,15 @@ const KIND_TONE: Record<InboxItem["kind"], "neutral" | "emerald" | "amber" | "re
   board_chapter_offer: "amber",
 };
 
+function isTypingTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    (target instanceof HTMLElement && target.isContentEditable)
+  );
+}
+
 function categoryOf(kind: InboxItem["kind"]): Category {
   switch (kind) {
     case "board_update":
@@ -321,7 +330,10 @@ export function InboxScreen({
       return;
     }
     if (!visible.some((item) => item.id === selectedId)) {
-      const first = visible[0];
+      // The list is newest-first. Open the earliest unread story (the bottom
+      // unread row) so a backlog is read from the start instead of the latest.
+      const firstUnread = [...visible].reverse().find((item) => !item.read);
+      const first = firstUnread ?? visible[0];
       setSelectedId(first?.id ?? null);
       // Opening the inbox on a fresh story counts as reading it. The unread
       // filter is excluded so marking one cannot cascade through the list.
@@ -376,6 +388,31 @@ export function InboxScreen({
     setSelectedId(item.id);
     if (!item.read) onMarkRead(item.id);
   };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== "Space" || event.repeat) return;
+      if (isTypingTarget(event.target)) return;
+      const unread = visible.filter((item) => !item.read);
+      if (unread.length === 0) return;
+      event.preventDefault();
+      if (unreadOnly) {
+        // In the unread-only list, reading the current story removes it and the
+        // list effect promotes the next oldest unread story automatically.
+        if (selected && !selected.read) select(selected);
+        return;
+      }
+      const currentIndex = visible.findIndex((item) => item.id === selectedId);
+      // Newest-first list: move to the nearest unread story above the current
+      // one, wrapping back to the oldest unread story at the top.
+      const newer =
+        currentIndex > 0 ? visible.slice(0, currentIndex).filter((item) => !item.read) : [];
+      const next = newer.length > 0 ? newer[newer.length - 1] : unread[unread.length - 1];
+      if (next) select(next);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onMarkRead, selected, selectedId, unreadOnly, visible]);
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">

@@ -407,6 +407,11 @@ export function LiveMatchScreen({
     }
   }, [live, run, selectedOff]);
 
+  const continueCareer = useCallback(() => {
+    onFinished();
+    onNavigate({ kind: "fixtures" });
+  }, [onFinished, onNavigate]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.code !== "Space" || event.repeat) return;
@@ -418,11 +423,15 @@ export function LiveMatchScreen({
         target?.isContentEditable === true;
       if (typing) return;
       event.preventDefault();
+      if (live?.finished || live?.committed) {
+        continueCareer();
+        return;
+      }
       togglePause();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [togglePause]);
+  }, [continueCareer, live?.committed, live?.finished, togglePause]);
 
   const feed = useMemo(
     () => visibleEvents(live?.events ?? [], mode).slice(0, 260),
@@ -637,13 +646,11 @@ export function LiveMatchScreen({
             </button>
             <button
               type="button"
-              onClick={() => {
-                onFinished();
-                onNavigate({ kind: "fixtures" });
-              }}
+              onClick={continueCareer}
               className="h-7 border border-mint/50 bg-mint/15 px-3 text-[12px] font-semibold tracking-[0.1em] text-mint hover:bg-mint/25"
             >
               CONTINUE CAREER
+              <span className="ml-1.5 text-[10px] font-medium tracking-[0.08em] opacity-70">SPACE</span>
             </button>
           </div>
         </div>

@@ -540,6 +540,13 @@ pub fn ticket_price(club: &Club, policy: TicketPricingPolicy) -> i64 {
 /// the historic capacity/reputation gate baseline.
 const FANBASE_BASE_SCALE: f64 = 1.0;
 
+/// Natural crowds are pulled this far toward a healthy capacity target before
+/// ticket pricing and matchday jitter are applied. This keeps lower-reputation
+/// stadiums from looking half-empty without flattening pricing differences or
+/// pushing big clubs straight into the capacity cap.
+const ATTENDANCE_TARGET_FILL: f64 = 0.90;
+const ATTENDANCE_TARGET_PULL: f64 = 0.75;
+
 /// Small top-flight draw bias baked into the supporter base; the attendance
 /// reference reputation compensates for it so neutral crowds stay calibrated.
 pub fn tier_fanbase_bias(tier: u8) -> f64 {
@@ -700,7 +707,11 @@ pub fn match_attendance_for_fixture(
     let hash = (u64::from(fixture_id)).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56;
     let jitter_pp = (hash % 9) as f64 - 4.0;
     let jitter_attendance = capacity_f * jitter_pp / 100.0;
-    let raw = base_crowd * form_factor * stakes_factor + policy_attendance + jitter_attendance;
+    let base_with_form = base_crowd * form_factor * stakes_factor;
+    let target_crowd = capacity_f * ATTENDANCE_TARGET_FILL;
+    let calibrated_crowd =
+        base_with_form + (target_crowd - base_with_form).max(0.0) * ATTENDANCE_TARGET_PULL;
+    let raw = calibrated_crowd + policy_attendance + jitter_attendance;
     let attendance = raw.round().max(0.0) as u32;
     attendance.min(capacity)
 }
@@ -729,9 +740,15 @@ pub fn gate_income_for_fixture(
     fixture_id: u32,
     policy: TicketPricingPolicy,
 ) -> (u32, i64) {
-    let attendance = attendance_for_fixture(home, away, fixture_id, policy);
-    let price = ticket_price(home, policy);
-    (attendance, i64::from(attendance).saturating_mul(price))
+    match_gate_income_for_fixture(
+        home,
+        away,
+        fixture_id,
+        AttendanceContext {
+            policy,
+            ..AttendanceContext::default()
+        },
+    )
 }
 
 /// The pre-fanbase capacity/reputation attendance formula used as the league
@@ -944,7 +961,10 @@ pub fn expected_ticket_projection(
 ) -> (u32, i64, i64) {
     let tier = infer_tier_for_attendance(club);
     let capacity = f64::from(club.stadium.capacity);
-    let expected_attendance = (f64::from(effective_fanbase_size(club, tier))
+    let fanbase = f64::from(effective_fanbase_size(club, tier));
+    let target_crowd = capacity * ATTENDANCE_TARGET_FILL;
+    let calibrated_crowd = fanbase + (target_crowd - fanbase).max(0.0) * ATTENDANCE_TARGET_PULL;
+    let expected_attendance = (calibrated_crowd
         + capacity * f64::from(policy.fill_delta() + crate::charter::attendance_fill_bonus(club))
             / 100.0)
         .round()
@@ -1632,11 +1652,51 @@ mod tests {
             attendance,
             attendance_for_fixture(&home, &away, 7, TicketPricingPolicy::Standard)
         );
-        assert_eq!(
-            gate,
-            i64::from(attendance) * ticket_price(&home, TicketPricingPolicy::Standard)
+        let (_, normalised_gate) = match_gate_income_for_fixture(
+            &home,
+            &away,
+            7,
+            AttendanceContext {
+                policy: TicketPricingPolicy::Standard,
+                ..AttendanceContext::default()
+            },
+        );
+        assert_eq!(gate, normalised_gate);
+    }
+    #[test]
+    fn neutral_attendances_fill_most_of_the_stadium() {
+        let world = generate_world(&WorldGenConfig::default());
+        let mut fill_total = 0.0;
+        let mut counted = 0;
+        for home in &world.clubs {
+            let Some(away) = world
+                .clubs
+                .iter()
+                .filter(|club| club.league_id == home.league_id && club.id != home.id)
+                .min_by_key(|club| club.id)
+            else {
+                continue;
+            };
+            let attendance = attendance_for_fixture(home, away, 7, TicketPricingPolicy::Standard);
+            let fill = f64::from(attendance) / f64::from(home.stadium.capacity);
+            assert!(
+                fill >= 0.70,
+                "{} only filled {:.1}%",
+                home.name,
+                fill * 100.0
+            );
+            fill_total += fill;
+            counted += 1;
+        }
+        assert!(counted > 0);
+        let average_fill = fill_total / f64::from(counted);
+        assert!(
+            average_fill >= 0.80,
+            "average neutral fill was only {:.1}%",
+            average_fill * 100.0
         );
     }
+
     #[test]
     fn generated_and_legacy_clubs_receive_fanbase_fields() {
         let world = generate_world(&WorldGenConfig::default());
