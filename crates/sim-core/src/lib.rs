@@ -61,7 +61,9 @@ pub use analytics::{
     UnitAttributeExpectation, UnitReadiness, WageEfficiencyPlayer, WageEfficiencySummary,
 };
 pub use attributes::{
-    AttributeDeltas, Attributes, HiddenAttributes, PlayerArchetype, Position, PositionGroup,
+    implied_ca_from_attributes, scale_attributes, scale_attributes_to_ca, AttributeDeltas,
+    Attributes, HiddenAttributes, PlayerArchetype, Position, PositionGroup,
+    CA_ATTRIBUTE_DRIFT_THRESHOLD,
 };
 pub use board_chapter::{
     board_chapter_preview, BoardChapter, BoardChapterKind, BoardChapterPreview, BoardChapterRecord,

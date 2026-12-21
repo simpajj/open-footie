@@ -150,6 +150,25 @@ pub struct BulkEditorResultView {
     pub affected: u32,
 }
 
+/// Result of the explicit "Sync Attributes to CA" bulk action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClubAttributeSyncView {
+    pub club_id: u32,
+    pub affected: u32,
+}
+
+/// Pure preview request for the player editor's auto-scale toggle.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ScaledAttributesRequest {
+    /// Stable position code, e.g. `ST`, `DC`, `AML`.
+    pub position: String,
+    pub attributes: AttributeView,
+    /// Target current ability on the 1–200 editor scale.
+    pub target_ability: u8,
+}
+
 fn locked_error() -> String {
     "the in-game editor is locked for this save".to_string()
 }
@@ -459,6 +478,44 @@ pub fn bulk_edit_squad(
         .lock()
         .map_err(|_| "application state is unavailable".to_string())?;
     apply_bulk_editor_action(&mut state, request)
+}
+
+/// Rescale a club's roster so visible attributes match stored current ability.
+/// The write is gated by the same Ironman lock as every other editor command.
+pub fn apply_sync_club_attributes(
+    state: &mut AppState,
+    club_id: u32,
+) -> Result<ClubAttributeSyncView, String> {
+    let mut affected = 0u32;
+    apply_editor_change(state, |game| {
+        affected = game.sync_club_attributes_to_ca(club_id)?;
+        Ok(())
+    })?;
+    Ok(ClubAttributeSyncView { club_id, affected })
+}
+
+#[tauri::command]
+pub fn editor_sync_club_attributes_to_ca(
+    state: State<'_, Mutex<AppState>>,
+    club_id: u32,
+) -> Result<ClubAttributeSyncView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    apply_sync_club_attributes(&mut state, club_id)
+}
+
+/// Preview the 1–20 attributes the editor would produce for a target ability.
+/// Pure: no save is touched, so the player editor can call it as the manager
+/// types without persisting anything.
+#[tauri::command]
+pub fn preview_scaled_attributes(
+    request: ScaledAttributesRequest,
+) -> Result<AttributeView, String> {
+    let position = parse_position(&request.position)?;
+    let mut attributes: sim_core::Attributes = request.attributes.into();
+    sim_core::scale_attributes(position, &mut attributes, request.target_ability);
+    Ok(attributes.into())
 }
 
 #[tauri::command]

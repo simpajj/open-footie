@@ -240,6 +240,13 @@ export const commands = {
 	updateFacilityLevels: (request: FacilityEditorRequest, options?: InvokeOptions) => __TAURI_INVOKE<ClubOperationsView_Serialize>("update_facility_levels", { request }, options),
 	updateStaff: (request: StaffEditorRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ClubOperationsView_Serialize>("update_staff", { request }, options),
 	bulkEditSquad: (request: BulkEditorRequest, options?: InvokeOptions) => __TAURI_INVOKE<BulkEditorResultView>("bulk_edit_squad", { request }, options),
+	editorSyncClubAttributesToCa: (clubId: number, options?: InvokeOptions) => __TAURI_INVOKE<ClubAttributeSyncView>("editor_sync_club_attributes_to_ca", { clubId }, options),
+	/**
+	 * Preview the 1–20 attributes the editor would produce for a target ability.
+	 * Pure: no save is touched, so the player editor can call it as the manager
+	 * types without persisting anything.
+	 */
+	previewScaledAttributes: (request: ScaledAttributesRequest, options?: InvokeOptions) => __TAURI_INVOKE<AttributeView>("preview_scaled_attributes", { request }, options),
 	/**
 	 * Export a world (or the latest career save) from `db_path` to a five-file
 	 * JSON pack directory.
@@ -1402,6 +1409,12 @@ export type ClubAppearanceRecordView_Serialize = {
 	playerId: number | null,
 	playerName: string,
 	apps: number,
+};
+
+/**  Result of the explicit "Sync Attributes to CA" bulk action. */
+export type ClubAttributeSyncView = {
+	clubId: number,
+	affected: number,
 };
 
 export type ClubCharterView = {
@@ -4912,6 +4925,15 @@ export type SaveSummaryView = {
 	autoSave: boolean,
 	editorEnabled: boolean,
 	updatedAt: string,
+};
+
+/**  Pure preview request for the player editor's auto-scale toggle. */
+export type ScaledAttributesRequest = {
+	/**  Stable position code, e.g. `ST`, `DC`, `AML`. */
+	position: string,
+	attributes: AttributeView,
+	/**  Target current ability on the 1–200 editor scale. */
+	targetAbility: number,
 };
 
 export type ScoutAssignmentView = {

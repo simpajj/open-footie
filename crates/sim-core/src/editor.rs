@@ -323,6 +323,33 @@ impl Game {
         Ok(affected)
     }
 
+    /// Rescale every player at `club_id` so their visible attributes describe
+    /// their stored current ability again. This is the manual form of the
+    /// save-load drift repair, exposed to the in-game editor so a manager can
+    /// clean up a roster after hand-editing ability values. Returns the number
+    /// of players whose attributes actually moved.
+    pub fn sync_club_attributes_to_ca(&mut self, club_id: ClubId) -> Result<u32, CareerError> {
+        self.require_editor()?;
+        if self.world.club(club_id).is_none() {
+            return Err(CareerError::UnknownClub { club_id });
+        }
+        let mut changed = 0u32;
+        for player in self
+            .world
+            .players
+            .iter_mut()
+            .filter(|player| player.club_id == Some(club_id))
+        {
+            let target = player.hidden.current_ability;
+            if crate::implied_ca_from_attributes(player) == target {
+                continue;
+            }
+            crate::scale_attributes_to_ca(player, target);
+            changed = changed.saturating_add(1);
+        }
+        Ok(changed)
+    }
+
     /// Remove an injury record. Idempotent: a fit player stays fit.
     pub fn heal_player_injury(&mut self, player_id: PlayerId) -> Result<bool, CareerError> {
         self.require_editor()?;
@@ -884,6 +911,71 @@ mod tests {
             })
             .expect_err("locked transfer must fail");
         assert!(error.to_string().contains("locked"));
+    }
+
+    #[test]
+    fn syncing_club_attributes_respects_the_ironman_lock() {
+        let mut game = Game::new(NewGameConfig {
+            editor_enabled: false,
+            ..NewGameConfig::default()
+        })
+        .expect("locked game");
+        let club_id = game.user_club_id;
+        let error = game
+            .sync_club_attributes_to_ca(club_id)
+            .expect_err("locked sync must fail");
+        assert!(error.to_string().contains("locked"));
+    }
+
+    #[test]
+    fn syncing_club_attributes_rebuilds_drifted_players() {
+        let mut game = game();
+        let club_id = game.user_club_id;
+        let player_id = game
+            .world
+            .players_of_club(club_id)
+            .find(|player| player.position == Position::Striker)
+            .expect("a striker")
+            .id;
+        {
+            let player = game
+                .world
+                .players
+                .iter_mut()
+                .find(|player| player.id == player_id)
+                .expect("player");
+            player.attributes = Attributes {
+                finishing: 13,
+                passing: 13,
+                dribbling: 13,
+                tackling: 13,
+                marking: 13,
+                crossing: 13,
+                goalkeeping: 4,
+                decisions: 13,
+                vision: 13,
+                composure: 13,
+                work_rate: 13,
+                leadership: 13,
+                pace: 13,
+                stamina: 13,
+                strength: 13,
+            };
+            player.hidden.current_ability = 190;
+            player.hidden.potential = 190;
+        }
+
+        let affected = game
+            .sync_club_attributes_to_ca(club_id)
+            .expect("sync is allowed");
+        assert_eq!(affected, 1);
+        let player = game.world.player(player_id).expect("player");
+        assert_eq!(crate::implied_ca_from_attributes(player), 190);
+        assert_eq!(player.attributes.goalkeeping, 4);
+        assert!((17..=20).contains(&player.attributes.finishing));
+        // A second sync is a no-op; the club is already consistent.
+        assert_eq!(game.sync_club_attributes_to_ca(club_id).expect("sync"), 0);
+        game.validate().expect("valid after sync");
     }
 
     #[test]

@@ -1221,9 +1221,24 @@ impl Database {
         // Saves written before Phase 9 carry no staff, facilities, or academy.
         // Seeding is deterministic and idempotent, so the same career loads with
         // sensible club-building defaults instead of an empty backroom.
-        game.ensure_support_data();
+        let backfilled_players = game.ensure_support_data();
         game.validate()
             .map_err(|error| DbError::CorruptSave(error.to_string()))?;
+        if backfilled_players > 0 {
+            // Persist the repaired attributes immediately so a hand-edited
+            // player cannot come back broken if the session ends without a
+            // manual save. The metadata columns are unchanged on purpose: this
+            // is a repair, not a new save point.
+            eprintln!(
+                "repaired {backfilled_players} player record(s) whose attributes had drifted from current ability in save {save_id}"
+            );
+            let repaired = serde_json::to_string(&game)
+                .map_err(|error| DbError::CorruptSave(error.to_string()))?;
+            self.connection().execute(
+                "UPDATE game_saves SET state_json = ?1 WHERE id = ?2",
+                params![repaired, save_id],
+            )?;
+        }
         // Keep the queryable identity and history tables in sync after
         // upgrading a legacy payload with deterministic defaults.
         self.sync_game_identity_rows(save_id, &game)?;
@@ -1404,6 +1419,52 @@ mod tests {
         assert_eq!(loaded.game, game);
         assert_eq!(loaded.summary, saved);
         loaded.game.validate().expect("loaded game valid");
+    }
+
+    #[test]
+    fn loading_a_save_repairs_and_persists_hand_edited_ability_drift() {
+        let mut game = fresh_game();
+        let club_id = game.user_club_id;
+        let player_id = game
+            .world
+            .senior_players_of_club(club_id)
+            .find(|player| player.position == sim_core::Position::Striker)
+            .expect("a striker")
+            .id;
+        {
+            let player = game
+                .world
+                .players
+                .iter_mut()
+                .find(|player| player.id == player_id)
+                .expect("player");
+            player.attributes = sim_core::Attributes::from_values([13; 15]);
+            player.attributes.goalkeeping = 4;
+            player.hidden.current_ability = 190;
+            player.hidden.potential = 190;
+        }
+        let mut database = Database::open_in_memory().expect("database");
+        let saved = database.save_game("Drift", &game).expect("save");
+
+        let loaded = database.load_game(saved.id).expect("load");
+        let repaired = loaded.game.world.player(player_id).expect("player");
+        assert_eq!(sim_core::implied_ca_from_attributes(repaired), 190);
+        assert_eq!(repaired.attributes.goalkeeping, 4);
+        assert!((17..=20).contains(&repaired.attributes.finishing));
+
+        // The repair is written back during load, so the stored payload is
+        // already consistent even if the session ends without another save.
+        let state_json: String = database
+            .connection()
+            .query_row(
+                "SELECT state_json FROM game_saves WHERE id = ?1",
+                [saved.id],
+                |row| row.get(0),
+            )
+            .expect("stored payload");
+        let stored: Game = serde_json::from_str(&state_json).expect("payload parses");
+        let stored_player = stored.world.player(player_id).expect("stored player");
+        assert_eq!(sim_core::implied_ca_from_attributes(stored_player), 190);
     }
 
     #[test]

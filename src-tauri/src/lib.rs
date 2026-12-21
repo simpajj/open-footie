@@ -155,6 +155,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             editor::update_facility_levels,
             editor::update_staff,
             editor::bulk_edit_squad,
+            editor::editor_sync_club_attributes_to_ca,
+            editor::preview_scaled_attributes,
             commands::export_world_pack,
             commands::import_world_pack,
             world_pack_commands::inspect_world_pack,

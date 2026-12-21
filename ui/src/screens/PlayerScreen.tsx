@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { commands } from "../bindings";
 import type {
@@ -374,6 +374,9 @@ export function PlayerScreen({
   const [message, setMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [worldOptions, setWorldOptions] = useState<WorldOptions | null>(null);
+  const [autoScaleCa, setAutoScaleCa] = useState(true);
+  // Guards live CA previews: only the newest scale request may touch the form.
+  const autoScaleRequest = useRef(0);
 
   const refreshProfile = async () => {
     const next = await commands.getPlayer(playerId);
@@ -539,6 +542,42 @@ export function PlayerScreen({
     if (baseline) setEditor(baseline);
     setSaveError(null);
     setEditorOpen(false);
+  };
+
+  // With auto-scale on, typing a new current ability immediately previews the
+  // 1–20 attributes the sim will use. The backend owns the positional scaling
+  // rule, so the preview and a later save-load repair cannot disagree.
+  const changeCurrentAbility = (value: string) => {
+    const nextAbility = Number(value);
+    const target = Math.min(200, Math.max(1, Math.trunc(nextAbility) || 1));
+    setEditor((current) =>
+      current
+        ? {
+            ...current,
+            currentAbility: nextAbility,
+            // Mirror the sim helper: potential can never sit below CA, so a
+            // manager raising ability does not hit a validation dead end.
+            potential: autoScaleCa
+              ? Math.max(current.potential, target)
+              : current.potential,
+          }
+        : current,
+    );
+    if (!autoScaleCa || !editor || value.trim() === "") return;
+    const request = ++autoScaleRequest.current;
+    void commands
+      .previewScaledAttributes({
+        position: editor.position,
+        attributes: editor.attributes,
+        targetAbility: target,
+      })
+      .then((attributes) => {
+        if (autoScaleRequest.current !== request) return;
+        setEditor((current) => (current ? { ...current, attributes } : current));
+      })
+      .catch((cause: unknown) => {
+        setSaveError(cause instanceof Error ? cause.message : String(cause));
+      });
   };
 
   const saveEditor = async (closeAfter = false) => {
@@ -1634,11 +1673,13 @@ export function PlayerScreen({
               Position
               <select
                 value={editor.position}
-                onChange={(event) =>
+                onChange={(event) => {
+                  // Role weights changed; drop any in-flight CA preview.
+                  autoScaleRequest.current += 1;
                   setEditor((current) =>
                     current ? { ...current, position: event.target.value } : current,
-                  )
-                }
+                  );
+                }}
                 className={cn(
                   "h-7 rounded border px-1 text-[13px] text-paper outline-none focus:border-amber-400/40",
                   dirtyFieldClass(Boolean(editor && baseline && editor.position !== baseline.position)),
@@ -1836,7 +1877,9 @@ export function PlayerScreen({
                       max={20}
                       width="w-10"
                       dirty={Boolean(baseline && editor.attributes[key] !== baseline.attributes[key])}
-                      onChange={(value) =>
+                      onChange={(value) => {
+                        // A manual edit wins over any in-flight CA preview.
+                        autoScaleRequest.current += 1;
                         setEditor((current) =>
                           current
                             ? {
@@ -1847,8 +1890,8 @@ export function PlayerScreen({
                                 },
                               }
                             : current,
-                        )
-                      }
+                        );
+                      }}
                       onCommit={() => void saveEditor()}
                     />
                   ))}
@@ -1858,7 +1901,30 @@ export function PlayerScreen({
           </div>
 
           <div className="rounded border border-amber-400/25 bg-amber-400/[0.04] px-2 py-1.5">
-            <p className="mb-1.5 text-[13px] font-medium text-amber-300">Hidden attributes</p>
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[13px] font-medium text-amber-300">Hidden attributes</p>
+              <label
+                className="flex cursor-pointer items-center gap-1.5 text-[12px] text-amber-200/80"
+                title="Rescale the 1–20 attributes whenever current ability changes. Individual attribute edits stay editable afterwards."
+              >
+                <input
+                  type="checkbox"
+                  checked={autoScaleCa}
+                  onChange={(event) => {
+                    autoScaleRequest.current += 1;
+                    setAutoScaleCa(event.target.checked);
+                  }}
+                  className="h-3.5 w-3.5 accent-amber-400"
+                />
+                Auto-scale attributes with CA
+              </label>
+            </div>
+            {autoScaleCa ? (
+              <p className="mb-1.5 text-[12px] text-faint">
+                Editing current ability rescales the role-relevant attributes to match, then
+                stays editable.
+              </p>
+            ) : null}
             <div className="grid gap-x-4 gap-y-1 sm:grid-cols-2 lg:grid-cols-4">
               <NumberField
                 label="Current ability"
@@ -1866,11 +1932,7 @@ export function PlayerScreen({
                 min={1}
                 max={200}
                 dirty={Boolean(baseline && editor.currentAbility !== baseline.currentAbility)}
-                onChange={(value) =>
-                  setEditor((current) =>
-                    current ? { ...current, currentAbility: Number(value) } : current,
-                  )
-                }
+                onChange={changeCurrentAbility}
                 onCommit={() => void saveEditor()}
               />
               <NumberField

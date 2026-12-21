@@ -5,7 +5,7 @@ use db::Database;
 use openfootie_lib::career_dto::AttributeView;
 use openfootie_lib::editor::{
     self, BulkEditorActionView, BulkEditorRequest, BulkEditorScopeView, ClubEditorRequest,
-    ForceTransferRequest, PlayerEditorRequest,
+    ForceTransferRequest, PlayerEditorRequest, ScaledAttributesRequest,
 };
 use openfootie_lib::operations_dto::FacilityEditorRequest;
 use openfootie_lib::state::AppState;
@@ -119,6 +119,78 @@ fn ironman_lock_rejects_editor_commands_without_writing() {
     .expect_err("ironman bulk edit must fail");
     assert!(error.contains("locked"));
     assert!(state.database.list_saves().expect("saves").is_empty());
+}
+
+#[test]
+fn sync_attributes_to_ca_is_gated_and_repairs_edited_rosters() {
+    let mut locked = fresh_state(false);
+    let club_id = locked.game.user_club_id;
+    let error = editor::apply_sync_club_attributes(&mut locked, club_id)
+        .expect_err("ironman sync must fail");
+    assert!(error.contains("locked"), "unexpected error: {error}");
+    assert!(locked.database.list_saves().expect("saves").is_empty());
+
+    let mut state = fresh_state(true);
+    let club_id = state.game.user_club_id;
+    let player_id = state
+        .game
+        .world
+        .senior_players_of_club(club_id)
+        .find(|player| player.position == sim_core::Position::Striker)
+        .expect("a striker")
+        .id;
+    {
+        let player = state
+            .game
+            .world
+            .players
+            .iter_mut()
+            .find(|player| player.id == player_id)
+            .expect("player");
+        player.attributes = sim_core::Attributes::from_values([13; 15]);
+        player.attributes.goalkeeping = 4;
+        player.hidden.current_ability = 190;
+        player.hidden.potential = 190;
+    }
+
+    let result = editor::apply_sync_club_attributes(&mut state, club_id).expect("sync");
+    assert_eq!(result.club_id, club_id);
+    assert_eq!(result.affected, 1);
+    let player = state.game.world.player(player_id).expect("player");
+    assert_eq!(sim_core::implied_ca_from_attributes(player), 190);
+    assert_eq!(player.attributes.goalkeeping, 4);
+    assert!((17..=20).contains(&player.attributes.finishing));
+    assert_eq!(
+        editor::apply_sync_club_attributes(&mut state, club_id)
+            .expect("sync")
+            .affected,
+        0
+    );
+    assert_eq!(state.database.list_saves().expect("saves").len(), 1);
+}
+
+#[test]
+fn preview_scaled_attributes_uses_the_same_positional_rule() {
+    let mut attributes = AttributeView::from(sim_core::Attributes::from_values([13; 15]));
+    attributes.goalkeeping = 4;
+    let scaled = editor::preview_scaled_attributes(ScaledAttributesRequest {
+        position: "ST".to_string(),
+        attributes,
+        target_ability: 190,
+    })
+    .expect("preview");
+    let scaled = sim_core::Attributes::from(scaled);
+    assert_eq!(scaled.position_ability(sim_core::Position::Striker), 190);
+    assert_eq!(scaled.goalkeeping, 4);
+    assert!((17..=20).contains(&scaled.finishing));
+
+    let error = editor::preview_scaled_attributes(ScaledAttributesRequest {
+        position: "XX".to_string(),
+        attributes,
+        target_ability: 120,
+    })
+    .expect_err("unknown position");
+    assert!(error.contains("unknown position"));
 }
 
 #[test]

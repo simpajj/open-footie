@@ -513,6 +513,29 @@ export function SquadScreen({
     }
   };
 
+  /// Rescale the whole club roster so visible attributes describe stored CA
+  /// again. This is the manual equivalent of the save-load drift repair.
+  const syncClubAttributes = async (clubId: number) => {
+    if (bulkBusy) return;
+    setBulkBusy("sync_attributes");
+    setBulkError(null);
+    setBulkToast(null);
+    try {
+      const result = await commands.editorSyncClubAttributesToCa(clubId);
+      await onSquadChanged();
+      if (academy !== null) await refreshAcademy();
+      setBulkToast(
+        result.affected > 0
+          ? `Sync attributes to CA · ${result.affected} player${result.affected === 1 ? "" : "s"} rescaled`
+          : "Sync attributes to CA · roster already consistent",
+      );
+    } catch (cause) {
+      setBulkError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBulkBusy(null);
+    }
+  };
+
   const promote = async (playerId: number) => {
     setAcademyBusy(`promote-${playerId}`);
     try {
@@ -802,6 +825,17 @@ export function SquadScreen({
               >
                 {bulkBusy === "heal_injuries" ? "Healing…" : "Heal Injuries"}
               </button>
+              {view === "first" ? (
+                <button
+                  type="button"
+                  disabled={bulkBusy !== null}
+                  title="Rescale every player's 1–20 attributes to match their current ability"
+                  onClick={() => void syncClubAttributes(squad.clubId)}
+                  className="h-6 rounded border border-amber-400/35 bg-amber-400/10 px-1.5 text-[12px] font-medium text-amber-300 hover:bg-amber-400/18 disabled:opacity-40"
+                >
+                  {bulkBusy === "sync_attributes" ? "Syncing…" : "Sync Attributes to CA"}
+                </button>
+              ) : null}
             </div>
           ) : null}
           <span className="text-[13px] text-faint">

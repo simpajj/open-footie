@@ -105,14 +105,9 @@ impl Attributes {
         (low_attributes, high_attributes)
     }
 
-    /// Weighted 1–200 ability estimate for a position.
-    ///
-    /// This is not the only way to judge a player (form and morale matter), but it
-    /// gives the editor and the generator one consistent number. Key attributes
-    /// carry more weight; irrelevant attributes are ignored.
-    pub fn position_ability(&self, position: Position) -> u8 {
-        let weights = position.weights();
-        let values = [
+    /// All fifteen values in [`Attributes::entries`] order.
+    pub fn values(&self) -> [u8; 15] {
+        [
             self.finishing,
             self.passing,
             self.dribbling,
@@ -128,12 +123,47 @@ impl Attributes {
             self.pace,
             self.stamina,
             self.strength,
-        ];
+        ]
+    }
+
+    /// Rebuild a set of attributes from [`Attributes::entries`] order.
+    pub fn from_values(values: [u8; 15]) -> Self {
+        Self {
+            finishing: values[0],
+            passing: values[1],
+            dribbling: values[2],
+            tackling: values[3],
+            marking: values[4],
+            crossing: values[5],
+            goalkeeping: values[6],
+            decisions: values[7],
+            vision: values[8],
+            composure: values[9],
+            work_rate: values[10],
+            leadership: values[11],
+            pace: values[12],
+            stamina: values[13],
+            strength: values[14],
+        }
+    }
+
+    /// Weighted 1–200 ability estimate for a position.
+    ///
+    /// This is not the only way to judge a player (form and morale matter), but it
+    /// gives the editor and the generator one consistent number. Key attributes
+    /// carry more weight; irrelevant attributes are ignored.
+    pub fn position_ability(&self, position: Position) -> u8 {
+        Self::ability_from_values(&self.values(), position)
+    }
+
+    /// Weighted 1–200 ability for raw values in [`Attributes::entries`] order.
+    pub fn ability_from_values(values: &[u8; 15], position: Position) -> u8 {
+        let weights = position.weights();
 
         let mut total = 0u32;
         let mut weight_sum = 0u32;
-        for (value, weight) in values.into_iter().zip(weights) {
-            total += u32::from(value) * weight;
+        for (value, weight) in values.iter().zip(weights) {
+            total += u32::from(*value) * weight;
             weight_sum += weight;
         }
 
@@ -141,6 +171,96 @@ impl Attributes {
         let ability = (total * 10 + weight_sum / 2) / weight_sum;
         ability.clamp(1, u32::from(MAX_ABILITY)) as u8
     }
+}
+
+/// Drift between stored current ability and the ability implied by the visible
+/// attributes that is treated as a broken player record rather than noise.
+///
+/// World generation, growth, and decline all keep the two numbers in lockstep,
+/// so a fresh world sits at zero drift. Only hand-edited records cross this
+/// line; 25 CA is wide enough that ordinary rounding and trait bumps never
+/// trigger a repair.
+pub const CA_ATTRIBUTE_DRIFT_THRESHOLD: u8 = 25;
+
+/// Role-weighted CA implied by a player's current 1–20 attributes.
+///
+/// Goalkeepers are scored on the keeper weights and outfielders on their
+/// DEF/MID/ATT weights, exactly like [`Attributes::position_ability`].
+pub fn implied_ca_from_attributes(player: &crate::Player) -> u8 {
+    player.attributes.position_ability(player.position)
+}
+
+/// Scale a player's 1–20 attributes so the role-weighted estimate matches
+/// `target_ca`, then return the ability actually achieved.
+///
+/// Only role-relevant attributes move. Zero-weight attributes — goalkeeping on
+/// an outfielder, finishing/tackling/marking/crossing on a keeper — are left
+/// exactly as they were, which keeps the positional silhouette intact instead
+/// of turning a striker into a shot-stopper. Every value is clamped to
+/// `1..=20`, and `potential` is raised to at least `target_ca`.
+pub fn scale_attributes_to_ca(player: &mut crate::Player, target_ca: u8) -> u8 {
+    let target = target_ca.clamp(1, MAX_ABILITY);
+    let achieved = scale_attributes(player.position, &mut player.attributes, target);
+    player.hidden.current_ability = achieved;
+    player.hidden.potential = player.hidden.potential.max(target).max(achieved);
+    achieved
+}
+
+/// Attribute-level form of [`scale_attributes_to_ca`], shared by the editor
+/// preview so the UI and the backfill use one rule.
+pub fn scale_attributes(position: Position, attributes: &mut Attributes, target_ca: u8) -> u8 {
+    let target = target_ca.clamp(1, MAX_ABILITY);
+    let weights = position.weights();
+    let mut values = attributes.values();
+    for value in &mut values {
+        *value = (*value).clamp(MIN_ATTRIBUTE, MAX_ATTRIBUTE);
+    }
+
+    let weight_sum: u32 = weights.iter().sum();
+    let weighted_total: u32 = values
+        .iter()
+        .zip(weights.iter())
+        .map(|(value, weight)| u32::from(*value) * weight)
+        .sum();
+    let current_mean = f64::from(weighted_total) / f64::from(weight_sum);
+    let target_mean = f64::from(target) / 10.0;
+    if current_mean > 0.0 {
+        let factor = target_mean / current_mean;
+        for (value, weight) in values.iter_mut().zip(weights.iter()) {
+            if *weight == 0 {
+                continue;
+            }
+            let scaled = (f64::from(*value) * factor).round();
+            *value = scaled.clamp(f64::from(MIN_ATTRIBUTE), f64::from(MAX_ATTRIBUTE)) as u8;
+        }
+    }
+
+    // Integer rounding can leave the weighted estimate a point or two short of
+    // the target. Nudge the highest-weighted attribute with headroom until the
+    // estimate lands exactly, then write the result back.
+    let mut achieved = Attributes::ability_from_values(&values, position);
+    let mut guard = 0u32;
+    while achieved < target && guard < 4_096 {
+        guard += 1;
+        let index = (0..values.len())
+            .filter(|index| weights[*index] > 0 && values[*index] < MAX_ATTRIBUTE)
+            .max_by_key(|index| weights[*index] * u32::from(MAX_ATTRIBUTE - values[*index]));
+        let Some(index) = index else { break };
+        values[index] += 1;
+        achieved = Attributes::ability_from_values(&values, position);
+    }
+    while achieved > target && guard < 8_192 {
+        guard += 1;
+        let index = (0..values.len())
+            .filter(|index| weights[*index] > 0 && values[*index] > MIN_ATTRIBUTE)
+            .max_by_key(|index| weights[*index] * u32::from(values[*index] - MIN_ATTRIBUTE));
+        let Some(index) = index else { break };
+        values[index] -= 1;
+        achieved = Attributes::ability_from_values(&values, position);
+    }
+
+    *attributes = Attributes::from_values(values);
+    achieved
 }
 
 /// Signed change in every visible attribute against a stored snapshot.
@@ -540,6 +660,116 @@ mod tests {
         assert_eq!(balanced(1).position_ability(Position::Striker), 10);
         assert_eq!(balanced(20).position_ability(Position::Striker), 200);
         assert!(balanced(15).position_ability(Position::Goalkeeper) > 100);
+    }
+
+    fn world_player(position: Position) -> crate::Player {
+        let world = crate::generate_world(&crate::WorldGenConfig::default());
+        world
+            .players
+            .into_iter()
+            .find(|player| player.position == position)
+            .expect("a generated player at this position")
+    }
+
+    fn values_in_range(attributes: &Attributes) -> bool {
+        attributes
+            .entries()
+            .iter()
+            .all(|(_, value)| (MIN_ATTRIBUTE..=MAX_ATTRIBUTE).contains(value))
+    }
+
+    #[test]
+    fn scaling_an_outfielder_preserves_shape_and_leaves_goalkeeping_alone() {
+        let mut striker = world_player(Position::Striker);
+        striker.attributes = Attributes {
+            finishing: 15,
+            passing: 9,
+            dribbling: 14,
+            tackling: 5,
+            marking: 4,
+            crossing: 11,
+            goalkeeping: 3,
+            decisions: 12,
+            vision: 10,
+            composure: 13,
+            work_rate: 11,
+            leadership: 8,
+            pace: 16,
+            stamina: 13,
+            strength: 12,
+        };
+        striker.hidden.current_ability = striker.attributes.position_ability(Position::Striker);
+        striker.hidden.potential = 130;
+        assert!(striker.hidden.current_ability < 160);
+
+        let achieved = scale_attributes_to_ca(&mut striker, 190);
+
+        assert_eq!(achieved, 190);
+        assert_eq!(implied_ca_from_attributes(&striker), 190);
+        assert_eq!(striker.hidden.current_ability, 190);
+        assert_eq!(striker.hidden.potential, 190);
+        // Goalkeeping carries no outfield weight, so it is not inflated.
+        assert_eq!(striker.attributes.goalkeeping, 3);
+        // The striker silhouette survives: finishing still beats passing and
+        // pace still beats stamina.
+        assert!(striker.attributes.finishing > striker.attributes.passing);
+        assert!(striker.attributes.pace > striker.attributes.stamina);
+        assert!(values_in_range(&striker.attributes));
+    }
+
+    #[test]
+    fn scaling_a_goalkeeper_clamps_cleanly_without_boosting_outfield_skills() {
+        let mut keeper = world_player(Position::Goalkeeper);
+        keeper.attributes = Attributes {
+            finishing: 2,
+            passing: 8,
+            dribbling: 3,
+            tackling: 4,
+            marking: 3,
+            crossing: 2,
+            goalkeeping: 17,
+            decisions: 12,
+            vision: 7,
+            composure: 14,
+            work_rate: 10,
+            leadership: 11,
+            pace: 6,
+            stamina: 12,
+            strength: 13,
+        };
+        keeper.hidden.current_ability = keeper.attributes.position_ability(Position::Goalkeeper);
+        keeper.hidden.potential = 133;
+        assert!(keeper.hidden.current_ability < 160);
+
+        let achieved = scale_attributes_to_ca(&mut keeper, 190);
+
+        assert_eq!(achieved, 190);
+        assert_eq!(implied_ca_from_attributes(&keeper), 190);
+        assert!((19..=MAX_ATTRIBUTE).contains(&keeper.attributes.goalkeeping));
+        // Outfield technicals carry zero goalkeeper weight and stay put.
+        assert_eq!(keeper.attributes.finishing, 2);
+        assert_eq!(keeper.attributes.dribbling, 3);
+        assert_eq!(keeper.attributes.tackling, 4);
+        assert_eq!(keeper.attributes.marking, 3);
+        assert_eq!(keeper.attributes.crossing, 2);
+        assert!(values_in_range(&keeper.attributes));
+    }
+
+    #[test]
+    fn scaling_clamps_at_both_ends_of_the_attribute_scale() {
+        let mut player = world_player(Position::CentreBack);
+
+        player.attributes = balanced(20);
+        player.hidden.current_ability = 200;
+        let lowered = scale_attributes_to_ca(&mut player, 1);
+        assert!(lowered >= 10, "the 1-20 scale bottoms out at 10 CA");
+        assert!(values_in_range(&player.attributes));
+
+        player.attributes = balanced(1);
+        player.hidden.current_ability = 10;
+        let raised = scale_attributes_to_ca(&mut player, 200);
+        assert_eq!(raised, 200);
+        assert!(values_in_range(&player.attributes));
     }
 
     #[test]

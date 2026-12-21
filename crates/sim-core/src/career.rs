@@ -1445,7 +1445,11 @@ impl Game {
 
     /// Backfill support data for a save or world created before Phase 9, and
     /// upgrade identity data when loading saves written before calibration.
-    pub fn ensure_support_data(&mut self) {
+    ///
+    /// Returns the number of players whose visible attributes had drifted far
+    /// enough from their stored current ability to need a repair. A freshly
+    /// generated world always returns zero.
+    pub fn ensure_support_data(&mut self) -> u32 {
         let had_ai_managers = !self.ai_managers.is_empty();
         crate::generator::seed_world_support(&mut self.world);
         ensure_world_personality(&mut self.world);
@@ -1464,6 +1468,7 @@ impl Game {
                 player.retraining_progress = 0;
             }
         }
+        let backfilled_players = self.backfill_player_attribute_drift();
         ensure_world_rivalries(&mut self.world);
         self.ensure_club_memory();
         self.initialize_finance_and_cups();
@@ -1611,6 +1616,30 @@ impl Game {
         self.prune_mentor_assignments();
         self.ensure_storyline_data();
         self.ensure_attribute_baselines();
+        backfilled_players
+    }
+
+    /// Repair hand-edited players whose visible attributes no longer describe
+    /// their stored current ability.
+    ///
+    /// A save written before the in-game editor could carry `current_ability`
+    /// and attributes from different eras of a career. Drift below the
+    /// conservative [`crate::CA_ATTRIBUTE_DRIFT_THRESHOLD`] is treated as
+    /// ordinary noise; anything wider is rescaled back onto the stored CA while
+    /// preserving the player's positional shape. Returns the repaired count.
+    pub fn backfill_player_attribute_drift(&mut self) -> u32 {
+        let mut backfilled = 0u32;
+        for player in &mut self.world.players {
+            let drift = player
+                .hidden
+                .current_ability
+                .abs_diff(crate::implied_ca_from_attributes(player));
+            if drift >= crate::CA_ATTRIBUTE_DRIFT_THRESHOLD {
+                crate::scale_attributes_to_ca(player, player.hidden.current_ability);
+                backfilled = backfilled.saturating_add(1);
+            }
+        }
+        backfilled
     }
 
     // ----- Attribute snapshots and development notes -----------------------
@@ -14150,6 +14179,82 @@ mod tests {
 
     fn game() -> Game {
         Game::new(NewGameConfig::default()).expect("new game")
+    }
+
+    #[test]
+    fn a_fresh_world_triggers_no_attribute_drift_backfill() {
+        let mut game = game();
+        for player in &game.world.players {
+            assert_eq!(
+                u32::from(player.hidden.current_ability),
+                u32::from(crate::implied_ca_from_attributes(player)),
+                "{} starts with CA/attribute drift",
+                player.name
+            );
+        }
+        assert_eq!(game.backfill_player_attribute_drift(), 0);
+        assert_eq!(game.ensure_support_data(), 0);
+    }
+
+    #[test]
+    fn a_hand_edited_player_is_rescaled_by_support_data_backfill() {
+        let mut game = game();
+        let club_id = game.user_club_id;
+        let player_id = game
+            .world
+            .players_of_club(club_id)
+            .find(|player| player.position.group() == PositionGroup::Attack)
+            .expect("an attacking player")
+            .id;
+        {
+            let player = game
+                .world
+                .players
+                .iter_mut()
+                .find(|player| player.id == player_id)
+                .expect("player");
+            player.attributes = Attributes {
+                finishing: 13,
+                passing: 13,
+                dribbling: 13,
+                tackling: 13,
+                marking: 13,
+                crossing: 13,
+                goalkeeping: 4,
+                decisions: 13,
+                vision: 13,
+                composure: 13,
+                work_rate: 13,
+                leadership: 13,
+                pace: 13,
+                stamina: 13,
+                strength: 13,
+            };
+            player.hidden.current_ability = 190;
+            player.hidden.potential = 190;
+        }
+        let player = game.world.player(player_id).expect("player");
+        assert_eq!(crate::implied_ca_from_attributes(player), 130);
+        let drift = player
+            .hidden
+            .current_ability
+            .abs_diff(crate::implied_ca_from_attributes(player));
+        assert!(drift >= crate::CA_ATTRIBUTE_DRIFT_THRESHOLD);
+
+        assert_eq!(game.ensure_support_data(), 1);
+
+        let player = game.world.player(player_id).expect("repaired player");
+        assert_eq!(crate::implied_ca_from_attributes(player), 190);
+        assert_eq!(player.hidden.current_ability, 190);
+        // The outfield silhouette holds: role attributes land in the 17-20
+        // band while goalkeeping, which carries no outfield weight, is kept.
+        assert_eq!(player.attributes.goalkeeping, 4);
+        assert!((17..=20).contains(&player.attributes.finishing));
+        assert!((17..=20).contains(&player.attributes.dribbling));
+        assert!((17..=20).contains(&player.attributes.pace));
+        assert!((17..=20).contains(&player.attributes.composure));
+        // The repair is idempotent, so loading the same save twice is quiet.
+        assert_eq!(game.ensure_support_data(), 0);
     }
 
     fn advance_until_user_match(game: &mut Game) -> AdvanceReport {
