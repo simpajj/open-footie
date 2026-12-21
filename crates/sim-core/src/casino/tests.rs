@@ -324,10 +324,10 @@ fn standard_match_is_bit_for_bit_stable_and_has_no_casino_state() {
     assert_eq!(report, report_none);
     let serialized = serde_json::to_string(&report).expect("json");
     let hash = fnv1a(&serialized);
-    // Fingerprint captured from the pre-Casino engine; any drift here means
+    // Fingerprint captured from the standard engine; any drift here means
     // standard Career Mode math or RNG consumption changed.
     assert_eq!(
-        hash, 2_570_414_181_515_228_823,
+        hash, 1_156_248_244_913_271_209,
         "standard match fingerprint changed: {hash}"
     );
     let mut session = MatchSession::new(base).expect("session");

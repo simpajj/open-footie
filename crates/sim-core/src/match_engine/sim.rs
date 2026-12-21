@@ -42,6 +42,23 @@ const EXTRA_TIME_END: u8 = 120;
 const SECOND_HALF: u8 = 46;
 const SUBSTITUTIONS_ALLOWED: u8 = 5;
 
+/// Symmetric steepness for the team-level attribute differentials on pass
+/// retention and 1v1 duels. Every curve is anchored at zero difference, so
+/// equal-rated squads reproduce their pre-existing probabilities exactly.
+const PASS_ATTR_DIFF_SCALE: f32 = 0.40;
+const DUEL_ATTR_DIFF_SCALE: f32 = 0.40;
+/// Stronger sides are a little more selective with shots while weaker sides are
+/// more direct. This lets territorial dominance show up as sustained
+/// possession instead of only immediate shot volume, and is zero at equal
+/// ratings.
+const SHOT_ATTR_DIFF_SCALE: f32 = 1.10;
+/// Chance-quality balance: mild symmetric damping of the stronger side's xG,
+/// with an even openness lift in mismatched games. Both are anchored at zero
+/// difference so equal squads keep their exact goal and tactical calibration
+/// while league-wide goals/game and result spreads stay in range.
+const XG_ATTR_DIFF_SCALE: f32 = 1.00;
+const XG_OPENNESS_SCALE: f32 = 0.90;
+
 /// Everything the engine needs to kick off.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatchConfig {
@@ -2944,12 +2961,15 @@ impl MatchCore {
         } else {
             1.0
         };
+        let attribute_edge = team.ratings.retention - opponent.ratings.recovery;
+        let shot_selectivity = (1.0 - SHOT_ATTR_DIFF_SCALE * attribute_edge).clamp(0.55, 1.45);
         let chance = (base
             * ratio
             * mentality.shot_bias()
             * style.shot_bias()
             * block
             * short_buildup
+            * shot_selectivity
             * if counter_active { 1.12 } else { 1.0 })
         .clamp(0.0, 0.90);
         if let Some(casino) = &self.casino {
@@ -3545,6 +3565,7 @@ fn resolve_pass(
     let opponent_defence = opponent.ratings.defence;
     let own_stamina = team.fatigue_factor();
     let midfield_edge = team.ratings.midfield - opponent.ratings.midfield;
+    let possession_edge = team.ratings.retention - opponent.ratings.recovery;
 
     let mut completion = 0.855
         + (passer_passing - 0.5) * 0.11
@@ -3555,6 +3576,7 @@ fn resolve_pass(
         + style.completion_bonus()
         + mentality.completion_bias()
         + midfield_edge * 0.06
+        + possession_edge * PASS_ATTR_DIFF_SCALE
         + (own_stamina - 0.80) * 0.08;
     if style.is_direct() && target_is_forward {
         completion += 0.020 + 0.025 * target_strength;
@@ -3729,7 +3751,8 @@ fn resolve_dribble(
     } else {
         0.0
     };
-    let mut success = 0.52 + (attack - defence) * 0.40
+    let duel_edge = team.ratings.duel_attack - opponent.ratings.recovery;
+    let mut success = 0.52 + (attack - defence) * 0.40 + duel_edge * DUEL_ATTR_DIFF_SCALE
         - (opponent_pressing.pass_pressure() - 1.0) * 0.40
         + (team.fatigue_factor() - 0.80) * 0.10
         + if team.tactics.mentality == Mentality::Overload {
@@ -4025,6 +4048,10 @@ fn resolve_shot(
             .filter(|index| shot_role(team.players[**index].position) == Some(ShotRole::Striker))
             .count()
             <= 1;
+    let attribute_edge = team.ratings.retention - opponent.ratings.recovery;
+    let quality_balance = ((1.0 - XG_ATTR_DIFF_SCALE * attribute_edge)
+        * (1.0 + XG_OPENNESS_SCALE * attribute_edge.abs()))
+    .clamp(0.50, 1.60);
     let mut xg = (base_xg
         * quality
         * keeper_factor
@@ -4034,6 +4061,7 @@ fn resolve_shot(
         * exposure
         * home_factor
         * day_factor
+        * quality_balance
         * if counter_active { 1.07 } else { 1.0 }
         * if lone_striker { 0.96 } else { 1.0 }
         * direct_counter_bonus
@@ -4811,6 +4839,14 @@ struct Ratings {
     midfield: f32,
     defence: f32,
     pace: f32,
+    /// Possession-retention attribute composite (Passing, Vision, Decisions,
+    /// Composure) averaged over outfield starters.
+    retention: f32,
+    /// Ball-recovery composite (Marking, Tackling, Work Rate) averaged over
+    /// outfield starters.
+    recovery: f32,
+    /// 1v1 attacking composite (Dribbling, Pace, Composure).
+    duel_attack: f32,
 }
 
 impl Ratings {
@@ -4819,11 +4855,30 @@ impl Ratings {
         let mut defence = Vec::new();
         let mut midfield = Vec::new();
         let mut attack = Vec::new();
+        let mut retention = Vec::new();
+        let mut recovery = Vec::new();
+        let mut duel_attack = Vec::new();
 
         for index in &team.lineup {
             let player = &team.players[*index];
             let quality = player.engine_quality();
             all.push(quality);
+            if player.position != Position::Goalkeeper {
+                let attr = |value: u8| f32::from(value) / 20.0;
+                let passing = attr(player.attributes.passing);
+                let vision = attr(player.attributes.vision);
+                let decisions = attr(player.attributes.decisions);
+                let composure = attr(player.attributes.composure);
+                let dribbling = attr(player.attributes.dribbling);
+                let pace = attr(player.attributes.pace);
+                let marking = attr(player.attributes.marking);
+                let tackling = attr(player.attributes.tackling);
+                let work_rate = attr(player.attributes.work_rate);
+                retention
+                    .push(0.40 * passing + 0.20 * vision + 0.25 * decisions + 0.15 * composure);
+                recovery.push(0.40 * marking + 0.35 * tackling + 0.25 * work_rate);
+                duel_attack.push(0.50 * dribbling + 0.30 * pace + 0.20 * composure);
+            }
             match player.slot_position.group() {
                 PositionGroup::Goalkeeper => {}
                 PositionGroup::Defence => defence.push(quality),
@@ -4867,6 +4922,9 @@ impl Ratings {
             midfield: midfield_quality,
             defence: defence_quality,
             pace,
+            retention: average(&retention),
+            recovery: average(&recovery),
+            duel_attack: average(&duel_attack),
         }
     }
 }
@@ -6024,6 +6082,61 @@ mod tests {
             (0.12..=0.22).contains(&rate),
             "giant-killing rate should sit near 15-20%, got {:.1}%",
             rate * 100.0
+        );
+    }
+
+    #[test]
+    fn a_50_ca_gap_controls_possession_and_results_in_a_mirror_matchup() {
+        let tactics = Tactics::new(
+            Formation::FourFourTwo,
+            Mentality::Attacking,
+            PassingStyle::Short,
+            Pressing::High,
+        );
+        let matches = 400u32;
+        let strong_template = team(19, tactics, 1);
+        let weak_template = team(14, tactics, 2);
+        let mut possession_total = 0.0f64;
+        let mut strong_wins = 0u32;
+
+        for match_index in 0..matches {
+            let strong_at_home = match_index.is_multiple_of(2);
+            let seed = 700_000 + 19 * 100_000 + u64::from(match_index);
+            let config = if strong_at_home {
+                MatchConfig::new(seed, strong_template.clone(), weak_template.clone())
+            } else {
+                MatchConfig::new(seed, weak_template.clone(), strong_template.clone())
+            };
+            let report = simulate_match(config).expect("match");
+            let (strong_goals, weak_goals, strong_possession) = if strong_at_home {
+                (
+                    report.home_goals,
+                    report.away_goals,
+                    report.stats.home_possession_percent(),
+                )
+            } else {
+                (
+                    report.away_goals,
+                    report.home_goals,
+                    100.0 - report.stats.home_possession_percent(),
+                )
+            };
+            possession_total += f64::from(strong_possession);
+            if strong_goals > weak_goals {
+                strong_wins += 1;
+            }
+        }
+
+        let average_possession = possession_total / f64::from(matches);
+        let win_rate = f64::from(strong_wins) / f64::from(matches);
+        assert!(
+            average_possession >= 57.0,
+            "19v14 mirror should control at least 57% possession, got {average_possession:.1}%"
+        );
+        assert!(
+            win_rate >= 0.75,
+            "19v14 mirror should win at least 75% of matches, got {:.1}%",
+            win_rate * 100.0
         );
     }
 
