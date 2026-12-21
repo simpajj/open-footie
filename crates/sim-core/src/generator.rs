@@ -79,6 +79,8 @@ pub(crate) fn generate_world_with_legacy_names(
     let mut nations = Vec::with_capacity(NATIONS);
     let mut leagues = Vec::with_capacity(NATIONS * DIVISIONS_PER_NATION);
     let mut clubs = Vec::with_capacity(NATIONS * DIVISIONS_PER_NATION * CLUBS_PER_DIVISION);
+    let mut club_rng = SplitMix64::new(config.seed ^ 0xC1B5_7A45_0F5E_ED42);
+    let mut used_club_names = HashSet::new();
 
     for (nation_index, blueprint) in NATION_BLUEPRINTS.iter().enumerate() {
         let nation_id = nation_index as NationId + 1;
@@ -93,6 +95,8 @@ pub(crate) fn generate_world_with_legacy_names(
         // Short names must be unique across both divisions so a 20-row table
         // never shows the same three-letter code twice.
         let mut used_short_names = HashSet::new();
+        let club_identities =
+            build_nation_club_identities(blueprint, &mut club_rng, &mut used_club_names);
 
         for tier_index in 0..DIVISIONS_PER_NATION {
             let tier = tier_index as u8 + 1;
@@ -119,10 +123,10 @@ pub(crate) fn generate_world_with_legacy_names(
                     // 11 down to 5 in the second tier.
                     11 - (club_index * 6 / (CLUBS_PER_DIVISION - 1)) as u8
                 };
-                let city = blueprint.cities[club_index];
-                let (name, short_hint) = club_name(blueprint, city, tier, club_index);
-                let short_name = make_short_name(city, short_hint, &mut used_short_names);
-                let stadium_name = stadium_name(blueprint, city, &mut rng);
+                let identity = &club_identities[tier_index * CLUBS_PER_DIVISION + club_index];
+                let name = identity.name.clone();
+                let short_name = make_short_name(&name, identity.short_hint, &mut used_short_names);
+                let stadium_name = stadium_name(identity, &mut rng);
                 let (primary, secondary) = COLOR_PAIRS[rng.range_usize(0, COLOR_PAIRS.len() - 1)];
                 let reputation_squared = u32::from(reputation) * u32::from(reputation);
 
@@ -1991,55 +1995,142 @@ pub(crate) fn add_golden_generation_intake(
     added
 }
 
-fn make_short_name(city: &str, hint: &str, used: &mut HashSet<String>) -> String {
-    let letters: String = city
-        .chars()
-        .filter(|character| character.is_ascii_alphabetic())
+fn fold_ascii_letter(character: char) -> Option<char> {
+    let lowered = character.to_lowercase().next().unwrap_or(character);
+    let folded = match lowered {
+        'á' | 'à' | 'ä' | 'â' | 'ã' | 'å' => 'a',
+        'é' | 'è' | 'ë' | 'ê' => 'e',
+        'í' | 'ì' | 'ï' | 'î' => 'i',
+        'ó' | 'ò' | 'ö' | 'ô' | 'õ' | 'ø' => 'o',
+        'ú' | 'ù' | 'ü' | 'û' => 'u',
+        'ñ' => 'n',
+        'ç' => 'c',
+        'ý' | 'ÿ' => 'y',
+        'ß' => 's',
+        other => other,
+    };
+    if folded.is_ascii_alphabetic() {
+        Some(folded.to_ascii_uppercase())
+    } else {
+        None
+    }
+}
+
+fn ascii_letters_upper(input: &str) -> String {
+    input.chars().filter_map(fold_ascii_letter).collect()
+}
+
+fn meaningful_club_word(name: &str) -> String {
+    const IGNORED: &[&str] = &[
+        "FC",
+        "CF",
+        "CD",
+        "UD",
+        "RC",
+        "SC",
+        "AC",
+        "SK",
+        "FF",
+        "BK",
+        "IK",
+        "IF",
+        "GIF",
+        "IFK",
+        "BOIS",
+        "REAL",
+        "ATLETICO",
+        "SPORTING",
+        "DEPORTIVO",
+        "UNION",
+        "OLD",
+        "THE",
+        "DE",
+        "DEL",
+        "LA",
+        "EL",
+        "ST",
+        "SAINT",
+        "CLUB",
+        "LOS",
+        "LAS",
+    ];
+    let words: Vec<String> = name
+        .split(|character: char| character.is_whitespace() || character == '-' || character == '/')
+        .map(ascii_letters_upper)
+        .filter(|word| !word.is_empty())
         .collect();
-    let mut base: String = letters
-        .chars()
-        .take(3)
-        .collect::<String>()
-        .to_ascii_uppercase();
+    for word in &words {
+        if !IGNORED.contains(&word.as_str()) {
+            return word.clone();
+        }
+    }
+    words
+        .into_iter()
+        .next_back()
+        .unwrap_or_else(|| "CLB".to_string())
+}
+
+fn three_letter_base(word: &str) -> String {
+    let letters = ascii_letters_upper(word);
+    let mut base: String = letters.chars().take(3).collect();
     while base.len() < 3 {
         base.push('X');
     }
+    base
+}
+
+fn make_short_name(name: &str, hint: &str, used: &mut HashSet<String>) -> String {
+    let base = three_letter_base(&meaningful_club_word(name));
     if used.insert(base.clone()) {
         return base;
     }
 
-    // Two clubs can share a city across divisions. Use the naming pattern as
-    // the tie-breaker so short codes stay readable instead of ending in digits.
-    let hint_letters: Vec<char> = hint
-        .chars()
-        .filter(|character| character.is_ascii_alphabetic())
-        .map(|character| character.to_ascii_uppercase())
-        .collect();
-    let mut candidates = Vec::with_capacity(3);
-    if let Some(first) = hint_letters.first() {
-        candidates.push(format!("{}{}", &base[..2], first));
+    // Two clubs can share a city or heritage root. Use the naming pattern as
+    // the tie-breaker so short codes stay readable and always exactly three
+    // letters instead of ending in digits.
+    let hint_letters = ascii_letters_upper(hint);
+    let mut candidates = Vec::new();
+    if !hint_letters.is_empty() {
+        candidates.push(format!("{}{}", &base[..2], &hint_letters[..1]));
     }
     if hint_letters.len() >= 2 {
+        candidates.push(format!("{}{}", &base[..1], &hint_letters[..2]));
         candidates.push(format!(
             "{}{}{}",
             &base[..1],
-            hint_letters[0],
-            hint_letters[1]
+            &hint_letters[..1],
+            &base[2..3]
         ));
     }
     if hint_letters.len() >= 3 {
-        candidates.push(hint_letters.iter().take(3).collect::<String>());
+        candidates.push(hint_letters[..3].to_string());
+    }
+    let initial_letters: String = name
+        .split_whitespace()
+        .map(ascii_letters_upper)
+        .filter_map(|word| word.chars().next())
+        .collect();
+    if initial_letters.len() >= 3 {
+        candidates.push(initial_letters.chars().take(3).collect());
     }
     for candidate in candidates {
-        if used.insert(candidate.clone()) {
+        if candidate.len() == 3
+            && candidate
+                .chars()
+                .all(|character| character.is_ascii_uppercase())
+            && used.insert(candidate.clone())
+        {
             return candidate;
         }
     }
 
-    for number in 2..=99 {
-        let candidate = format!("{base}{number}");
-        if used.insert(candidate.clone()) {
-            return candidate;
+    let first = base.chars().next().unwrap_or('C');
+    for second in b'A'..=b'Z' {
+        for third in b'A'..=b'Z' {
+            let candidate = format!("{first}{}{}", second as char, third as char);
+            if used.insert(candidate.clone()) {
+                return candidate;
+            }
         }
     }
     base
@@ -2096,17 +2187,17 @@ const FREE_AGENT_POSITIONS: [Position; 10] = [
     Position::RightWing,
 ];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum ClubPattern {
     Prefix(&'static str),
     Suffix(&'static str),
 }
 
 impl ClubPattern {
-    fn apply(self, city: &str) -> String {
+    fn apply(self, stem: &str) -> String {
         match self {
-            Self::Prefix(prefix) => format!("{prefix} {city}"),
-            Self::Suffix(suffix) => format!("{city} {suffix}"),
+            Self::Prefix(prefix) => format!("{prefix} {stem}"),
+            Self::Suffix(suffix) => format!("{stem} {suffix}"),
         }
     }
 
@@ -2124,46 +2215,69 @@ enum StadiumPattern {
 }
 
 impl StadiumPattern {
-    fn apply(self, city: &str) -> String {
+    fn apply(self, location: &str) -> String {
         match self {
-            Self::Prefix(prefix) => format!("{prefix}{city}"),
-            Self::Suffix(suffix) => format!("{city}{suffix}"),
+            Self::Prefix(prefix) => format!("{prefix}{location}"),
+            Self::Suffix(suffix) => format!("{location}{suffix}"),
         }
     }
 }
 
-const ALBION_CLUB_SUFFIXES: [&str; 9] = [
-    "FC",
-    "United",
-    "City",
-    "Town",
-    "Rovers",
-    "Wanderers",
-    "County",
-    "Athletic",
-    "Albion",
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeritageFamily {
+    Standalone,
+    Landmark,
+    CulturalPrefix,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct HeritageName {
+    club: &'static str,
+    stadium: &'static str,
+    family: HeritageFamily,
+}
+
+struct ClubIdentity {
+    name: String,
+    location: &'static str,
+    short_hint: &'static str,
+    stadium_override: Option<&'static str>,
+    stadium_pattern: Option<StadiumPattern>,
+}
+
+const ALBION_PATTERN_QUOTAS: &[(ClubPattern, usize)] = &[
+    (ClubPattern::Suffix("United"), 2),
+    (ClubPattern::Suffix("City"), 2),
+    (ClubPattern::Suffix("Town"), 1),
+    (ClubPattern::Suffix("Rovers"), 2),
+    (ClubPattern::Suffix("Wanderers"), 1),
+    (ClubPattern::Suffix("Albion"), 1),
+    (ClubPattern::Suffix("Athletic"), 1),
+    (ClubPattern::Suffix("County"), 1),
+    (ClubPattern::Suffix("Argyle"), 1),
+    (ClubPattern::Suffix("Orient"), 1),
 ];
 
-const ESPERIA_CLUB_PATTERNS: [ClubPattern; 8] = [
-    ClubPattern::Prefix("Real"),
-    ClubPattern::Prefix("Atlético"),
-    ClubPattern::Prefix("CD"),
-    ClubPattern::Prefix("UD"),
-    ClubPattern::Prefix("RC"),
-    ClubPattern::Prefix("Deportivo"),
-    ClubPattern::Suffix("CF"),
-    ClubPattern::Prefix("Sporting"),
+const ESPERIA_PATTERN_QUOTAS: &[(ClubPattern, usize)] = &[
+    (ClubPattern::Prefix("Real"), 4),
+    (ClubPattern::Prefix("Atlético"), 3),
+    (ClubPattern::Prefix("Sporting"), 2),
+    (ClubPattern::Prefix("Deportivo"), 3),
+    (ClubPattern::Prefix("Unión"), 2),
+    (ClubPattern::Prefix("CD"), 2),
+    (ClubPattern::Prefix("UD"), 1),
+    (ClubPattern::Prefix("RC"), 1),
+    (ClubPattern::Suffix("CF"), 2),
 ];
 
-const NORRLAND_CLUB_PATTERNS: [ClubPattern; 8] = [
-    ClubPattern::Prefix("IFK"),
-    ClubPattern::Suffix("IF"),
-    ClubPattern::Suffix("BK"),
-    ClubPattern::Suffix("FF"),
-    ClubPattern::Suffix("SK"),
-    ClubPattern::Suffix("IK"),
-    ClubPattern::Prefix("GIF"),
-    ClubPattern::Suffix("BoIS"),
+const NORRLAND_PATTERN_QUOTAS: &[(ClubPattern, usize)] = &[
+    (ClubPattern::Prefix("IFK"), 5),
+    (ClubPattern::Prefix("GIF"), 3),
+    (ClubPattern::Suffix("FF"), 4),
+    (ClubPattern::Suffix("BK"), 4),
+    (ClubPattern::Suffix("IK"), 3),
+    (ClubPattern::Suffix("IF"), 3),
+    (ClubPattern::Suffix("BoIS"), 3),
 ];
 
 const ALBION_STADIUM_PATTERNS: [StadiumPattern; 5] = [
@@ -2200,53 +2314,284 @@ fn league_name(blueprint: &NationBlueprint, tier: u8) -> String {
     }
 }
 
-fn club_name(
-    blueprint: &NationBlueprint,
-    city: &str,
-    tier: u8,
-    club_index: usize,
-) -> (String, &'static str) {
-    let tier_offset = if tier == 1 { 0 } else { 4 };
-    match blueprint.code {
-        "ALB" => {
-            let suffix =
-                ALBION_CLUB_SUFFIXES[(club_index + tier_offset) % ALBION_CLUB_SUFFIXES.len()];
-            (format!("{city} {suffix}"), suffix)
-        }
-        "ESP" => {
-            let pattern =
-                ESPERIA_CLUB_PATTERNS[(club_index + tier_offset) % ESPERIA_CLUB_PATTERNS.len()];
-            (pattern.apply(city), pattern.hint())
-        }
-        "NOR" => {
-            let pattern =
-                NORRLAND_CLUB_PATTERNS[(club_index + tier_offset) % NORRLAND_CLUB_PATTERNS.len()];
-            (pattern.apply(city), pattern.hint())
-        }
-        _ => {
-            let suffix =
-                ALBION_CLUB_SUFFIXES[(club_index + tier_offset) % ALBION_CLUB_SUFFIXES.len()];
-            (format!("{city} {suffix}"), suffix)
-        }
+fn shuffle<T>(items: &mut [T], rng: &mut SplitMix64) {
+    if items.len() < 2 {
+        return;
+    }
+    for index in (1..items.len()).rev() {
+        let swap = rng.range_usize(0, index);
+        items.swap(index, swap);
     }
 }
 
-fn stadium_name(blueprint: &NationBlueprint, city: &str, rng: &mut SplitMix64) -> String {
-    let pattern = match blueprint.code {
-        "ESP" => {
-            let index = rng.range_usize(0, ESPERIA_STADIUM_PATTERNS.len() - 1);
-            ESPERIA_STADIUM_PATTERNS[index]
+fn pattern_deck(quotas: &[(ClubPattern, usize)]) -> Vec<ClubPattern> {
+    let mut deck = Vec::new();
+    for (pattern, count) in quotas {
+        for _ in 0..*count {
+            deck.push(*pattern);
         }
-        "NOR" => {
-            let index = rng.range_usize(0, NORRLAND_STADIUM_PATTERNS.len() - 1);
-            NORRLAND_STADIUM_PATTERNS[index]
-        }
-        _ => {
-            let index = rng.range_usize(0, ALBION_STADIUM_PATTERNS.len() - 1);
-            ALBION_STADIUM_PATTERNS[index]
-        }
+    }
+    deck
+}
+
+fn take_stems(
+    pool: &[&'static str],
+    used: &mut HashSet<&'static str>,
+    count: usize,
+    rng: &mut SplitMix64,
+) -> Vec<&'static str> {
+    let mut candidates: Vec<&'static str> = pool
+        .iter()
+        .copied()
+        .filter(|stem| !used.contains(stem))
+        .collect();
+    shuffle(&mut candidates, rng);
+    assert!(
+        candidates.len() >= count,
+        "club name pool ran out of distinct stems"
+    );
+    candidates.truncate(count);
+    for stem in &candidates {
+        used.insert(stem);
+    }
+    candidates
+}
+
+fn patterned_identity(pattern: ClubPattern, stem: &'static str) -> ClubIdentity {
+    ClubIdentity {
+        name: pattern.apply(stem),
+        location: stem,
+        short_hint: pattern.hint(),
+        stadium_override: None,
+        stadium_pattern: None,
+    }
+}
+
+fn bare_identity(stem: &'static str) -> ClubIdentity {
+    ClubIdentity {
+        name: stem.to_string(),
+        location: stem,
+        short_hint: stem,
+        stadium_override: None,
+        stadium_pattern: None,
+    }
+}
+
+fn heritage_identity(entry: HeritageName) -> ClubIdentity {
+    ClubIdentity {
+        name: entry.club.to_string(),
+        location: entry.club,
+        short_hint: entry.club,
+        stadium_override: Some(entry.stadium),
+        stadium_pattern: None,
+    }
+}
+
+fn shared_patterned_identities(
+    towns: &[&'static str],
+    pattern_deck: &mut Vec<ClubPattern>,
+    used_stems: &mut HashSet<&'static str>,
+    rng: &mut SplitMix64,
+) -> Vec<ClubIdentity> {
+    let use_triple = rng.chance(12);
+    let shared_stem_count = if use_triple {
+        rng.range_usize(2, 3)
+    } else {
+        rng.range_usize(2, 4)
     };
-    pattern.apply(city)
+    let stems = take_stems(towns, used_stems, shared_stem_count, rng);
+    let mut identities = Vec::new();
+    for (index, stem) in stems.into_iter().enumerate() {
+        let group_size = if use_triple && index == 0 { 3 } else { 2 };
+        let mut chosen_patterns = Vec::with_capacity(group_size);
+        for _ in 0..group_size {
+            let position = pattern_deck
+                .iter()
+                .position(|pattern| !chosen_patterns.contains(pattern))
+                .expect("pattern deck has enough distinct patterns for a shared-city group");
+            chosen_patterns.push(pattern_deck.remove(position));
+        }
+        for pattern in chosen_patterns {
+            identities.push(patterned_identity(pattern, stem));
+        }
+    }
+    identities
+}
+
+fn select_heritage(
+    entries: &[HeritageName],
+    family: HeritageFamily,
+    count: usize,
+    rng: &mut SplitMix64,
+) -> Vec<HeritageName> {
+    let mut pool: Vec<HeritageName> = entries
+        .iter()
+        .copied()
+        .filter(|entry| entry.family == family)
+        .collect();
+    shuffle(&mut pool, rng);
+    assert!(pool.len() >= count, "club heritage pool ran out of entries");
+    pool.truncate(count);
+    pool
+}
+
+fn build_albion_identities(blueprint: &NationBlueprint, rng: &mut SplitMix64) -> Vec<ClubIdentity> {
+    let mut identities = Vec::with_capacity(CLUBS_PER_DIVISION * DIVISIONS_PER_NATION);
+    let mut used_stems: HashSet<&'static str> = HashSet::new();
+    let mut deck = pattern_deck(ALBION_PATTERN_QUOTAS);
+    shuffle(&mut deck, rng);
+    identities.extend(shared_patterned_identities(
+        blueprint.towns,
+        &mut deck,
+        &mut used_stems,
+        rng,
+    ));
+    let unique_pattern_count = deck.len();
+    let unique_stems = take_stems(blueprint.towns, &mut used_stems, unique_pattern_count, rng);
+    for (pattern, stem) in deck.into_iter().zip(unique_stems) {
+        identities.push(patterned_identity(pattern, stem));
+    }
+
+    let bare_towns = take_stems(blueprint.towns, &mut used_stems, 14, rng);
+    let bare_districts = take_stems(blueprint.districts, &mut used_stems, 6, rng);
+    for stem in bare_towns.into_iter().chain(bare_districts) {
+        identities.push(bare_identity(stem));
+    }
+
+    let standalone = select_heritage(blueprint.heritage, HeritageFamily::Standalone, 3, rng);
+    let landmarks = select_heritage(blueprint.heritage, HeritageFamily::Landmark, 4, rng);
+    for entry in standalone.into_iter().chain(landmarks) {
+        identities.push(heritage_identity(entry));
+    }
+    debug_assert_eq!(identities.len(), CLUBS_PER_DIVISION * DIVISIONS_PER_NATION);
+    identities
+}
+
+fn build_esperia_identities(
+    blueprint: &NationBlueprint,
+    rng: &mut SplitMix64,
+) -> Vec<ClubIdentity> {
+    let mut identities = Vec::with_capacity(CLUBS_PER_DIVISION * DIVISIONS_PER_NATION);
+    let mut used_stems: HashSet<&'static str> = HashSet::new();
+    let mut deck = pattern_deck(ESPERIA_PATTERN_QUOTAS);
+    shuffle(&mut deck, rng);
+    identities.extend(shared_patterned_identities(
+        blueprint.towns,
+        &mut deck,
+        &mut used_stems,
+        rng,
+    ));
+    let unique_pattern_count = deck.len();
+    let unique_stems = take_stems(blueprint.towns, &mut used_stems, unique_pattern_count, rng);
+    for (pattern, stem) in deck.into_iter().zip(unique_stems) {
+        identities.push(patterned_identity(pattern, stem));
+    }
+
+    let bare_towns = take_stems(blueprint.towns, &mut used_stems, 9, rng);
+    let bare_districts = take_stems(blueprint.districts, &mut used_stems, 4, rng);
+    for stem in bare_towns.into_iter().chain(bare_districts) {
+        identities.push(bare_identity(stem));
+    }
+
+    let cultural = select_heritage(blueprint.heritage, HeritageFamily::CulturalPrefix, 3, rng);
+    let standalone = select_heritage(blueprint.heritage, HeritageFamily::Standalone, 2, rng);
+    let landmarks = select_heritage(blueprint.heritage, HeritageFamily::Landmark, 2, rng);
+    for entry in cultural.into_iter().chain(standalone).chain(landmarks) {
+        identities.push(heritage_identity(entry));
+    }
+    debug_assert_eq!(identities.len(), CLUBS_PER_DIVISION * DIVISIONS_PER_NATION);
+    identities
+}
+
+fn build_norrland_identities(
+    blueprint: &NationBlueprint,
+    rng: &mut SplitMix64,
+) -> Vec<ClubIdentity> {
+    let mut identities = Vec::with_capacity(CLUBS_PER_DIVISION * DIVISIONS_PER_NATION);
+    let mut used_stems: HashSet<&'static str> = HashSet::new();
+    let mut deck = pattern_deck(NORRLAND_PATTERN_QUOTAS);
+    shuffle(&mut deck, rng);
+    identities.extend(shared_patterned_identities(
+        blueprint.towns,
+        &mut deck,
+        &mut used_stems,
+        rng,
+    ));
+    let unique_pattern_count = deck.len();
+    let unique_stems = take_stems(blueprint.towns, &mut used_stems, unique_pattern_count, rng);
+    for (pattern, stem) in deck.into_iter().zip(unique_stems) {
+        identities.push(patterned_identity(pattern, stem));
+    }
+
+    let standalone_districts = take_stems(blueprint.districts, &mut used_stems, 8, rng);
+    let standalone_heritage =
+        select_heritage(blueprint.heritage, HeritageFamily::Standalone, 7, rng);
+    for stem in standalone_districts {
+        identities.push(bare_identity(stem));
+    }
+    for entry in standalone_heritage {
+        identities.push(heritage_identity(entry));
+    }
+    debug_assert_eq!(identities.len(), CLUBS_PER_DIVISION * DIVISIONS_PER_NATION);
+    identities
+}
+
+fn build_nation_club_identities(
+    blueprint: &NationBlueprint,
+    rng: &mut SplitMix64,
+    used_global_names: &mut HashSet<String>,
+) -> Vec<ClubIdentity> {
+    let mut identities = match blueprint.code {
+        "ESP" => build_esperia_identities(blueprint, rng),
+        "NOR" => build_norrland_identities(blueprint, rng),
+        _ => build_albion_identities(blueprint, rng),
+    };
+    let stadium_patterns: &[StadiumPattern] = match blueprint.code {
+        "ESP" => &ESPERIA_STADIUM_PATTERNS,
+        "NOR" => &NORRLAND_STADIUM_PATTERNS,
+        _ => &ALBION_STADIUM_PATTERNS,
+    };
+    let mut next_pattern = 0usize;
+    for identity in &mut identities {
+        if identity.stadium_override.is_none() {
+            identity.stadium_pattern =
+                Some(stadium_patterns[next_pattern % stadium_patterns.len()]);
+            next_pattern += 1;
+        }
+    }
+    shuffle(&mut identities, rng);
+    // Keep the first club of each nation alphabetically first in its division,
+    // matching the legacy pre-season table order for the default user club.
+    if let Some((first_index, _)) = identities
+        .iter()
+        .enumerate()
+        .min_by(|(_, first), (_, second)| first.name.cmp(&second.name))
+    {
+        identities.swap(0, first_index);
+    }
+    for identity in &identities {
+        let inserted = used_global_names.insert(identity.name.clone());
+        assert!(
+            inserted,
+            "generator produced duplicate club name {}",
+            identity.name
+        );
+    }
+    identities
+}
+
+fn stadium_name(identity: &ClubIdentity, rng: &mut SplitMix64) -> String {
+    // Consume exactly one sample from the main RNG per club, as the legacy
+    // stadium generator did, so colors, capacities, players, and fixtures stay
+    // on the same deterministic stream.
+    let _ = rng.range_usize(0, 3);
+    if let Some(stadium) = identity.stadium_override {
+        return stadium.to_string();
+    }
+    identity
+        .stadium_pattern
+        .expect("non-heritage clubs have a stadium pattern")
+        .apply(identity.location)
 }
 
 const COLOR_PAIRS: [([u8; 3], [u8; 3]); 12] = [
@@ -2270,7 +2615,9 @@ struct NationBlueprint {
     reputation: u8,
     /// Intentional rate of hyphenated / double-barrelled surnames, in percent.
     double_surname_percent: u8,
-    cities: [&'static str; CLUBS_PER_DIVISION],
+    towns: &'static [&'static str],
+    districts: &'static [&'static str],
+    heritage: &'static [HeritageName],
     first_names: &'static [&'static str],
     last_names: &'static [&'static str],
 }
@@ -2281,10 +2628,9 @@ const NATION_BLUEPRINTS: [NationBlueprint; NATIONS] = [
         code: "ALB",
         reputation: 18,
         double_surname_percent: 3,
-        cities: [
+        towns: &[
             "Ashford",
             "Barrowfield",
-            "Camden",
             "Dunmore",
             "Elmsley",
             "Fairhaven",
@@ -2296,12 +2642,129 @@ const NATION_BLUEPRINTS: [NationBlueprint; NATIONS] = [
             "Millcastle",
             "Northwood",
             "Oakvale",
-            "Pellham",
             "Redcliffe",
             "Stonebridge",
             "Thornwick",
-            "Westbourne",
             "Yarrow",
+            "Avebury",
+            "Bexley",
+            "Carrow",
+            "Drayton",
+            "Eastmere",
+            "Fenwick",
+            "Galewood",
+            "Halstead",
+            "Isbourne",
+            "Kirkby",
+            "Larkhall",
+            "Marlow",
+            "Netherby",
+            "Ockham",
+            "Pendle",
+            "Quenby",
+            "Ravensmoor",
+            "Saltby",
+            "Tarnwell",
+            "Ulverton",
+            "Valebrook",
+            "Wexford",
+            "Yardley",
+            "Aldermere",
+            "Bramford",
+        ],
+        districts: &[
+            "Camden",
+            "Westbourne",
+            "Blackheath",
+            "Pelham",
+            "Portway",
+            "Hampstead",
+            "Moorfields",
+            "Shoreditch",
+            "Docklands",
+            "Newington",
+            "Stockwell",
+            "Bermondsey",
+            "Holloway",
+            "Peckham",
+            "Clerkenwell",
+        ],
+        heritage: &[
+            HeritageName {
+                club: "Foundry",
+                stadium: "The Foundry",
+                family: HeritageFamily::Standalone,
+            },
+            HeritageName {
+                club: "Ironworks",
+                stadium: "Ironworks Ground",
+                family: HeritageFamily::Standalone,
+            },
+            HeritageName {
+                club: "Glasshouse",
+                stadium: "The Glasshouse",
+                family: HeritageFamily::Standalone,
+            },
+            HeritageName {
+                club: "Harbour",
+                stadium: "Harbour Ground",
+                family: HeritageFamily::Standalone,
+            },
+            HeritageName {
+                club: "Millworks",
+                stadium: "The Millworks",
+                family: HeritageFamily::Standalone,
+            },
+            HeritageName {
+                club: "Highgate Villa",
+                stadium: "Highgate Park",
+                family: HeritageFamily::Landmark,
+            },
+            HeritageName {
+                club: "Oakwood Forest",
+                stadium: "Oakwood Park",
+                family: HeritageFamily::Landmark,
+            },
+            HeritageName {
+                club: "Crown Palace",
+                stadium: "Palace Ground",
+                family: HeritageFamily::Landmark,
+            },
+            HeritageName {
+                club: "Victoria Park",
+                stadium: "Victoria Park",
+                family: HeritageFamily::Landmark,
+            },
+            HeritageName {
+                club: "St. Jude's",
+                stadium: "St. Jude's Field",
+                family: HeritageFamily::Landmark,
+            },
+            HeritageName {
+                club: "Old Foundry",
+                stadium: "The Old Foundry",
+                family: HeritageFamily::Landmark,
+            },
+            HeritageName {
+                club: "Redbridge Villa",
+                stadium: "Redbridge Park",
+                family: HeritageFamily::Landmark,
+            },
+            HeritageName {
+                club: "Kingsmoor Estate",
+                stadium: "Kingsmoor Ground",
+                family: HeritageFamily::Landmark,
+            },
+            HeritageName {
+                club: "Blackwater Dock",
+                stadium: "Blackwater Dock",
+                family: HeritageFamily::Landmark,
+            },
+            HeritageName {
+                club: "Northgate House",
+                stadium: "Northgate Ground",
+                family: HeritageFamily::Landmark,
+            },
         ],
         first_names: &[
             "Alfie", "Arthur", "Ben", "Callum", "Charlie", "Danny", "Declan", "Eddie", "Finlay",
@@ -2528,12 +2991,11 @@ const NATION_BLUEPRINTS: [NationBlueprint; NATIONS] = [
         code: "ESP",
         reputation: 16,
         double_surname_percent: 4,
-        cities: [
+        towns: &[
             "Almar",
             "Bellavista",
             "Costanova",
             "Dorada",
-            "Estrella",
             "Fontalba",
             "Granvia",
             "Islara",
@@ -2549,6 +3011,110 @@ const NATION_BLUEPRINTS: [NationBlueprint; NATIONS] = [
             "Terrano",
             "Valdoro",
             "Zafiro",
+            "Alcala",
+            "Aranda",
+            "Baeza",
+            "Calanda",
+            "Carmona",
+            "Cazorla",
+            "Denara",
+            "Encinas",
+            "Fuentera",
+            "Gandara",
+            "Hontana",
+            "Illora",
+            "Jarales",
+            "Lumbrera",
+            "Mediana",
+            "Nerola",
+            "Ontara",
+            "Peralejo",
+            "Ribalta",
+            "Segura",
+            "Tolara",
+            "Valtierra",
+            "Zorita",
+        ],
+        districts: &[
+            "Poniente", "Mirador", "Sierra", "Levante", "Centro", "Ribera", "Alameda", "Prado",
+            "Retiro", "Arrabal", "Ensanche", "Carmen", "Delicias", "Ventilla", "Tetuan",
+        ],
+        heritage: &[
+            HeritageName {
+                club: "Rayo del Sur",
+                stadium: "Estadio del Sur",
+                family: HeritageFamily::CulturalPrefix,
+            },
+            HeritageName {
+                club: "Rayo del Alba",
+                stadium: "Estadio del Alba",
+                family: HeritageFamily::CulturalPrefix,
+            },
+            HeritageName {
+                club: "Estrella del Mar",
+                stadium: "Estadio del Mar",
+                family: HeritageFamily::CulturalPrefix,
+            },
+            HeritageName {
+                club: "Estrella del Norte",
+                stadium: "Estadio del Norte",
+                family: HeritageFamily::CulturalPrefix,
+            },
+            HeritageName {
+                club: "Puerto Sol",
+                stadium: "Estadio Puerto Sol",
+                family: HeritageFamily::CulturalPrefix,
+            },
+            HeritageName {
+                club: "Puerto Claro",
+                stadium: "Estadio Puerto Claro",
+                family: HeritageFamily::CulturalPrefix,
+            },
+            HeritageName {
+                club: "Bahía",
+                stadium: "Estadio de la Bahía",
+                family: HeritageFamily::Standalone,
+            },
+            HeritageName {
+                club: "Atlántico",
+                stadium: "Estadio Atlántico",
+                family: HeritageFamily::Standalone,
+            },
+            HeritageName {
+                club: "Costa Azul",
+                stadium: "Estadio Costa Azul",
+                family: HeritageFamily::Landmark,
+            },
+            HeritageName {
+                club: "Torre Vieja",
+                stadium: "Estadio Torre Vieja",
+                family: HeritageFamily::Landmark,
+            },
+            HeritageName {
+                club: "Santa Cruz",
+                stadium: "Estadio Santa Cruz",
+                family: HeritageFamily::Landmark,
+            },
+            HeritageName {
+                club: "San Rafael",
+                stadium: "Estadio San Rafael",
+                family: HeritageFamily::Landmark,
+            },
+            HeritageName {
+                club: "El Faro",
+                stadium: "Estadio El Faro",
+                family: HeritageFamily::Landmark,
+            },
+            HeritageName {
+                club: "Campo Nuevo",
+                stadium: "Estadio Campo Nuevo",
+                family: HeritageFamily::Landmark,
+            },
+            HeritageName {
+                club: "Valle Verde",
+                stadium: "Estadio Valle Verde",
+                family: HeritageFamily::Landmark,
+            },
         ],
         first_names: &[
             "Adrian",
@@ -2876,7 +3442,7 @@ const NATION_BLUEPRINTS: [NationBlueprint; NATIONS] = [
         code: "NOR",
         reputation: 14,
         double_surname_percent: 3,
-        cities: [
+        towns: &[
             "Bjornstad",
             "Coldhaven",
             "Dalvik",
@@ -2897,6 +3463,122 @@ const NATION_BLUEPRINTS: [NationBlueprint; NATIONS] = [
             "Tromsdal",
             "Vastervik",
             "Yttervik",
+            "Alvhem",
+            "Backen",
+            "Dalsby",
+            "Ekenas",
+            "Forsvik",
+            "Gullbrand",
+            "Halsing",
+            "Ingatorp",
+            "Jarnbo",
+            "Kallvik",
+            "Ljungby",
+            "Mellby",
+            "Norrby",
+            "Ockelbo",
+            "Rimbo",
+            "Solvik",
+            "Tallberg",
+            "Ulvsby",
+            "Vreta",
+            "Vindeln",
+            "Alskog",
+            "Barseback",
+        ],
+        districts: &[
+            "Hammarby",
+            "Djurgarden",
+            "Sodermalm",
+            "Vasastan",
+            "Kungsholmen",
+            "Ostermalm",
+            "Sundbyberg",
+            "Bromma",
+            "Enskede",
+            "Farsta",
+            "Solna",
+            "Nacka",
+            "Taby",
+            "Aspudden",
+            "Bagarmossen",
+        ],
+        heritage: &[
+            HeritageName {
+                club: "Sirius",
+                stadium: "Sirius Arena",
+                family: HeritageFamily::Standalone,
+            },
+            HeritageName {
+                club: "Elfsborg",
+                stadium: "Elfsborg Arena",
+                family: HeritageFamily::Standalone,
+            },
+            HeritageName {
+                club: "Mjallby",
+                stadium: "Mjallbyvallen",
+                family: HeritageFamily::Standalone,
+            },
+            HeritageName {
+                club: "Hacken",
+                stadium: "Hackenvallen",
+                family: HeritageFamily::Standalone,
+            },
+            HeritageName {
+                club: "Oden",
+                stadium: "Odenvallen",
+                family: HeritageFamily::Standalone,
+            },
+            HeritageName {
+                club: "Tor",
+                stadium: "Torvallen",
+                family: HeritageFamily::Standalone,
+            },
+            HeritageName {
+                club: "Freja",
+                stadium: "Freja Arena",
+                family: HeritageFamily::Standalone,
+            },
+            HeritageName {
+                club: "Njord",
+                stadium: "Njordvallen",
+                family: HeritageFamily::Standalone,
+            },
+            HeritageName {
+                club: "Balder",
+                stadium: "Balder Arena",
+                family: HeritageFamily::Standalone,
+            },
+            HeritageName {
+                club: "Yggdrasil",
+                stadium: "Yggdrasil Arena",
+                family: HeritageFamily::Standalone,
+            },
+            HeritageName {
+                club: "Midgard",
+                stadium: "Midgardvallen",
+                family: HeritageFamily::Standalone,
+            },
+            HeritageName {
+                club: "Valkyria",
+                stadium: "Valkyria Arena",
+                family: HeritageFamily::Standalone,
+            },
+            HeritageName {
+                club: "Saga",
+                stadium: "Sagavallen",
+                family: HeritageFamily::Standalone,
+            },
+            HeritageName {
+                club: "Runsten",
+                stadium: "Runstensvallen",
+                family: HeritageFamily::Standalone,
+            },
+            HeritageName {
+                club: "Nordstjarna",
+                stadium: "Nordstjarna Arena",
+                family: HeritageFamily::Standalone,
+            },
         ],
         first_names: &[
             "Anders",
@@ -3736,6 +4418,423 @@ mod tests {
         assert!(norrland_clubs
             .iter()
             .any(|club| club.stadium.name.ends_with("vallen")));
+    }
+
+    fn nation_clubs(world: &World, nation_id: NationId) -> Vec<&Club> {
+        world
+            .clubs
+            .iter()
+            .filter(|club| club.nation_id == nation_id)
+            .collect()
+    }
+
+    fn club_name_tokens(name: &str) -> Vec<String> {
+        name.split_whitespace()
+            .map(ascii_letters_upper)
+            .filter(|token| !token.is_empty())
+            .collect()
+    }
+
+    fn shared_town_stem_count(
+        world: &World,
+        blueprint: &NationBlueprint,
+        nation_id: NationId,
+    ) -> usize {
+        let clubs = nation_clubs(world, nation_id);
+        blueprint
+            .towns
+            .iter()
+            .filter(|town| {
+                let target = ascii_letters_upper(town);
+                clubs
+                    .iter()
+                    .filter(|club| {
+                        club_name_tokens(&club.name)
+                            .iter()
+                            .any(|token| token == &target)
+                    })
+                    .count()
+                    > 1
+            })
+            .count()
+    }
+
+    fn is_heritage_name(blueprint: &NationBlueprint, name: &str) -> bool {
+        blueprint.heritage.iter().any(|entry| entry.club == name)
+    }
+
+    fn is_swedish_club_form(name: &str) -> bool {
+        let tokens: Vec<&str> = name.split_whitespace().collect();
+        matches!(tokens.first().copied(), Some("IFK" | "GIF"))
+            || matches!(
+                tokens.last().copied(),
+                Some("FF" | "BK" | "IK" | "IF" | "BoIS")
+            )
+    }
+
+    #[test]
+    fn club_name_stem_pools_are_large_and_distinct() {
+        for blueprint in &NATION_BLUEPRINTS {
+            assert!(
+                blueprint.towns.len() >= 35,
+                "{} only has {} towns",
+                blueprint.name,
+                blueprint.towns.len()
+            );
+            assert!(
+                blueprint.districts.len() >= 12,
+                "{} only has {} districts",
+                blueprint.name,
+                blueprint.districts.len()
+            );
+            assert!(
+                blueprint.heritage.len() >= 12,
+                "{} only has {} heritage names",
+                blueprint.name,
+                blueprint.heritage.len()
+            );
+            let mut stems = HashSet::new();
+            for town in blueprint.towns {
+                assert!(
+                    stems.insert(*town),
+                    "{} has duplicate town stem {town}",
+                    blueprint.name
+                );
+            }
+            for district in blueprint.districts {
+                assert!(
+                    stems.insert(*district),
+                    "{} has duplicate district stem {district}",
+                    blueprint.name
+                );
+            }
+            for entry in blueprint.heritage {
+                assert!(
+                    stems.insert(entry.club),
+                    "{} has duplicate heritage stem {}",
+                    blueprint.name,
+                    entry.club
+                );
+            }
+            assert!(
+                stems.len() >= 60,
+                "{} only has {} distinct stems",
+                blueprint.name,
+                stems.len()
+            );
+        }
+    }
+
+    #[test]
+    fn procedural_club_names_have_realistic_variety_and_rare_derbies() {
+        let world = generate_world(&WorldGenConfig {
+            seed: 42,
+            ..WorldGenConfig::default()
+        });
+
+        let all_names: HashSet<&str> = world.clubs.iter().map(|club| club.name.as_str()).collect();
+        assert_eq!(all_names.len(), world.clubs.len(), "duplicate club names");
+        for league in &world.leagues {
+            let division_clubs: Vec<&Club> = world.clubs_in_league(league.id).collect();
+            let codes: HashSet<&str> = division_clubs
+                .iter()
+                .map(|club| club.short_name.as_str())
+                .collect();
+            assert_eq!(
+                codes.len(),
+                division_clubs.len(),
+                "duplicate short codes in {}",
+                league.name
+            );
+        }
+        for club in &world.clubs {
+            assert_eq!(club.short_name.len(), 3, "short code {}", club.short_name);
+            assert!(
+                club.short_name
+                    .chars()
+                    .all(|character| character.is_ascii_uppercase()),
+                "unclean short code {} for {}",
+                club.short_name,
+                club.name
+            );
+            assert!(!club.name.ends_with(" FC"), "FC leaked into {}", club.name);
+            for doubled in [
+                " Park Park",
+                " Ground Ground",
+                " Stadium Stadium",
+                " Arena Arena",
+                " Palace Stadium",
+            ] {
+                assert!(
+                    !club.stadium.name.contains(doubled),
+                    "awkward stadium name {} for {}",
+                    club.stadium.name,
+                    club.name
+                );
+            }
+        }
+
+        let albion = world
+            .nations
+            .iter()
+            .find(|nation| nation.code == "ALB")
+            .expect("Albion");
+        let albion_blueprint = blueprint_for_nation(&world, albion.id).expect("Albion blueprint");
+        let albion_clubs = nation_clubs(&world, albion.id);
+        assert_eq!(albion_clubs.len(), 40);
+        let albion_no_suffix = albion_clubs
+            .iter()
+            .filter(|club| {
+                !matches!(
+                    club.name.split_whitespace().last(),
+                    Some(
+                        "FC" | "United"
+                            | "City"
+                            | "Town"
+                            | "Rovers"
+                            | "Wanderers"
+                            | "Albion"
+                            | "Athletic"
+                            | "County"
+                            | "Argyle"
+                            | "Orient"
+                    )
+                )
+            })
+            .count();
+        assert!(
+            albion_no_suffix * 100 >= albion_clubs.len() * 35,
+            "Albion only has {albion_no_suffix}/40 clubs without a trailing suffix"
+        );
+        let albion_fc = albion_clubs
+            .iter()
+            .filter(|club| club.name.ends_with(" FC"))
+            .count();
+        assert!(albion_fc <= 2, "Albion has {albion_fc} FC names");
+        let albion_heritage = albion_clubs
+            .iter()
+            .filter(|club| is_heritage_name(albion_blueprint, &club.name))
+            .count();
+        assert!(
+            albion_heritage * 10 >= albion_clubs.len(),
+            "Albion only has {albion_heritage} heritage names"
+        );
+        let albion_shared = shared_town_stem_count(&world, albion_blueprint, albion.id);
+        assert!(
+            (2..=4).contains(&albion_shared),
+            "Albion has {albion_shared} shared town stems"
+        );
+
+        let esperia = world
+            .nations
+            .iter()
+            .find(|nation| nation.code == "ESP")
+            .expect("Esperia");
+        let esperia_blueprint =
+            blueprint_for_nation(&world, esperia.id).expect("Esperia blueprint");
+        let esperia_clubs = nation_clubs(&world, esperia.id);
+        assert_eq!(esperia_clubs.len(), 40);
+        let esperia_bare = esperia_clubs
+            .iter()
+            .filter(|club| {
+                esperia_blueprint.towns.contains(&club.name.as_str())
+                    || esperia_blueprint.districts.contains(&club.name.as_str())
+            })
+            .count();
+        assert!(
+            esperia_bare * 100 >= esperia_clubs.len() * 30,
+            "Esperia only has {esperia_bare} bare geographic names"
+        );
+        let esperia_heritage = esperia_clubs
+            .iter()
+            .filter(|club| is_heritage_name(esperia_blueprint, &club.name))
+            .count();
+        assert!(
+            esperia_heritage * 100 >= esperia_clubs.len() * 15,
+            "Esperia only has {esperia_heritage} cultural/landmark names"
+        );
+        let esperia_named = esperia_clubs
+            .iter()
+            .filter(|club| {
+                ["Real ", "Atlético ", "Sporting ", "Deportivo ", "Unión "]
+                    .iter()
+                    .any(|prefix| club.name.starts_with(prefix))
+            })
+            .count();
+        let esperia_abbreviated = esperia_clubs
+            .iter()
+            .filter(|club| {
+                ["CD ", "UD ", "RC "]
+                    .iter()
+                    .any(|prefix| club.name.starts_with(prefix))
+                    || club.name.ends_with(" CF")
+            })
+            .count();
+        assert!(
+            esperia_named >= 12,
+            "Esperia only has {esperia_named} classic named patterns"
+        );
+        assert!(
+            esperia_abbreviated <= 8,
+            "Esperia has {esperia_abbreviated} abbreviation-led names"
+        );
+        assert!(
+            (esperia_named + esperia_abbreviated) * 100 >= esperia_clubs.len() * 45,
+            "Esperia only has {} classic pattern clubs",
+            esperia_named + esperia_abbreviated
+        );
+        let esperia_shared = shared_town_stem_count(&world, esperia_blueprint, esperia.id);
+        assert!(
+            (2..=4).contains(&esperia_shared),
+            "Esperia has {esperia_shared} shared town stems"
+        );
+
+        let norrland = world
+            .nations
+            .iter()
+            .find(|nation| nation.code == "NOR")
+            .expect("Norrland");
+        let norrland_blueprint =
+            blueprint_for_nation(&world, norrland.id).expect("Norrland blueprint");
+        let norrland_clubs = nation_clubs(&world, norrland.id);
+        assert_eq!(norrland_clubs.len(), 40);
+        let norrland_standalone = norrland_clubs
+            .iter()
+            .filter(|club| {
+                norrland_blueprint.districts.contains(&club.name.as_str())
+                    || is_heritage_name(norrland_blueprint, &club.name)
+            })
+            .count();
+        assert!(
+            norrland_standalone * 100 >= norrland_clubs.len() * 35,
+            "Norrland only has {norrland_standalone} standalone names"
+        );
+        let norrland_forms = norrland_clubs
+            .iter()
+            .filter(|club| is_swedish_club_form(&club.name))
+            .count();
+        assert!(
+            norrland_forms * 100 >= norrland_clubs.len() * 60,
+            "Norrland only has {norrland_forms} Swedish club-form names"
+        );
+        let norrland_shared = shared_town_stem_count(&world, norrland_blueprint, norrland.id);
+        assert!(
+            (2..=4).contains(&norrland_shared),
+            "Norrland has {norrland_shared} shared town stems"
+        );
+    }
+
+    #[test]
+    fn short_names_follow_meaningful_club_words_and_resolve_collisions() {
+        let mut used = HashSet::new();
+        assert_eq!(make_short_name("Real Almar", "Real", &mut used), "ALM");
+        let shared_second = make_short_name("Atlético Almar", "Atlético", &mut used);
+        assert_eq!(shared_second.len(), 3);
+        assert_ne!(shared_second, "ALM");
+        assert_eq!(make_short_name("IFK Solvik", "IFK", &mut used), "SOL");
+        assert_eq!(
+            make_short_name("Old Foundry", "Old Foundry", &mut used),
+            "FOU"
+        );
+        assert_eq!(
+            make_short_name("Barrowfield United", "United", &mut used),
+            "BAR"
+        );
+        let rovers = make_short_name("Barrowfield Rovers", "Rovers", &mut used);
+        assert_eq!(rovers.len(), 3);
+        assert_ne!(rovers, "BAR");
+        assert_eq!(
+            used.len(),
+            6,
+            "short codes must stay unique after collision handling"
+        );
+    }
+
+    #[test]
+    fn club_name_invariants_hold_across_seeds() {
+        for seed in [0, 1, 7, 42, 99, 2_026] {
+            let world = generate_world(&WorldGenConfig {
+                seed,
+                ..WorldGenConfig::default()
+            });
+            let names: HashSet<&str> = world.clubs.iter().map(|club| club.name.as_str()).collect();
+            assert_eq!(
+                names.len(),
+                world.clubs.len(),
+                "seed {seed} duplicate names"
+            );
+            for league in &world.leagues {
+                let codes: HashSet<&str> = world
+                    .clubs_in_league(league.id)
+                    .map(|club| club.short_name.as_str())
+                    .collect();
+                assert_eq!(
+                    codes.len(),
+                    CLUBS_PER_DIVISION,
+                    "seed {seed} duplicate short codes in {}",
+                    league.name
+                );
+            }
+            for club in &world.clubs {
+                assert!(!club.name.ends_with(" FC"));
+                assert!(!club.stadium.name.contains(" Park Park"));
+                assert!(!club.stadium.name.contains(" Palace Stadium"));
+            }
+            for nation in &world.nations {
+                let blueprint =
+                    blueprint_for_nation(&world, nation.id).expect("generated nation blueprint");
+                let shared = shared_town_stem_count(&world, blueprint, nation.id);
+                assert!(
+                    (2..=4).contains(&shared),
+                    "seed {seed} {} has {shared} shared town stems",
+                    nation.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn seed_42_world_is_deterministic() {
+        let config = WorldGenConfig {
+            seed: 42,
+            ..WorldGenConfig::default()
+        };
+        assert_eq!(generate_world(&config), generate_world(&config));
+    }
+
+    #[test]
+    fn prints_generated_club_tables_for_seed_42() {
+        let world = generate_world(&WorldGenConfig {
+            seed: 42,
+            ..WorldGenConfig::default()
+        });
+        println!("\nGenerated club tables (seed 42)");
+        for nation in &world.nations {
+            println!("\n{}", nation.name);
+            for league in world
+                .leagues
+                .iter()
+                .filter(|league| league.nation_id == nation.id)
+            {
+                println!("  {} (Tier {})", league.name, league.tier);
+                let mut clubs: Vec<&Club> = world.clubs_in_league(league.id).collect();
+                clubs.sort_by(|first, second| {
+                    second
+                        .reputation
+                        .cmp(&first.reputation)
+                        .then_with(|| first.name.cmp(&second.name))
+                });
+                for (index, club) in clubs.iter().enumerate() {
+                    println!(
+                        "    {:>2}. {:<24} {:<3}  {}",
+                        index + 1,
+                        club.name,
+                        club.short_name,
+                        club.stadium.name
+                    );
+                }
+            }
+        }
     }
 
     #[test]
