@@ -205,6 +205,33 @@ impl StopReason {
     }
 }
 
+/// The user's earliest unplayed fixture across every active competition.
+///
+/// This is the single source of truth for the top-bar Continue countdown and
+/// matchday state. League fixtures, domestic cup ties, and continental cup
+/// matches all flow through the same date-ordered resolver.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NextUserFixture {
+    pub fixture_id: FixtureId,
+    pub date: GameDate,
+    pub competition: crate::FixtureCompetition,
+    pub competition_label: String,
+    pub is_cup: bool,
+    pub stage_label: Option<String>,
+    pub round_label: String,
+    pub matchday: u16,
+    pub home_club_id: ClubId,
+    pub away_club_id: ClubId,
+    pub home_name: String,
+    pub home_short: String,
+    pub away_name: String,
+    pub away_short: String,
+    pub opponent_club_id: ClubId,
+    pub opponent_name: String,
+    pub opponent_short: String,
+    pub is_home: bool,
+}
+
 /// A compact match result for IPC and inbox links.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MatchSummary {
@@ -595,6 +622,12 @@ pub struct Game {
     /// Date of the last weekly scouting digest inbox item.
     #[serde(default)]
     pub last_scouting_digest_on: Option<GameDate>,
+    /// Lightweight transfer wishlist briefs (capped at three active).
+    #[serde(default)]
+    pub wishlist_briefs: Vec<crate::wishlist::WishlistBrief>,
+    /// Wishlist matches already acknowledged/viewed, keyed by brief id.
+    #[serde(default)]
+    pub(crate) wishlist_ping_seen: BTreeMap<u64, BTreeSet<PlayerId>>,
     #[serde(default)]
     pub season_transfer_listed: BTreeSet<PlayerId>,
     #[serde(default)]
@@ -941,6 +974,8 @@ impl Game {
             scouting_reports: Vec::new(),
             next_scouting_report_id: 1,
             last_scouting_digest_on: None,
+            wishlist_briefs: Vec::new(),
+            wishlist_ping_seen: BTreeMap::new(),
             season_transfer_listed: BTreeSet::new(),
             season_listed_moved: BTreeSet::new(),
             economy_reports: Vec::new(),
@@ -1456,6 +1491,7 @@ impl Game {
         if self.next_scouting_report_id == 0 {
             self.next_scouting_report_id = 1;
         }
+        self.ensure_wishlist_state();
         let user_club_id = self.user_club_id;
         let valid_scouts: HashSet<StaffId> = self
             .world
@@ -4411,6 +4447,66 @@ impl Game {
         })
     }
 
+    /// The user's earliest unplayed fixture across League, Domestic Cup, and
+    /// Continental Cup competition, by date.
+    pub fn next_user_fixture(&self) -> Option<NextUserFixture> {
+        let fixture = self
+            .world
+            .fixtures
+            .iter()
+            .filter(|fixture| {
+                fixture.result.is_none()
+                    && fixture.season_start_year == self.season_start_year
+                    && fixture.date >= self.date
+                    && (fixture.home_club_id == self.user_club_id
+                        || fixture.away_club_id == self.user_club_id)
+            })
+            .min_by_key(|fixture| (fixture.date, fixture.id))?;
+        let is_home = fixture.home_club_id == self.user_club_id;
+        let opponent_club_id = if is_home {
+            fixture.away_club_id
+        } else {
+            fixture.home_club_id
+        };
+        let stage_label = if fixture.is_cup() {
+            Some(self.cup_descriptor(fixture).1)
+        } else {
+            None
+        };
+        let round_label = stage_label
+            .clone()
+            .unwrap_or_else(|| format!("Matchday {}", fixture.matchday));
+        Some(NextUserFixture {
+            fixture_id: fixture.id,
+            date: fixture.date,
+            competition: fixture.competition,
+            competition_label: self.fixture_competition_label(fixture),
+            is_cup: fixture.is_cup(),
+            stage_label,
+            round_label,
+            matchday: fixture.matchday,
+            home_club_id: fixture.home_club_id,
+            away_club_id: fixture.away_club_id,
+            home_name: self.club_name(fixture.home_club_id),
+            home_short: self
+                .world
+                .club(fixture.home_club_id)
+                .map_or_else(|| "HOM".to_string(), |club| club.short_name.clone()),
+            away_name: self.club_name(fixture.away_club_id),
+            away_short: self
+                .world
+                .club(fixture.away_club_id)
+                .map_or_else(|| "AWY".to_string(), |club| club.short_name.clone()),
+            opponent_club_id,
+            opponent_name: self.club_name(opponent_club_id),
+            opponent_short: self
+                .world
+                .club(opponent_club_id)
+                .map_or_else(|| "OPP".to_string(), |club| club.short_name.clone()),
+            is_home,
+        })
+    }
+
     /// Whether the UI can offer an interactive kick-off for this fixture.
     pub fn live_match_available(&self, fixture_id: FixtureId) -> bool {
         self.pending_user_fixture()
@@ -4745,6 +4841,7 @@ impl Game {
         self.advance_facility_projects();
         self.run_ai_transfer_market(&mut report);
         self.run_ai_pre_contract_market(&mut report);
+        self.maybe_evaluate_wishlist_briefs();
         // Safety net: no AI sale may leave a club unable to field a keeper.
         self.ensure_roster_minimums();
 
@@ -4774,6 +4871,9 @@ impl Game {
                 .copied()
                 .find(|index| is_user_fixture(&self.world.fixtures[*index]))
         };
+        // Any user fixture today is a matchday stop, whether it is a league,
+        // domestic cup, or continental cup tie.
+        let played_user_matchday = user_fixture_index.is_some();
 
         if !fixtures_today.is_empty() {
             self.simulate_day(&fixtures_today, user_fixture_index, &mut report)?;
@@ -4807,7 +4907,7 @@ impl Game {
             self.add_board_update(&mut report);
         }
 
-        report.stop = if report.user_match.is_some() {
+        report.stop = if report.user_match.is_some() || played_user_matchday {
             Some(StopReason::UserMatch)
         } else if deadline_started {
             Some(StopReason::TransferDeadline)
@@ -7584,6 +7684,7 @@ impl Game {
             self.run_deadline_beat_activity(next, report);
         }
         self.process_pending_transfer_negotiations(report);
+        self.evaluate_wishlist_briefs();
         if next == DEADLINE_CLOSED_BEAT {
             self.push_deadline_closed_feed();
         }
@@ -17130,5 +17231,71 @@ mod tests {
                 .expect("old terms parse");
         assert_eq!(old_terms.sell_on_pct, 0);
         assert_eq!(old_terms.release_clause, None);
+    }
+
+    #[test]
+    fn next_user_fixture_resolves_cup_ties_and_advance_day_stops_there() {
+        let mut checked = 0;
+        for competition in [
+            crate::FixtureCompetition::DomesticCup,
+            crate::FixtureCompetition::ContinentalCup,
+        ] {
+            let mut game = game();
+            let Some(target) = game
+                .world
+                .fixtures
+                .iter()
+                .filter(|fixture| {
+                    fixture.season_start_year == game.season_start_year
+                        && fixture.competition == competition
+                        && fixture.result.is_none()
+                        && (fixture.home_club_id == game.user_club_id
+                            || fixture.away_club_id == game.user_club_id)
+                })
+                .min_by_key(|fixture| (fixture.date, fixture.id))
+                .cloned()
+            else {
+                continue;
+            };
+            let next_league_date = game
+                .world
+                .fixtures
+                .iter()
+                .filter(|fixture| {
+                    fixture.season_start_year == game.season_start_year
+                        && fixture.competition == crate::FixtureCompetition::League
+                        && fixture.date > target.date
+                        && (fixture.home_club_id == game.user_club_id
+                            || fixture.away_club_id == game.user_club_id)
+                })
+                .map(|fixture| fixture.date)
+                .min()
+                .expect("a league fixture follows the cup tie");
+            assert!(target.date < next_league_date);
+
+            let wait = game.date.days_until(target.date).saturating_sub(1);
+            game.advance_days(wait).expect("advance to eve of cup tie");
+            let next = game.next_user_fixture().expect("next user fixture");
+            assert_eq!(next.fixture_id, target.id);
+            assert_eq!(next.competition, competition);
+            assert!(next.is_cup);
+            assert!(!next.competition_label.is_empty());
+            assert!(next.stage_label.is_some());
+            assert_eq!(next.is_home, target.home_club_id == game.user_club_id);
+
+            let report = game.advance_day().expect("continue stops on cup day");
+            assert_eq!(report.stop, Some(StopReason::UserMatch));
+            assert_eq!(report.to, target.date);
+            assert_eq!(
+                report.user_match.expect("cup match summary").fixture_id,
+                target.id
+            );
+            assert!(
+                game.pending_user_fixture().is_none(),
+                "the cup tie was simulated, not left pending"
+            );
+            checked += 1;
+        }
+        assert!(checked >= 1, "expected at least one user cup competition");
     }
 }

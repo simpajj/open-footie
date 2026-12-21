@@ -170,14 +170,7 @@ export function FinancesScreen({
         </div>
       ) : null}
 
-      <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-line bg-ink-850 md:grid-cols-4">
-        <Metric
-          label="Balance"
-          value={formatMoney(club.balance)}
-          tone="text-emerald-300"
-          hint="Cash available now"
-          className="border-b border-r border-line"
-        />
+      <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-line bg-ink-850 md:grid-cols-3">
         <Metric
           label="Wage Budget Used"
           value={`${wagePercent.toFixed(0)}%`}
@@ -231,7 +224,7 @@ export function FinancesScreen({
               className={cn(
                 "h-7 rounded-full px-3.5 text-[12px] font-semibold transition-colors",
                 subView === tab.value
-                  ? "bg-emerald-400/15 text-emerald-200 shadow-[inset_0_0_0_1px_rgba(16,185,129,0.35)]"
+                  ? "bg-steel-400/15 text-steel-100 shadow-[inset_0_0_0_1px_rgba(116,168,213,0.40)]"
                   : "text-muted hover:bg-ink-800 hover:text-paper",
               )}
             >
@@ -340,14 +333,14 @@ export function FinancesScreen({
                       className={cn(
                         "rounded-lg border p-3 text-left transition-colors disabled:opacity-60",
                         selected
-                          ? "border-emerald-400/45 bg-emerald-400/[0.08]"
-                          : "border-line bg-ink-900 hover:border-emerald-400/25 hover:bg-ink-800/70",
+                          ? "border-steel-400/50 bg-steel-400/[0.09]"
+                          : "border-line bg-ink-900 hover:border-steel-400/30 hover:bg-ink-800/70",
                       )}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[13px] font-semibold text-paper">{option.label}</span>
                         {selected ? (
-                          <span className="text-[10px] font-semibold uppercase tracking-[0.1em] text-emerald-300">
+                          <span className="text-[10px] font-semibold uppercase tracking-[0.1em] text-steel-200">
                             Active
                           </span>
                         ) : null}
@@ -431,7 +424,7 @@ export function FinancesScreen({
                       type="button"
                       disabled={busy !== null}
                       onClick={() => void chooseDeal(offer.kind)}
-                      className="mt-3 h-8 rounded-md border border-emerald-400/45 bg-emerald-400/15 px-3 text-[12px] font-semibold tracking-[0.04em] text-emerald-200 transition-colors hover:bg-emerald-400/25 disabled:opacity-50"
+                      className="mt-3 h-8 rounded-md border border-steel-400/45 bg-steel-400/12 px-3 text-[12px] font-semibold tracking-[0.04em] text-steel-100 transition-colors hover:bg-steel-400/20 disabled:opacity-50"
                     >
                       {busy === `sponsor-${offer.kind}` ? "Signing…" : "Sign Deal"}
                     </button>

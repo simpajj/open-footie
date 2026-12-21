@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { commands } from "../bindings";
+import { EntityHoverCard, type SynergyHoverData } from "../components/EntityHoverCard";
 import { CheckIcon } from "../components/icons";
 import {
   Badge,
@@ -18,6 +19,12 @@ import {
 } from "../components/ui";
 import { cn, formatCompactMoney, formatDate, formatMoney, ratingClass } from "../lib/format";
 import type { AcademySquad, Club, PlayerSummary, Squad, Tactics } from "../lib/models";
+import { layoutPitchSlots } from "../lib/formation";
+import {
+  describeSynergyDelta,
+  evaluateSynergies,
+  familiarityDeltaLabel,
+} from "../lib/synergy";
 import {
   compatibilityScore,
   familiarityForSlot,
@@ -57,50 +64,83 @@ const FORMATIONS = ["4-4-2", "4-3-3", "3-5-2", "4-2-3-1"].map((value) => ({
 }));
 
 type Synergy = Tactics["synergies"][number];
+type NearSynergy = Tactics["nearSynergies"][number];
+type PitchLens = "matchday" | "synergy" | "future";
 
-function synergyKey(synergy: Synergy): string {
+function synergyKey(synergy: Pick<Synergy, "kind" | "playerA" | "playerB">): string {
   return `${synergy.kind}:${synergy.playerA}:${synergy.playerB}`;
 }
 
-function synergyTitle(synergy: Synergy): string {
+function synergyTitle(synergy: Synergy | NearSynergy): string {
+  const near = "startsRemaining" in synergy ? synergy.startsRemaining : undefined;
+  if (near !== undefined) {
+    return `${synergy.name} · ${synergy.tierLabel} · ${near} more start${near === 1 ? "" : "s"} together to unlock ${synergy.name} — ${synergy.effect}`;
+  }
   return `${synergy.name} · ${synergy.tierLabel} · ${synergy.startsTogether} starts together — ${synergy.effect}`;
 }
 
-function slotY(slot: Tactics["slots"][number], hasAttackingMid: boolean): number {
-  if (slot.line === "gk") return 91;
-  if (slot.line === "def") return 72;
-  if (slot.line === "att") {
-    return slot.position === "ST" ? 18 : 26;
-  }
-  if (slot.position === "DM") return 59;
-  if (slot.position === "AM") return 38;
-  if (slot.position === "AML" || slot.position === "AMR") {
-    return hasAttackingMid ? 44 : 50;
-  }
-  return 50;
+function synergyHoverData(
+  synergy: Synergy | NearSynergy,
+  startsRemaining?: number,
+): SynergyHoverData {
+  return {
+    kind: synergy.kind,
+    name: synergy.name,
+    effect: synergy.effect,
+    tier: synergy.tier,
+    tierLabel: synergy.tierLabel,
+    bonusPercent: synergy.bonusPercent ?? 0,
+    startsTogether: synergy.startsTogether,
+    startsRemaining:
+      startsRemaining ??
+      ("startsRemaining" in synergy ? synergy.startsRemaining : undefined),
+    playerAName: synergy.playerAName,
+    playerBName: synergy.playerBName,
+  };
 }
 
-function pitchPositions(tactics: Tactics): Map<number, { x: number; y: number }> {
-  const hasAttackingMid = tactics.slots.some((slot) => slot.position === "AM");
-  const buckets = new Map<string, Array<Tactics["slots"][number]>>();
-  for (const slot of tactics.slots) {
-    const y = slotY(slot, hasAttackingMid);
-    const key = `${slot.line}:${y}`;
-    const list = buckets.get(key) ?? [];
-    list.push(slot);
-    buckets.set(key, list);
-  }
-  const positions = new Map<number, { x: number; y: number }>();
-  for (const slots of buckets.values()) {
-    const sorted = [...slots].sort(
-      (first, second) => first.lane - second.lane || first.index - second.index,
-    );
-    sorted.forEach((slot, index) => {
-      const x = ((index + 1) / (sorted.length + 1)) * 100;
-      positions.set(slot.index, { x, y: slotY(slot, hasAttackingMid) });
-    });
-  }
-  return positions;
+function shortName(name: string | undefined): string {
+  if (!name) return "Player";
+  const parts = name.trim().split(/\s+/);
+  return parts[parts.length - 1] ?? name;
+}
+
+function capitalize(value: string): string {
+  return value.length === 0 ? value : value[0]!.toUpperCase() + value.slice(1);
+}
+
+function isTextEntryTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    (target instanceof HTMLElement && target.isContentEditable)
+  );
+}
+
+type UndoStep = {
+  label: string;
+  snapshot: TacticsChange;
+};
+
+type WhatIfPreview = {
+  candidate: PlayerSummary;
+  outgoing: PlayerSummary | null;
+  slot: Tactics["slots"][number];
+  unchanged: boolean;
+  familiarity: { label: string; percent: number; tone: "natural" | "secondary" | "out" };
+  synergy: { text: string; tone: "positive" | "negative" | "mixed" | "neutral" };
+  identity: { text: string; tone: "positive" | "negative" | "neutral" } | null;
+};
+
+function snapshotTactics(tactics: Tactics): TacticsChange {
+  return {
+    formation: tactics.formation,
+    mentality: tactics.mentality,
+    passing: tactics.passing,
+    pressing: tactics.pressing,
+    marking: tactics.marking,
+    lineup: [...tactics.starters],
+  };
 }
 
 function PlayerShirt({
@@ -115,12 +155,12 @@ function PlayerShirt({
   return (
     <span
       className={cn(
-        "relative flex h-[34px] w-[34px] items-center justify-center rounded-full border-[3px] bg-ink-900 shadow-[0_2px_10px_rgba(0,0,0,0.45)]",
+        "pitch-slot-shirt relative flex h-[28px] w-[28px] items-center justify-center rounded-full border-[3px] bg-ink-900 shadow-[0_2px_10px_rgba(0,0,0,0.45)]",
         familiarityTier ? familiarityRingForTier(familiarityTier) : "border-white/10",
         selected && "outline outline-2 outline-white/80 outline-offset-1",
       )}
     >
-      <svg viewBox="0 0 32 32" className="h-5 w-5" aria-hidden="true">
+      <svg viewBox="0 0 32 32" className="h-[18px] w-[18px]" aria-hidden="true">
         <path
           d="M10 4 5 8l2.5 5 2.5-1v15h12V12l2.5 1L27 8l-5-4-3 2h-6l-3-2Z"
           fill={club?.primaryColor ?? "#10b981"}
@@ -129,6 +169,32 @@ function PlayerShirt({
         />
         <path d="M12 6h8" stroke={club?.secondaryColor ?? "#0b0f14"} strokeWidth="2" />
       </svg>
+    </span>
+  );
+}
+
+function StarRating({ value, title }: { value: number; title: string }) {
+  const rating = Math.max(0, Math.min(5, value || 0));
+  return (
+    <span
+      className="inline-flex items-center gap-0.5 align-middle"
+      title={title}
+      aria-label={`${rating.toFixed(1)} star assistant rating`}
+    >
+      {[1, 2, 3, 4, 5].map((index) => {
+        const fill = Math.max(0, Math.min(1, rating - (index - 1)));
+        return (
+          <span key={index} className="relative inline-block text-[12px] leading-none">
+            <span className="text-ink-700">★</span>
+            <span
+              className="absolute inset-y-0 left-0 overflow-hidden whitespace-nowrap text-amber-300"
+              style={{ width: `${fill * 100}%` }}
+            >
+              ★
+            </span>
+          </span>
+        );
+      })}
     </span>
   );
 }
@@ -174,6 +240,12 @@ export function SquadScreen({
   const [dragSource, setDragSource] = useState<DragSource>(null);
   const [dropSlot, setDropSlot] = useState<number | null>(null);
   const [hoveredSynergyKey, setHoveredSynergyKey] = useState<string | null>(null);
+  const [hoveredPlayerId, setHoveredPlayerId] = useState<number | null>(null);
+  const [lens, setLens] = useState<PitchLens>("matchday");
+  const [hoveredCandidateId, setHoveredCandidateId] = useState<number | null>(null);
+  const [undoStack, setUndoStack] = useState<UndoStep[]>([]);
+  const [redoStack, setRedoStack] = useState<UndoStep[]>([]);
+  const [undoToast, setUndoToast] = useState<string | null>(null);
 
   const playerMap = useMemo(
     () => new Map<number, PlayerSummary>((squad?.players ?? []).map((player) => [player.id, player])),
@@ -187,9 +259,42 @@ export function SquadScreen({
     [squad],
   );
 
-  const positions = useMemo(() => (tactics ? pitchPositions(tactics) : new Map()), [tactics]);
+  const positions = useMemo(
+    () => (tactics ? layoutPitchSlots(tactics.slots) : new Map()),
+    [tactics],
+  );
   const synergies = tactics?.synergies ?? [];
-  const hoveredSynergy = synergies.find((synergy) => synergyKey(synergy) === hoveredSynergyKey) ?? null;
+  const nearSynergies = tactics?.nearSynergies ?? [];
+  const activeSynergies = useMemo(
+    () => synergies.filter((synergy) => synergy.tier !== "developing"),
+    [synergies],
+  );
+  const hoveredSynergy =
+    [...activeSynergies, ...synergies].find(
+      (synergy) => synergyKey(synergy) === hoveredSynergyKey,
+    ) ?? null;
+  const hoveredNear =
+    hoveredSynergyKey === null
+      ? null
+      : nearSynergies.find((synergy) => synergyKey(synergy) === hoveredSynergyKey) ?? null;
+  const linkedPlayerIds = useMemo(
+    () => new Set(synergies.flatMap((synergy) => [synergy.playerA, synergy.playerB])),
+    [synergies],
+  );
+  const activeLinkedPlayerIds = useMemo(
+    () =>
+      new Set(
+        activeSynergies.flatMap((synergy) => [synergy.playerA, synergy.playerB]),
+      ),
+    [activeSynergies],
+  );
+  const nearLinkedPlayerIds = useMemo(
+    () =>
+      new Set(
+        nearSynergies.flatMap((synergy) => [synergy.playerA, synergy.playerB]),
+      ),
+    [nearSynergies],
+  );
 
   const selectedPlayer =
     selectedPlayerId !== null ? playerMap.get(selectedPlayerId) ?? null : null;
@@ -244,6 +349,140 @@ export function SquadScreen({
     const timer = window.setTimeout(() => setBulkToast(null), 2400);
     return () => window.clearTimeout(timer);
   }, [bulkToast]);
+
+  useEffect(() => {
+    if (!undoToast) return;
+    const timer = window.setTimeout(() => setUndoToast(null), 2400);
+    return () => window.clearTimeout(timer);
+  }, [undoToast]);
+
+  const whatIf = useMemo<WhatIfPreview | null>(() => {
+    if (!tactics || !squad) return null;
+    let candidateId: number | null = null;
+    let targetSlotIndex: number | null = null;
+    if (dragSource && dropSlot !== null) {
+      targetSlotIndex = dropSlot;
+      candidateId =
+        dragSource.kind === "player"
+          ? dragSource.playerId
+          : tactics.slots.find((entry) => entry.index === dragSource.index)?.playerId ??
+            null;
+    } else if (selectedSlot !== null && hoveredCandidateId !== null) {
+      candidateId = hoveredCandidateId;
+      targetSlotIndex = selectedSlot;
+    }
+    if (candidateId === null || targetSlotIndex === null) return null;
+    const candidate = playerMap.get(candidateId);
+    const slot = tactics.slots.find((entry) => entry.index === targetSlotIndex);
+    if (!candidate || !slot) return null;
+    const outgoing = slot.playerId === null ? null : playerMap.get(slot.playerId) ?? null;
+    const familiarityFor = familiarityForSlot(candidate, slot.position);
+    if (outgoing?.id === candidate.id) {
+      return {
+        candidate,
+        outgoing,
+        slot,
+        unchanged: true,
+        familiarity: familiarityDeltaLabel(
+          familiarityFor?.tier,
+          familiarityFor?.multiplier,
+        ),
+        synergy: { text: "No synergy change", tone: "neutral" },
+        identity: null,
+      };
+    }
+    const slotPositions = tactics.slots.map((entry) => entry.position);
+    const currentLineup = tactics.slots.map((entry) =>
+      entry.playerId === null ? null : playerMap.get(entry.playerId) ?? null,
+    );
+    const hypothetical = [...currentLineup];
+    const existingIndex = hypothetical.findIndex((player) => player?.id === candidate.id);
+    if (existingIndex >= 0) {
+      const displaced = hypothetical[existingIndex] ?? null;
+      hypothetical[existingIndex] = hypothetical[targetSlotIndex] ?? null;
+      hypothetical[targetSlotIndex] = displaced;
+    } else {
+      hypothetical[targetSlotIndex] = candidate;
+    }
+    const synergy = describeSynergyDelta(
+      evaluateSynergies(slotPositions, currentLineup),
+      evaluateSynergies(slotPositions, hypothetical),
+    );
+    const rank = (tier: string | undefined) =>
+      tier === "strong_fit" ? 2 : tier === "good_fit" ? 1 : 0;
+    const candidateRank = rank(candidate.identityFit?.tier);
+    const outgoingRank = rank(outgoing?.identityFit?.tier);
+    const candidateFitLabel = candidate.identityFit?.tierLabel ?? "Neutral";
+    let identity: WhatIfPreview["identity"] = null;
+    if (!outgoing) {
+      identity = {
+        text: candidateFitLabel,
+        tone: candidateRank > 0 ? "positive" : "neutral",
+      };
+    } else if (
+      candidateFitLabel !== (outgoing.identityFit?.tierLabel ?? "Neutral") &&
+      candidateRank !== outgoingRank
+    ) {
+      const difference = candidateRank - outgoingRank;
+      identity = {
+        text: `${difference > 0 ? "+" : ""}${difference} tier · ${candidateFitLabel}`,
+        tone: difference > 0 ? "positive" : "negative",
+      };
+    }
+    return {
+      candidate,
+      outgoing,
+      slot,
+      unchanged: false,
+      familiarity: familiarityDeltaLabel(
+        familiarityFor?.tier,
+        familiarityFor?.multiplier,
+      ),
+      synergy,
+      identity,
+    };
+  }, [tactics, squad, playerMap, selectedSlot, hoveredCandidateId, dragSource, dropSlot]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey)) return;
+      const key = event.key.toLowerCase();
+      if (key !== "z" && key !== "y") return;
+      if (view !== "first" || saving || !tactics) return;
+      if (isTextEntryTarget(event.target)) return;
+      event.preventDefault();
+      const wantsRedo = key === "y" || event.shiftKey;
+      if (wantsRedo) {
+        const step = redoStack[redoStack.length - 1];
+        if (!step) return;
+        const current = snapshotTactics(tactics);
+        setRedoStack(redoStack.slice(0, -1));
+        setUndoStack((stack) => [
+          ...stack.slice(-14),
+          { label: step.label, snapshot: current },
+        ]);
+        onSetTactics(step.snapshot);
+        setUndoToast(`Redid: ${step.label}`);
+        setSelectedSlot(null);
+        setSelectedPlayerId(null);
+        return;
+      }
+      const step = undoStack[undoStack.length - 1];
+      if (!step) return;
+      const current = snapshotTactics(tactics);
+      setUndoStack(undoStack.slice(0, -1));
+      setRedoStack((stack) => [
+        ...stack.slice(-14),
+        { label: step.label, snapshot: current },
+      ]);
+      onSetTactics(step.snapshot);
+      setUndoToast(`Undid: ${step.label}`);
+      setSelectedSlot(null);
+      setSelectedPlayerId(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [view, saving, tactics, undoStack, redoStack, onSetTactics]);
 
   const runBulkAction = async (
     action: "restore_stamina" | "max_morale" | "heal_injuries",
@@ -307,14 +546,19 @@ export function SquadScreen({
     );
   }
 
-  const startChange = (patch: Partial<TacticsChange>) => {
+  const pushUndo = (label: string) => {
+    setUndoStack((stack) => [
+      ...stack.slice(-14),
+      { label, snapshot: snapshotTactics(tactics) },
+    ]);
+    setRedoStack([]);
+  };
+
+  const startChange = (patch: Partial<TacticsChange>, label: string) => {
+    if (saving) return;
+    pushUndo(label);
     onSetTactics({
-      formation: tactics.formation,
-      mentality: tactics.mentality,
-      passing: tactics.passing,
-      pressing: tactics.pressing,
-      marking: tactics.marking,
-      lineup: tactics.starters,
+      ...snapshotTactics(tactics),
       ...patch,
     });
   };
@@ -341,7 +585,10 @@ export function SquadScreen({
     if (firstPlayer === undefined || secondPlayer === undefined) return;
     lineup[first] = secondPlayer;
     lineup[second] = firstPlayer;
-    startChange({ lineup });
+    startChange(
+      { lineup },
+      `Swap ${shortName(playerMap.get(firstPlayer)?.name)} ↔ ${shortName(playerMap.get(secondPlayer)?.name)}`,
+    );
     setSelectedSlot(null);
     setSelectedPlayerId(null);
   };
@@ -362,11 +609,19 @@ export function SquadScreen({
       if (replaced === undefined) return;
       lineup[slotIndex] = playerId;
       lineup[existingSlot] = replaced;
+      startChange(
+        { lineup },
+        `Swap ${shortName(player.name)} ↔ ${shortName(playerMap.get(replaced)?.name)}`,
+      );
     } else {
-      if (lineup[slotIndex] === undefined) return;
+      const replaced = lineup[slotIndex];
+      if (replaced === undefined) return;
       lineup[slotIndex] = playerId;
+      startChange(
+        { lineup },
+        `Bring in ${shortName(player.name)} for ${shortName(playerMap.get(replaced)?.name)}`,
+      );
     }
-    startChange({ lineup });
     setSelectedSlot(null);
     setSelectedPlayerId(null);
   };
@@ -527,7 +782,7 @@ export function SquadScreen({
                 type="button"
                 disabled={bulkBusy !== null}
                 onClick={() => void runBulkAction("restore_stamina", "Restore stamina")}
-                className="h-6 rounded border border-emerald-400/35 bg-emerald-400/10 px-1.5 text-[12px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-40"
+                className="h-6 rounded border border-amber-400/35 bg-amber-400/10 px-1.5 text-[12px] font-medium text-amber-300 hover:bg-amber-400/18 disabled:opacity-40"
               >
                 {bulkBusy === "restore_stamina" ? "Restoring…" : "Restore Stamina"}
               </button>
@@ -543,7 +798,7 @@ export function SquadScreen({
                 type="button"
                 disabled={bulkBusy !== null}
                 onClick={() => void runBulkAction("heal_injuries", "Heal all injuries")}
-                className="h-6 rounded border border-sky-400/35 bg-sky-400/10 px-1.5 text-[12px] font-medium text-sky-300 hover:bg-sky-400/18 disabled:opacity-40"
+                className="h-6 rounded border border-amber-400/35 bg-amber-400/10 px-1.5 text-[12px] font-medium text-amber-300 hover:bg-amber-400/18 disabled:opacity-40"
               >
                 {bulkBusy === "heal_injuries" ? "Healing…" : "Heal Injuries"}
               </button>
@@ -576,16 +831,18 @@ export function SquadScreen({
           onReload={() => void refreshAcademy()}
         />
       ) : (
-      <div className="grid min-h-0 flex-1 gap-3 xl:grid-cols-[minmax(0,0.84fr)_minmax(0,1.16fr)]">
-        <section className="flex min-h-0 flex-col gap-2">
-          <div className="panel p-2.5">
+      <div className="grid min-h-0 flex-1 gap-3 overflow-hidden min-[960px]:grid-cols-[minmax(0,0.84fr)_minmax(0,1.16fr)] min-[960px]:grid-rows-[minmax(0,1fr)]">
+        <section className="flex min-h-0 flex-col gap-2 overflow-y-auto pr-0.5">
+          <div className="panel shrink-0 p-2.5">
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
               <TacticsSelect
                 label="Formation"
                 value={tactics.formation}
                 options={FORMATIONS}
                 disabled={saving}
-                onChange={(value) => startChange({ formation: value, lineup: null })}
+                onChange={(value) =>
+                  startChange({ formation: value, lineup: null }, `Formation ${value}`)
+                }
               />
               <TacticsSelect
                 label="Mentality"
@@ -597,7 +854,9 @@ export function SquadScreen({
                   { value: "overload", label: "Overload" },
                 ]}
                 disabled={saving}
-                onChange={(value) => startChange({ mentality: value })}
+                onChange={(value) =>
+                  startChange({ mentality: value }, `Mentality ${capitalize(value)}`)
+                }
               />
               <TacticsSelect
                 label="Passing"
@@ -608,7 +867,9 @@ export function SquadScreen({
                   { value: "direct", label: "Direct" },
                 ]}
                 disabled={saving}
-                onChange={(value) => startChange({ passing: value })}
+                onChange={(value) =>
+                  startChange({ passing: value }, `Passing ${capitalize(value)}`)
+                }
               />
               <TacticsSelect
                 label="Pressing"
@@ -619,7 +880,9 @@ export function SquadScreen({
                   { value: "high", label: "High" },
                 ]}
                 disabled={saving}
-                onChange={(value) => startChange({ pressing: value })}
+                onChange={(value) =>
+                  startChange({ pressing: value }, `Pressing ${capitalize(value)}`)
+                }
               />
               <TacticsSelect
                 label="Marking"
@@ -631,7 +894,12 @@ export function SquadScreen({
                   { value: "man_marking", label: "Man-Marking" },
                 ]}
                 disabled={saving}
-                onChange={(value) => startChange({ marking: value })}
+                onChange={(value) =>
+                  startChange(
+                    { marking: value },
+                    `Marking ${value === "man_marking" ? "Man-Marking" : capitalize(value)}`,
+                  )
+                }
               />
             </div>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2">
@@ -679,7 +947,7 @@ export function SquadScreen({
                   type="button"
                   onClick={onAutoPick}
                   disabled={saving}
-                  className="h-7 rounded-md border border-emerald-400/35 bg-emerald-400/10 px-2.5 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-45"
+                  className="h-7 rounded-md border border-steel-400/40 bg-steel-400/12 px-2.5 text-[13px] font-medium text-steel-200 hover:bg-steel-400/20 disabled:opacity-45"
                 >
                   Auto-pick XI
                 </button>
@@ -687,24 +955,29 @@ export function SquadScreen({
             </div>
           </div>
 
-          <div className="panel flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="flex min-h-[180px] flex-1 flex-col gap-2 p-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[12px] font-semibold uppercase tracking-[0.14em] text-faint">
-                  Starting XI
-                </span>
+          <div className="panel flex shrink-0 flex-col overflow-hidden">
+            <div className="flex flex-col gap-2 p-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-[12px] font-semibold uppercase tracking-[0.14em] text-faint">
+                    Starting XI
+                  </span>
+                  <LensSwitcher value={lens} onChange={setLens} />
+                </div>
                 <span className="max-w-[60%] truncate text-[13px] text-faint">
                   {conditionLabel ?? `${squad.formation} shape`}
                 </span>
               </div>
-              <div className="relative mx-auto aspect-[5/6] max-h-full min-h-[300px] w-full max-w-[560px] overflow-hidden rounded-lg border border-emerald-400/12 bg-ink-950">
-                <div className="absolute inset-x-2 inset-y-2 rounded border border-emerald-400/14" />
-                <div className="absolute left-1/2 top-1/2 h-20 w-20 -translate-x-1/2 -translate-y-1/2 rounded-full border border-emerald-400/12" />
+              <div className="@container pitch-shell relative mx-auto min-h-[520px] w-full max-w-[600px] shrink-0">
+                <div className="relative aspect-[5/6] min-h-[520px] w-full overflow-hidden rounded-lg border border-emerald-400/12 bg-ink-950">
+                  <div className="absolute inset-x-2 inset-y-2 rounded border border-emerald-400/14" />
+                  <div className="absolute left-1/2 top-1/2 h-20 w-20 -translate-x-1/2 -translate-y-1/2 rounded-full border border-emerald-400/12" />
                 <div className="absolute left-1/2 top-1/2 h-px w-full -translate-y-1/2 bg-emerald-400/[0.08]" />
                 <div className="absolute left-1/2 top-0 h-[15%] w-[34%] -translate-x-1/2 border-x border-b border-emerald-400/12" />
                 <div className="absolute bottom-0 left-1/2 h-[15%] w-[48%] -translate-x-1/2 border-x border-t border-emerald-400/12" />
                 <div className="absolute bottom-0 left-1/2 h-[7%] w-[24%] -translate-x-1/2 border-x border-t border-emerald-400/18" />
 
+                <div className="absolute inset-x-[3%] inset-y-[6%]">
                 {synergies.length > 0 ? (
                   <svg
                     className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
@@ -712,28 +985,105 @@ export function SquadScreen({
                     preserveAspectRatio="none"
                     aria-hidden="true"
                   >
-                    {synergies.map((synergy) => {
+                    {(lens === "synergy"
+                      ? [...activeSynergies, ...nearSynergies]
+                      : synergies
+                    ).map((synergy) => {
                       const first = positions.get(synergy.slotA);
                       const second = positions.get(synergy.slotB);
                       if (!first || !second) return null;
                       const developing = synergy.tier === "developing";
                       const iconic = synergy.tier === "iconic";
+                      const nearEntry = nearSynergies.find(
+                        (entry) => synergyKey(entry) === synergyKey(synergy),
+                      );
+                      const nearStarts =
+                        "startsRemaining" in synergy
+                          ? synergy.startsRemaining
+                          : nearEntry?.startsRemaining;
                       const key = synergyKey(synergy);
+                      const highlighted =
+                        hoveredSynergyKey === key ||
+                        (hoveredPlayerId !== null &&
+                          (synergy.playerA === hoveredPlayerId ||
+                            synergy.playerB === hoveredPlayerId));
+                      const linesActive =
+                        hoveredSynergyKey !== null || hoveredPlayerId !== null;
+                      const dimmed = linesActive && !highlighted;
+                      const synergyLens = lens === "synergy";
+                      const active = !developing;
+                      const stroke = synergyLens
+                        ? active
+                          ? iconic
+                            ? "#6ee7b7"
+                            : "#34d399"
+                          : "#fbbf24"
+                        : developing
+                          ? "#94a3b8"
+                          : iconic
+                            ? "#6ee7b7"
+                            : "#34d399";
+                      const strokeWidth = synergyLens
+                        ? highlighted
+                          ? 0.9
+                          : active
+                            ? 0.55
+                            : 0.45
+                        : highlighted
+                          ? 0.8
+                          : developing
+                            ? 0.3
+                            : iconic
+                              ? 0.48
+                              : 0.4;
+                      const strokeDasharray = synergyLens
+                        ? active
+                          ? undefined
+                          : "3 2"
+                        : developing
+                          ? "2 2"
+                          : undefined;
+                      const opacity = highlighted
+                        ? 0.96
+                        : dimmed
+                          ? 0.1
+                          : synergyLens
+                            ? active
+                              ? 0.86
+                              : 0.8
+                            : developing
+                              ? 0.3
+                              : iconic
+                                ? 0.46
+                                : 0.38;
+                      const title =
+                        nearStarts !== undefined
+                          ? `${synergy.name} · ${synergy.tierLabel} · ${nearStarts} more start${nearStarts === 1 ? "" : "s"} together to unlock ${synergy.name} — ${synergy.effect}`
+                          : synergyTitle(synergy);
                       return (
-                        <g key={key}>
+                        <g key={`${key}-${lens}`}>
                           <line
                             x1={first.x}
                             y1={first.y}
                             x2={second.x}
                             y2={second.y}
-                            stroke={developing ? "rgba(148,163,184,0.55)" : iconic ? "#6ee7b7" : "#34d399"}
-                            strokeWidth={developing ? 0.38 : iconic ? 0.72 : 0.55}
-                            strokeDasharray={developing ? "2 2" : undefined}
+                            stroke={stroke}
+                            strokeWidth={strokeWidth}
+                            strokeDasharray={strokeDasharray}
                             strokeLinecap="round"
-                            opacity={developing ? 0.55 : 0.8}
-                            className="pointer-events-none"
+                            opacity={opacity}
+                            style={
+                              synergyLens && active
+                                ? {
+                                    filter: highlighted
+                                      ? "drop-shadow(0 0 3.5px rgba(52,211,153,0.95))"
+                                      : "drop-shadow(0 0 1.5px rgba(52,211,153,0.55))",
+                                  }
+                                : undefined
+                            }
+                            className="pointer-events-none transition-opacity duration-150"
                           >
-                            <title>{synergyTitle(synergy)}</title>
+                            <title>{title}</title>
                           </line>
                           <line
                             x1={first.x}
@@ -745,9 +1095,11 @@ export function SquadScreen({
                             style={{ pointerEvents: "stroke" }}
                             className="cursor-help"
                             onMouseEnter={() => setHoveredSynergyKey(key)}
-                            onMouseLeave={() => setHoveredSynergyKey((value) => (value === key ? null : value))}
+                            onMouseLeave={() =>
+                              setHoveredSynergyKey((value) => (value === key ? null : value))
+                            }
                           >
-                            <title>{synergyTitle(synergy)}</title>
+                            <title>{title}</title>
                           </line>
                         </g>
                       );
@@ -756,12 +1108,32 @@ export function SquadScreen({
                 ) : null}
 
                 {hoveredSynergy ? (
-                  <div className="pointer-events-none absolute left-1/2 top-2 z-30 w-[78%] -translate-x-1/2 rounded-md border border-emerald-400/35 bg-ink-950/95 px-2 py-1 text-center text-[12px] leading-snug text-paper shadow-lg">
-                    <span className="font-semibold text-emerald-300">{hoveredSynergy.name}</span>
-                    <span className="text-faint">
-                      {" "}· {hoveredSynergy.tierLabel} · {hoveredSynergy.startsTogether} starts
+                  <div
+                    className={cn(
+                      "pointer-events-none absolute left-1/2 top-2 z-30 w-[78%] -translate-x-1/2 rounded-md border bg-ink-950/95 px-2 py-1 text-center text-[12px] leading-snug text-paper shadow-lg",
+                      hoveredNear ? "border-amber-400/40" : "border-emerald-400/35",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "font-semibold",
+                        hoveredNear ? "text-amber-300" : "text-emerald-300",
+                      )}
+                    >
+                      {hoveredSynergy.name}
                     </span>
-                    <div className="text-[11px] text-muted">{hoveredSynergy.effect}</div>
+                    <span className="text-muted">
+                      {" "}· {hoveredSynergy.tierLabel} · {hoveredSynergy.startsTogether} starts together
+                    </span>
+                    {hoveredNear ? (
+                      <div className="text-[11px] text-amber-200">
+                        {hoveredNear.startsRemaining} more start
+                        {hoveredNear.startsRemaining === 1 ? "" : "s"} together to unlock{" "}
+                        {hoveredNear.name}
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-muted">{hoveredSynergy.effect}</div>
+                    )}
                   </div>
                 ) : null}
 
@@ -780,6 +1152,36 @@ export function SquadScreen({
                     Boolean(player) &&
                     familiarityTier !== null &&
                     familiarityTier !== "natural";
+                  const isFuture = lens === "future" && player !== null;
+                  const dimmedUnlinked =
+                    lens === "synergy" &&
+                    player !== null &&
+                    !linkedPlayerIds.has(player.id);
+                  const activeLinked =
+                    lens === "synergy" &&
+                    player !== null &&
+                    activeLinkedPlayerIds.has(player.id);
+                  const nearLinked =
+                    lens === "synergy" &&
+                    player !== null &&
+                    nearLinkedPlayerIds.has(player.id) &&
+                    !activeLinked;
+                  const lifecycleCardClass =
+                    player === null
+                      ? ""
+                      : player.age <= 21
+                        ? "border-steel-400/45 bg-steel-400/10"
+                        : player.age >= 30
+                          ? "border-amber-400/40 bg-amber-400/[0.08]"
+                          : "border-slate-400/25 bg-slate-500/[0.08]";
+                  const urgencyRing =
+                    isFuture && player !== null
+                      ? player.contractExpiry === "within_6_months"
+                        ? "ring-2 ring-red-400/75"
+                        : player.contractExpiry === "within_1_year"
+                          ? "ring-2 ring-amber-400/70"
+                          : ""
+                      : "";
                   return (
                     <div
                       key={slot.index}
@@ -812,20 +1214,24 @@ export function SquadScreen({
                       }}
                       onMouseEnter={() => {
                         if (!player) return;
-                        const linked = synergies.find(
-                          (synergy) => synergy.playerA === player.id || synergy.playerB === player.id,
-                        );
-                        setHoveredSynergyKey(linked ? synergyKey(linked) : null);
+                        setHoveredPlayerId(player.id);
                       }}
-                      onMouseLeave={() => setHoveredSynergyKey(null)}
+                      onMouseLeave={() => setHoveredPlayerId(null)}
                       onClick={() => onSlotClick(slot.index)}
                       className={cn(
-                        "absolute z-10 flex w-[108px] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-0.5 rounded-lg border px-1.5 py-1.5 text-center transition-colors",
+                        "pitch-slot absolute z-10 flex w-[102px] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-0.5 rounded-lg border px-1 py-[3px] text-center transition-colors",
                         isDropTarget
                           ? "border-white/60 bg-white/10"
                           : isSelected
-                            ? "border-emerald-300/70 bg-emerald-400/12"
-                            : "border-white/[0.06] bg-ink-900/90 hover:border-emerald-400/35",
+                            ? "border-steel-300/70 bg-steel-400/12"
+                            : isFuture
+                              ? lifecycleCardClass
+                              : "border-white/[0.06] bg-ink-900/90 hover:border-steel-400/35",
+                        activeLinked &&
+                          "shadow-[0_0_0_1px_rgba(52,211,153,0.45),0_0_18px_rgba(16,185,129,0.26)]",
+                        nearLinked && "border-amber-400/45",
+                        urgencyRing,
+                        dimmedUnlinked && "opacity-50 saturate-50",
                       )}
                       style={{ left: `${position.x}%`, top: `${position.y}%` }}
                       title={
@@ -844,10 +1250,10 @@ export function SquadScreen({
                           +
                         </span>
                       ) : null}
-                      <span className="flex w-full min-w-0 items-center justify-center gap-1">
+                      <span className="pitch-slot-row flex w-full min-w-0 items-center justify-center gap-1">
                         <PositionBadge
                           code={slot.position}
-                          className="h-[18px] min-w-[26px] shrink-0 rounded-sm px-1 text-[12px]"
+                          className="pitch-slot-pos h-[17px] min-w-[24px] shrink-0 rounded-sm px-1 text-[11px]"
                         />
                         {player ? (
                           <>
@@ -856,26 +1262,26 @@ export function SquadScreen({
                               id={player.id}
                               label={player.name.split(" ").slice(-1)[0] ?? player.name}
                               onNavigate={onNavigate}
-                              className="min-w-0 flex-1 truncate text-[12px] font-medium text-paper"
+                              className="pitch-slot-name min-w-0 flex-1 truncate text-[11px] font-medium text-paper"
                             />
                             {player.isCaptain ? (
                               <span
                                 title="Club captain"
-                                className="inline-flex h-[15px] shrink-0 items-center rounded border border-amber-400/40 bg-amber-400/15 px-1 text-[10px] font-semibold leading-none text-amber-300"
+                                className="pitch-slot-captain inline-flex h-[15px] shrink-0 items-center rounded border border-amber-400/40 bg-amber-400/15 px-1 text-[10px] font-semibold leading-none text-amber-300"
                               >
                                 C
                               </span>
                             ) : player.isViceCaptain ? (
                               <span
                                 title="Vice-captain"
-                                className="inline-flex h-[15px] shrink-0 items-center rounded border border-sky-400/40 bg-sky-400/15 px-1 text-[10px] font-semibold leading-none text-sky-300"
+                                className="pitch-slot-captain inline-flex h-[15px] shrink-0 items-center rounded border border-sky-400/40 bg-sky-400/15 px-1 text-[10px] font-semibold leading-none text-sky-300"
                               >
                                 VC
                               </span>
                             ) : null}
                           </>
                         ) : (
-                          <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-paper">
+                          <span className="pitch-slot-name min-w-0 flex-1 truncate text-[12px] font-medium text-paper">
                             Empty
                           </span>
                         )}
@@ -884,7 +1290,7 @@ export function SquadScreen({
                         <span
                           title={`Natural ${naturalPosition ?? "—"} · Secondary ${secondaryText} · ${slot.familiarityTierLabel ?? "Unfamiliar"} (${familiarityPercent}%)`}
                           className={cn(
-                            "inline-flex h-[16px] max-w-full items-center justify-center rounded border px-1 text-[10px] font-semibold leading-none",
+                            "pitch-slot-fit-badge inline-flex h-[14px] max-w-full items-center justify-center rounded border px-1 text-[9px] font-semibold leading-none",
                             familiarityTier === "unfamiliar"
                               ? "border-red-400/35 bg-red-400/12 text-red-300"
                               : "border-amber-400/35 bg-amber-400/12 text-amber-300",
@@ -895,57 +1301,109 @@ export function SquadScreen({
                             : `${naturalPosition ?? "—"} → ${slot.position}`}
                         </span>
                       ) : null}
+                      {isFuture && player ? (
+                        <span
+                          title={`Age ${player.age} · Contract ${formatDate(player.contractExpires)}`}
+                          className={cn(
+                            "pitch-slot-fit-badge inline-flex h-[14px] max-w-full items-center gap-0.5 rounded border px-1 text-[9px] font-semibold leading-none",
+                            player.age <= 21
+                              ? "border-steel-400/35 bg-steel-400/12 text-steel-200"
+                              : player.age >= 30
+                                ? "border-amber-400/35 bg-amber-400/12 text-amber-300"
+                                : "border-slate-400/25 bg-slate-500/10 text-slate-200",
+                          )}
+                        >
+                          {player.age <= 21 ? "U21" : player.age >= 30 ? "30+" : "Prime"}
+                          {player.contractExpiry === "within_6_months"
+                            ? " · ≤6m"
+                            : player.contractExpiry === "within_1_year"
+                              ? " · ≤12m"
+                              : ""}
+                        </span>
+                      ) : null}
                       {player ? (
-                        <>
-                          <span className="flex w-full items-center gap-1">
-                            <span className="h-[3px] flex-1 overflow-hidden rounded-full bg-ink-700">
-                              <span
-                                className={cn(
-                                  "block h-full rounded-full",
-                                  player.fitness >= 80
-                                    ? "bg-emerald-500"
-                                    : player.fitness >= 60
-                                      ? "bg-lime-400"
-                                      : player.fitness >= 45
-                                        ? "bg-amber-400"
-                                        : "bg-red-500",
-                                )}
-                                style={{ width: `${Math.max(3, player.fitness)}%` }}
-                              />
-                            </span>
-                            <span className="text-[11px] tabnum text-faint">
-                              {player.fitness}%
-                            </span>
-                          </span>
-                          <span className="flex items-center gap-1">
-                            <span className="text-[11px] text-faint">Form</span>
+                        <span className="pitch-slot-meta flex w-full items-center gap-1">
+                          <span className="h-[3px] flex-1 overflow-hidden rounded-full bg-ink-700">
                             <span
-                              title={`Form ${player.form}/20`}
                               className={cn(
-                                "inline-flex h-[18px] min-w-[20px] items-center justify-center rounded-sm border px-1 text-[12px] font-semibold tabnum",
-                                player.form >= 15
-                                  ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-300"
-                                  : player.form >= 10
-                                    ? "border-amber-400/30 bg-amber-400/10 text-amber-300"
-                                    : "border-red-400/30 bg-red-400/10 text-red-300",
+                                "block h-full rounded-full",
+                                player.fitness >= 80
+                                  ? "bg-emerald-500"
+                                  : player.fitness >= 60
+                                    ? "bg-lime-400"
+                                    : player.fitness >= 45
+                                      ? "bg-amber-400"
+                                      : "bg-red-500",
                               )}
-                            >
-                              {player.form}
-                            </span>
+                              style={{ width: `${Math.max(3, player.fitness)}%` }}
+                            />
                           </span>
-                        </>
+                          <span className="pitch-slot-fitness text-[10px] tabnum text-muted">
+                            {player.fitness}%
+                          </span>
+                          <span
+                            title={`Form ${player.form}/20`}
+                            className={cn(
+                              "pitch-slot-form inline-flex h-[15px] min-w-[17px] items-center justify-center rounded-sm border px-1 text-[11px] font-semibold tabnum",
+                              player.form >= 15
+                                ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-300"
+                                : player.form >= 10
+                                  ? "border-amber-400/30 bg-amber-400/10 text-amber-300"
+                                  : "border-red-400/30 bg-red-400/10 text-red-300",
+                            )}
+                          >
+                            {player.form}
+                          </span>
+                        </span>
                       ) : null}
                     </div>
                   );
                 })}
+                </div>
               </div>
+            </div>
+            {lens === "synergy" ? (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-faint">
+                <span className="inline-flex items-center gap-1">
+                  <span className="inline-block h-[2px] w-4 rounded bg-emerald-400" />
+                  Active link
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="inline-block h-0 w-4 border-t border-dashed border-amber-400" />
+                  Almost unlocked
+                </span>
+                <span>Unlinked players dimmed</span>
+              </div>
+            ) : lens === "future" ? (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-faint">
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-sm border border-steel-400/50 bg-steel-400/20" />
+                  U21 / Academy
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-sm border border-slate-400/35 bg-slate-500/20" />
+                  Prime 22–29
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-sm border border-amber-400/45 bg-amber-400/20" />
+                  30+
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-sm ring-1 ring-red-400/70" />
+                  Contract ≤12m
+                </span>
+              </div>
+            ) : null}
+            {whatIf && dragSource && dropSlot !== null ? (
+              <WhatIfPreviewStrip whatIf={whatIf} />
+            ) : null}
               {selectedSlotDefinition ? (
-                <div className="shrink-0 rounded-md border border-emerald-400/20 bg-emerald-400/[0.05] px-2.5 py-1.5">
+                <div className="shrink-0 rounded-md border border-steel-400/25 bg-steel-400/[0.06] px-2.5 py-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[13px] text-emerald-200/90">
+                    <span className="text-[13px] text-steel-200/90">
                       Best available for {selectedSlotDefinition.positionLabel}
                     </span>
-                    <span className="text-[12px] text-faint">Click to assign</span>
+                    <span className="text-[12px] text-muted">Click to assign</span>
                   </div>
                   <div className="mt-1 flex flex-wrap gap-1">
                     {orderedForSlot.map((player) => (
@@ -960,7 +1418,7 @@ export function SquadScreen({
                             assignPlayer(player.id, selectedSlotDefinition.index);
                           }
                         }}
-                        className="inline-flex items-center gap-1.5 rounded border border-line bg-ink-900 px-1.5 py-0.5 text-[13px] text-muted hover:border-emerald-400/30 hover:text-paper"
+                        className="inline-flex items-center gap-1.5 rounded border border-line bg-ink-900 px-1.5 py-0.5 text-[13px] text-muted hover:border-steel-400/35 hover:text-paper"
                       >
                         <EntityLink
                           kind="player"
@@ -978,7 +1436,7 @@ export function SquadScreen({
             </div>
           </div>
 
-          <Panel title="Lineup Summary & Alerts" bodyClassName="px-2.5 py-2">
+          <Panel title="Lineup Summary & Alerts" className="shrink-0" bodyClassName="px-2.5 py-2">
             <div className="flex flex-col gap-1.5 text-[12px]">
               {outOfPositionStarters.length > 0 ? (
                 <p className="text-amber-300">
@@ -1010,34 +1468,74 @@ export function SquadScreen({
                   <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-faint">
                     Pitch Synergies
                   </span>
-                  <div className="mt-1 flex flex-col gap-0.5">
-                    {synergies.slice(0, 6).map((synergy) => (
-                      <button
-                        key={synergyKey(synergy)}
-                        type="button"
-                        onMouseEnter={() => setHoveredSynergyKey(synergyKey(synergy))}
-                        onMouseLeave={() => setHoveredSynergyKey(null)}
-                        title={synergyTitle(synergy)}
-                        className={cn(
-                          "flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left text-[12px]",
-                          synergy.tier === "developing"
-                            ? "text-faint hover:bg-white/[0.03]"
-                            : "text-emerald-300 hover:bg-emerald-400/[0.06]",
-                        )}
-                      >
-                        <span className="truncate">
-                          <span className="font-medium">{synergy.name}</span>
-                          <span className="text-faint">
-                            {" "}· {synergy.playerAName.split(" ").slice(-1)[0]} +{" "}
-                            {synergy.playerBName.split(" ").slice(-1)[0]}
-                          </span>
-                        </span>
-                        <span className="shrink-0 tabnum text-[11px] text-faint">
-                          {synergy.tierLabel} · {synergy.startsTogether}st
-                        </span>
-                      </button>
-                    ))}
-                  </div>
+                  {activeSynergies.length > 0 ? (
+                    <div className="mt-1 flex flex-col gap-0.5">
+                      {activeSynergies.slice(0, 6).map((synergy) => (
+                        <EntityHoverCard
+                          key={synergyKey(synergy)}
+                          kind="synergy"
+                          synergy={synergyHoverData(synergy)}
+                          className="w-full"
+                        >
+                          <button
+                            type="button"
+                            onMouseEnter={() => setHoveredSynergyKey(synergyKey(synergy))}
+                            onMouseLeave={() => setHoveredSynergyKey(null)}
+                            title={synergyTitle(synergy)}
+                            className="flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left text-[12px] text-emerald-300 hover:bg-emerald-400/[0.06]"
+                          >
+                            <span className="truncate">
+                              <span className="font-medium">{synergy.name}</span>
+                              <span className="text-faint">
+                                {" "}· {shortName(synergy.playerAName)} +{" "}
+                                {shortName(synergy.playerBName)}
+                              </span>
+                            </span>
+                            <span className="shrink-0 tabnum text-[11px] text-muted">
+                              {synergy.tierLabel} · {synergy.startsTogether} starts together
+                            </span>
+                          </button>
+                        </EntityHoverCard>
+                      ))}
+                    </div>
+                  ) : null}
+                  {nearSynergies.length > 0 ? (
+                    <div className="mt-1.5 border-t border-line/70 pt-1">
+                      <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-amber-300/80">
+                        Almost unlocked
+                      </span>
+                      <div className="mt-0.5 flex flex-col gap-0.5">
+                        {nearSynergies.slice(0, 4).map((synergy) => (
+                          <EntityHoverCard
+                            key={synergyKey(synergy)}
+                            kind="synergy"
+                            synergy={synergyHoverData(synergy)}
+                            className="w-full"
+                          >
+                            <button
+                              type="button"
+                              onMouseEnter={() => setHoveredSynergyKey(synergyKey(synergy))}
+                              onMouseLeave={() => setHoveredSynergyKey(null)}
+                              title={synergyTitle(synergy)}
+                              className="flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left text-[12px] text-amber-200/90 hover:bg-amber-400/[0.06]"
+                            >
+                              <span className="truncate">
+                                <span className="font-medium">{synergy.name}</span>
+                                <span className="text-faint">
+                                  {" "}· {shortName(synergy.playerAName)} +{" "}
+                                  {shortName(synergy.playerBName)}
+                                </span>
+                              </span>
+                              <span className="shrink-0 tabnum text-[11px] text-amber-300/80">
+                                {synergy.startsRemaining} start
+                                {synergy.startsRemaining === 1 ? "" : "s"} to unlock
+                              </span>
+                            </button>
+                          </EntityHoverCard>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
               <p
@@ -1082,6 +1580,9 @@ export function SquadScreen({
               />
             </div>
           </div>
+          {whatIf && selectedSlot !== null && hoveredCandidateId !== null ? (
+            <WhatIfPreviewStrip whatIf={whatIf} />
+          ) : null}
           <div className="min-h-0 flex-1 overflow-auto">
             <table className="w-full min-w-[500px] border-collapse text-left text-[13px]">
               <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
@@ -1108,6 +1609,12 @@ export function SquadScreen({
                       </th>
                       <th className="h-8 w-10 px-1 text-center text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                         Form
+                      </th>
+                      <th
+                        className="h-8 w-[82px] px-1 text-center text-[12px] font-semibold uppercase tracking-[0.12em] text-faint"
+                        title="Assistant Star Rating"
+                      >
+                        Stars
                       </th>
                       <th className="h-8 w-11 px-1 text-right text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                         Avg
@@ -1152,8 +1659,10 @@ export function SquadScreen({
                       starterSlots={starterSlotByPlayerId}
                       roleById={roleById}
                       form={squad.formation}
+                      assistantRating={squad.assistantRating ?? 0}
                       onNavigate={onNavigate}
                       onPlayerClick={onPlayerClick}
+                      onPlayerHover={(playerId) => setHoveredCandidateId(playerId)}
                       onDragStart={(playerId) => setDragSource({ kind: "player", playerId })}
                       onDragEnd={() => setDragSource(null)}
                       emptyMessage={
@@ -1169,7 +1678,7 @@ export function SquadScreen({
               </tbody>
             </table>
           </div>
-          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line px-3 py-1.5 text-[13px] text-faint">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line px-3 py-1.5 text-[13px] text-muted">
             <span>
               {squad.players.length} players · {formatCompactMoney(squad.weeklyWageSpend)} p/w
             </span>
@@ -1181,14 +1690,95 @@ export function SquadScreen({
         </section>
       </div>
       )}
-      {bulkToast ? (
+      {undoToast ?? bulkToast ? (
         <div
           role="status"
           className="pointer-events-none fixed bottom-4 right-4 z-40 inline-flex items-center gap-2 rounded-md border border-emerald-400/40 bg-ink-900 px-3 py-2 text-[13px] font-medium text-emerald-200 shadow-xl"
         >
           <CheckIcon size={13} />
-          {bulkToast}
+          {undoToast ?? bulkToast}
         </div>
+      ) : null}
+    </div>
+  );
+}
+
+const LENS_OPTIONS: Array<{ value: PitchLens; label: string }> = [
+  { value: "matchday", label: "Matchday" },
+  { value: "synergy", label: "Synergy" },
+  { value: "future", label: "Future" },
+];
+
+function LensSwitcher({
+  value,
+  onChange,
+}: {
+  value: PitchLens;
+  onChange: (value: PitchLens) => void;
+}) {
+  return (
+    <div className="inline-flex items-center rounded-md border border-line bg-ink-950 p-0.5">
+      {LENS_OPTIONS.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          onClick={() => onChange(option.value)}
+          className={cn(
+            "h-[22px] rounded px-2 text-[11px] font-medium transition-colors",
+            value === option.value
+              ? "bg-steel-400/16 text-steel-100"
+              : "text-faint hover:text-paper",
+          )}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function WhatIfPreviewStrip({ whatIf }: { whatIf: WhatIfPreview }) {
+  const { candidate, outgoing, slot, unchanged, familiarity, synergy, identity } = whatIf;
+  const familiarityTone =
+    familiarity.tone === "natural"
+      ? "text-emerald-300"
+      : familiarity.tone === "secondary"
+        ? "text-amber-300"
+        : "text-red-300";
+  const synergyTone =
+    synergy.tone === "positive"
+      ? "text-emerald-300"
+      : synergy.tone === "negative"
+        ? "text-red-300"
+        : synergy.tone === "mixed"
+          ? "text-amber-300"
+          : "text-muted";
+  const identityTone =
+    identity?.tone === "positive"
+      ? "text-emerald-300"
+      : identity?.tone === "negative"
+        ? "text-red-300"
+        : "text-muted";
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-steel-400/25 bg-steel-400/[0.06] px-2.5 py-1.5 text-[12px]">
+      <span className="font-semibold text-paper">
+        {unchanged
+          ? `${shortName(candidate.name)} already at ${slot.position}`
+          : outgoing
+            ? `Swap ${shortName(candidate.name)} ↔ ${shortName(outgoing.name)} at ${slot.position}`
+            : `${shortName(candidate.name)} → ${slot.position}`}
+      </span>
+      <span className="text-faint">
+        Familiarity{" "}
+        <span className={cn("font-medium", familiarityTone)}>{familiarity.label}</span>
+      </span>
+      <span className="text-faint">
+        Synergy <span className={cn("font-medium", synergyTone)}>{synergy.text}</span>
+      </span>
+      {identity ? (
+        <span className="text-faint">
+          Identity <span className={cn("font-medium", identityTone)}>{identity.text}</span>
+        </span>
       ) : null}
     </div>
   );
@@ -1347,7 +1937,7 @@ function AcademyView({
                           disabled={busy !== null || seniorCount >= 28}
                           onClick={() => onPromote(player.id)}
                           title={seniorCount >= 28 ? "Senior squad is at the 28-player soft cap" : "Promote to first team"}
-                          className="h-6 rounded border border-emerald-400/40 bg-emerald-400/10 px-2 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-35"
+                          className="h-6 rounded border border-steel-400/40 bg-steel-400/12 px-2 text-[13px] font-medium text-steel-200 hover:bg-steel-400/20 disabled:opacity-35"
                         >
                           {busy === `promote-${player.id}` ? "…" : "Promote"}
                         </button>
@@ -1395,8 +1985,10 @@ function GroupRows({
   starterSlots,
   roleById,
   form,
+  assistantRating,
   onNavigate,
   onPlayerClick,
+  onPlayerHover,
   onDragStart,
   onDragEnd,
   emptyMessage,
@@ -1413,13 +2005,15 @@ function GroupRows({
   starterSlots: Map<number, Tactics["slots"][number]>;
   roleById: Map<number, string>;
   form: string;
+  assistantRating: number;
   onNavigate: Navigate;
   onPlayerClick: (player: PlayerSummary) => void;
+  onPlayerHover: (playerId: number | null) => void;
   onDragStart: (playerId: number) => void;
   onDragEnd: () => void;
   emptyMessage: string;
 }) {
-  const columns = columnView === "readiness" ? 8 : 7;
+  const columns = columnView === "readiness" ? 9 : 7;
   return (
     <>
       <tr>
@@ -1439,7 +2033,7 @@ function GroupRows({
               )}
             />
             {label}
-            <span className="font-normal normal-case tracking-normal text-faint/80">
+            <span className="font-normal normal-case tracking-normal text-muted/90">
               {count} · {form}
             </span>
           </span>
@@ -1473,7 +2067,7 @@ function GroupRows({
                 ? "SUB"
                 : "RES";
           const rowTone = selected
-            ? "bg-emerald-400/12"
+            ? "bg-steel-400/12"
             : selectedSlotFamiliarity?.tier === "natural"
               ? "bg-emerald-400/[0.08] hover:bg-emerald-400/[0.12]"
               : selectedSlotFamiliarity?.tier === "secondary"
@@ -1492,6 +2086,8 @@ function GroupRows({
               onDragStart={() => onDragStart(player.id)}
               onDragEnd={onDragEnd}
               onClick={() => onPlayerClick(player)}
+              onMouseEnter={() => onPlayerHover(player.id)}
+              onMouseLeave={() => onPlayerHover(null)}
               className={cn(
                 "h-[30px] cursor-pointer border-b border-line-soft/60 transition-colors",
                 rowTone,
@@ -1581,7 +2177,7 @@ function GroupRows({
                     title={`Natural ${player.position}`}
                   />
                   {player.secondaryPositions.length > 0 ? (
-                    <span className="truncate text-[11px] text-faint">
+                    <span className="truncate text-[11px] text-muted">
                       {player.secondaryPositions.join(", ")}
                     </span>
                   ) : null}
@@ -1597,6 +2193,16 @@ function GroupRows({
                     <MoraleMeter value={player.morale} />
                   </td>
                   <td className="px-1 text-center tabnum text-muted">{player.form}</td>
+                  <td className="px-1 text-center">
+                    <StarRating
+                      value={player.starRating ?? 0}
+                      title={
+                        assistantRating > 0
+                          ? `Assistant manager ${assistantRating}/20 · squad-relative star rating`
+                          : "Squad-relative star rating · no assistant manager employed"
+                      }
+                    />
+                  </td>
                   <td
                     className={cn(
                       "px-1 text-right tabnum",
@@ -1652,7 +2258,7 @@ function TacticsSelect({
         value={value}
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
-        className="h-8 w-full rounded-md border border-line bg-ink-950 px-1.5 text-[13px] text-paper outline-none focus:border-emerald-400/40 disabled:opacity-45"
+        className="h-8 w-full rounded-md border border-line bg-ink-950 px-1.5 text-[13px] text-paper outline-none focus:border-steel-400/50 disabled:opacity-45"
       >
         {options.map((option) => (
           <option key={option.value} value={option.value} className="bg-ink-900">

@@ -82,6 +82,27 @@ pub struct MatchStakeView {
 }
 
 /// Everything the pre-match screen needs without creating a live session.
+/// One pre-match threat or exploitable weakness read for the opponent.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct EnemyIntentView {
+    pub kind: String,
+    pub title: String,
+    pub tone: String,
+    pub note: String,
+}
+
+impl From<sim_core::EnemyIntent> for EnemyIntentView {
+    fn from(intent: sim_core::EnemyIntent) -> Self {
+        Self {
+            kind: intent.kind,
+            title: intent.title,
+            tone: intent.tone.code().to_string(),
+            note: intent.note,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MatchPreviewView {
@@ -100,6 +121,9 @@ pub struct MatchPreviewView {
     pub stakes: Vec<MatchStakeView>,
     pub home: MatchPreviewSideView,
     pub away: MatchPreviewSideView,
+    /// 2–3 deterministic tactical threat/weakness badges for the opponent.
+    #[serde(default)]
+    pub enemy_intent: Vec<EnemyIntentView>,
 }
 
 fn preview_player(game: &Game, player: &MatchPlayer) -> MatchPreviewPlayerView {
@@ -238,6 +262,34 @@ pub fn match_preview(game: &Game, fixture_id: u32) -> Result<MatchPreviewView, S
                 .collect()
         })
         .unwrap_or_default();
+    let (opponent_club_id, opponent_team) = match setup.user_side {
+        TeamSide::Home => (setup.away_club_id, &setup.config.away),
+        TeamSide::Away => (setup.home_club_id, &setup.config.home),
+    };
+    let projected_xi: Vec<sim_core::MatchPlayer> = opponent_team
+        .starters
+        .iter()
+        .filter_map(|player_id| opponent_team.player(*player_id).cloned())
+        .collect();
+    let enemy_intent = game
+        .world
+        .club(opponent_club_id)
+        .map(|club| {
+            sim_core::analyze_enemy_intent_with_goals(
+                club,
+                &projected_xi,
+                &opponent_team.tactics,
+                |player_id| {
+                    game.player_stats
+                        .get(&player_id)
+                        .map_or(0, |stats| stats.goals)
+                },
+            )
+            .into_iter()
+            .map(EnemyIntentView::from)
+            .collect()
+        })
+        .unwrap_or_default();
     Ok(MatchPreviewView {
         fixture_id: setup.fixture_id,
         league_name,
@@ -253,6 +305,7 @@ pub fn match_preview(game: &Game, fixture_id: u32) -> Result<MatchPreviewView, S
         stakes,
         home,
         away,
+        enemy_intent,
     })
 }
 

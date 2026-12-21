@@ -27,6 +27,7 @@ use crate::game_dto::{
     LeagueLeadersView, LeagueTableView, NewGameRequest, PendingFixtureView, SaveSummaryView,
     WorldOptionsView, WorldSearchResultView,
 };
+use crate::hover_dto::{self, ClubPreviewView, PlayerPreviewView};
 use crate::identity_dto::{
     self, ClubIdentityHistoryView, ClubIdentityView, UpdateClubIdentityRequest,
 };
@@ -39,14 +40,14 @@ use crate::operations_dto::{
 };
 use crate::preview;
 use crate::startup::seed_welcome_inbox;
-use crate::state::{AdvanceControl, AppState, LiveMatchState};
+use crate::state::{AdvanceControl, AppState, LiveMatchState, PreviewCache};
 use crate::stats_dto::{self, LeagueClubStatRowView, LeaguePlayerStatRowView};
 use crate::status::{build_status, AppStatus};
 use crate::storyline_dto::{self, ClubMuseumView, JobOfferView};
 use crate::transfer_dto::{
-    self, BosmanApproachRequest, LoanOfferRequest, LoanOfferResponse, LoanOptionRequest,
-    ScoutRequest, ScoutingAssignmentRequest, TransferBidRequest, TransferListRequest,
-    TransferMarketView, TransferOfferResponse,
+    self, BosmanApproachRequest, CreateWishlistBriefRequest, LoanOfferRequest, LoanOfferResponse,
+    LoanOptionRequest, ScoutRequest, ScoutingAssignmentRequest, TransferBidRequest,
+    TransferListRequest, TransferMarketView, TransferOfferResponse,
 };
 use crate::world_pack_dto::{
     ExportWorldPackRequest, ImportWorldPackRequest, WorldPackExportView, WorldPackImportView,
@@ -58,37 +59,8 @@ use crate::world_pack_dto::{
 pub const UI_FREE_AGENTS: usize = 7_400;
 
 fn pending_fixture_view(game: &Game) -> Option<PendingFixtureView> {
-    let fixture = game.pending_user_fixture()?;
-    Some(PendingFixtureView {
-        fixture_id: fixture.id,
-        matchday: fixture.matchday,
-        date_iso: fixture.date.to_iso(),
-        home_club_id: fixture.home_club_id,
-        home_name: club_name(game, fixture.home_club_id),
-        home_short: club_short(game, fixture.home_club_id),
-        away_club_id: fixture.away_club_id,
-        away_name: club_name(game, fixture.away_club_id),
-        away_short: club_short(game, fixture.away_club_id),
-        league_name: if fixture.is_cup() {
-            game.cup_descriptor(fixture).0
-        } else {
-            game.world
-                .league(fixture.league_id)
-                .map_or_else(|| "League".to_string(), |league| league.name.clone())
-        },
-    })
-}
-
-fn club_name(game: &Game, club_id: u32) -> String {
-    game.world
-        .club(club_id)
-        .map_or_else(|| "Club".to_string(), |club| club.name.clone())
-}
-
-fn club_short(game: &Game, club_id: u32) -> String {
-    game.world
-        .club(club_id)
-        .map_or_else(|| "CLB".to_string(), |club| club.short_name.clone())
+    let next = game.next_user_fixture()?;
+    (next.date == game.date).then(|| PendingFixtureView::from(next))
 }
 
 fn live_view(live: &LiveMatchState) -> LiveMatchView {
@@ -136,6 +108,7 @@ pub fn new_game(
     state.save_id = None;
     state.save_name = None;
     state.live_match = None;
+    state.preview_cache.clear();
     state
         .database
         .clear_live_match_reports()
@@ -160,6 +133,7 @@ pub fn load_game(state: State<'_, Mutex<AppState>>, save_id: i64) -> Result<Game
     state.save_id = Some(summary.id);
     state.save_name = Some(summary.name);
     state.live_match = None;
+    state.preview_cache.clear();
     Ok(GameView::from(&state.game))
 }
 
@@ -1270,6 +1244,92 @@ pub fn set_scouting_report_dismissed(
         .set_scouting_report_dismissed(report_id, dismissed)
         .map_err(|error| error.to_string())?;
     Ok(transfer_dto::market_view(&state.game))
+}
+
+/// Pin the current player-search filters as a wishlist brief (max three).
+#[tauri::command]
+pub fn create_wishlist_brief(
+    state: State<'_, Mutex<AppState>>,
+    request: CreateWishlistBriefRequest,
+) -> Result<TransferMarketView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    let draft = transfer_dto::parse_wishlist_brief_request(request)?;
+    state
+        .game
+        .create_wishlist_brief(draft)
+        .map_err(|error| error.to_string())?;
+    Ok(transfer_dto::market_view(&state.game))
+}
+
+/// Remove one active wishlist brief.
+#[tauri::command]
+pub fn delete_wishlist_brief(
+    state: State<'_, Mutex<AppState>>,
+    brief_id: u64,
+) -> Result<TransferMarketView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state
+        .game
+        .remove_wishlist_brief(brief_id)
+        .map_err(|error| error.to_string())?;
+    Ok(transfer_dto::market_view(&state.game))
+}
+
+/// Mark current wishlist matches as viewed so the alert ribbon clears.
+#[tauri::command]
+pub fn acknowledge_wishlist_matches(
+    state: State<'_, Mutex<AppState>>,
+) -> Result<TransferMarketView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state.game.acknowledge_wishlist_matches();
+    Ok(transfer_dto::market_view(&state.game))
+}
+
+/// Lightweight cached hover-card preview for a player.
+#[tauri::command]
+pub fn get_player_preview(
+    state: State<'_, Mutex<AppState>>,
+    player_id: u32,
+) -> Result<PlayerPreviewView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    let stamp = PreviewCache::game_stamp(&state.game);
+    state.preview_cache.ensure_stamp(&stamp);
+    if let Some(cached) = state.preview_cache.players.get(&player_id) {
+        return Ok(cached.clone());
+    }
+    let preview = hover_dto::player_preview(&state.game, player_id)?;
+    state
+        .preview_cache
+        .players
+        .insert(player_id, preview.clone());
+    Ok(preview)
+}
+
+/// Lightweight cached hover-card preview for a club.
+#[tauri::command]
+pub fn get_club_preview(
+    state: State<'_, Mutex<AppState>>,
+    club_id: u32,
+) -> Result<ClubPreviewView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    let stamp = PreviewCache::game_stamp(&state.game);
+    state.preview_cache.ensure_stamp(&stamp);
+    if let Some(cached) = state.preview_cache.clubs.get(&club_id) {
+        return Ok(cached.clone());
+    }
+    let preview = hover_dto::club_preview(&state.game, club_id)?;
+    state.preview_cache.clubs.insert(club_id, preview.clone());
+    Ok(preview)
 }
 
 /// The effective XI and tactical instructions.

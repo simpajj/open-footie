@@ -216,7 +216,9 @@ pub fn new_game_from_world_pack(
     let mut state = state
         .lock()
         .map_err(|_| "application state is unavailable".to_string())?;
-    start_pack_game(&mut state, request)
+    let view = start_pack_game(&mut state, request)?;
+    state.preview_cache.clear();
+    Ok(view)
 }
 
 pub fn export_current_world_pack_impl(

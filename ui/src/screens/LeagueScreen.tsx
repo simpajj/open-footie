@@ -93,8 +93,10 @@ function zoneFor(
   total: number,
   promotionSpots: number,
   relegationSpots: number,
-): "title" | "promotion" | "relegation" | null {
+  continentalSpots: number,
+): "title" | "continental" | "promotion" | "relegation" | null {
   if (position === 1) return "title";
+  if (continentalSpots > 0 && position <= continentalSpots) return "continental";
   if (promotionSpots > 0 && position <= promotionSpots) return "promotion";
   if (relegationSpots > 0 && position > total - relegationSpots) return "relegation";
   return null;
@@ -406,6 +408,7 @@ export function LeagueScreen({
   };
   const promotionSpots = league?.promotionSpots ?? 0;
   const relegationSpots = league?.relegationSpots ?? 0;
+  const continentalSpots = league?.tier === 1 ? 5 : 0;
 
   useEffect(() => {
     if (!league) return;
@@ -591,7 +594,7 @@ export function LeagueScreen({
                   setCupSelection(value);
                 }
               }}
-              className="h-8 max-w-[260px] rounded-md border border-line bg-ink-900 px-2 text-[13px] text-paper outline-none focus:border-emerald-400/40"
+              className="h-8 max-w-[260px] rounded-md border border-line bg-ink-900 px-2 text-[13px] text-paper outline-none focus:border-steel-400/50"
             >
               {leagues.map((entry) => (
                 <option key={entry.id} value={`league:${entry.id}`}>
@@ -697,6 +700,11 @@ export function LeagueScreen({
                 <span className="flex items-center gap-1">
                   <span className="h-2.5 w-0.5 rounded bg-amber-400" /> Title
                 </span>
+                {continentalSpots > 0 ? (
+                  <span className="flex items-center gap-1">
+                    <span className="h-2.5 w-0.5 rounded bg-steel-400" /> Continental
+                  </span>
+                ) : null}
                 {promotionSpots > 0 ? (
                   <span className="flex items-center gap-1">
                     <span className="h-2.5 w-0.5 rounded bg-emerald-400" /> Promotion
@@ -714,7 +722,7 @@ export function LeagueScreen({
                   value={positionFilter}
                   onChange={(event) => setPositionFilter(event.target.value)}
                   aria-label="Filter player stats by position group"
-                  className="h-7 rounded-md border border-line bg-ink-900 px-1.5 text-[12px] text-paper outline-none focus:border-emerald-400/40"
+                  className="h-7 rounded-md border border-line bg-ink-900 px-1.5 text-[12px] text-paper outline-none focus:border-steel-400/50"
                 >
                   <option value="ALL">All positions</option>
                   <option value="GK">Goalkeepers</option>
@@ -726,7 +734,7 @@ export function LeagueScreen({
                   value={clubFilter}
                   onChange={(event) => setClubFilter(event.target.value)}
                   aria-label="Filter player stats by club"
-                  className="h-7 max-w-[180px] rounded-md border border-line bg-ink-900 px-1.5 text-[12px] text-paper outline-none focus:border-emerald-400/40"
+                  className="h-7 max-w-[180px] rounded-md border border-line bg-ink-900 px-1.5 text-[12px] text-paper outline-none focus:border-steel-400/50"
                 >
                   <option value="ALL">All clubs</option>
                   {(table?.rows ?? []).map((row) => (
@@ -792,13 +800,19 @@ export function LeagueScreen({
               <tbody>
                 {table.rows.map((row) => {
                   const isUser = row.clubId === userClubId;
-                  const zone = zoneFor(row.position, table.rows.length, promotionSpots, relegationSpots);
+                  const zone = zoneFor(
+                    row.position,
+                    table.rows.length,
+                    promotionSpots,
+                    relegationSpots,
+                    continentalSpots,
+                  );
                   return (
                     <tr
                       key={row.clubId}
                       className={cn(
                         "h-[31px] cursor-pointer border-b border-line/60 transition-colors hover:bg-ink-800/60",
-                        isUser && "bg-emerald-400/[0.06]",
+                        isUser && "bg-steel-400/[0.06]",
                       )}
                       onClick={() => onNavigate({ kind: "club", clubId: row.clubId })}
                     >
@@ -807,11 +821,13 @@ export function LeagueScreen({
                           "border-l-2 px-2 text-center text-[13px] font-semibold tabnum",
                           zone === "title"
                             ? "border-l-amber-400 text-amber-300"
-                            : zone === "promotion"
-                              ? "border-l-emerald-400 text-emerald-300"
-                              : zone === "relegation"
-                                ? "border-l-red-400 text-red-300"
-                                : "border-l-transparent text-faint",
+                            : zone === "continental"
+                              ? "border-l-steel-400 text-steel-300"
+                              : zone === "promotion"
+                                ? "border-l-emerald-400 text-emerald-300"
+                                : zone === "relegation"
+                                  ? "border-l-red-400 text-red-300"
+                                  : "border-l-transparent text-muted",
                         )}
                       >
                         {row.position}
@@ -838,10 +854,10 @@ export function LeagueScreen({
                             id={row.clubId}
                             label={row.clubName}
                             onNavigate={onNavigate}
-                            className={cn("truncate", isUser && "font-medium text-emerald-200")}
+                            className={cn("truncate", isUser && "font-medium text-steel-200")}
                           />
                           {isUser ? (
-                            <span className="rounded border border-emerald-400/25 bg-emerald-400/10 px-1 text-[12px] text-emerald-300">
+                            <span className="rounded border border-steel-400/30 bg-steel-400/10 px-1 text-[12px] text-steel-200">
                               You
                             </span>
                           ) : null}
@@ -927,6 +943,12 @@ export function LeagueScreen({
                 <p className="text-[12px] uppercase tracking-[0.14em] text-faint">Reputation</p>
                 <p className="mt-0.5 text-[15px] font-semibold tabnum text-paper">
                   {league ? `${league.reputation}/20` : "—"}
+                </p>
+              </div>
+              <div>
+                <p className="text-[12px] uppercase tracking-[0.14em] text-faint">Continental</p>
+                <p className="mt-0.5 text-[13px] text-steel-300">
+                  {continentalSpots > 0 ? `${continentalSpots} spots` : "—"}
                 </p>
               </div>
               <div>
@@ -1134,7 +1156,7 @@ function LeaderPanel({
           <button
             type="button"
             onClick={onViewAll}
-            className="h-6 rounded border border-line bg-ink-850 px-1.5 text-[11px] font-semibold text-emerald-300 hover:border-emerald-400/40 hover:bg-emerald-400/10"
+            className="h-6 rounded border border-line bg-ink-850 px-1.5 text-[11px] font-semibold text-steel-300 hover:border-steel-400/40 hover:bg-steel-400/10"
           >
             View all
           </button>
@@ -1228,7 +1250,7 @@ function SortHeader<K extends string>({
         )}
       >
         {label}
-        <span className={cn("text-[10px]", active ? "text-emerald-300" : "text-faint/60")}>
+        <span className={cn("text-[10px]", active ? "text-steel-300" : "text-faint/60")}>
           {active ? (direction === "asc" ? "▲" : "▼") : "↕"}
         </span>
       </button>

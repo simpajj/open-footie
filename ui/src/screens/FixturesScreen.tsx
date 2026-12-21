@@ -14,7 +14,7 @@ import {
   Segmented,
   type Navigate,
 } from "../components/ui";
-import { cn, formatShortDate } from "../lib/format";
+import { cn, formatShortDate, ordinal } from "../lib/format";
 import type { Cups, Fixture, LeagueSummary } from "../lib/models";
 import { CupCompetitionView } from "./CupCompetitionView";
 
@@ -46,7 +46,7 @@ function competitionBadge(fixture: Fixture): { label: string; className: string 
   if (fixture.competition === "league") {
     return {
       label: "LGE",
-      className: "border-emerald-400/30 bg-emerald-400/10 text-emerald-300",
+      className: "border-steel-400/30 bg-steel-400/10 text-steel-200",
     };
   }
   if (fixture.competition === "domestic_cup") {
@@ -57,7 +57,7 @@ function competitionBadge(fixture: Fixture): { label: string; className: string 
   }
   return {
     label: "CONT",
-    className: "border-sky-400/30 bg-sky-400/10 text-sky-300",
+    className: "border-amber-400/30 bg-amber-400/10 text-amber-300",
   };
 }
 
@@ -387,7 +387,7 @@ export function FixturesScreen({
               <select
                 value={clubCompetition}
                 onChange={(event) => setClubCompetition(event.target.value)}
-                className="h-8 max-w-[260px] rounded-md border border-line bg-ink-900 px-2 text-[13px] text-paper outline-none focus:border-emerald-400/40"
+                className="h-8 max-w-[260px] rounded-md border border-line bg-ink-900 px-2 text-[13px] text-paper outline-none focus:border-steel-400/50"
               >
                 <option value="all">All competitions</option>
                 {clubCompetitionOptions.map(([key, label]) => (
@@ -408,7 +408,7 @@ export function FixturesScreen({
                     setCupSelection(value);
                   }
                 }}
-                className="h-8 max-w-[260px] rounded-md border border-line bg-ink-900 px-2 text-[13px] text-paper outline-none focus:border-emerald-400/40"
+                className="h-8 max-w-[260px] rounded-md border border-line bg-ink-900 px-2 text-[13px] text-paper outline-none focus:border-steel-400/50"
               >
                 {leagues.map((entry) => (
                   <option key={entry.id} value={`league:${entry.id}`}>
@@ -552,14 +552,14 @@ function FixtureGroupRows({
             className={cn(
               "h-[31px] border-b border-line/60 transition-colors",
               clickable && "cursor-pointer hover:bg-ink-800/60",
-              isUser && "bg-emerald-400/[0.035]",
-              isNext && "bg-emerald-400/[0.07]",
+              isUser && "bg-steel-400/[0.035]",
+              isNext && "bg-steel-400/[0.08]",
             )}
             onClick={() => {
               if (clickable) onNavigate({ kind: "match", fixtureId: fixture.id });
             }}
           >
-            <td className="px-2 text-[13px] tabnum text-faint">
+            <td className="px-2 text-[13px] tabnum text-muted">
               <div className="flex items-center gap-1.5 whitespace-nowrap">
                 <span>{formatShortDate(fixture.dateIso)}</span>
                 {fixture.rivalryKind ? (
@@ -601,7 +601,7 @@ function FixtureGroupRows({
                   size="xs"
                   className="shrink-0"
                 />
-                <span className="w-8 shrink-0 text-[12px] tabnum text-faint">{fixture.homeShort}</span>
+                <span className="w-8 shrink-0 text-[12px] tabnum text-muted">{fixture.homeShort}</span>
                 <EntityLink
                   kind="club"
                   id={fixture.homeClubId}
@@ -609,9 +609,16 @@ function FixtureGroupRows({
                   onNavigate={onNavigate}
                   className={cn(
                     "truncate",
-                    isUser && fixture.homeClubId === userClubId && "font-medium text-emerald-200",
+                    isUser && fixture.homeClubId === userClubId && "font-medium text-steel-200",
                   )}
                 />
+                {isUser &&
+                fixture.awayClubId === userClubId &&
+                fixture.homeLeaguePosition ? (
+                  <span className="shrink-0 text-[11px] tabnum text-muted">
+                    ({ordinal(fixture.homeLeaguePosition)})
+                  </span>
+                ) : null}
               </div>
             </td>
             <td className="px-2 text-center">
@@ -636,10 +643,17 @@ function FixtureGroupRows({
                   onNavigate={onNavigate}
                   className={cn(
                     "truncate",
-                    isUser && fixture.awayClubId === userClubId && "font-medium text-emerald-200",
+                    isUser && fixture.awayClubId === userClubId && "font-medium text-steel-200",
                   )}
                 />
-                <span className="w-8 shrink-0 text-[12px] tabnum text-faint">{fixture.awayShort}</span>
+                {isUser &&
+                fixture.homeClubId === userClubId &&
+                fixture.awayLeaguePosition ? (
+                  <span className="shrink-0 text-[11px] tabnum text-muted">
+                    ({ordinal(fixture.awayLeaguePosition)})
+                  </span>
+                ) : null}
+                <span className="w-8 shrink-0 text-[12px] tabnum text-muted">{fixture.awayShort}</span>
                 <ClubBadge
                   shortName={fixture.awayShort}
                   primaryColor={fixture.awayPrimaryColor}
@@ -654,7 +668,7 @@ function FixtureGroupRows({
                 />
               </div>
             </td>
-            <td className="px-2 text-right text-[12px] uppercase tracking-[0.08em] text-faint">
+            <td className="px-2 text-right text-[12px] uppercase tracking-[0.08em] text-muted">
               {isUser ? (fixture.homeClubId === userClubId ? "Home" : "Away") : "—"}
             </td>
           </tr>

@@ -24,7 +24,7 @@ import {
   dirtyFieldClass,
   type Navigate,
 } from "../components/ui";
-import { cn, formatDate, formatMoney, ordinal, ratingClass } from "../lib/format";
+import { cn, formatDate, formatMoney, ratingClass } from "../lib/format";
 import type { Club, ClubOperations, FacilityCard, StaffMember } from "../lib/models";
 import { AnalyticsTab } from "./AnalyticsTab";
 import { FinancesScreen } from "./FinancesScreen";
@@ -218,50 +218,8 @@ export function ClubOperationsScreen({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto pr-0.5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <ClubBadge
-            shortName={club.shortName}
-            primaryColor={club.primaryColor}
-            secondaryColor={club.secondaryColor}
-            badgeShape={club.badgeShape}
-            badgePattern={club.badgePattern}
-            badgeMotif={club.badgeMotif}
-            badgeEstablished={club.badgeEstablished}
-            badgeText={club.badgeText}
-            size="md"
-            title={club.name}
-          />
-          <div className="min-w-0">
-            <SectionLabel>Club operations</SectionLabel>
-            <h1 className="mt-0.5 truncate text-[22px] font-semibold tracking-[-0.02em] text-paper">
-              {club.name}
-            </h1>
-            <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
-              <span>
-                {club.leagueName} ·{" "}
-                {club.leaguePosition ? `${ordinal(club.leaguePosition)} in the table` : "unplaced"} ·{" "}
-                {operations?.stadiumName ?? club.stadiumName} (
-                {(operations?.stadiumCapacity ?? club.stadiumCapacity).toLocaleString("en-GB")})
-              </span>
-              <span
-                title={`${club.identity.presetLabel} — In possession: ${club.identity.inPossession} Out of possession: ${club.identity.outOfPossession}`}
-                className="inline-flex h-[20px] items-center rounded border border-sky-400/30 bg-sky-400/10 px-1.5 text-[12px] font-semibold text-sky-300"
-              >
-                {club.identity.presetLabel} · {club.identity.squadEthosLabel}
-              </span>
-              {club.charter ? (
-                <span
-                  title={club.charter.tooltip}
-                  className="inline-flex h-[20px] items-center rounded border border-amber-400/35 bg-amber-400/10 px-1.5 text-[12px] font-semibold text-amber-300"
-                >
-                  Charter · {club.charter.label}
-                </span>
-              ) : null}
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
+      {savedNotice || (editorEnabled && tab === "facilities") ? (
+        <div className="flex items-center justify-end gap-2">
           {savedNotice ? <SavedPill /> : null}
           {editorEnabled && tab === "facilities" ? (
             <PencilButton
@@ -271,7 +229,7 @@ export function ClubOperationsScreen({
             />
           ) : null}
         </div>
-      </div>
+      ) : null}
 
       {error ? <ErrorBlock message={error} /> : null}
 
@@ -345,8 +303,7 @@ function ProfileTab({
           <span>{club.chapterReadout.replace(/^Board Chapter · /, "")}</span>
         </div>
       ) : null}
-      <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-line bg-ink-850 md:grid-cols-4 xl:grid-cols-8">
-        <Metric label="Balance" value={formatMoney(club.balance)} tone="text-emerald-300" className="border-b border-r border-line" />
+      <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-line bg-ink-850 md:grid-cols-4 xl:grid-cols-7">
         <Metric label="Squad value" value={formatMoney(club.squadValue)} tone="text-amber-300" className="border-b border-r border-line" />
         <Metric label="Weekly wages" value={formatMoney(club.weeklyWageSpend)} className="border-b border-r border-line" />
         <Metric label="Wage budget" value={formatMoney(club.wageBudget)} className="border-b border-r border-line" />
@@ -418,7 +375,7 @@ function ProfileTab({
           <button
             type="button"
             onClick={() => onNavigate({ kind: "squad" })}
-            className="h-6 rounded border border-emerald-400/35 bg-emerald-400/10 px-2 text-[12px] font-medium text-emerald-300 hover:bg-emerald-400/18"
+            className="h-6 rounded border border-steel-400/40 bg-steel-400/12 px-2 text-[12px] font-medium text-steel-200 hover:bg-steel-400/20"
           >
             Open Squad & Tactics
           </button>
@@ -447,12 +404,12 @@ function ProfileTab({
                 <tr
                   key={player.id}
                   className={cn(
-                    "h-[30px] cursor-pointer border-b border-line-soft/60 hover:bg-mint/[0.045]",
-                    player.starter && "bg-mint/[0.03]",
+                    "h-[30px] cursor-pointer border-b border-line-soft/60 hover:bg-steel-400/[0.05]",
+                    player.starter && "bg-steel-400/[0.035]",
                   )}
                   onClick={() => onNavigate({ kind: "player", playerId: player.id })}
                 >
-                  <td className={cn("px-2 text-center tabnum", player.starter ? "border-l-2 border-l-mint text-mint" : "text-faint")}>
+                  <td className={cn("px-2 text-center tabnum", player.starter ? "border-l-2 border-l-steel-400 text-steel-300" : "text-faint")}>
                     {player.squadNumber ?? "—"}
                   </td>
                   <td className="max-w-52 px-2">
@@ -585,16 +542,39 @@ function FacilitiesTab({
     }
   };
 
+  const activeProjects = operations.facilities
+    .map((card) => card.project)
+    .filter((project): project is NonNullable<typeof project> => Boolean(project));
+
   return (
     <div className="flex flex-col gap-3">
-      <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-line bg-ink-850 md:grid-cols-4 xl:grid-cols-7">
-        <Metric label="Cash balance" value={formatMoney(operations.balance)} tone="text-emerald-300" className="border-b border-r border-line" />
-        <Metric label="Training" value={`Level ${operations.trainingLevel}`} hint="Development & recovery" className="border-b border-r border-line" />
-        <Metric label="Academy" value={`Level ${operations.youthLevel}`} hint={`${operations.academySize} prospects`} className="border-b border-r border-line" />
-        <Metric label="Scouting" value={`Level ${operations.scoutingLevel}/5`} hint={`${operations.scoutCount}/${operations.scoutCap} scouts`} className="border-b border-r border-line" />
-        <Metric label="Stadium" value={operations.stadiumCapacity.toLocaleString("en-GB")} hint={`Tier ${operations.stadiumLevel}/10`} className="border-b border-r border-line" />
-        <Metric label="Facility upkeep" value={formatMoney(operations.facilityUpkeepWeekly)} hint="per week" className="border-b border-r border-line" />
-        <Metric label="Staff wages" value={formatMoney(operations.staffWageWeekly)} hint="per week" className="border-b border-line" />
+      <div
+        className={cn(
+          "grid grid-cols-2 overflow-hidden rounded-lg border border-line bg-ink-850",
+          activeProjects.length > 0 ? "md:grid-cols-3" : "md:grid-cols-2",
+        )}
+      >
+        <Metric
+          label="Facility upkeep"
+          value={formatMoney(operations.facilityUpkeepWeekly)}
+          hint="per week"
+          className="border-b border-r border-line"
+        />
+        <Metric
+          label="Staff wages"
+          value={formatMoney(operations.staffWageWeekly)}
+          hint="per week"
+          className={cn("border-b border-line", activeProjects.length > 0 && "border-r")}
+        />
+        {activeProjects.length > 0 ? (
+          <Metric
+            label="Construction"
+            value={`${activeProjects.length} active`}
+            hint={`${activeProjects[0].trackLabel} · ${activeProjects[0].daysRemaining} days left`}
+            tone="text-amber-300"
+            className="border-b border-line"
+          />
+        ) : null}
       </div>
 
       {editorEnabled && editorOpen ? (
@@ -777,7 +757,7 @@ function FacilityPanel({
               type="button"
               disabled={busy || !card.canAfford}
               onClick={onUpgrade}
-              className="h-7 rounded-md border border-emerald-400/40 bg-emerald-400/10 px-2.5 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-40"
+              className="h-7 rounded-md border border-steel-400/40 bg-steel-400/12 px-2.5 text-[13px] font-medium text-steel-200 hover:bg-steel-400/20 disabled:opacity-40"
             >
               {busy ? "Starting…" : card.canAfford ? "Start upgrade" : "Not enough cash"}
             </button>
@@ -923,12 +903,12 @@ function StaffTab({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search name, club, nationality…"
-            className="h-7 min-w-[180px] flex-1 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none placeholder:text-faint focus:border-emerald-400/40"
+            className="h-7 min-w-[180px] flex-1 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none placeholder:text-faint focus:border-steel-400/50"
           />
           <select
             value={roleFilter}
             onChange={(event) => setRoleFilter(event.target.value as "all" | StaffRole)}
-            className="h-7 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-emerald-400/40"
+            className="h-7 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-steel-400/50"
           >
             {ROLE_FILTERS.map((option) => (
               <option key={option.value} value={option.value}>
@@ -1002,7 +982,7 @@ function StaffTab({
                             : undefined
                         }
                         onClick={() => onHire(member.id)}
-                        className="mt-1 h-6 rounded border border-emerald-400/40 bg-emerald-400/10 px-2 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/20 disabled:cursor-not-allowed disabled:opacity-40"
+                        className="mt-1 h-6 rounded border border-steel-400/40 bg-steel-400/12 px-2 text-[13px] font-medium text-steel-200 hover:bg-steel-400/20 disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         {busy === `hire-${member.id}`
                           ? "Signing…"

@@ -18,6 +18,7 @@ import { cn, formatDate, ordinal } from "../lib/format";
 import { autoPickLineup, formationSlots, sortPlayersByPosition } from "../lib/formation";
 import { familiarity } from "../lib/player";
 import type {
+  EnemyIntent,
   LiveMatch,
   MatchPreview,
   MatchPreviewPlayer,
@@ -412,6 +413,7 @@ export function PreMatchScreen({
               side={previewSide}
               starters={starters}
               bench={bench}
+              enemyIntent={preview.enemyIntent ?? []}
               tactics={effectiveTactics}
               modified={modified}
               selectedSwap={selectedSwap}
@@ -429,6 +431,7 @@ export function PreMatchScreen({
               side={previewSide}
               starters={starters}
               bench={bench}
+              enemyIntent={preview.enemyIntent ?? []}
               tactics={effectiveTactics}
               modified={modified}
               selectedSwap={selectedSwap}
@@ -705,6 +708,7 @@ function UserXiPanel({
   side,
   starters,
   bench,
+  enemyIntent,
   tactics,
   modified,
   selectedSwap,
@@ -716,6 +720,7 @@ function UserXiPanel({
   side: MatchPreviewSide;
   starters: MatchPreviewPlayer[];
   bench: MatchPreviewPlayer[];
+  enemyIntent: EnemyIntent[];
   tactics: JitTactics;
   modified: boolean;
   selectedSwap: SwapSelection | null;
@@ -768,6 +773,45 @@ function UserXiPanel({
       }
       bodyClassName="p-0"
     >
+      {enemyIntent.length > 0 ? (
+        <div className="border-b border-line-soft bg-ink-900/50 px-2 py-2">
+          <div className="mb-1.5 flex items-center gap-2">
+            <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-faint">
+              Enemy Intent
+            </span>
+            <span className="text-[11px] text-faint">Read the opponent before kick-off</span>
+          </div>
+          <div className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
+            {enemyIntent.slice(0, 3).map((intent) => (
+              <div
+                key={intent.kind}
+                className={cn(
+                  "rounded-md border px-2 py-1.5",
+                  intent.tone === "danger"
+                    ? "border-red-400/35 bg-red-400/[0.06]"
+                    : intent.tone === "opportunity"
+                      ? "border-emerald-400/35 bg-emerald-400/[0.06]"
+                      : "border-steel-400/30 bg-steel-400/[0.05]",
+                )}
+              >
+                <p
+                  className={cn(
+                    "text-[12px] font-semibold uppercase tracking-[0.06em]",
+                    intent.tone === "danger"
+                      ? "text-red-200"
+                      : intent.tone === "opportunity"
+                        ? "text-emerald-200"
+                        : "text-steel-200",
+                  )}
+                >
+                  {intent.title}
+                </p>
+                <p className="mt-0.5 text-[12px] leading-snug text-muted">{intent.note}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
       <div className="grid gap-2 border-b border-line-soft bg-ink-900/40 p-2 sm:grid-cols-2 xl:grid-cols-5">
         <JitSelect
           label="Formation"

@@ -249,7 +249,7 @@ export function CommandPalette({
                         className={cn(
                           "flex h-7 w-7 shrink-0 items-center justify-center rounded-md border",
                           active === index
-                            ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-300"
+                            ? "border-steel-400/35 bg-steel-400/10 text-steel-300"
                             : "border-line bg-ink-850 text-muted",
                         )}
                       >

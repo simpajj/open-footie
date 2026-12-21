@@ -86,44 +86,78 @@ export function formationSlots(formation: string): FormationSlotDef[] {
   return SLOTS[code].map((slot, index) => ({ ...slot, index }));
 }
 
-function slotY(slot: FormationSlotDef, hasAttackingMid: boolean): number {
-  if (slot.line === "gk") return 86;
-  if (slot.line === "def") return 66;
-  if (slot.line === "att") {
-    return slot.position === "ST" ? 20 : 27;
+export type LayoutPitchSlot = {
+  index: number;
+  position: string;
+  line: string;
+  lane: number;
+};
+
+function pitchRowKey(slot: LayoutPitchSlot, hasAttackingMid: boolean): number {
+  if (slot.line === "gk") return 0;
+  if (slot.line === "def") return 1;
+  if (slot.line === "mid") {
+    if (slot.position === "DM") return 2;
+    if (slot.position === "AM") return 3;
+    if ((slot.position === "AML" || slot.position === "AMR") && hasAttackingMid) return 3;
+    return 2;
   }
-  if (slot.position === "DM") return 54;
-  if (slot.position === "AM") return 36;
-  if (slot.position === "AML" || slot.position === "AMR") {
-    return hasAttackingMid ? 42 : 48;
-  }
-  return 48;
+  return 4;
 }
 
-export function positionedFormation(formation: string): PositionedFormationSlot[] {
-  const slots = formationSlots(formation);
-  const hasAttackingMid = slots.some((slot) => slot.line === "mid" && slot.position === "AM");
-  const buckets = new Map<string, FormationSlotDef[]>();
+/**
+ * Shared safe-area coordinate layout for First Team and Touchline pitches.
+ * Coordinates are percentages inside a padded inner pitch layer, so every
+ * formation row keeps a consistent gap and edge cards stay inside the frame.
+ */
+export function layoutPitchSlots<T extends LayoutPitchSlot>(
+  slots: T[],
+): Map<number, { x: number; y: number }> {
+  const hasAttackingMid = slots.some(
+    (slot) => slot.line === "mid" && slot.position === "AM",
+  );
+  const rowKeys = [
+    ...new Set(slots.map((slot) => pitchRowKey(slot, hasAttackingMid))),
+  ].sort((first, second) => first - second);
+  const bottom = 88;
+  const top = 15;
+  const rowY = new Map(
+    rowKeys.map((key, index) => [
+      key,
+      rowKeys.length <= 1
+        ? 50
+        : bottom - (index / (rowKeys.length - 1)) * (bottom - top),
+    ]),
+  );
+  const buckets = new Map<number, T[]>();
   for (const slot of slots) {
-    const y = slotY(slot, hasAttackingMid);
-    const key = `${slot.line}:${y}`;
+    const key = pitchRowKey(slot, hasAttackingMid);
     const list = buckets.get(key) ?? [];
     list.push(slot);
     buckets.set(key, list);
   }
   const positions = new Map<number, { x: number; y: number }>();
-  for (const lineSlots of buckets.values()) {
+  for (const [key, lineSlots] of buckets) {
+    const y = rowY.get(key) ?? 50;
     const sorted = [...lineSlots].sort(
       (first, second) => first.lane - second.lane || first.index - second.index,
     );
     sorted.forEach((slot, index) => {
       const x =
         sorted.length >= 4
-          ? 12 + (index * 76) / Math.max(1, sorted.length - 1)
-          : ((index + 1) / (sorted.length + 1)) * 100;
-      positions.set(slot.index, { x, y: slotY(slot, hasAttackingMid) });
+          ? 10 + (index * 80) / Math.max(1, sorted.length - 1)
+          : sorted.length === 3
+            ? 16 + (index * 68) / 2
+            : ((index + 1) / (sorted.length + 1)) * 100;
+      positions.set(slot.index, { x, y });
     });
   }
+  return positions;
+}
+
+export function positionedFormation(formation: string): PositionedFormationSlot[] {
+  const slots = formationSlots(formation);
+  const positions = layoutPitchSlots(slots);
   return slots.map((slot) => ({
     ...slot,
     ...(positions.get(slot.index) ?? { x: 50, y: 50 }),

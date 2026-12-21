@@ -5,7 +5,7 @@
 //! or execution are the problem, and which position group is furthest from the
 //! active identity.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -118,6 +118,8 @@ pub struct DepthChartCandidate {
     pub is_natural: bool,
     pub is_secondary: bool,
     pub out_of_position: bool,
+    /// True when this player is also listed as cover in another depth slot.
+    pub shared_cover: bool,
     /// Active retraining target and progress, when this player is converting.
     pub retraining_position: Option<Position>,
     pub retraining_progress: u8,
@@ -208,7 +210,10 @@ pub struct ClubAnalytics {
     pub starting_xi_average_age: f32,
     pub u23_starter_percent: f32,
     pub ethos_alignment: u8,
+    /// Average fit score across the whole senior squad.
     pub overall_fit_rating: u8,
+    /// Average fit score across the active starting XI.
+    pub starting_xi_fit_rating: u8,
     pub match_log: Vec<IdentityMatchLogEntry>,
     pub gap_summary: Option<IdentityGapSummary>,
     pub units: Vec<UnitReadiness>,
@@ -451,6 +456,7 @@ fn depth_candidate(
     is_academy: bool,
     match_kind: SlotMatch,
     starter_elsewhere: Option<Position>,
+    shared_cover: bool,
 ) -> DepthChartCandidate {
     let fit = evaluate_identity_fit_with_baseline(player, identity, baseline);
     let stats = if is_academy {
@@ -473,6 +479,7 @@ fn depth_candidate(
         is_natural: match_kind == SlotMatch::Natural,
         is_secondary: match_kind == SlotMatch::Secondary,
         out_of_position: match_kind == SlotMatch::Out,
+        shared_cover,
         retraining_position: player.retraining_position,
         retraining_progress: player.retraining_progress,
         starter_elsewhere,
@@ -505,25 +512,52 @@ fn sort_depth_candidates(
     });
 }
 
-fn pick_depth_normal<'a>(
+fn pick_unused_depth_normal<'a>(
     senior_players: &[&'a Player],
     slot_position: Position,
     position_starters: &[PlayerId],
     selected_ids: &HashSet<PlayerId>,
     row_ids: &HashSet<PlayerId>,
-    same_position_selected: &HashSet<PlayerId>,
 ) -> Option<&'a Player> {
     let mut candidates: Vec<&'a Player> = senior_players
         .iter()
         .copied()
         .filter(|player| {
             !row_ids.contains(&player.id)
-                && (!selected_ids.contains(&player.id)
-                    || same_position_selected.contains(&player.id))
+                && !selected_ids.contains(&player.id)
                 && slot_match(player, slot_position) != SlotMatch::Out
         })
         .collect();
     sort_depth_candidates(&mut candidates, slot_position, position_starters);
+    candidates.first().copied()
+}
+
+/// Reuse a previously selected natural/secondary backup only when no unused
+/// cover remains. Starters are left to the fallback path so a paired slot does
+/// not silently repeat the same backup pair on both rows.
+fn pick_reused_depth_normal<'a>(
+    senior_players: &[&'a Player],
+    slot_position: Position,
+    position_starters: &[PlayerId],
+    selected_ids: &HashSet<PlayerId>,
+    row_ids: &HashSet<PlayerId>,
+    first_positions: &BTreeMap<PlayerId, Position>,
+    position_used: &HashSet<PlayerId>,
+) -> Option<&'a Player> {
+    let mut candidates: Vec<&'a Player> = senior_players
+        .iter()
+        .copied()
+        .filter(|player| {
+            !row_ids.contains(&player.id)
+                && selected_ids.contains(&player.id)
+                && !first_positions.contains_key(&player.id)
+                && slot_match(player, slot_position) != SlotMatch::Out
+        })
+        .collect();
+    sort_depth_candidates(&mut candidates, slot_position, position_starters);
+    // Stable partition keeps the best already-used cover last, preferring a
+    // fresh shared option for the paired slot when one exists.
+    candidates.sort_by_key(|player| position_used.contains(&player.id));
     candidates.first().copied()
 }
 
@@ -670,6 +704,22 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
             / player_audit.len() as f32)
             .round() as u8
     };
+    let starting_xi_fit_rating = {
+        let starters_in_audit: Vec<&PlayerIdentityAudit> = player_audit
+            .iter()
+            .filter(|player| player.starter)
+            .collect();
+        if starters_in_audit.is_empty() {
+            0
+        } else {
+            (starters_in_audit
+                .iter()
+                .map(|player| u32::from(player.fit_score))
+                .sum::<u32>() as f32
+                / starters_in_audit.len() as f32)
+                .round() as u8
+        }
+    };
 
     let mut units = Vec::with_capacity(4);
     let mut priority_inputs = Vec::new();
@@ -791,7 +841,12 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
                 } else {
                     first.0.label.clone()
                 };
-                format!("{noun} lacks {lacking} for {}", identity.preset.label())
+                format!(
+                    "{noun} need stronger {lacking} ({:.1} vs {:.1}) for {}",
+                    first.0.average,
+                    first.0.expected,
+                    identity.preset.label()
+                )
             } else {
                 format!(
                     "{noun} can still sharpen {} & {} for {}",
@@ -926,7 +981,15 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
         first_by_slot.push(chosen);
     }
     let mut selected_ids: HashSet<PlayerId> = reserved_first.clone();
-    let mut assigned_by_position: BTreeMap<Position, HashSet<PlayerId>> = BTreeMap::new();
+    let mut used_in_slots: HashMap<PlayerId, usize> =
+        first_by_slot
+            .iter()
+            .flatten()
+            .fold(HashMap::new(), |mut counts, player| {
+                *counts.entry(player.id).or_insert(0) += 1;
+                counts
+            });
+    let mut position_used: BTreeMap<Position, HashSet<PlayerId>> = BTreeMap::new();
     let mut slot_occurrences: BTreeMap<Position, u8> = BTreeMap::new();
 
     let mut depth_chart = Vec::with_capacity(formation_slots.len());
@@ -971,28 +1034,23 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
             false,
             slot_match(first_player, position),
             None,
+            false,
         );
         let mut row_ids: HashSet<PlayerId> = HashSet::new();
         row_ids.insert(first_player.id);
-        let same_position_selected = assigned_by_position
-            .get(&position)
-            .cloned()
-            .unwrap_or_default();
 
-        let second = if let Some(player) = pick_depth_normal(
+        let second = if let Some(player) = pick_unused_depth_normal(
             &senior_players,
             position,
             &starters_for_position,
             &selected_ids,
             &row_ids,
-            &same_position_selected,
         ) {
+            let shared_cover = used_in_slots.get(&player.id).copied().unwrap_or(0) > 0;
             selected_ids.insert(player.id);
             row_ids.insert(player.id);
-            assigned_by_position
-                .entry(position)
-                .or_default()
-                .insert(player.id);
+            position_used.entry(position).or_default().insert(player.id);
+            *used_in_slots.entry(player.id).or_insert(0) += 1;
             Some(depth_candidate(
                 game,
                 player,
@@ -1002,6 +1060,32 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
                 false,
                 slot_match(player, position),
                 None,
+                shared_cover,
+            ))
+        } else if let Some(player) = pick_reused_depth_normal(
+            &senior_players,
+            position,
+            &starters_for_position,
+            &selected_ids,
+            &row_ids,
+            &first_positions,
+            &position_used.get(&position).cloned().unwrap_or_default(),
+        ) {
+            let shared_cover = used_in_slots.get(&player.id).copied().unwrap_or(0) > 0;
+            selected_ids.insert(player.id);
+            row_ids.insert(player.id);
+            position_used.entry(position).or_default().insert(player.id);
+            *used_in_slots.entry(player.id).or_insert(0) += 1;
+            Some(depth_candidate(
+                game,
+                player,
+                position,
+                &identity,
+                &fit_baseline,
+                false,
+                slot_match(player, position),
+                None,
+                shared_cover,
             ))
         } else if let Some((player, starter_elsewhere)) = pick_depth_fallback(
             &senior_players,
@@ -1011,9 +1095,11 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
             &selected_ids,
             &first_positions,
         ) {
+            let shared_cover = used_in_slots.get(&player.id).copied().unwrap_or(0) > 0;
             selected_ids.insert(player.id);
             row_ids.insert(player.id);
-            let starter_elsewhere = starter_elsewhere.filter(|other| *other != position);
+            position_used.entry(position).or_default().insert(player.id);
+            *used_in_slots.entry(player.id).or_insert(0) += 1;
             Some(depth_candidate(
                 game,
                 player,
@@ -1023,29 +1109,24 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
                 false,
                 slot_match(player, position),
                 starter_elsewhere,
+                shared_cover,
             ))
         } else {
             None
         };
 
-        let third_same_position = assigned_by_position
-            .get(&position)
-            .cloned()
-            .unwrap_or_default();
-        let third = if let Some(player) = pick_depth_normal(
+        let third = if let Some(player) = pick_unused_depth_normal(
             &senior_players,
             position,
             &starters_for_position,
             &selected_ids,
             &row_ids,
-            &third_same_position,
         ) {
+            let shared_cover = used_in_slots.get(&player.id).copied().unwrap_or(0) > 0;
             selected_ids.insert(player.id);
             row_ids.insert(player.id);
-            assigned_by_position
-                .entry(position)
-                .or_default()
-                .insert(player.id);
+            position_used.entry(position).or_default().insert(player.id);
+            *used_in_slots.entry(player.id).or_insert(0) += 1;
             Some(depth_candidate(
                 game,
                 player,
@@ -1055,6 +1136,7 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
                 false,
                 slot_match(player, position),
                 None,
+                shared_cover,
             ))
         } else {
             let mut academy: Vec<&Player> = academy_players
@@ -1063,8 +1145,7 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
                 .filter(|player| {
                     slot_match(player, position) != SlotMatch::Out
                         && !row_ids.contains(&player.id)
-                        && (!selected_ids.contains(&player.id)
-                            || third_same_position.contains(&player.id))
+                        && !selected_ids.contains(&player.id)
                 })
                 .collect();
             academy.sort_by(|first, second| {
@@ -1081,12 +1162,11 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
                     .then_with(|| first.name.cmp(&second.name))
             });
             if let Some(player) = academy.first().copied() {
+                let shared_cover = used_in_slots.get(&player.id).copied().unwrap_or(0) > 0;
                 selected_ids.insert(player.id);
                 row_ids.insert(player.id);
-                assigned_by_position
-                    .entry(position)
-                    .or_default()
-                    .insert(player.id);
+                position_used.entry(position).or_default().insert(player.id);
+                *used_in_slots.entry(player.id).or_insert(0) += 1;
                 Some(depth_candidate(
                     game,
                     player,
@@ -1096,6 +1176,32 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
                     true,
                     slot_match(player, position),
                     None,
+                    shared_cover,
+                ))
+            } else if let Some(player) = pick_reused_depth_normal(
+                &senior_players,
+                position,
+                &starters_for_position,
+                &selected_ids,
+                &row_ids,
+                &first_positions,
+                &position_used.get(&position).cloned().unwrap_or_default(),
+            ) {
+                let shared_cover = used_in_slots.get(&player.id).copied().unwrap_or(0) > 0;
+                selected_ids.insert(player.id);
+                row_ids.insert(player.id);
+                position_used.entry(position).or_default().insert(player.id);
+                *used_in_slots.entry(player.id).or_insert(0) += 1;
+                Some(depth_candidate(
+                    game,
+                    player,
+                    position,
+                    &identity,
+                    &fit_baseline,
+                    false,
+                    slot_match(player, position),
+                    None,
+                    shared_cover,
                 ))
             } else if let Some((player, starter_elsewhere)) = pick_depth_fallback(
                 &senior_players,
@@ -1105,9 +1211,11 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
                 &selected_ids,
                 &first_positions,
             ) {
+                let shared_cover = used_in_slots.get(&player.id).copied().unwrap_or(0) > 0;
                 selected_ids.insert(player.id);
                 row_ids.insert(player.id);
-                let starter_elsewhere = starter_elsewhere.filter(|other| *other != position);
+                position_used.entry(position).or_default().insert(player.id);
+                *used_in_slots.entry(player.id).or_insert(0) += 1;
                 Some(depth_candidate(
                     game,
                     player,
@@ -1117,6 +1225,7 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
                     false,
                     slot_match(player, position),
                     starter_elsewhere,
+                    shared_cover,
                 ))
             } else {
                 None
@@ -1312,6 +1421,7 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
         u23_starter_percent: ((u23_starter_percent * 10.0).round() / 10.0),
         ethos_alignment: ethos_score,
         overall_fit_rating,
+        starting_xi_fit_rating,
         match_log,
         gap_summary,
         units,
@@ -1491,6 +1601,71 @@ mod tests {
             slot_match(left_back, Position::CentreMidfielder),
             SlotMatch::Secondary
         );
+    }
+
+    #[test]
+    fn depth_chart_reuses_cover_only_when_needed_and_splits_paired_backups() {
+        let game = Game::new(NewGameConfig::default()).expect("game");
+        let club_id = game.user_club_id;
+        let analytics = build_club_analytics(&game, club_id).expect("analytics");
+        assert!(analytics.starting_xi_fit_rating <= 100);
+        assert!(analytics.overall_fit_rating <= 100);
+        assert!(analytics.priorities.iter().all(|priority| {
+            !priority.headline.contains("lacks") && priority.headline.contains("for")
+        }));
+
+        let mut occurrences: HashMap<PlayerId, usize> = HashMap::new();
+        for slot in &analytics.depth_chart {
+            for candidate in [&slot.first, &slot.second, &slot.third]
+                .into_iter()
+                .flatten()
+            {
+                let seen = occurrences.entry(candidate.player_id).or_insert(0);
+                assert_eq!(
+                    candidate.shared_cover,
+                    *seen > 0,
+                    "shared cover flag must mark repeated depth slots"
+                );
+                *seen += 1;
+            }
+        }
+
+        let mut by_position: BTreeMap<Position, Vec<&DepthChartSlot>> = BTreeMap::new();
+        for slot in &analytics.depth_chart {
+            by_position.entry(slot.position).or_default().push(slot);
+        }
+        for (position, slots) in &by_position {
+            if slots.len() != 2 {
+                continue;
+            }
+            let first_pair = (
+                slots[0]
+                    .second
+                    .as_ref()
+                    .map(|candidate| candidate.player_id),
+                slots[0].third.as_ref().map(|candidate| candidate.player_id),
+            );
+            let second_pair = (
+                slots[1]
+                    .second
+                    .as_ref()
+                    .map(|candidate| candidate.player_id),
+                slots[1].third.as_ref().map(|candidate| candidate.player_id),
+            );
+            if first_pair == second_pair && first_pair.0.is_some() {
+                for slot in slots {
+                    for candidate in [slot.second.as_ref(), slot.third.as_ref()]
+                        .into_iter()
+                        .flatten()
+                    {
+                        assert!(
+                            candidate.shared_cover,
+                            "identical paired backups for {position:?} must be tagged shared cover"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import type { Route } from "../lib/history";
+import { EntityHoverCard } from "./EntityHoverCard";
 import { CheckIcon } from "./icons";
 import {
   attributeBarClass,
@@ -312,7 +313,7 @@ export function EntityLink({
   className?: string;
   title?: string;
 }) {
-  return (
+  const button = (
     <button
       type="button"
       className={cn("entity-link focus-ring max-w-full truncate font-medium", className)}
@@ -333,6 +334,14 @@ export function EntityLink({
       {label}
     </button>
   );
+  if (kind === "player" || kind === "club") {
+    return (
+      <EntityHoverCard kind={kind} id={id} onNavigate={onNavigate}>
+        {button}
+      </EntityHoverCard>
+    );
+  }
+  return button;
 }
 
 function escapeRegExp(value: string): string {

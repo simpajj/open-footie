@@ -430,7 +430,7 @@ export function InboxScreen({
             className={cn(
               "h-8 rounded-md border px-2.5 text-[13px]",
               unreadOnly
-                ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-300"
+                ? "border-steel-400/45 bg-steel-400/12 text-steel-100"
                 : "border-line bg-ink-850 text-muted hover:bg-ink-800 hover:text-paper",
             )}
           >
@@ -460,12 +460,12 @@ export function InboxScreen({
                 className={cn(
                   "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[13px] font-medium",
                   category === entry
-                    ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-300"
+                    ? "border-steel-400/45 bg-steel-400/12 text-steel-100"
                     : "border-line bg-ink-900 text-muted hover:bg-ink-800 hover:text-paper",
                 )}
               >
                 {CATEGORY_LABEL[entry]}
-                <span className={cn("text-[12px] tabnum", category === entry ? "text-emerald-300/70" : "text-faint")}>
+                <span className={cn("text-[12px] tabnum", category === entry ? "text-steel-300" : "text-faint")}>
                   {counts[entry]}
                 </span>
               </button>
@@ -498,7 +498,7 @@ export function InboxScreen({
                       onClick={() => select(item)}
                       className={cn(
                         "w-full px-3 py-2.5 text-left transition-colors",
-                        active ? "bg-emerald-400/[0.07]" : "hover:bg-ink-800/60",
+                        active ? "bg-steel-400/[0.09]" : "hover:bg-ink-800/60",
                       )}
                     >
                       <div className="flex items-center gap-2">
@@ -519,7 +519,7 @@ export function InboxScreen({
                         <Badge tone={KIND_TONE[item.kind]}>{KIND_LABEL[item.kind]}</Badge>
                         <span className="text-[13px] tabnum text-faint">{formatDate(item.date)}</span>
                         {!item.read ? (
-                          <span className="ml-auto h-1.5 w-1.5 rounded-full bg-emerald-400" title="Unread" />
+                          <span className="ml-auto h-1.5 w-1.5 rounded-full bg-amber-400" title="Unread" />
                         ) : null}
                       </div>
                       <p
@@ -558,7 +558,7 @@ export function InboxScreen({
             <article className="flex h-full flex-col p-4">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone={KIND_TONE[selected.kind]}>{KIND_LABEL[selected.kind]}</Badge>
-                {!selected.read ? <Badge tone="emerald">Unread</Badge> : null}
+                {!selected.read ? <Badge tone="amber">Unread</Badge> : null}
                 <span className="text-[13px] tabnum text-faint">{formatDate(selected.date)}</span>
               </div>
               <h2 className="mt-3 text-[20px] font-semibold leading-snug tracking-[-0.01em] text-paper">
@@ -609,7 +609,7 @@ export function InboxScreen({
                             type="button"
                             disabled={chapterBusy !== null}
                             onClick={() => void selectChapter(offer.kind)}
-                            className="mt-auto h-7 rounded border border-emerald-400/45 bg-emerald-400/15 px-2 text-[12px] font-semibold text-emerald-200 hover:bg-emerald-400/25 disabled:opacity-50"
+                            className="mt-auto h-7 rounded border border-steel-400/45 bg-steel-400/12 px-2 text-[12px] font-semibold text-steel-100 hover:bg-steel-400/20 disabled:opacity-50"
                           >
                             {chapterBusy === offer.kind ? "Selecting…" : "Select chapter"}
                           </button>
@@ -666,7 +666,7 @@ export function InboxScreen({
                   <button
                     type="button"
                     onClick={action.run}
-                    className="inline-flex h-8 items-center gap-2 rounded-md border border-emerald-400/35 bg-emerald-400/10 px-3 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/18"
+                    className="inline-flex h-8 items-center gap-2 rounded-md border border-steel-400/40 bg-steel-400/12 px-3 text-[13px] font-medium text-steel-200 hover:bg-steel-400/20"
                   >
                     <ActionIcon size={13} />
                     {action.label}

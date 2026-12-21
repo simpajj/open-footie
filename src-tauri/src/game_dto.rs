@@ -7,7 +7,8 @@
 use db::SaveSummary;
 use serde::{Deserialize, Serialize};
 use sim_core::{
-    AdvanceReport, EntityKind, Game, InboxItem, InboxKind, LeagueTable, MatchSummary, StopReason,
+    AdvanceReport, EntityKind, Game, InboxItem, InboxKind, LeagueTable, MatchSummary,
+    NextUserFixture, StopReason,
 };
 use specta::Type;
 
@@ -152,6 +153,45 @@ pub struct PendingFixtureView {
     pub away_name: String,
     pub away_short: String,
     pub league_name: String,
+    /// `league`, `domestic_cup`, or `continental_cup`.
+    pub competition: String,
+    pub is_cup: bool,
+    pub stage_label: Option<String>,
+    pub round_label: String,
+    pub opponent_club_id: u32,
+    pub opponent_name: String,
+    pub opponent_short: String,
+    pub is_home: bool,
+}
+
+impl From<NextUserFixture> for PendingFixtureView {
+    fn from(next: NextUserFixture) -> Self {
+        Self {
+            fixture_id: next.fixture_id,
+            matchday: next.matchday,
+            date_iso: next.date.to_iso(),
+            home_club_id: next.home_club_id,
+            home_name: next.home_name,
+            home_short: next.home_short,
+            away_club_id: next.away_club_id,
+            away_name: next.away_name,
+            away_short: next.away_short,
+            league_name: next.competition_label,
+            competition: match next.competition {
+                sim_core::FixtureCompetition::League => "league",
+                sim_core::FixtureCompetition::DomesticCup => "domestic_cup",
+                sim_core::FixtureCompetition::ContinentalCup => "continental_cup",
+            }
+            .to_string(),
+            is_cup: next.is_cup,
+            stage_label: next.stage_label,
+            round_label: next.round_label,
+            opponent_club_id: next.opponent_club_id,
+            opponent_name: next.opponent_name,
+            opponent_short: next.opponent_short,
+            is_home: next.is_home,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

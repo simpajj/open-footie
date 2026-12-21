@@ -3,14 +3,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { commands, events } from "./bindings";
 import { ClubBadge } from "./components/ClubBadge";
 import { CommandPalette } from "./components/CommandPalette";
+import { HoverCardContext } from "./components/EntityHoverCard";
 import { JobOfferBanner } from "./components/JobOfferBanner";
 import { SeasonWrappedModal } from "./components/SeasonWrappedModal";
 import { SimProgressOverlay } from "./components/SimProgressOverlay";
 import {
+  AlertIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
   CalendarIcon,
   ChevronDownIcon,
+  CloseIcon,
   InboxIcon,
   MenuIcon,
   PlayIcon,
@@ -42,7 +45,12 @@ import type {
   Tactics,
   TransferMarket,
 } from "./lib/models";
-import { loadShortlist, saveShortlist } from "./lib/preferences";
+import {
+  loadAlertDismissals,
+  loadShortlist,
+  saveAlertDismissals,
+  saveShortlist,
+} from "./lib/preferences";
 import { cacheCasinoRunView } from "./lib/casinoStore";
 import { CasinoHubScreen } from "./screens/CasinoHubScreen";
 import { CasinoLiveScreen } from "./screens/CasinoLiveScreen";
@@ -116,7 +124,7 @@ function NavSubmenu({
           className={cn(
             "flex h-[26px] w-full items-center rounded px-2 text-left text-[12px] transition-colors",
             link.active
-              ? "bg-emerald-400/[0.08] font-medium text-emerald-200"
+              ? "bg-steel-400/[0.10] font-medium text-steel-200"
               : "text-muted hover:bg-ink-800 hover:text-paper",
           )}
         >
@@ -192,6 +200,8 @@ export default function App() {
   const [jobOffers, setJobOffers] = useState<JobOffer[]>([]);
   const [jobOfferBusy, setJobOfferBusy] = useState<number | null>(null);
   const [expandedNav, setExpandedNav] = useState<Record<string, boolean>>({});
+  const [dismissedAlerts, setDismissedAlerts] =
+    useState<Record<string, string>>(loadAlertDismissals);
 
   const activeMatchRef = useRef<ActiveMatch | null>(null);
   const previousRouteKindRef = useRef(route.kind);
@@ -317,6 +327,12 @@ export default function App() {
     },
     [loadSaves],
   );
+
+  const backToTitle = useCallback(() => {
+    setPaletteOpen(false);
+    reset({ kind: "title" });
+    void loadSaves();
+  }, [loadSaves, reset]);
 
   const respondJobOffer = useCallback(
     async (offerId: number, accept: boolean) => {
@@ -479,23 +495,12 @@ export default function App() {
   const inLiveMatch = route.kind === "live";
   const inPreMatch = route.kind === "pre_match";
 
-  const nextFixture = useMemo(() => {
-    return [...fixtures]
-      .filter((fixture) => fixture.isUserFixture && !fixture.played)
-      .sort((first, second) => first.dateIso.localeCompare(second.dateIso))[0] ?? null;
-  }, [fixtures]);
+  const nextFixture = useMemo(() => engine?.nextFixture ?? null, [engine?.nextFixture]);
 
   const pendingFixture = useMemo(() => {
-    if (!engine) return null;
-    return (
-      [...fixtures]
-        .filter(
-          (fixture) =>
-            fixture.isUserFixture && !fixture.played && fixture.dateIso <= engine.dateIso,
-        )
-        .sort((first, second) => first.dateIso.localeCompare(second.dateIso))[0] ?? null
-    );
-  }, [fixtures, engine]);
+    if (!engine || !nextFixture) return null;
+    return nextFixture.dateIso <= engine.dateIso ? nextFixture : null;
+  }, [engine, nextFixture]);
 
   const urgent = Boolean(
     market &&
@@ -504,12 +509,71 @@ export default function App() {
   );
   const deadline = market?.deadline ?? null;
   const deadlineActive = Boolean(deadline && !deadline.closed);
+  const alertDate = engine?.dateIso ?? "";
+  const actionableAlerts = engine?.actionableAlerts ?? [];
+  const visibleAlerts = actionableAlerts.filter(
+    (alert) => dismissedAlerts[alert.id] !== alertDate,
+  );
+  const wishlistNewCount = market?.wishlistNewMatchCount ?? 0;
+
+  useEffect(() => {
+    saveAlertDismissals(dismissedAlerts);
+  }, [dismissedAlerts]);
+
+  useEffect(() => {
+    if (!status || !alertDate) return;
+    const activeIds = new Set(status.engine.actionableAlerts.map((alert) => alert.id));
+    setDismissedAlerts((current) => {
+      let changed = false;
+      const next: Record<string, string> = {};
+      for (const [id, date] of Object.entries(current)) {
+        if (date === alertDate && activeIds.has(id)) {
+          next[id] = date;
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [status, alertDate]);
+
+  const dismissAlert = (alertId: string) => {
+    setDismissedAlerts((current) => ({ ...current, [alertId]: alertDate }));
+  };
+
+  const openAlert = (kind: string) => {
+    switch (kind) {
+      case "injured_starter":
+        push({ kind: "squad", view: "first" });
+        break;
+      case "pending_bid":
+        push({ kind: "search", tab: "centre" });
+        break;
+      case "expiring_contracts":
+        push({ kind: "club_ops", tab: "analytics", analyticsTab: "contracts" });
+        break;
+      case "scout_report":
+        push({ kind: "search", tab: "scouting" });
+        break;
+      case "wishlist_match":
+        push({ kind: "search", tab: "search" });
+        break;
+      default:
+        break;
+    }
+  };
 
   const returnToMatch = Boolean(activeMatch && !inLiveMatch);
   const activeMatchLabel =
     activeMatch && !inLiveMatch
       ? `Return to Match · ${activeMatch.minute}' (${activeMatch.homeScore}–${activeMatch.awayScore})`
       : null;
+  const matchday = Boolean(pendingFixture);
+  const nextFixtureCupLabel = nextFixture?.isCup
+    ? nextFixture.competition === "continental_cup"
+      ? "Continental"
+      : "Cup"
+    : null;
   const continueLabel = inLiveMatch
     ? "Matchday live"
     : activeMatchLabel
@@ -519,13 +583,19 @@ export default function App() {
         : urgent
           ? "Action required"
           : pendingFixture
-            ? "Matchday · Kick Off"
+            ? pendingFixture.isCup
+              ? pendingFixture.competition === "continental_cup"
+                ? "Matchday · Continental Kick Off"
+                : "Matchday · Cup Kick Off"
+              : "Matchday · Kick Off"
             : deadlineActive
               ? `Deadline Day · ${deadline?.timeLabel ?? "09:00"}`
               : nextFixture && engine
-                ? `Continue · Next: ${nextFixture.homeClubId === engine.clubId ? nextFixture.awayName : nextFixture.homeName} (${
-                    nextFixture.homeClubId === engine.clubId ? "H" : "A"
-                  }) in ${daysBetween(engine.dateIso, nextFixture.dateIso)}d`
+                ? `Continue · Next: ${nextFixture.opponentName} (${nextFixture.isHome ? "H" : "A"})${
+                    nextFixtureCupLabel
+                      ? ` · ${nextFixtureCupLabel} in ${daysBetween(engine.dateIso, nextFixture.dateIso)}d`
+                      : ` in ${daysBetween(engine.dateIso, nextFixture.dateIso)}d`
+                  }`
                 : "Continue";
 
   const onContinue = () => {
@@ -540,7 +610,7 @@ export default function App() {
       return;
     }
     if (pendingFixture) {
-      push({ kind: "pre_match", fixtureId: pendingFixture.id });
+      push({ kind: "pre_match", fixtureId: pendingFixture.fixtureId });
       return;
     }
     if (deadlineActive) {
@@ -967,6 +1037,7 @@ export default function App() {
       label: "Transfers",
       active: activeKind === "search",
       icon: TransferIcon,
+      badge: wishlistNewCount,
       children: [
         {
           key: "search",
@@ -1064,7 +1135,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => void startCareer()}
-              className="mt-3 h-8 rounded-md border border-emerald-400/40 bg-emerald-400/10 px-3 text-[13px] text-emerald-300 hover:bg-emerald-400/20"
+              className="mt-3 h-8 rounded-md border border-steel-400/40 bg-steel-400/12 px-3 text-[13px] text-steel-200 hover:bg-steel-400/20"
             >
               Retry
             </button>
@@ -1202,6 +1273,7 @@ export default function App() {
             status={status}
             editorEnabled={editorEnabled}
             onNavigate={push}
+            onBackToTitle={backToTitle}
             onRefresh={async () => {
               await refreshGame();
               await loadSaves();
@@ -1299,11 +1371,14 @@ export default function App() {
   })();
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-ink-950 text-paper">
+    <HoverCardContext.Provider
+      value={{ shortlistedIds: shortlist, toggleShortlist }}
+    >
+      <div className="flex h-dvh flex-col overflow-hidden bg-ink-950 text-paper">
       <header className="relative flex h-[60px] shrink-0 items-center gap-3 border-b border-line bg-ink-900 px-3.5 lg:px-4">
         {club ? (
           <span
-            className="absolute inset-x-0 top-0 h-[3px]"
+            className="absolute inset-x-0 top-0 h-[3px] opacity-60"
             style={{ backgroundColor: club.primaryColor }}
           />
         ) : null}
@@ -1374,7 +1449,7 @@ export default function App() {
             <p className="text-[12px] font-medium uppercase tracking-[0.14em] text-faint">
               Balance
             </p>
-            <p className="mt-0.5 whitespace-nowrap text-[12px] font-semibold tabnum text-emerald-300">
+            <p className="mt-0.5 whitespace-nowrap text-[12px] font-semibold tabnum text-paper">
               {formatMoney(club?.balance ?? squad?.balance ?? 0)}
             </p>
           </div>
@@ -1389,20 +1464,6 @@ export default function App() {
         </div>
 
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setPaletteOpen(false);
-              reset({ kind: "title" });
-              void loadSaves();
-            }}
-            disabled={advancing}
-            title="Back to Title"
-            className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-line bg-ink-850 px-2.5 text-[12px] text-muted hover:bg-ink-800 hover:text-paper disabled:opacity-45"
-          >
-            <ArrowLeftIcon size={13} />
-            <span className="hidden sm:inline">Back to Title</span>
-          </button>
           {deadline ? (
             <button
               type="button"
@@ -1445,12 +1506,14 @@ export default function App() {
             disabled={advancing || loading || inLiveMatch || (!activeMatch && inPreMatch) || !status}
             title={returnToMatch ? "Return to live match" : "Continue (Space)"}
             className={cn(
-              "group flex h-9 max-w-[360px] items-center justify-center gap-2 rounded-md border px-3 text-[13px] font-semibold transition-colors disabled:opacity-50",
+              "group flex h-9 max-w-[380px] items-center justify-center gap-2 rounded-md border px-3 text-[13px] font-semibold transition-colors disabled:opacity-50",
               returnToMatch
                 ? "border-amber-400/50 bg-amber-400/12 text-amber-200 hover:bg-amber-400/20"
                 : urgent
                   ? "border-amber-400/45 bg-amber-400/10 text-amber-300 hover:bg-amber-400/20"
-                  : "border-emerald-400/45 bg-emerald-400/12 text-emerald-300 hover:bg-emerald-400/20",
+                  : matchday
+                    ? "border-emerald-300/85 bg-emerald-400/20 text-emerald-50 shadow-[0_0_0_1px_rgba(52,211,153,0.35),0_0_20px_rgba(16,185,129,0.38)] hover:bg-emerald-400/30"
+                    : "border-emerald-400/55 bg-emerald-400/14 text-emerald-200 hover:bg-emerald-400/24",
             )}
           >
             {advancing ? (
@@ -1459,13 +1522,57 @@ export default function App() {
               "Matchday live"
             ) : (
               <>
-                {returnToMatch || !urgent ? <PlayIcon size={11} /> : null}
+                {matchday ? (
+                  <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-300" />
+                ) : returnToMatch || !urgent ? (
+                  <PlayIcon size={11} />
+                ) : null}
                 <span className="truncate">{continueLabel}</span>
               </>
             )}
           </button>
         </div>
       </header>
+
+      {visibleAlerts.length > 0 ? (
+        <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-line bg-ink-900/65 px-3.5 py-1.5 lg:px-4">
+          {visibleAlerts.slice(0, 6).map((alert) => {
+            const toneClass =
+              alert.tone === "danger"
+                ? "border-red-400/35 bg-red-400/[0.07] text-red-200"
+                : alert.tone === "warning"
+                  ? "border-amber-400/35 bg-amber-400/[0.07] text-amber-200"
+                  : "border-steel-400/35 bg-steel-400/[0.07] text-steel-200";
+            return (
+              <div
+                key={alert.id}
+                className={cn(
+                  "inline-flex h-[26px] shrink-0 items-center gap-1 rounded-full border pl-2 pr-1",
+                  toneClass,
+                )}
+              >
+                <button
+                  type="button"
+                  onClick={() => openAlert(alert.kind)}
+                  className="inline-flex items-center gap-1.5 text-[12px] font-medium hover:brightness-110"
+                >
+                  <AlertIcon size={11} />
+                  {alert.label}
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Dismiss ${alert.label}`}
+                  title="Dismiss for today"
+                  onClick={() => dismissAlert(alert.id)}
+                  className="inline-flex h-4 w-4 items-center justify-center rounded-full opacity-60 hover:bg-white/10 hover:opacity-100"
+                >
+                  <CloseIcon size={10} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
 
       <JobOfferBanner
         offers={jobOffers}
@@ -1523,7 +1630,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => push({ kind: "search", tab: "centre" })}
-              className="ml-auto text-[13px] text-emerald-300 hover:text-emerald-200"
+              className="ml-auto text-[13px] text-steel-300 hover:text-steel-200"
             >
               Open Transfer Centre
             </button>
@@ -1533,7 +1640,7 @@ export default function App() {
 
       {lastReport ? (
         <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line bg-ink-900/60 px-4 py-2 text-[13px]">
-          <span className="inline-flex h-[22px] items-center rounded border border-emerald-400/35 bg-emerald-400/10 px-2 text-[12px] font-semibold text-emerald-300">
+          <span className="inline-flex h-[22px] items-center rounded border border-steel-400/35 bg-steel-400/10 px-2 text-[12px] font-semibold text-steel-200">
             {lastReport.stop ? STOP_LABELS[lastReport.stop] : "Continue"}
           </span>
           <span className="tabnum text-muted">
@@ -1548,7 +1655,7 @@ export default function App() {
               onClick={() =>
                 push({ kind: "match", fixtureId: lastReport.userMatch?.fixtureId ?? 0 })
               }
-              className="entity-link font-medium text-emerald-300"
+              className="entity-link font-medium text-steel-300"
             >
               {lastReport.userMatch.scoreline} · match report
             </button>
@@ -1584,7 +1691,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => push({ kind: "inbox" })}
-              className="text-[13px] text-emerald-300/90 hover:text-emerald-300"
+              className="text-[13px] text-steel-300/90 hover:text-steel-200"
             >
               {lastReport.newInbox.length} new{" "}
               {lastReport.newInbox.length === 1 ? "story" : "stories"}
@@ -1634,7 +1741,7 @@ export default function App() {
                       className={cn(
                         "flex h-[34px] items-center rounded-md transition-colors",
                         item.active
-                          ? "bg-emerald-400/10 text-emerald-200"
+                          ? "bg-steel-400/10 text-steel-200"
                           : "text-muted hover:bg-ink-800 hover:text-paper",
                       )}
                     >
@@ -1647,7 +1754,7 @@ export default function App() {
                           size={15}
                           className={cn(
                             "shrink-0",
-                            item.active ? "text-emerald-300" : "text-faint",
+                            item.active ? "text-steel-300" : "text-faint",
                           )}
                         />
                         <span className="min-w-0 flex-1 truncate">{item.label}</span>
@@ -1656,7 +1763,7 @@ export default function App() {
                             className={cn(
                               "inline-flex h-[22px] min-w-[22px] items-center justify-center rounded-full px-1 text-[12px] font-semibold tabnum",
                               item.active
-                                ? "bg-emerald-400/20 text-emerald-200"
+                                ? "bg-steel-400/20 text-steel-200"
                                 : "bg-ink-800 text-muted",
                             )}
                           >
@@ -1695,12 +1802,6 @@ export default function App() {
               <span className="text-[13px] text-faint">Shortlist</span>
               <span className="text-[13px] tabnum text-muted">{shortlist.size}</span>
             </div>
-            <div className="mt-1 flex items-center justify-between gap-2">
-              <span className="text-[13px] text-faint">Editor</span>
-              <span className={cn("text-[13px]", editorEnabled ? "text-amber-300" : "text-red-300")}>
-                {editorEnabled ? "Available" : "Ironman"}
-              </span>
-            </div>
           </div>
         </aside>
 
@@ -1732,6 +1833,7 @@ export default function App() {
           onClose={() => setSeasonWrapped(null)}
         />
       ) : null}
-    </div>
+      </div>
+    </HoverCardContext.Provider>
   );
 }

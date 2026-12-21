@@ -265,7 +265,7 @@ export function IdentityTab({
                         />
                       ) : null}
                     </div>
-                    <div className="mt-0.5 flex justify-between text-[11px] text-faint">
+                    <div className="mt-0.5 flex justify-between text-[11px] text-muted">
                       <span>{axis.left}</span>
                       <span>{axis.right}</span>
                     </div>
@@ -352,7 +352,7 @@ export function IdentityTab({
               type="button"
               disabled={!dirty || saving}
               onClick={() => void save()}
-              className="h-7 rounded-md border border-emerald-400/45 bg-emerald-400/12 px-3 text-[13px] font-semibold text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-40"
+              className="h-7 rounded-md border border-steel-400/45 bg-steel-400/12 px-3 text-[13px] font-semibold text-steel-100 hover:bg-steel-400/20 disabled:opacity-40"
             >
               {saving ? "Saving…" : "Save identity"}
             </button>
@@ -373,15 +373,15 @@ export function IdentityTab({
                   className={cn(
                     "rounded-md border px-2.5 py-2 text-left transition-colors",
                     active
-                      ? "border-emerald-400/50 bg-emerald-400/[0.09]"
-                      : "border-line bg-ink-950 hover:border-emerald-400/30 hover:bg-ink-900",
+                      ? "border-steel-400/55 bg-steel-400/[0.10]"
+                      : "border-line bg-ink-950 hover:border-steel-400/35 hover:bg-ink-900",
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className={cn("text-[13px] font-semibold", active ? "text-emerald-200" : "text-paper")}>
+                    <span className={cn("text-[13px] font-semibold", active ? "text-steel-100" : "text-paper")}>
                       {preset.label}
                     </span>
-                    {active ? <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> : null}
+                    {active ? <span className="h-1.5 w-1.5 rounded-full bg-steel-300" /> : null}
                   </div>
                   <p className="mt-1 text-[12px] leading-snug text-muted">
                     <span className="text-faint">In:</span> {preset.inPossession}
@@ -418,7 +418,7 @@ export function IdentityTab({
                   max={100}
                   value={draft.axes[axis.key]}
                   onChange={(event) => setAxis(axis.key, Number(event.target.value))}
-                  className="w-full accent-emerald-400"
+                  className="w-full accent-sky-400"
                 />
                 <span className="flex justify-between text-[11px] text-faint">
                   <span>{axis.left}</span>
@@ -444,15 +444,15 @@ export function IdentityTab({
                   className={cn(
                     "rounded-md border px-2.5 py-2 text-left transition-colors",
                     active
-                      ? "border-emerald-400/50 bg-emerald-400/[0.09]"
-                      : "border-line bg-ink-950 hover:border-emerald-400/30 hover:bg-ink-900",
+                      ? "border-steel-400/55 bg-steel-400/[0.10]"
+                      : "border-line bg-ink-950 hover:border-steel-400/35 hover:bg-ink-900",
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className={cn("text-[13px] font-semibold", active ? "text-emerald-200" : "text-paper")}>
+                    <span className={cn("text-[13px] font-semibold", active ? "text-steel-100" : "text-paper")}>
                       {ethos.label}
                     </span>
-                    {active ? <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> : null}
+                    {active ? <span className="h-1.5 w-1.5 rounded-full bg-steel-300" /> : null}
                   </div>
                   <p className="mt-1 text-[12px] leading-snug text-muted">{ethos.description}</p>
                 </button>
@@ -527,7 +527,7 @@ export function IdentityTab({
         <button
           type="button"
           onClick={() => onNavigate({ kind: "squad" })}
-          className="h-6 rounded border border-line bg-ink-850 px-2 text-[12px] text-muted hover:border-emerald-400/35 hover:text-emerald-300"
+          className="h-6 rounded border border-line bg-ink-850 px-2 text-[12px] text-muted hover:border-steel-400/35 hover:text-steel-200"
         >
           Open tactics
         </button>
@@ -545,8 +545,8 @@ function StyleRadar({
   actual: TacticalAxes;
   hasActual: boolean;
 }) {
-  const center = { x: 130, y: 118 };
-  const radius = 76;
+  const center = { x: 140, y: 132 };
+  const radius = 74;
   const axes: Array<{ key: AxisKey; label: string; angle: number }> = [
     { key: "possession", label: "Pos", angle: -Math.PI / 2 },
     { key: "pressing", label: "Press", angle: 0 },
@@ -576,7 +576,7 @@ function StyleRadar({
       .join(" ");
 
   return (
-    <svg viewBox="0 0 260 240" className="mx-auto h-auto w-full max-w-[300px]" role="img" aria-label="Style map radar">
+    <svg viewBox="0 0 280 260" className="mx-auto h-auto w-full max-w-[320px]" role="img" aria-label="Style map radar">
       {[0.25, 0.5, 0.75, 1].map((scale) => (
         <polygon
           key={scale}
@@ -614,16 +614,16 @@ function StyleRadar({
           strokeWidth={1.6}
         />
       ) : null}
-      <text x={130} y={20} textAnchor="middle" className="fill-faint text-[10px]">
+      <text x={140} y={26} textAnchor="middle" className="fill-muted text-[10px]">
         Possession
       </text>
-      <text x={238} y={121} textAnchor="end" className="fill-faint text-[10px]">
+      <text x={270} y={135} textAnchor="end" className="fill-muted text-[10px]">
         Pressing
       </text>
-      <text x={130} y={228} textAnchor="middle" className="fill-faint text-[10px]">
+      <text x={140} y={250} textAnchor="middle" className="fill-muted text-[10px]">
         Tempo
       </text>
-      <text x={24} y={121} textAnchor="start" className="fill-faint text-[10px]">
+      <text x={10} y={135} textAnchor="start" className="fill-muted text-[10px]">
         Attacking risk
       </text>
       {hasActual

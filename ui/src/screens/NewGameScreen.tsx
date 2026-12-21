@@ -359,7 +359,7 @@ export function NewGameScreen({
               className={cn(
                 "flex items-center gap-3 rounded-lg border px-3 py-2.5",
                 active
-                  ? "border-emerald-400/35 bg-emerald-400/[0.07]"
+                  ? "border-steel-400/40 bg-steel-400/[0.08]"
                   : "border-line bg-ink-900",
               )}
             >
@@ -367,9 +367,9 @@ export function NewGameScreen({
                 className={cn(
                   "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[13px] font-semibold tabnum",
                   active
-                    ? "border-emerald-400/50 bg-emerald-400/15 text-emerald-300"
+                    ? "border-steel-400/55 bg-steel-400/15 text-steel-100"
                     : complete
-                      ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-400"
+                      ? "border-steel-400/30 bg-steel-400/10 text-steel-300"
                       : "border-line bg-ink-850 text-faint",
                 )}
               >
@@ -404,12 +404,12 @@ export function NewGameScreen({
                 className={cn(
                   "rounded-lg border px-3.5 py-3 text-left transition-colors",
                   mode === "procedural"
-                    ? "border-emerald-400/40 bg-emerald-400/[0.07]"
+                    ? "border-steel-400/45 bg-steel-400/[0.08]"
                     : "border-line bg-ink-950 hover:bg-ink-850",
                 )}
               >
                 <span className="flex items-center gap-2 text-[12px] font-semibold text-paper">
-                  <SparkIcon size={14} className={mode === "procedural" ? "text-emerald-300" : "text-faint"} />
+                  <SparkIcon size={14} className={mode === "procedural" ? "text-steel-300" : "text-faint"} />
                   Procedural world
                 </span>
                 <span className="mt-1 block text-[13px] leading-relaxed text-muted">
@@ -422,12 +422,12 @@ export function NewGameScreen({
                 className={cn(
                   "rounded-lg border px-3.5 py-3 text-left transition-colors",
                   mode === "pack"
-                    ? "border-emerald-400/40 bg-emerald-400/[0.07]"
+                    ? "border-steel-400/45 bg-steel-400/[0.08]"
                     : "border-line bg-ink-950 hover:bg-ink-850",
                 )}
               >
                 <span className="flex items-center gap-2 text-[12px] font-semibold text-paper">
-                  <FolderIcon size={14} className={mode === "pack" ? "text-emerald-300" : "text-faint"} />
+                  <FolderIcon size={14} className={mode === "pack" ? "text-steel-300" : "text-faint"} />
                   Import world pack
                 </span>
                 <span className="mt-1 block text-[13px] leading-relaxed text-muted">
@@ -448,7 +448,7 @@ export function NewGameScreen({
                     onChange={(event) => setSeed(event.target.value)}
                     inputMode="numeric"
                     placeholder="Standard world (42)"
-                    className="h-9 rounded-md border border-line bg-ink-950 px-2.5 text-[12px] tabnum text-paper outline-none placeholder:text-faint focus:border-emerald-400/40"
+                    className="h-9 rounded-md border border-line bg-ink-950 px-2.5 text-[12px] tabnum text-paper outline-none placeholder:text-faint focus:border-steel-400/50"
                   />
                 </label>
                 <label className="flex flex-col gap-1.5">
@@ -461,7 +461,7 @@ export function NewGameScreen({
                     max={2100}
                     value={seasonStartYear}
                     onChange={(event) => setSeasonStartYear(Number(event.target.value))}
-                    className="h-9 rounded-md border border-line bg-ink-950 px-2.5 text-[12px] tabnum text-paper outline-none focus:border-emerald-400/40"
+                    className="h-9 rounded-md border border-line bg-ink-950 px-2.5 text-[12px] tabnum text-paper outline-none focus:border-steel-400/50"
                   />
                 </label>
                 </div>
@@ -482,7 +482,7 @@ export function NewGameScreen({
                       setPreview(null);
                     }}
                     placeholder="Path to the world pack folder"
-                    className="h-9 min-w-0 flex-1 rounded-md border border-line bg-ink-950 px-2.5 text-[12px] text-paper outline-none placeholder:text-faint focus:border-emerald-400/40"
+                    className="h-9 min-w-0 flex-1 rounded-md border border-line bg-ink-950 px-2.5 text-[12px] text-paper outline-none placeholder:text-faint focus:border-steel-400/50"
                   />
                   <button
                     type="button"
@@ -496,7 +496,7 @@ export function NewGameScreen({
                     type="button"
                     onClick={() => void validatePack()}
                     disabled={validating}
-                    className="inline-flex h-9 items-center justify-center rounded-md border border-emerald-400/40 bg-emerald-400/12 px-3 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-45"
+                    className="inline-flex h-9 items-center justify-center rounded-md border border-steel-400/40 bg-steel-400/12 px-3 text-[13px] font-medium text-steel-200 hover:bg-steel-400/20 disabled:opacity-45"
                   >
                     {validating ? "Checking…" : "Validate"}
                   </button>
@@ -509,7 +509,7 @@ export function NewGameScreen({
                       setAllowAutofill(event.target.checked);
                       setPreview(null);
                     }}
-                    className="accent-emerald-500"
+                    className="accent-sky-500"
                   />
                   Fill short squads with deterministic youth players
                 </label>
@@ -575,8 +575,8 @@ export function NewGameScreen({
                     onChange={(event) => setEditorEnabled(event.target.checked)}
                     className="peer sr-only"
                   />
-                  <span className="absolute inset-0 rounded-full border border-line bg-ink-700 transition-colors peer-checked:border-emerald-400/50 peer-checked:bg-emerald-400/25" />
-                  <span className="absolute left-0.5 h-3 w-3 rounded-full bg-slate-400 transition-transform peer-checked:translate-x-3 peer-checked:bg-emerald-300" />
+                  <span className="absolute inset-0 rounded-full border border-line bg-ink-700 transition-colors peer-checked:border-amber-400/55 peer-checked:bg-amber-400/25" />
+                  <span className="absolute left-0.5 h-3 w-3 rounded-full bg-slate-400 transition-transform peer-checked:translate-x-3 peer-checked:bg-amber-300" />
                 </span>
                 <span>
                   <span className="block text-[12px] font-medium text-paper">
@@ -594,7 +594,7 @@ export function NewGameScreen({
               <SectionLabel>What happens next</SectionLabel>
               <ol className="mt-2 space-y-2 text-[13px] leading-relaxed text-muted">
                 <li className="flex gap-2">
-                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400/70" />
+                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-steel-400/70" />
                   Pick a nation, division, and club with a full preview.
                 </li>
                 <li className="flex gap-2">
@@ -654,7 +654,7 @@ export function NewGameScreen({
                         className={cn(
                           "flex w-full items-center justify-between rounded-md px-2.5 py-2 text-left text-[12px]",
                           nation === entry
-                            ? "bg-emerald-400/10 text-emerald-200"
+                            ? "bg-steel-400/12 text-steel-100"
                             : "text-muted hover:bg-ink-800 hover:text-paper",
                         )}
                       >
@@ -685,7 +685,7 @@ export function NewGameScreen({
                           className={cn(
                             "flex w-full flex-col rounded-md px-2.5 py-2 text-left",
                             league === entry
-                              ? "bg-emerald-400/10 text-emerald-200"
+                              ? "bg-steel-400/12 text-steel-100"
                               : "text-muted hover:bg-ink-800 hover:text-paper",
                           )}
                         >
@@ -717,7 +717,7 @@ export function NewGameScreen({
                           className={cn(
                             "flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left",
                             club.id === clubId
-                              ? "bg-emerald-400/10"
+                              ? "bg-steel-400/12"
                               : "hover:bg-ink-800",
                           )}
                         >
@@ -736,7 +736,7 @@ export function NewGameScreen({
                             <span
                               className={cn(
                                 "block truncate text-[12px]",
-                                club.id === clubId ? "text-emerald-200" : "text-paper",
+                                club.id === clubId ? "text-steel-100" : "text-paper",
                               )}
                             >
                               {club.name}
@@ -853,7 +853,7 @@ export function NewGameScreen({
                   value={managerName}
                   onChange={(event) => setManagerName(event.target.value)}
                   placeholder="Your name"
-                  className="h-10 rounded-md border border-line bg-ink-950 px-3 text-[13px] text-paper outline-none placeholder:text-faint focus:border-emerald-400/40"
+                  className="h-10 rounded-md border border-line bg-ink-950 px-3 text-[13px] text-paper outline-none placeholder:text-faint focus:border-steel-400/50"
                 />
               </label>
               <label className="flex flex-col gap-1.5">
@@ -864,7 +864,7 @@ export function NewGameScreen({
                   <select
                     value={nationality}
                     onChange={(event) => setNationality(event.target.value)}
-                    className="h-10 w-full appearance-none rounded-md border border-line bg-ink-950 px-3 pr-8 text-[13px] text-paper outline-none focus:border-emerald-400/40"
+                    className="h-10 w-full appearance-none rounded-md border border-line bg-ink-950 px-3 pr-8 text-[13px] text-paper outline-none focus:border-steel-400/50"
                   >
                     {nationalities.map((entry) => (
                       <option key={entry} value={entry} className="bg-ink-900">

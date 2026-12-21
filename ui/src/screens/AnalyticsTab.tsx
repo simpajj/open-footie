@@ -62,6 +62,57 @@ function tierTone(tier: PlayerIdentityAudit["tier"]): "emerald" | "sky" | "neutr
   return "neutral";
 }
 
+const FIT_ATTRIBUTE_LABELS = [
+  "Goalkeeping",
+  "Composure",
+  "Decisions",
+  "Passing",
+  "Work Rate",
+  "Tackling",
+  "Marking",
+  "Stamina",
+  "Finishing",
+  "Dribbling",
+  "Crossing",
+  "Vision",
+  "Strength",
+  "Pace",
+] as const;
+
+function compactFitReasons(player: PlayerIdentityAudit): Array<{
+  label: string;
+  tone: "sky" | "neutral" | "amber";
+}> {
+  const pills: Array<{ label: string; tone: "sky" | "neutral" | "amber" }> = [];
+  for (const reason of player.reasons) {
+    for (const label of FIT_ATTRIBUTE_LABELS) {
+      const marker = `${label} `;
+      const index = reason.indexOf(marker);
+      if (index < 0) continue;
+      const match = /^\d+/.exec(reason.slice(index + marker.length));
+      if (match) {
+        const text = `${label} ${match[0]}`;
+        if (!pills.some((pill) => pill.label === text)) {
+          pills.push({ label: text, tone: "sky" });
+        }
+      }
+    }
+    const ageMatch = /^Age (\d+)/.exec(reason);
+    if (ageMatch) {
+      const age = Number(ageMatch[1]);
+      const positive = reason.includes("fits") || reason.includes("workable");
+      if (age <= 23) {
+        pills.push({ label: "U23", tone: "sky" });
+      } else if (positive) {
+        pills.push({ label: age >= 30 ? "Senior" : "Prime age", tone: "neutral" });
+      } else {
+        pills.push({ label: `Age ${age}`, tone: "amber" });
+      }
+    }
+  }
+  return pills.slice(0, 3);
+}
+
 type AnalyticsSubView = "audit" | "contracts";
 type SquadFilter = "starters" | "full";
 
@@ -144,11 +195,18 @@ export function AnalyticsTab({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-line bg-ink-850 md:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-line bg-ink-850 md:grid-cols-4 xl:grid-cols-7">
         <Metric
-          label="Squad identity fit"
+          label="Starting XI Fit"
+          value={`${analytics.startingXiFitRating}%`}
+          hint="Active first eleven"
+          tone={scoreTone(analytics.startingXiFitRating)}
+          className="border-b border-r border-line"
+        />
+        <Metric
+          label="Full Squad Fit"
           value={`${analytics.overallFitRating}%`}
-          hint="First-team average"
+          hint="All senior players"
           tone={scoreTone(analytics.overallFitRating)}
           className="border-b border-r border-line"
         />
@@ -181,7 +239,7 @@ export function AnalyticsTab({
           label="Identity"
           value={analytics.presetLabel}
           hint={analytics.squadEthosLabel}
-          tone="text-sky-300"
+          tone="text-steel-300"
           className="border-b border-line"
         />
       </div>
@@ -205,7 +263,7 @@ export function AnalyticsTab({
               className={cn(
                 "h-7 rounded-full px-3.5 text-[12px] font-semibold transition-colors",
                 subView === tab.value
-                  ? "bg-emerald-400/15 text-emerald-200 shadow-[inset_0_0_0_1px_rgba(16,185,129,0.35)]"
+                  ? "bg-steel-400/15 text-steel-100 shadow-[inset_0_0_0_1px_rgba(116,168,213,0.40)]"
                   : "text-muted hover:bg-ink-800 hover:text-paper",
               )}
             >
@@ -415,13 +473,13 @@ function MatchLogRow({
   const legacy = entry.verdict === "legacy";
   return (
     <tr
-      className="h-[32px] cursor-pointer border-b border-line-soft/60 hover:bg-mint/[0.045]"
+      className="h-[32px] cursor-pointer border-b border-line-soft/60 hover:bg-steel-400/[0.05]"
       onClick={() => onNavigate({ kind: "match", fixtureId: entry.fixtureId })}
       title={entry.verdictDetail}
     >
-      <td className="px-2 tabnum text-faint">{entry.matchday}</td>
+      <td className="px-2 tabnum text-muted">{entry.matchday}</td>
       <td className="max-w-52 px-2">
-        <span className="mr-1 text-[12px] font-semibold text-faint">{entry.home ? "H" : "A"}</span>
+        <span className="mr-1 text-[12px] font-semibold text-muted">{entry.home ? "H" : "A"}</span>
         <EntityLink
           kind="club"
           id={entry.opponentClubId}
@@ -472,7 +530,7 @@ function UnitRow({ unit }: { unit: UnitReadiness }) {
     <tr className="border-b border-line-soft/60 last:border-b-0">
       <td className="px-2.5 py-1.5">
         <span className="text-[13px] font-semibold text-paper">{unit.label}</span>
-        <span className="ml-1.5 text-[12px] text-faint">({unit.playerCount})</span>
+        <span className="ml-1.5 text-[12px] text-muted">({unit.playerCount})</span>
       </td>
       <td className={cn("px-2 text-right tabnum font-semibold", scoreTone(unit.fitRating))}>
         {unit.fitRating}%
@@ -487,7 +545,7 @@ function UnitRow({ unit }: { unit: UnitReadiness }) {
                 <span className={cn("tabnum font-semibold", delta >= -0.3 ? "text-emerald-300" : "text-amber-300")}>
                   {(attribute.average ?? 0).toFixed(1)}
                 </span>
-                <span className="text-faint"> / {(attribute.expected ?? 0).toFixed(1)}</span>
+                <span className="text-muted"> / {(attribute.expected ?? 0).toFixed(1)}</span>
               </span>
             );
           })}
@@ -513,12 +571,12 @@ function PlayerRow({
   return (
     <tr
       className={cn(
-        "h-[30px] cursor-pointer border-b border-line-soft/60 hover:bg-mint/[0.045]",
-        player.starter && "bg-mint/[0.03]",
+        "h-[30px] cursor-pointer border-b border-line-soft/60 hover:bg-steel-400/[0.05]",
+        player.starter && "bg-steel-400/[0.035]",
       )}
       onClick={() => onNavigate({ kind: "player", playerId: player.playerId })}
     >
-      <td className={cn("px-2 text-center tabnum", player.starter ? "border-l-2 border-l-mint text-mint" : "text-faint")}>
+      <td className={cn("px-2 text-center tabnum", player.starter ? "border-l-2 border-l-steel-400 text-steel-300" : "text-faint")}>
         {player.squadNumber ?? "—"}
       </td>
       <td className="max-w-52 px-2">
@@ -535,7 +593,7 @@ function PlayerRow({
       </td>
       <td className="px-1 text-right tabnum text-muted">{player.age}</td>
       <td className="px-1 text-center text-[12px] font-semibold">
-        {player.starter ? <span className="text-mint">XI</span> : <span className="text-faint">—</span>}
+        {player.starter ? <span className="text-steel-300">XI</span> : <span className="text-faint">—</span>}
       </td>
       <td className={cn("px-2 text-right tabnum font-semibold", scoreTone(player.fitScore))}>
         {player.fitScore}%
@@ -545,8 +603,18 @@ function PlayerRow({
           {tierDisplay(player.tier, player.tierLabel)}
         </Badge>
       </td>
-      <td className="max-w-[260px] truncate px-2 text-[12px] text-faint" title={player.reasons.join(" · ")}>
-        {player.reasons.join(" · ")}
+      <td className="max-w-[260px] px-2" title={player.reasons.join(" · ")}>
+        <div className="flex flex-wrap items-center gap-1">
+          {compactFitReasons(player).map((pill) => (
+            <Badge
+              key={pill.label}
+              tone={pill.tone}
+              className="h-[19px] px-1.5 text-[11px] font-medium"
+            >
+              {pill.label}
+            </Badge>
+          ))}
+        </div>
       </td>
     </tr>
   );
@@ -587,7 +655,7 @@ function AgeProfileStrip({ profile }: { profile: SquadAgeProfile }) {
                 style={{ width: `${Math.round((bucket.value / total) * 100)}%` }}
               />
             </div>
-            <p className="mt-0.5 text-right text-[11px] tabnum text-faint">
+            <p className="mt-0.5 text-right text-[11px] tabnum text-muted">
               {Math.round((bucket.value / total) * 100)}%
             </p>
           </div>
@@ -716,9 +784,9 @@ function WagePlayerRow({
             onNavigate={onNavigate}
             className="truncate text-paper"
           />
-          <span className="shrink-0 text-[11px] tabnum text-faint">{player.position}</span>
+          <span className="shrink-0 text-[11px] tabnum text-muted">{player.position}</span>
         </div>
-        <p className="mt-1 text-[12px] text-faint">
+        <p className="mt-1 text-[12px] text-muted">
           {player.apps} apps ·{" "}
           <span className={ratingTone(player.averageRating ?? 0)}>
             {(player.averageRating ?? 0).toFixed(2)}
@@ -739,7 +807,7 @@ function WagePlayerRow({
         <p className="text-[13px] font-semibold tabnum text-amber-300">
           {formatMoney(player.wage)}/w
         </p>
-        <p className="text-[11px] tabnum text-faint">
+        <p className="text-[11px] tabnum text-muted">
           {showFlags ? `${player.identityFitScore}% fit` : `${(player.valueScore ?? 0).toFixed(1)} value`}
         </p>
       </div>

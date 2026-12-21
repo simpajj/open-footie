@@ -183,6 +183,7 @@ where
         .map_err(|error| format!("editor change rejected: {error}"))?;
     persist_game_snapshot(state, &next)?;
     state.game = next;
+    state.preview_cache.clear();
     Ok(())
 }
 

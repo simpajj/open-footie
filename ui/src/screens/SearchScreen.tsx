@@ -7,6 +7,7 @@ import { IdentityFitBadge } from "../components/identity";
 import {
   AlertIcon,
   CheckIcon,
+  CloseIcon,
   SearchIcon,
   StarIcon,
   TransferIcon,
@@ -100,8 +101,10 @@ export function SearchScreen({
   const [freeAgentsOnly, setFreeAgentsOnly] = useState(false);
   const [shortlistOnly, setShortlistOnly] = useState(false);
   const [transferListedOnly, setTransferListedOnly] = useState(false);
+  const [excludeOwnClub, setExcludeOwnClub] = useState(true);
   const [fitsIdentityOnly, setFitsIdentityOnly] = useState(initialFitsIdentity ?? false);
   const [realisticOnly, setRealisticOnly] = useState(true);
+  const [attributesOpen, setAttributesOpen] = useState(false);
   const [nationId, setNationId] = useState("");
   const [leagueId, setLeagueId] = useState("");
   const [contractExpiry, setContractExpiry] = useState<ContractExpiryFilter>("any");
@@ -111,6 +114,9 @@ export function SearchScreen({
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [marketError, setMarketError] = useState<string | null>(null);
   const [scoutError, setScoutError] = useState<string | null>(null);
+  const [wishlistBusy, setWishlistBusy] = useState(false);
+  const [wishlistError, setWishlistError] = useState<string | null>(null);
+  const acknowledgedWishlistRef = useRef(false);
 
   useEffect(() => {
     if (initialPosition !== undefined) setPosition(initialPosition);
@@ -152,6 +158,87 @@ export function SearchScreen({
   const startScouting = (player: PlayerSummary) =>
     runAction(`scout-${player.id}`, () => commands.startScouting({ playerId: player.id }));
 
+  useEffect(() => {
+    if (tab !== "search" || !market) return;
+    if (!market.wishlistBriefs.some((brief) => brief.newMatchIds.length > 0)) return;
+    if (acknowledgedWishlistRef.current) return;
+    acknowledgedWishlistRef.current = true;
+    void commands
+      .acknowledgeWishlistMatches()
+      .then((next) => {
+        onMarketChanged(next);
+        onChanged();
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        acknowledgedWishlistRef.current = false;
+      });
+  }, [tab, market, onChanged, onMarketChanged]);
+
+  const optionalAttribute = (value: string): number | null => {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : null;
+  };
+
+  const pinWishlistBrief = async () => {
+    if (wishlistBusy || !market) return;
+    if (market.wishlistBriefs.length >= 3) {
+      setWishlistError("Up to three wishlist briefs can be active.");
+      return;
+    }
+    setWishlistBusy(true);
+    setWishlistError(null);
+    const groupCodes = ["GK", "DEF", "MID", "ATT"];
+    const positionGroup = groupCodes.includes(position) ? position : null;
+    const positionCode = position && !positionGroup ? position : null;
+    const parsedAgeMax = Number(ageMax);
+    const maxAge =
+      Number.isFinite(parsedAgeMax) && parsedAgeMax > 0 && parsedAgeMax < 50
+        ? Math.round(parsedAgeMax)
+        : null;
+    const parsedMaxValue = maxValue.trim() === "" ? null : Number(maxValue) * 1_000_000;
+    const maxValueCap =
+      parsedMaxValue !== null && Number.isFinite(parsedMaxValue)
+        ? Math.round(parsedMaxValue)
+        : null;
+    try {
+      const next = await commands.createWishlistBrief({
+        label: null,
+        position: positionCode,
+        positionGroup,
+        maxAge,
+        minPace: optionalAttribute(minPace),
+        minPassing: optionalAttribute(minPassing),
+        minFinishing: optionalAttribute(minFinishing),
+        minTackling: optionalAttribute(minTackling),
+        minGoalkeeping: optionalAttribute(minGoalkeeping),
+        maxValue: maxValueCap,
+        realisticOnly,
+      });
+      onMarketChanged(next);
+      onChanged();
+    } catch (cause) {
+      setWishlistError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setWishlistBusy(false);
+    }
+  };
+
+  const deleteWishlistBrief = async (briefId: number) => {
+    if (wishlistBusy) return;
+    setWishlistBusy(true);
+    setWishlistError(null);
+    try {
+      const next = await commands.deleteWishlistBrief(briefId);
+      onMarketChanged(next);
+      onChanged();
+    } catch (cause) {
+      setWishlistError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setWishlistBusy(false);
+    }
+  };
+
   const rows = useMemo(() => {
     if (!players) return [];
     const needle = query.trim().toLowerCase();
@@ -176,6 +263,7 @@ export function SearchScreen({
       if (known.tackling < tacklingFloor) return false;
       if (known.pace < paceFloor) return false;
       if (known.goalkeeping < goalkeepingFloor) return false;
+      if (excludeOwnClub && player.clubId === userClubId) return false;
       if (freeAgentsOnly && player.clubId !== null) return false;
       if (shortlistOnly && !shortlist.has(player.id)) return false;
       if (transferListedOnly && !player.transferListed) return false;
@@ -269,6 +357,7 @@ export function SearchScreen({
     minTackling,
     minPace,
     minGoalkeeping,
+    excludeOwnClub,
     freeAgentsOnly,
     shortlistOnly,
     transferListedOnly,
@@ -308,6 +397,7 @@ export function SearchScreen({
     setFreeAgentsOnly(false);
     setShortlistOnly(false);
     setTransferListedOnly(false);
+    setExcludeOwnClub(true);
     setFitsIdentityOnly(false);
     setRealisticOnly(true);
     setNationId("");
@@ -330,6 +420,7 @@ export function SearchScreen({
     freeAgentsOnly,
     shortlistOnly,
     transferListedOnly,
+    excludeOwnClub,
     fitsIdentityOnly,
     realisticOnly,
     nationId !== "",
@@ -337,6 +428,14 @@ export function SearchScreen({
     contractExpiry !== "any",
     scoutStatus !== "all",
   ].filter(Boolean).length;
+
+  const activeAttributeFilters = [
+    minFinishing,
+    minPassing,
+    minTackling,
+    minPace,
+    minGoalkeeping,
+  ].filter((value) => Number(value) > 0).length;
 
   const userListedPlayers = useMemo(
     () =>
@@ -415,7 +514,7 @@ export function SearchScreen({
               <button
                 type="button"
                 onClick={onRetry}
-                className="h-8 rounded-md border border-emerald-400/35 bg-emerald-400/10 px-3 text-[13px] text-emerald-300 hover:bg-emerald-400/18"
+                className="h-8 rounded-md border border-steel-400/40 bg-steel-400/12 px-3 text-[13px] text-steel-200 hover:bg-steel-400/20"
               >
                 Retry index
               </button>
@@ -593,6 +692,13 @@ export function SearchScreen({
                   onChange={() => setShortlistOnly((value) => !value)}
                 />
                 <Toggle
+                  label="Exclude my club"
+                  title="Hide players already at your club from search results"
+                  checked={excludeOwnClub}
+                  onChange={() => setExcludeOwnClub((value) => !value)}
+                  prominent
+                />
+                <Toggle
                   label="Fits Club Identity"
                   checked={fitsIdentityOnly}
                   onChange={() => setFitsIdentityOnly((value) => !value)}
@@ -606,23 +712,95 @@ export function SearchScreen({
                 />
               </div>
             </div>
-            <div className="mt-2 grid grid-cols-3 gap-2 border-t border-line pt-2 sm:grid-cols-5">
-              <AttributeFilter label="Finishing" value={minFinishing} onChange={setMinFinishing} />
-              <AttributeFilter label="Passing" value={minPassing} onChange={setMinPassing} />
-              <AttributeFilter label="Tackling" value={minTackling} onChange={setMinTackling} />
-              <AttributeFilter label="Pace" value={minPace} onChange={setMinPace} />
-              <AttributeFilter label="Goalkeeping" value={minGoalkeeping} onChange={setMinGoalkeeping} />
-            </div>
-            <div className="mt-2 flex justify-end">
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2">
               <button
                 type="button"
-                onClick={reset}
-                className="h-7 rounded-md border border-line bg-ink-850 px-2.5 text-[13px] text-muted hover:bg-ink-800 hover:text-paper"
+                onClick={() => setAttributesOpen((value) => !value)}
+                aria-expanded={attributesOpen}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[13px] font-medium transition-colors",
+                  attributesOpen
+                    ? "border-steel-400/45 bg-steel-400/12 text-steel-100"
+                    : "border-line bg-ink-850 text-muted hover:bg-ink-800 hover:text-paper",
+                )}
               >
-                Reset filters
+                {`Attributes ${attributesOpen ? "▴" : "▾"}`}
+                {activeAttributeFilters > 0 ? (
+                  <span className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-steel-400/20 px-1 text-[11px] font-semibold tabnum text-steel-100">
+                    {activeAttributeFilters}
+                  </span>
+                ) : null}
               </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={!market || wishlistBusy || (market?.wishlistBriefs.length ?? 0) >= 3}
+                  title={
+                    (market?.wishlistBriefs.length ?? 0) >= 3
+                      ? "Up to three wishlist briefs can be active"
+                      : "Pin these search filters as a wishlist brief"
+                  }
+                  onClick={() => void pinWishlistBrief()}
+                  className="h-7 rounded-md border border-steel-400/40 bg-steel-400/12 px-2.5 text-[13px] font-medium text-steel-200 hover:bg-steel-400/20 disabled:opacity-40"
+                >
+                  {wishlistBusy ? "Pinning…" : "Pin as Wishlist Brief"}
+                </button>
+                <button
+                  type="button"
+                  onClick={reset}
+                  className="h-7 rounded-md border border-line bg-ink-850 px-2.5 text-[13px] text-muted hover:bg-ink-800 hover:text-paper"
+                >
+                  Reset filters
+                </button>
+              </div>
             </div>
+            {attributesOpen ? (
+              <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-5">
+                <AttributeFilter label="Finishing" value={minFinishing} onChange={setMinFinishing} />
+                <AttributeFilter label="Passing" value={minPassing} onChange={setMinPassing} />
+                <AttributeFilter label="Tackling" value={minTackling} onChange={setMinTackling} />
+                <AttributeFilter label="Pace" value={minPace} onChange={setMinPace} />
+                <AttributeFilter label="Goalkeeping" value={minGoalkeeping} onChange={setMinGoalkeeping} />
+              </div>
+            ) : null}
           </Panel>
+
+          {wishlistError ? <ErrorBlock message={wishlistError} /> : null}
+          {(market?.wishlistBriefs ?? []).length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-line bg-ink-900/55 px-2.5 py-1.5">
+              <span className="mr-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-faint">
+                Wishlist Briefs
+              </span>
+              {(market?.wishlistBriefs ?? []).map((brief) => (
+                <span
+                  key={brief.id}
+                  className="inline-flex h-[24px] max-w-full items-center gap-1 rounded-full border border-amber-400/25 bg-amber-400/[0.06] pl-2 pr-1 text-[12px] text-amber-100"
+                >
+                  <span className="truncate" title={brief.label}>
+                    {brief.label}
+                  </span>
+                  <span className="shrink-0 text-[11px] text-faint">
+                    · {brief.matchedPlayerIds.length} matched
+                  </span>
+                  {brief.newMatchIds.length > 0 ? (
+                    <span className="shrink-0 rounded-full bg-amber-400/20 px-1 text-[10px] font-semibold text-amber-200">
+                      {brief.newMatchIds.length} new
+                    </span>
+                  ) : null}
+                  <button
+                    type="button"
+                    disabled={wishlistBusy}
+                    onClick={() => void deleteWishlistBrief(brief.id)}
+                    aria-label={`Delete wishlist brief ${brief.label}`}
+                    title="Delete wishlist brief"
+                    className="ml-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full opacity-60 hover:bg-white/10 hover:opacity-100 disabled:opacity-30"
+                  >
+                    <CloseIcon size={10} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : null}
 
           <PlayerTable
             rows={rows}
@@ -711,7 +889,7 @@ function PlayerTable({
           <SortCell label="Age" active={sortKey === "age"} direction={direction} onClick={() => onSort("age")} align="right" />
           <span className="px-2 py-2">Club</span>
           <span className="px-1 py-2 text-center">Fit</span>
-          <span className="px-1 py-2 text-center">INT</span>
+          <span className="px-1 py-2 text-center">INTEREST</span>
           <SortCell label="CA" active={sortKey === "ability"} direction={direction} onClick={() => onSort("ability")} align="right" />
           <span className="px-1.5 py-2 text-right">Fin</span>
           <span className="px-1.5 py-2 text-right">Pas</span>
@@ -863,10 +1041,10 @@ function PlayerTable({
                         onToggleShortlist(player.id);
                       }}
                       className={cn(
-                        "inline-flex h-[20px] w-[22px] items-center justify-center rounded border",
+                        "inline-flex h-[22px] w-[24px] items-center justify-center rounded border",
                         shortlisted
-                          ? "border-amber-400/40 bg-amber-400/10 text-amber-300"
-                          : "border-line bg-ink-850 text-faint opacity-60 group-hover:opacity-100 hover:border-amber-400/40 hover:text-amber-300",
+                          ? "border-amber-400/50 bg-amber-400/15 text-amber-200"
+                          : "border-amber-400/25 bg-ink-850 text-amber-300/80 hover:border-amber-400/50 hover:bg-amber-400/10 hover:text-amber-200",
                       )}
                       title={shortlisted ? "Remove from shortlist" : "Add to shortlist"}
                     >
@@ -882,8 +1060,8 @@ function PlayerTable({
                       className={cn(
                         "inline-flex h-[24px] w-[28px] items-center justify-center rounded border text-[13px]",
                         canScout
-                          ? "border-sky-400/30 bg-sky-400/10 text-sky-300 opacity-0 group-hover:opacity-100 focus:opacity-100"
-                          : "border-line bg-ink-850 text-faint/50",
+                          ? "border-sky-400/45 bg-sky-400/15 text-sky-200 hover:bg-sky-400/25"
+                          : "border-line bg-ink-800 text-muted/75",
                       )}
                       title={
                         canScout
@@ -1131,7 +1309,7 @@ function DeadlineDayPanel({
                         commands.respondTransferOffer({ offerId: offer.id, accept: true }),
                       )
                     }
-                    className="h-7 rounded border border-emerald-400/35 bg-emerald-400/10 px-2 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-45"
+                    className="h-7 rounded border border-steel-400/40 bg-steel-400/12 px-2 text-[13px] font-medium text-steel-200 hover:bg-steel-400/20 disabled:opacity-45"
                   >
                     Accept
                   </button>
@@ -1344,7 +1522,7 @@ function TransferCentre({
                           commands.respondTransferOffer({ offerId: offer.id, accept: true }),
                         )
                       }
-                      className="h-7 rounded border border-emerald-400/35 bg-emerald-400/10 px-2 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-45"
+                      className="h-7 rounded border border-steel-400/40 bg-steel-400/12 px-2 text-[13px] font-medium text-steel-200 hover:bg-steel-400/20 disabled:opacity-45"
                     >
                       Accept
                     </button>
@@ -1535,7 +1713,7 @@ function TransferCentre({
                           commands.respondLoanOffer({ offerId: offer.id, accept: true }),
                         )
                       }
-                      className="h-7 rounded border border-emerald-400/35 bg-emerald-400/10 px-2 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-45"
+                      className="h-7 rounded border border-steel-400/40 bg-steel-400/12 px-2 text-[13px] font-medium text-steel-200 hover:bg-steel-400/20 disabled:opacity-45"
                     >
                       Accept
                     </button>
@@ -1630,7 +1808,7 @@ function TransferCentre({
                                 }),
                               )
                             }
-                            className="h-7 rounded border border-emerald-400/35 bg-emerald-400/10 px-2 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-45"
+                            className="h-7 rounded border border-steel-400/40 bg-steel-400/12 px-2 text-[13px] font-medium text-steel-200 hover:bg-steel-400/20 disabled:opacity-45"
                           >
                             Trigger Option
                           </button>
@@ -1819,7 +1997,7 @@ function StatusStat({
 
 function SearchField({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <label className="flex min-w-0 flex-col gap-0.5 rounded-md border border-line bg-ink-950 px-2 py-1.5 focus-within:border-emerald-400/35">
+    <label className="flex min-w-0 flex-col gap-0.5 rounded-md border border-line bg-ink-950 px-2 py-1.5 focus-within:border-steel-400/50">
       <span className="text-[13px] font-medium text-faint">{label}</span>
       {children}
     </label>
@@ -1836,7 +2014,7 @@ function AttributeFilter({
   onChange: (value: string) => void;
 }) {
   return (
-    <label className="flex items-center justify-between gap-2 rounded-md border border-line bg-ink-950 px-2 py-1 text-[13px] text-faint focus-within:border-emerald-400/35">
+    <label className="flex items-center justify-between gap-2 rounded-md border border-line bg-ink-950 px-2 py-1 text-[13px] text-faint focus-within:border-steel-400/50">
       <span className="truncate">Min {label}</span>
       <input
         value={value}
@@ -1871,13 +2049,13 @@ function Toggle({
       className={cn(
         "inline-flex h-[23px] items-center gap-1 rounded border px-1.5 text-[13px]",
         checked
-          ? "border-emerald-400/35 bg-emerald-400/10 text-emerald-300"
+          ? "border-steel-400/50 bg-steel-400/12 text-steel-100"
           : "border-line bg-ink-950 text-faint hover:text-muted",
-        prominent && checked && "font-semibold ring-1 ring-emerald-400/25",
+        prominent && checked && "font-semibold ring-1 ring-steel-400/30",
         prominent && !checked && "font-medium",
       )}
     >
-      <span className={cn("h-1.5 w-1.5 rounded-full", checked ? "bg-emerald-400" : "bg-line")} />
+      <span className={cn("h-1.5 w-1.5 rounded-full", checked ? "bg-steel-300" : "bg-line")} />
       {label}
     </button>
   );
@@ -1903,7 +2081,7 @@ function SortCell({
       className={cn(
         "px-1 py-2 text-[12px] font-medium uppercase tracking-[0.1em] hover:text-paper",
         align === "right" ? "text-right" : "text-left",
-        active ? "text-emerald-300" : "text-faint",
+        active ? "text-steel-300" : "text-faint",
       )}
     >
       {label} {active ? (direction === "asc" ? "↑" : "↓") : ""}

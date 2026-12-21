@@ -1,5 +1,7 @@
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::hover_dto::{ClubPreviewView, PlayerPreviewView};
 use db::Database;
 use sim_core::casino::{CasinoMatchSetup, CasinoMeta, CasinoRun};
 use sim_core::{Game, LiveMatchSetup, MatchSession};
@@ -76,6 +78,48 @@ pub struct CasinoLiveMatch {
     pub paused: bool,
 }
 
+/// Bounded hover-card cache keyed by a cheap game-state stamp.
+///
+/// The stamp changes whenever the calendar, injuries, transfers, or loans move,
+/// so a preview can never outlive the day it was built for.
+#[derive(Default)]
+pub struct PreviewCache {
+    stamp: String,
+    pub players: HashMap<u32, PlayerPreviewView>,
+    pub clubs: HashMap<u32, ClubPreviewView>,
+}
+
+impl PreviewCache {
+    pub fn game_stamp(game: &Game) -> String {
+        format!(
+            "{}:{}:{}:{}:{}:{}:{}:{}:{}",
+            game.date.to_iso(),
+            game.days_simulated,
+            game.matches_played,
+            game.transfer_history.len(),
+            game.injuries.len(),
+            game.loans.len(),
+            game.pending_transfers.len(),
+            game.scouting_reports.len(),
+            game.world.clubs.len()
+        )
+    }
+
+    pub fn ensure_stamp(&mut self, stamp: &str) {
+        if self.stamp != stamp {
+            self.stamp = stamp.to_string();
+            self.players.clear();
+            self.clubs.clear();
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.stamp.clear();
+        self.players.clear();
+        self.clubs.clear();
+    }
+}
+
 /// Shared application state managed by Tauri.
 ///
 /// One career is live at a time. The save slot is tracked separately from the
@@ -90,6 +134,7 @@ pub struct AppState {
     pub casino_meta: CasinoMeta,
     pub casino_run: Option<CasinoRun>,
     pub casino_live: Option<CasinoLiveMatch>,
+    pub preview_cache: PreviewCache,
 }
 
 impl AppState {
@@ -106,6 +151,7 @@ impl AppState {
             casino_meta,
             casino_run,
             casino_live: None,
+            preview_cache: PreviewCache::default(),
         }
     }
 }

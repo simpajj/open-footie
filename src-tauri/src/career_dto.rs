@@ -400,6 +400,25 @@ pub struct LineupSynergyView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct NearSynergyView {
+    pub kind: String,
+    pub name: String,
+    pub effect: String,
+    pub tier: String,
+    pub tier_label: String,
+    pub bonus_percent: f32,
+    pub starts_together: u16,
+    pub starts_remaining: u16,
+    pub slot_a: u16,
+    pub slot_b: u16,
+    pub player_a: u32,
+    pub player_b: u32,
+    pub player_a_name: String,
+    pub player_b_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct PlayerSummaryView {
     pub id: u32,
     pub name: String,
@@ -424,6 +443,9 @@ pub struct PlayerSummaryView {
     pub fitness: u8,
     pub current_ability: u8,
     pub potential: u8,
+    /// Assistant-manager star rating (1.0–5.0, half-star steps) relative to the
+    /// player's own senior squad.
+    pub star_rating: f32,
     /// Exact (true) or a deterministic estimate (false).
     pub scouted: bool,
     /// `known`, `scouted`, `in_progress`, or `unscouted`.
@@ -632,6 +654,8 @@ pub struct SquadView {
     pub starters: Vec<u32>,
     pub captain_id: Option<u32>,
     pub vice_captain_id: Option<u32>,
+    /// Assistant manager rating (0–20) backing the star-rating column.
+    pub assistant_rating: u8,
     pub players: Vec<PlayerSummaryView>,
 }
 
@@ -673,6 +697,9 @@ pub struct TacticsView {
     pub captain_id: Option<u32>,
     pub vice_captain_id: Option<u32>,
     pub synergies: Vec<LineupSynergyView>,
+    /// Qualifying pairs within five starts of unlocking their Active tier.
+    #[serde(default)]
+    pub near_synergies: Vec<NearSynergyView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -739,6 +766,9 @@ pub struct FixtureView {
     pub away_badge_text: Option<String>,
     pub home_goals: Option<u8>,
     pub away_goals: Option<u8>,
+    /// Current league position of both clubs, across all competitions.
+    pub home_league_position: Option<u16>,
+    pub away_league_position: Option<u16>,
     pub played: bool,
     pub is_user_fixture: bool,
     /// `league`, `domestic_cup`, or `continental_cup`.
@@ -1268,6 +1298,7 @@ fn summary_with_model(
             (ability_low / 2).saturating_add(ability_high / 2)
         },
         potential: player.hidden.potential,
+        star_rating: star_rating_for_player(game, player),
         scouted,
         scout_status,
         scouting_days_remaining,
@@ -1389,8 +1420,41 @@ pub fn squad_view(game: &Game) -> SquadView {
         starters: starters.into_iter().collect(),
         captain_id: club.captain_id,
         vice_captain_id: club.vice_captain_id,
+        assistant_rating: game
+            .world
+            .staff_rating(game.user_club_id, StaffRole::AssistantManager),
         players,
     }
+}
+
+fn round_half_star(stars: f32) -> f32 {
+    (stars.clamp(1.0, 5.0) * 2.0).round() / 2.0
+}
+
+fn squad_relative_star_rating(ability: u8, peers: &[u8]) -> f32 {
+    let Some(minimum) = peers.iter().copied().min() else {
+        return 2.5;
+    };
+    let maximum = peers.iter().copied().max().unwrap_or(minimum);
+    if maximum <= minimum {
+        return 3.0;
+    }
+    let percentile =
+        f32::from(ability.saturating_sub(minimum)) / f32::from(maximum.saturating_sub(minimum));
+    round_half_star(1.0 + percentile.clamp(0.0, 1.0) * 4.0)
+}
+
+pub(crate) fn star_rating_for_player(game: &Game, player: &Player) -> f32 {
+    if let Some(club_id) = player.club_id {
+        let peers: Vec<u8> = game
+            .world
+            .senior_players_of_club(club_id)
+            .map(|peer| peer.hidden.current_ability)
+            .collect();
+        return squad_relative_star_rating(player.hidden.current_ability, &peers);
+    }
+    let normalized = (f32::from(player.hidden.current_ability) - 70.0) / 110.0;
+    round_half_star(1.0 + normalized.clamp(0.0, 1.0) * 4.0)
 }
 
 pub fn player_profile(game: &Game, player_id: u32) -> Result<PlayerProfileView, String> {
@@ -1598,20 +1662,20 @@ pub fn tactics_view(game: &Game) -> TacticsView {
         format!("Clashes with {}", identity.preset.label())
     };
     let club = game.user_club();
-    let synergies = sim_core::evaluate_lineup_synergies(
+    let evaluated = sim_core::evaluate_lineup_synergies(
         tactics.formation,
         &starters,
         |player_id| game.world.player(player_id).map(|player| player.attributes),
         &game.pair_starts,
-    )
-    .into_iter()
-    .map(|synergy| {
-        let name_for = |player_id: u32| {
-            game.world
-                .player(player_id)
-                .map_or_else(|| "Player".to_string(), |player| player.name.clone())
-        };
-        LineupSynergyView {
+    );
+    let name_for = |player_id: u32| {
+        game.world
+            .player(player_id)
+            .map_or_else(|| "Player".to_string(), |player| player.name.clone())
+    };
+    let synergies = evaluated
+        .iter()
+        .map(|synergy| LineupSynergyView {
             kind: synergy.kind.code().to_string(),
             name: synergy.name().to_string(),
             effect: synergy.effect_sentence(),
@@ -1625,9 +1689,30 @@ pub fn tactics_view(game: &Game) -> TacticsView {
             player_b: synergy.player_b,
             player_a_name: name_for(synergy.player_a),
             player_b_name: name_for(synergy.player_b),
-        }
-    })
-    .collect();
+        })
+        .collect();
+    let near_synergies = evaluated
+        .iter()
+        .filter_map(|synergy| {
+            let starts_remaining = synergy.starts_remaining()?;
+            Some(NearSynergyView {
+                kind: synergy.kind.code().to_string(),
+                name: synergy.name().to_string(),
+                effect: synergy.effect_sentence(),
+                tier: synergy.tier.code().to_string(),
+                tier_label: synergy.tier.label().to_string(),
+                bonus_percent: synergy.tier.bonus_percent(),
+                starts_together: synergy.starts_together,
+                starts_remaining,
+                slot_a: u16::from(synergy.slot_a),
+                slot_b: u16::from(synergy.slot_b),
+                player_a: synergy.player_a,
+                player_b: synergy.player_b,
+                player_a_name: name_for(synergy.player_a),
+                player_b_name: name_for(synergy.player_b),
+            })
+        })
+        .collect();
     TacticsView {
         formation: tactics.formation.code().to_string(),
         mentality: mentality_code(tactics.mentality).to_string(),
@@ -1643,6 +1728,7 @@ pub fn tactics_view(game: &Game) -> TacticsView {
         captain_id: club.captain_id,
         vice_captain_id: club.vice_captain_id,
         synergies,
+        near_synergies,
     }
 }
 
@@ -1792,6 +1878,14 @@ fn fixture_view(game: &Game, fixture: &Fixture, league: Option<&League>) -> Fixt
         .match_details
         .get(&fixture.id)
         .and_then(|detail| detail.shootout.as_ref());
+    let home_league_position = home.and_then(|club| {
+        game.league_table(club.league_id)
+            .and_then(|table| table.position_of(club.id))
+    });
+    let away_league_position = away.and_then(|club| {
+        game.league_table(club.league_id)
+            .and_then(|table| table.position_of(club.id))
+    });
     FixtureView {
         id: fixture.id,
         league_id: fixture.league_id,
@@ -1844,6 +1938,8 @@ fn fixture_view(game: &Game, fixture: &Fixture, league: Option<&League>) -> Fixt
         away_badge_text: away_visual.badge_text,
         home_goals: score.map(|result| result.home_goals),
         away_goals: score.map(|result| result.away_goals),
+        home_league_position,
+        away_league_position,
         played: score.is_some(),
         is_user_fixture: fixture.home_club_id == game.user_club_id
             || fixture.away_club_id == game.user_club_id,

@@ -18,6 +18,7 @@ export function MenuScreen({
   status,
   editorEnabled,
   onNavigate,
+  onBackToTitle,
   onRefresh,
   onCareerLoaded,
   onDeleteSave,
@@ -25,6 +26,7 @@ export function MenuScreen({
   status: AppStatus;
   editorEnabled: boolean;
   onNavigate: Navigate;
+  onBackToTitle: () => void;
   onRefresh: () => Promise<void>;
   onCareerLoaded: () => void;
   onDeleteSave: (saveId: number) => Promise<DeleteSaveResult>;
@@ -148,13 +150,22 @@ export function MenuScreen({
             {status.engine.managerName} · {status.engine.season} · {formatDate(status.engine.dateIso)}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => onNavigate({ kind: "new_game" })}
-          className="h-8 rounded-md border border-emerald-400/40 bg-emerald-400/12 px-3 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/20"
-        >
-          New career
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onBackToTitle}
+            className="h-8 rounded-md border border-line bg-ink-850 px-3 text-[13px] text-muted hover:bg-ink-800 hover:text-paper"
+          >
+            ← Back to Title
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate({ kind: "new_game" })}
+            className="h-8 rounded-md border border-steel-400/45 bg-steel-400/12 px-3 text-[13px] font-medium text-steel-200 hover:bg-steel-400/20"
+          >
+            New career
+          </button>
+        </div>
       </div>
 
       {error ? <ErrorBlock message={error} /> : null}
@@ -189,13 +200,13 @@ export function MenuScreen({
               value={saveName}
               onChange={(event) => setSaveName(event.target.value)}
               placeholder="Save name"
-              className="h-9 min-w-0 flex-1 rounded-md border border-line bg-ink-950 px-2.5 text-[12px] text-paper outline-none placeholder:text-faint focus:border-emerald-400/40"
+              className="h-9 min-w-0 flex-1 rounded-md border border-line bg-ink-950 px-2.5 text-[12px] text-paper outline-none placeholder:text-faint focus:border-steel-400/50"
             />
             <button
               type="button"
               onClick={() => void save()}
               disabled={busy === "save"}
-              className="h-9 rounded-md border border-emerald-400/40 bg-emerald-400/12 px-3 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-45"
+              className="h-9 rounded-md border border-steel-400/40 bg-steel-400/12 px-3 text-[13px] font-medium text-steel-200 hover:bg-steel-400/20 disabled:opacity-45"
             >
               {busy === "save" ? "Saving…" : "Save"}
             </button>
@@ -317,7 +328,7 @@ export function MenuScreen({
             value={exportDir}
             onChange={(event) => setExportDir(event.target.value)}
             placeholder="Output folder for the world pack"
-            className="h-9 min-w-0 flex-1 rounded-md border border-line bg-ink-950 px-2.5 text-[12px] text-paper outline-none placeholder:text-faint focus:border-emerald-400/40"
+            className="h-9 min-w-0 flex-1 rounded-md border border-line bg-ink-950 px-2.5 text-[12px] text-paper outline-none placeholder:text-faint focus:border-steel-400/50"
           />
           <button
             type="button"

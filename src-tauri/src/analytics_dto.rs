@@ -117,6 +117,7 @@ pub struct DepthChartCandidateView {
     pub is_natural: bool,
     pub is_secondary: bool,
     pub out_of_position: bool,
+    pub shared_cover: bool,
     pub retraining_position: Option<String>,
     pub retraining_progress: u8,
     pub starter_elsewhere: Option<String>,
@@ -208,6 +209,7 @@ pub struct ClubAnalyticsView {
     pub u23_starter_percent: f32,
     pub ethos_alignment: u8,
     pub overall_fit_rating: u8,
+    pub starting_xi_fit_rating: u8,
     pub match_log: Vec<IdentityMatchLogView>,
     pub gap_summary: Option<IdentityGapSummaryView>,
     pub units: Vec<UnitReadinessView>,
@@ -266,6 +268,7 @@ fn depth_candidate_view(candidate: sim_core::DepthChartCandidate) -> DepthChartC
         is_natural: candidate.is_natural,
         is_secondary: candidate.is_secondary,
         out_of_position: candidate.out_of_position,
+        shared_cover: candidate.shared_cover,
         retraining_position: candidate.retraining_position.map(position_code),
         retraining_progress: candidate.retraining_progress,
         starter_elsewhere: candidate.starter_elsewhere.map(position_code),
@@ -306,6 +309,7 @@ impl From<ClubAnalytics> for ClubAnalyticsView {
             u23_starter_percent: analytics.u23_starter_percent,
             ethos_alignment: analytics.ethos_alignment,
             overall_fit_rating: analytics.overall_fit_rating,
+            starting_xi_fit_rating: analytics.starting_xi_fit_rating,
             match_log: analytics
                 .match_log
                 .into_iter()

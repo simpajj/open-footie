@@ -6,13 +6,103 @@
 
 use serde::{Deserialize, Serialize};
 use sim_core::{
-    deadline_time_label, Game, LoanAgreement, LoanOffer, PendingTransfer, ScoutingAgeBracket,
-    ScoutingPositionGroup, SquadRole, StaffRole, TransferNegotiation, TransferNegotiationStatus,
-    MAX_INCOMING_LOANS_PER_CLUB,
+    deadline_time_label, Game, LoanAgreement, LoanOffer, PendingTransfer, Position,
+    ScoutingAgeBracket, ScoutingPositionGroup, SquadRole, StaffRole, TransferNegotiation,
+    TransferNegotiationStatus, WishlistBrief, WishlistBriefDraft, MAX_INCOMING_LOANS_PER_CLUB,
 };
 use specta::Type;
 
 use crate::career_dto::AttributeView;
+
+/// Request to pin the current player-search filters as a wishlist brief.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateWishlistBriefRequest {
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub position: Option<String>,
+    #[serde(default)]
+    pub position_group: Option<String>,
+    #[serde(default)]
+    pub max_age: Option<u8>,
+    #[serde(default)]
+    pub min_pace: Option<u8>,
+    #[serde(default)]
+    pub min_passing: Option<u8>,
+    #[serde(default)]
+    pub min_finishing: Option<u8>,
+    #[serde(default)]
+    pub min_tackling: Option<u8>,
+    #[serde(default)]
+    pub min_goalkeeping: Option<u8>,
+    #[serde(default)]
+    pub max_value: Option<i64>,
+    #[serde(default)]
+    pub realistic_only: bool,
+}
+
+/// One active wishlist brief with its unviewed new matches.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WishlistBriefView {
+    pub id: u64,
+    pub label: String,
+    pub position: Option<String>,
+    pub position_group: Option<String>,
+    pub max_age: Option<u8>,
+    pub min_pace: Option<u8>,
+    pub min_passing: Option<u8>,
+    pub min_finishing: Option<u8>,
+    pub min_tackling: Option<u8>,
+    pub min_goalkeeping: Option<u8>,
+    pub max_value: Option<i64>,
+    pub realistic_only: bool,
+    pub matched_player_ids: Vec<u32>,
+    pub new_match_ids: Vec<u32>,
+}
+
+pub fn parse_wishlist_brief_request(
+    request: CreateWishlistBriefRequest,
+) -> Result<WishlistBriefDraft, String> {
+    let position = match request.position.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(code) => {
+            let normalized = code.to_ascii_uppercase();
+            if matches!(normalized.as_str(), "GK" | "DEF" | "MID" | "ATT") {
+                return Ok(WishlistBriefDraft {
+                    position: None,
+                    position_group: Some(normalized),
+                    ..wishlist_draft_from_request(request, None)
+                });
+            }
+            Some(
+                Position::from_code(&normalized)
+                    .ok_or_else(|| format!("unsupported wishlist position {code}"))?,
+            )
+        }
+    };
+    Ok(wishlist_draft_from_request(request, position))
+}
+
+fn wishlist_draft_from_request(
+    request: CreateWishlistBriefRequest,
+    position: Option<Position>,
+) -> WishlistBriefDraft {
+    WishlistBriefDraft {
+        label: request.label,
+        position,
+        position_group: request.position_group,
+        max_age: request.max_age,
+        min_pace: request.min_pace,
+        min_passing: request.min_passing,
+        min_finishing: request.min_finishing,
+        min_tackling: request.min_tackling,
+        min_goalkeeping: request.min_goalkeeping,
+        max_value: request.max_value,
+        realistic_only: request.realistic_only,
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -392,6 +482,11 @@ pub struct TransferMarketView {
     pub scouting_nations: Vec<ScoutingNationView>,
     pub scouting_leagues: Vec<ScoutingLeagueView>,
     pub deadline: Option<DeadlineDayView>,
+    /// Active wishlist briefs (max three) with unviewed match counts.
+    #[serde(default)]
+    pub wishlist_briefs: Vec<WishlistBriefView>,
+    #[serde(default)]
+    pub wishlist_new_match_count: u32,
 }
 
 pub fn market_view(game: &Game) -> TransferMarketView {
@@ -528,6 +623,15 @@ pub fn market_view(game: &Game) -> TransferMarketView {
                 })
                 .collect(),
         });
+    let wishlist_briefs: Vec<WishlistBriefView> = game
+        .wishlist_briefs
+        .iter()
+        .map(|brief| wishlist_brief_view(game, brief))
+        .collect();
+    let wishlist_new_match_count = wishlist_briefs
+        .iter()
+        .map(|brief| brief.new_match_ids.len() as u32)
+        .sum();
     TransferMarketView {
         window_open: game.transfer_window_open(),
         balance: user_club.balance,
@@ -552,6 +656,27 @@ pub fn market_view(game: &Game) -> TransferMarketView {
         scouting_nations,
         scouting_leagues,
         deadline,
+        wishlist_briefs,
+        wishlist_new_match_count,
+    }
+}
+
+fn wishlist_brief_view(game: &Game, brief: &WishlistBrief) -> WishlistBriefView {
+    WishlistBriefView {
+        id: brief.id,
+        label: brief.label.clone(),
+        position: brief.position.map(|position| position.code().to_string()),
+        position_group: brief.position_group.clone(),
+        max_age: brief.max_age,
+        min_pace: brief.min_pace,
+        min_passing: brief.min_passing,
+        min_finishing: brief.min_finishing,
+        min_tackling: brief.min_tackling,
+        min_goalkeeping: brief.min_goalkeeping,
+        max_value: brief.max_value,
+        realistic_only: brief.realistic_only,
+        matched_player_ids: brief.matched_player_ids.clone(),
+        new_match_ids: game.wishlist_brief_new_matches(brief),
     }
 }
 

@@ -6,8 +6,12 @@
 
 use db::{Database, DatabaseInfo, DbError};
 use serde::{Deserialize, Serialize};
-use sim_core::{Game, SeasonPhase as CoreSeasonPhase};
+use sim_core::{
+    within_six_months, Game, SeasonPhase as CoreSeasonPhase, TransferNegotiationStatus,
+};
 use specta::Type;
+
+use crate::game_dto::PendingFixtureView;
 
 /// Top-level payload for `get_app_status`.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -43,6 +47,138 @@ pub struct EngineStatus {
     pub league_name: String,
     pub league_position: Option<u16>,
     pub unread_inbox: u32,
+    /// Earliest unplayed user fixture across league and both cups.
+    pub next_fixture: Option<PendingFixtureView>,
+    /// Compact, read-only actionable alerts for the shell ribbon (max 5).
+    #[serde(default)]
+    pub actionable_alerts: Vec<ActionableAlertView>,
+}
+
+/// Tone for a shell alert pill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionableAlertTone {
+    Danger,
+    Warning,
+    Info,
+}
+
+/// One compact, genuinely actionable condition shown under the global top bar.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionableAlertView {
+    /// Stable key for per-day dismissal and route handling.
+    pub id: String,
+    /// `injured_starter`, `pending_bid`, `expiring_contracts`,
+    /// `scout_report`, or `wishlist_match`.
+    pub kind: String,
+    pub label: String,
+    pub tone: ActionableAlertTone,
+    pub count: u32,
+}
+
+fn actionable_alerts(game: &Game) -> Vec<ActionableAlertView> {
+    let mut alerts = Vec::new();
+    let starters: Vec<u32> = if game.user_lineup.len() == 11 {
+        game.user_lineup.clone()
+    } else {
+        game.user_starting_xi()
+    };
+
+    let injured = starters
+        .iter()
+        .filter(|player_id| game.is_injured(**player_id))
+        .count() as u32;
+    if injured > 0 {
+        alerts.push(ActionableAlertView {
+            id: "injured-starters".to_string(),
+            kind: "injured_starter".to_string(),
+            label: format!(
+                "{injured} injured starter{}",
+                if injured == 1 { "" } else { "s" }
+            ),
+            tone: ActionableAlertTone::Danger,
+            count: injured,
+        });
+    }
+
+    let pending_bids = game.active_transfer_offers().len()
+        + game
+            .loan_offers
+            .iter()
+            .filter(|offer| offer.is_active_on(game.date))
+            .count()
+        + game
+            .transfer_negotiations
+            .iter()
+            .filter(|negotiation| negotiation.status == TransferNegotiationStatus::Countered)
+            .count();
+    if pending_bids > 0 {
+        let pending = pending_bids as u32;
+        alerts.push(ActionableAlertView {
+            id: "pending-bids".to_string(),
+            kind: "pending_bid".to_string(),
+            label: format!(
+                "{pending} pending bid{}",
+                if pending == 1 { "" } else { "s" }
+            ),
+            tone: ActionableAlertTone::Warning,
+            count: pending,
+        });
+    }
+
+    let expiring = starters
+        .iter()
+        .filter_map(|player_id| game.world.player(*player_id))
+        .filter(|player| within_six_months(player.contract_expires, game.date))
+        .count() as u32;
+    if expiring > 0 {
+        alerts.push(ActionableAlertView {
+            id: "expiring-starters".to_string(),
+            kind: "expiring_contracts".to_string(),
+            label: format!(
+                "{expiring} starter contract{} expiring",
+                if expiring == 1 { "" } else { "s" }
+            ),
+            tone: ActionableAlertTone::Warning,
+            count: expiring,
+        });
+    }
+
+    let scout_reports = game
+        .scouting_reports
+        .iter()
+        .filter(|report| !report.dismissed)
+        .count() as u32;
+    if scout_reports > 0 {
+        alerts.push(ActionableAlertView {
+            id: "scout-reports".to_string(),
+            kind: "scout_report".to_string(),
+            label: format!(
+                "{scout_reports} scout report{} ready",
+                if scout_reports == 1 { "" } else { "s" }
+            ),
+            tone: ActionableAlertTone::Info,
+            count: scout_reports,
+        });
+    }
+
+    let wishlist = game.wishlist_unseen_count() as u32;
+    if wishlist > 0 {
+        alerts.push(ActionableAlertView {
+            id: "wishlist-matches".to_string(),
+            kind: "wishlist_match".to_string(),
+            label: format!(
+                "{wishlist} Wishlist match{}",
+                if wishlist == 1 { "" } else { "es" }
+            ),
+            tone: ActionableAlertTone::Warning,
+            count: wishlist,
+        });
+    }
+
+    alerts.truncate(5);
+    alerts
 }
 
 /// Season phase mirrored for the frontend. Kept as a proper enum so the generated
@@ -114,6 +250,8 @@ impl From<&Game> for EngineStatus {
             league_name: league.name.clone(),
             league_position: game.user_position(),
             unread_inbox: game.unread_inbox_count(),
+            next_fixture: game.next_user_fixture().map(PendingFixtureView::from),
+            actionable_alerts: actionable_alerts(game),
         }
     }
 }

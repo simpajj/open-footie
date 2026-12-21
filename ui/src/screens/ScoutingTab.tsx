@@ -188,7 +188,7 @@ export function ScoutingTab({
                       onClick={() =>
                         setEditingScout((value) => (value === scout.scoutId ? null : scout.scoutId))
                       }
-                      className="h-6 rounded border border-emerald-400/40 bg-emerald-400/10 px-2 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-40"
+                      className="h-6 rounded border border-steel-400/40 bg-steel-400/12 px-2 text-[13px] font-medium text-steel-200 hover:bg-steel-400/20 disabled:opacity-40"
                     >
                       {assignment ? (editing ? "Close" : "Edit") : editing ? "Close" : "Assign focus"}
                     </button>
@@ -216,7 +216,7 @@ export function ScoutingTab({
             <select
               value={gradeFilter}
               onChange={(event) => setGradeFilter(event.target.value)}
-              className="h-7 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-emerald-400/40"
+              className="h-7 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-steel-400/50"
               aria-label="Filter by grade"
             >
               <option value="all" className="bg-ink-900">All grades</option>
@@ -227,7 +227,7 @@ export function ScoutingTab({
             <select
               value={positionFilter}
               onChange={(event) => setPositionFilter(event.target.value)}
-              className="h-7 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-emerald-400/40"
+              className="h-7 rounded border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-steel-400/50"
               aria-label="Filter by position"
             >
               {POSITION_FILTERS.map(([value, label]) => (
@@ -242,7 +242,7 @@ export function ScoutingTab({
               className={cn(
                 "h-7 rounded border px-2 text-[13px]",
                 undismissedOnly
-                  ? "border-emerald-400/35 bg-emerald-400/10 text-emerald-300"
+                  ? "border-steel-400/45 bg-steel-400/12 text-steel-100"
                   : "border-line bg-ink-950 text-faint hover:text-muted",
               )}
             >
@@ -327,7 +327,7 @@ function AssignmentEditor({
   };
 
   return (
-    <div className="mt-2.5 rounded-md border border-emerald-400/20 bg-emerald-400/[0.03] p-2.5">
+    <div className="mt-2.5 rounded-md border border-steel-400/25 bg-steel-400/[0.04] p-2.5">
       <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
         <label className="flex flex-col gap-0.5 text-[12px] text-faint">
           Nation
@@ -343,7 +343,7 @@ function AssignmentEditor({
                 if (league && String(league.nationId) !== next) setTargetLeague("");
               }
             }}
-            className="h-7 rounded border border-line bg-ink-950 px-1.5 text-[13px] text-paper outline-none focus:border-emerald-400/40"
+            className="h-7 rounded border border-line bg-ink-950 px-1.5 text-[13px] text-paper outline-none focus:border-steel-400/50"
           >
             <option value="" className="bg-ink-900">Worldwide</option>
             {market.scoutingNations.map((nation) => (
@@ -358,7 +358,7 @@ function AssignmentEditor({
           <select
             value={targetLeague}
             onChange={(event) => setTargetLeague(event.target.value)}
-            className="h-7 rounded border border-line bg-ink-950 px-1.5 text-[13px] text-paper outline-none focus:border-emerald-400/40"
+            className="h-7 rounded border border-line bg-ink-950 px-1.5 text-[13px] text-paper outline-none focus:border-steel-400/50"
           >
             <option value="" className="bg-ink-900">Any league</option>
             {leagues.map((league) => (
@@ -373,7 +373,7 @@ function AssignmentEditor({
           <select
             value={positionGroup}
             onChange={(event) => setPositionGroup(event.target.value)}
-            className="h-7 rounded border border-line bg-ink-950 px-1.5 text-[13px] text-paper outline-none focus:border-emerald-400/40"
+            className="h-7 rounded border border-line bg-ink-950 px-1.5 text-[13px] text-paper outline-none focus:border-steel-400/50"
           >
             {POSITION_GROUPS.map(([value, label]) => (
               <option key={value} value={value} className="bg-ink-900">
@@ -387,7 +387,7 @@ function AssignmentEditor({
           <select
             value={ageBracket}
             onChange={(event) => setAgeBracket(event.target.value)}
-            className="h-7 rounded border border-line bg-ink-950 px-1.5 text-[13px] text-paper outline-none focus:border-emerald-400/40"
+            className="h-7 rounded border border-line bg-ink-950 px-1.5 text-[13px] text-paper outline-none focus:border-steel-400/50"
           >
             {AGE_BRACKETS.map(([value, label]) => (
               <option key={value} value={value} className="bg-ink-900">
@@ -423,7 +423,7 @@ function AssignmentEditor({
             type="button"
             disabled={busy !== null}
             onClick={() => void save()}
-            className="h-7 rounded border border-emerald-400/40 bg-emerald-400/10 px-2.5 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-40"
+            className="h-7 rounded border border-steel-400/40 bg-steel-400/12 px-2.5 text-[13px] font-medium text-steel-200 hover:bg-steel-400/20 disabled:opacity-40"
           >
             {busy === `assign-${scout.scoutId}` ? "Saving…" : "Save focus"}
           </button>
@@ -584,7 +584,7 @@ function ReportCard({
               }),
             )
           }
-          className="h-7 rounded border border-emerald-400/40 bg-emerald-400/10 px-2.5 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/20 disabled:cursor-not-allowed disabled:opacity-40"
+          className="h-7 rounded border border-steel-400/40 bg-steel-400/12 px-2.5 text-[13px] font-medium text-steel-200 hover:bg-steel-400/20 disabled:cursor-not-allowed disabled:opacity-40"
         >
           Make bid
         </button>
@@ -621,11 +621,11 @@ function Toggle({
       className={cn(
         "inline-flex h-[23px] items-center gap-1 rounded border px-1.5 text-[13px]",
         checked
-          ? "border-emerald-400/35 bg-emerald-400/10 text-emerald-300"
+          ? "border-steel-400/45 bg-steel-400/12 text-steel-100"
           : "border-line bg-ink-950 text-faint hover:text-muted",
       )}
     >
-      <span className={cn("h-1.5 w-1.5 rounded-full", checked ? "bg-emerald-400" : "bg-line")} />
+      <span className={cn("h-1.5 w-1.5 rounded-full", checked ? "bg-steel-300" : "bg-line")} />
       {label}
     </button>
   );

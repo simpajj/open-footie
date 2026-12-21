@@ -32,6 +32,7 @@ pub mod finance;
 pub mod generator;
 pub mod identity;
 pub mod inbox;
+pub mod intent;
 pub mod interest;
 pub mod managers;
 pub mod market;
@@ -48,6 +49,7 @@ pub mod storyline;
 pub mod synergy;
 pub mod tactical_contagion;
 pub mod visual;
+pub mod wishlist;
 pub mod world;
 pub mod world_dynamics;
 pub mod world_events;
@@ -72,9 +74,9 @@ pub use board_chapter::{
 pub use career::{
     AdvanceReport, CareerError, DayReport, Game, InjuryStatus, LiveMatchSetup, MatchDetail,
     MatchIdentityPulsePair, MatchKeyEventRecord, MatchSummary, MatchTeamDetail, NewGameConfig,
-    PlayerKnowledge, ScoutAssignment, SeasonSummary, StopReason, TransferNegotiation,
-    TransferNegotiationStatus, TransferOffer, TransferTerms, CAREER_FORMAT_VERSION,
-    MAX_DAYS_PER_CONTINUE,
+    NextUserFixture, PlayerKnowledge, ScoutAssignment, SeasonSummary, StopReason,
+    TransferNegotiation, TransferNegotiationStatus, TransferOffer, TransferTerms,
+    CAREER_FORMAT_VERSION, MAX_DAYS_PER_CONTINUE,
 };
 pub use charter::{
     attendance_fill_bonus, backfill_nation_regen_quality, board_expectation_cap,
@@ -137,6 +139,9 @@ pub use identity::{
 pub use inbox::{
     format_scorer_summary, group_goal_scorers, EntityKind, GroupedGoalScorer, InboxEntity,
     InboxItem, InboxKind, MAX_INBOX_ENTITIES, MAX_INBOX_ITEMS,
+};
+pub use intent::{
+    analyze_enemy_intent, analyze_enemy_intent_with_goals, EnemyIntent, EnemyIntentTone,
 };
 pub use interest::{
     contract_expiry_status, evaluate_transfer_interest, ContractExpiryFilter, ContractExpiryStatus,
@@ -212,6 +217,7 @@ pub use storyline::{
 pub use synergy::{
     best_synergy_multiplier, canonical_pair, evaluate_lineup_synergies, pair_starts_for,
     pair_starts_subset, record_pair_starts, LineupSynergy, PairKey, SynergyKind, SynergyTier,
+    SYNERGY_ACTIVE_STARTS,
 };
 pub use tactical_contagion::{
     counter_presets_for, LeagueMetaSnapshot, LeagueTacticalShift, TacticalShiftKind,
@@ -222,6 +228,7 @@ pub use visual::{
     ensure_world_visual_identities, relative_luminance, BadgeMotif, BadgePattern, BadgeShape,
     ClubVisualIdentity, KitPattern,
 };
+pub use wishlist::{auto_wishlist_label, WishlistBrief, WishlistBriefDraft, MAX_WISHLIST_BRIEFS};
 pub use world::{
     Club, ClubColors, ClubId, ClubRivalry, Color, CupStage, Fixture, FixtureCompetition, FixtureId,
     IconicNumberRecord, League, LeagueId, MatchResult, Nation, NationId, Player, PlayerId,

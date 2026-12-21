@@ -101,7 +101,7 @@ function DepthCell({
       <div
         className={cn(
           "flex min-h-[72px] items-center rounded-md border border-dashed px-2.5 py-2 text-[13px] text-faint",
-          starter ? "border-emerald-400/20 bg-emerald-400/[0.02]" : "border-line/70 bg-ink-950/30",
+          starter ? "border-steel-400/25 bg-steel-400/[0.025]" : "border-line/70 bg-ink-950/30",
         )}
       >
         — no option
@@ -114,7 +114,7 @@ function DepthCell({
       className={cn(
         "flex min-w-0 flex-col gap-1.5 rounded-md border p-2 transition-colors",
         starter
-          ? "border-emerald-400/30 bg-emerald-400/[0.055] shadow-[inset_2px_0_0_0_rgba(52,211,153,0.55)]"
+          ? "border-steel-400/35 bg-steel-400/[0.06] shadow-[inset_2px_0_0_0_rgba(116,168,213,0.55)]"
           : "border-line/80 bg-ink-900/60",
       )}
     >
@@ -133,14 +133,24 @@ function DepthCell({
             </span>
           ) : null}
         </div>
-        <Badge
-          tone={depthFitTone(candidate.identityTier)}
-          className="h-[18px] shrink-0 px-1.5 text-[11px]"
-        >
-          {candidate.identityTier === "neutral" ? "Neutral" : candidate.identityTierLabel}
-        </Badge>
+        {candidate.identityTier === "neutral" ? null : candidate.outOfPosition ? (
+          <Badge
+            tone="neutral"
+            className="h-[18px] shrink-0 px-1.5 text-[11px] opacity-75"
+            title="Club identity fit is muted while covering out of position"
+          >
+            {candidate.identityTierLabel}
+          </Badge>
+        ) : (
+          <Badge
+            tone={depthFitTone(candidate.identityTier)}
+            className="h-[18px] shrink-0 px-1.5 text-[11px]"
+          >
+            {candidate.identityTierLabel}
+          </Badge>
+        )}
       </div>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-slate-300/85">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-muted">
         <span>{candidate.position}</span>
         <span>
           {candidate.isNatural
@@ -169,6 +179,11 @@ function DepthCell({
         {candidate.outOfPosition ? (
           <Badge tone="red" className="h-[18px] px-1.5 text-[11px]">
             Out of pos
+          </Badge>
+        ) : null}
+        {candidate.sharedCover ? (
+          <Badge tone="sky" className="h-[18px] px-1.5 text-[11px]">
+            Shared cover
           </Badge>
         ) : null}
         {isRetrainingForSlot ? (
@@ -205,7 +220,7 @@ function PriorityCard({
       <button
         type="button"
         onClick={onScout}
-        className="mt-auto h-7 rounded border border-emerald-400/40 bg-emerald-400/10 px-2.5 text-[12px] font-semibold text-emerald-300 hover:bg-emerald-400/20"
+        className="mt-auto h-7 rounded border border-steel-400/40 bg-steel-400/10 px-2.5 text-[12px] font-semibold text-steel-200 hover:bg-steel-400/20"
       >
         Scout upgrades
       </button>
@@ -268,19 +283,18 @@ export function SquadDepthTab({
       <Panel
         title={`Positional Depth Chart · ${analytics.depthFormation}`}
         right={
-          <span className="text-[12px] text-faint">
+          <span className="text-[12px] text-muted">
             Primary/secondary fit only · thin slots flagged
           </span>
         }
-        bodyClassName="overflow-auto"
       >
         <table className="w-full min-w-[1020px] border-collapse text-left text-[13px]">
-          <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
+          <thead className="sticky top-0 z-20 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
             <tr>
               <th className="h-8 w-40 px-2.5 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
                 Slot
               </th>
-              <th className="h-8 border-l-2 border-l-emerald-400/45 bg-emerald-400/[0.045] px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-emerald-200/90">
+              <th className="h-8 border-l-2 border-l-steel-400/50 bg-steel-400/[0.06] px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-steel-100">
                 1st · Starter
               </th>
               <th className="h-8 border-l border-line/70 px-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
@@ -331,7 +345,7 @@ export function SquadDepthTab({
                             ? "No cover"
                             : `Thin · ${slot.optionsCount}/${required}`}
                         </Badge>
-                        <p className="text-[11px] text-faint">
+                        <p className="text-[11px] text-muted">
                           {slot.optionsCount} in-position option
                           {slot.optionsCount === 1 ? "" : "s"}
                         </p>
@@ -345,19 +359,19 @@ export function SquadDepthTab({
                               fitsIdentity: true,
                             })
                           }
-                          className="text-[12px] font-semibold text-emerald-300 hover:text-emerald-200"
+                          className="text-[12px] font-semibold text-steel-300 hover:text-steel-200"
                         >
                           Scout upgrades →
                         </button>
                       </div>
                     ) : (
-                      <p className="mt-1 text-[12px] text-faint">
+                      <p className="mt-1 text-[12px] text-muted">
                         {slot.optionsCount} in-position option
                         {slot.optionsCount === 1 ? "" : "s"}
                       </p>
                     )}
                   </td>
-                  <td className="border-l-2 border-l-emerald-400/45 bg-emerald-400/[0.03] px-2 py-2 align-top">
+                  <td className="border-l-2 border-l-steel-400/45 bg-steel-400/[0.035] px-2 py-2 align-top">
                     <DepthCell
                       candidate={slot.first}
                       slotPosition={slot.position}
@@ -389,7 +403,7 @@ export function SquadDepthTab({
       <Panel
         title="Recruitment Priorities"
         right={
-          <span className="text-[12px] text-faint">
+          <span className="text-[12px] text-muted">
             {analytics.presetLabel} · {analytics.priorities.length} focus areas
           </span>
         }

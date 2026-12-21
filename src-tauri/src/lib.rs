@@ -13,6 +13,7 @@ pub mod dynamism_dto;
 pub mod editor;
 pub mod federation_dto;
 pub mod game_dto;
+pub mod hover_dto;
 pub mod identity_dto;
 pub mod live_dto;
 pub mod living_dto;
@@ -78,6 +79,11 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_all_players,
             commands::search_players,
             commands::get_transfer_market,
+            commands::create_wishlist_brief,
+            commands::delete_wishlist_brief,
+            commands::acknowledge_wishlist_matches,
+            commands::get_player_preview,
+            commands::get_club_preview,
             commands::submit_transfer_bid,
             commands::accept_transfer_counter,
             commands::advance_deadline_beat,
@@ -294,6 +300,11 @@ mod tests {
             "getAllPlayers",
             "searchPlayers",
             "getTransferMarket",
+            "createWishlistBrief",
+            "deleteWishlistBrief",
+            "acknowledgeWishlistMatches",
+            "getPlayerPreview",
+            "getClubPreview",
             "submitTransferBid",
             "acceptTransferCounter",
             "advanceDeadlineBeat",

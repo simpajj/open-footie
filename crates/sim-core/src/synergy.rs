@@ -16,6 +16,9 @@ use crate::PlayerId;
 
 pub type PairKey = (PlayerId, PlayerId);
 
+/// Competitive starts together required to move a pair from Developing to Active.
+pub const SYNERGY_ACTIVE_STARTS: u16 = 5;
+
 /// A micro-synergy between two adjacent formation slots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -97,7 +100,7 @@ impl SynergyTier {
     pub const fn from_starts(starts_together: u16) -> Self {
         if starts_together >= 20 {
             Self::Iconic
-        } else if starts_together >= 5 {
+        } else if starts_together >= SYNERGY_ACTIVE_STARTS {
             Self::Active
         } else {
             Self::Developing
@@ -161,6 +164,16 @@ impl LineupSynergy {
 
     pub fn effect_sentence(&self) -> String {
         self.tier.effect_sentence(self.kind)
+    }
+
+    /// Starts needed to unlock the Active tier, when the pair is still Developing.
+    pub fn starts_remaining(&self) -> Option<u16> {
+        (self.starts_together < SYNERGY_ACTIVE_STARTS)
+            .then(|| SYNERGY_ACTIVE_STARTS - self.starts_together)
+    }
+
+    pub fn is_near_unlocked(&self) -> bool {
+        self.starts_remaining().is_some()
     }
 }
 

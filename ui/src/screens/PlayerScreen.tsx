@@ -1024,7 +1024,7 @@ export function PlayerScreen({
                       ? "This player is currently on loan."
                       : undefined
                 }
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-emerald-400/40 bg-emerald-400/12 px-2.5 text-[13px] font-semibold text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-40"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-steel-400/40 bg-steel-400/12 px-2.5 text-[13px] font-semibold text-steel-100 hover:bg-steel-400/20 disabled:opacity-40"
               >
                 <WalletIcon size={13} />
                 {isFreeAgent ? "Offer contract" : "Make bid"}
@@ -1179,7 +1179,7 @@ export function PlayerScreen({
                 value={isFreeAgent || bidMode === "preContract" ? "0" : bidFee}
                 disabled={isFreeAgent || bidMode === "preContract"}
                 onChange={(event) => setBidFee(event.target.value)}
-                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-emerald-400/40 disabled:text-faint"
+                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-steel-400/50 disabled:text-faint"
               />
             </label>
             <label className="flex flex-col gap-1 text-[13px] text-faint">
@@ -1189,7 +1189,7 @@ export function PlayerScreen({
                 min={500}
                 value={bidWage}
                 onChange={(event) => setBidWage(event.target.value)}
-                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-emerald-400/40"
+                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-steel-400/50"
               />
             </label>
             <label className="flex flex-col gap-1 text-[13px] text-faint">
@@ -1200,7 +1200,7 @@ export function PlayerScreen({
                 max={5}
                 value={bidYears}
                 onChange={(event) => setBidYears(event.target.value)}
-                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-emerald-400/40"
+                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none focus:border-steel-400/50"
               />
             </label>
             <label className="flex flex-col gap-1 text-[13px] text-faint">
@@ -1209,7 +1209,7 @@ export function PlayerScreen({
                 <select
                   value={bidRole}
                   onChange={(event) => setBidRole(event.target.value)}
-                  className="h-8 w-full appearance-none rounded-md border border-line bg-ink-950 px-2 pr-7 text-[13px] text-paper outline-none focus:border-emerald-400/40"
+                  className="h-8 w-full appearance-none rounded-md border border-line bg-ink-950 px-2 pr-7 text-[13px] text-paper outline-none focus:border-steel-400/50"
                 >
                   {ROLES.map(([value, label]) => (
                     <option key={value} value={value} className="bg-ink-900">
@@ -1231,7 +1231,7 @@ export function PlayerScreen({
                 value={releaseClause}
                 placeholder="None"
                 onChange={(event) => setReleaseClause(event.target.value)}
-                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none placeholder:text-faint focus:border-emerald-400/40"
+                className="h-8 rounded-md border border-line bg-ink-950 px-2 text-right tabnum text-[13px] text-paper outline-none placeholder:text-faint focus:border-steel-400/50"
               />
             </label>
             {bidMode !== "preContract" && !isFreeAgent ? (
@@ -1240,7 +1240,7 @@ export function PlayerScreen({
                 <select
                   value={sellOnPct}
                   onChange={(event) => setSellOnPct(event.target.value)}
-                  className="h-8 w-full rounded-md border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-emerald-400/40"
+                  className="h-8 w-full rounded-md border border-line bg-ink-950 px-2 text-[13px] text-paper outline-none focus:border-steel-400/50"
                 >
                   {[0, 10, 15, 20, 25].map((value) => (
                     <option key={value} value={value} className="bg-ink-900">
@@ -1255,7 +1255,7 @@ export function PlayerScreen({
                 type="button"
                 onClick={() => void submitBid()}
                 disabled={saving}
-                className="h-8 w-full rounded-md border border-emerald-400/45 bg-emerald-400/12 text-[13px] font-semibold text-emerald-300 hover:bg-emerald-400/20 disabled:opacity-45"
+                className="h-8 w-full rounded-md border border-steel-400/45 bg-steel-400/12 text-[13px] font-semibold text-steel-100 hover:bg-steel-400/20 disabled:opacity-45"
               >
                 {saving
                   ? "Sending…"
@@ -1782,7 +1782,7 @@ export function PlayerScreen({
               type="button"
               onClick={() => void quickAction("heal", () => commands.healPlayerInjury(playerId))}
               disabled={quickBusy !== null}
-              className="h-7 rounded border border-emerald-400/35 bg-emerald-400/10 px-2.5 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-45"
+              className="h-7 rounded border border-amber-400/35 bg-amber-400/10 px-2.5 text-[13px] font-medium text-amber-300 hover:bg-amber-400/18 disabled:opacity-45"
             >
               {quickBusy === "heal" ? "Healing…" : "Heal injury"}
             </button>
@@ -1792,7 +1792,7 @@ export function PlayerScreen({
                 void quickAction("fitness", () => commands.restorePlayerFitness(playerId))
               }
               disabled={quickBusy !== null}
-              className="h-7 rounded border border-emerald-400/35 bg-emerald-400/10 px-2.5 text-[13px] font-medium text-emerald-300 hover:bg-emerald-400/18 disabled:opacity-45"
+              className="h-7 rounded border border-amber-400/35 bg-amber-400/10 px-2.5 text-[13px] font-medium text-amber-300 hover:bg-amber-400/18 disabled:opacity-45"
             >
               {quickBusy === "fitness" ? "Restoring…" : "Full fitness"}
             </button>
@@ -2039,13 +2039,13 @@ function PlayerHistoryPanel({
                   key={`${row.seasonStartYear}-${row.clubId ?? "fa"}-${index}`}
                   className={cn(
                     "h-[31px] border-b border-line-soft/60",
-                    row.isCurrent && "bg-emerald-400/[0.04]",
+                    row.isCurrent && "bg-steel-400/[0.05]",
                   )}
                 >
                   <td className="whitespace-nowrap px-2.5 tabnum text-muted">
                     {row.season}
                     {row.isCurrent ? (
-                      <span className="ml-1.5 rounded border border-emerald-400/25 bg-emerald-400/10 px-1 text-[11px] text-emerald-300">
+                      <span className="ml-1.5 rounded border border-steel-400/30 bg-steel-400/10 px-1 text-[11px] text-steel-200">
                         Active
                       </span>
                     ) : null}

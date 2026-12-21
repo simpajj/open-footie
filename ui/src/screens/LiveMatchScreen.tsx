@@ -1721,8 +1721,8 @@ function MyTeamTab({
     [...onPitch, ...sentOff].find((player) => player.id === selectedOff) ?? null;
 
   return (
-    <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(0,0.94fr)_minmax(0,1.06fr)]">
-      <div className="flex min-h-0 flex-col gap-2 overflow-y-auto border-b border-line-soft p-2.5 lg:border-b-0 lg:border-r">
+    <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden min-[960px]:grid-cols-[minmax(0,0.94fr)_minmax(0,1.06fr)]">
+      <div className="flex min-h-0 flex-col gap-2 overflow-y-auto border-b border-line-soft p-2.5 min-[960px]:border-b-0 min-[960px]:border-r">
         <InlineTactics live={live} busy={busy} onChange={onTactics} />
         <TacticalPitch
           live={live}
@@ -1961,17 +1961,18 @@ function TacticalPitch({
     live.userTactics.formation,
   );
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-1.5">
+    <div className="flex min-h-[440px] flex-1 shrink-0 flex-col gap-1.5">
       <div className="flex shrink-0 items-center justify-between text-[12px] uppercase tracking-[0.08em] text-faint">
         <span>Live shape · {live.userTactics.formation}</span>
         <span>{players.length} on pitch</span>
       </div>
-      <div className="relative min-h-[230px] flex-1 overflow-hidden rounded-lg border border-emerald-400/15 bg-ink-950">
+      <div className="@container pitch-live-shell relative min-h-[420px] w-full flex-1 shrink-0 overflow-hidden rounded-lg border border-emerald-400/15 bg-ink-950">
         <div className="absolute inset-x-2 inset-y-2 rounded border border-emerald-400/14" />
         <div className="absolute left-1/2 top-1/2 h-16 w-16 -translate-x-1/2 -translate-y-1/2 rounded-full border border-emerald-400/12" />
         <div className="absolute left-1/2 top-1/2 h-px w-full -translate-y-1/2 bg-emerald-400/[0.08]" />
         <div className="absolute left-1/2 top-0 h-[15%] w-[34%] -translate-x-1/2 border-x border-b border-emerald-400/12" />
         <div className="absolute bottom-0 left-1/2 h-[15%] w-[48%] -translate-x-1/2 border-x border-t border-emerald-400/12" />
+        <div className="absolute inset-x-[3%] inset-y-[6%]">
         {assigned.map(({ slot, player }) => {
           if (!player) return null;
           const selected = selectedOff === player.id;
@@ -1993,7 +1994,7 @@ function TacticalPitch({
               }}
               title={`${player.name} · ${player.position} · ${slot.position} · condition ${condition}`}
               className={cn(
-                "absolute z-10 flex w-[74px] -translate-x-1/2 -translate-y-1/2 flex-col gap-0.5 rounded-md border px-1.5 py-1 text-left transition-colors",
+                "pitch-live-slot absolute z-10 flex w-[74px] -translate-x-1/2 -translate-y-1/2 flex-col gap-0.5 rounded-md border px-1.5 py-1 text-left transition-colors",
                 selected
                   ? "border-amber-300/80 bg-amber-400/20 shadow-[0_0_14px_-4px_rgba(251,191,36,0.9)]"
                   : flagged
@@ -2011,7 +2012,7 @@ function TacticalPitch({
                   label={surname}
                   onNavigate={onNavigate}
                   className={cn(
-                    "min-w-0 truncate text-[12px] font-semibold",
+                    "pitch-live-name min-w-0 truncate text-[12px] font-semibold",
                     selected ? "text-amber-100" : flagged ? "text-red-200" : "text-paper",
                   )}
                 />
@@ -2027,7 +2028,7 @@ function TacticalPitch({
               <span className="flex w-full items-center gap-1">
                 <PositionBadge
                   code={slot.position}
-                  className="h-[18px] min-w-[24px] rounded-sm px-0.5 text-[12px]"
+                  className="pitch-live-pos h-[18px] min-w-[24px] rounded-sm px-0.5 text-[12px]"
                 />
                 <span className="truncate text-[12px] text-muted">{player.position}</span>
               </span>
@@ -2043,6 +2044,7 @@ function TacticalPitch({
             </div>
           );
         })}
+        </div>
       </div>
     </div>
   );

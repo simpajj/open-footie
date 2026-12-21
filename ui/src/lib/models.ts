@@ -1,4 +1,5 @@
 import type {
+  ActionableAlertView,
   AdvanceReportView_Serialize,
   AppStatus_Serialize,
   AttributeDeltaView,
@@ -14,6 +15,7 @@ import type {
   DeleteSaveResultView,
   DomesticCupView_Serialize,
   ContractHorizonGroupView,
+  EnemyIntentView,
   DepthChartCandidateView,
   DepthChartSlotView_Serialize,
   ClubIdentityHistoryView_Serialize,
@@ -23,6 +25,7 @@ import type {
   ClubOperationsView_Serialize,
   ClubOptionView,
   ClubPreviewPlayerView,
+  ClubPreviewView_Serialize,
   ClubView_Serialize,
   FederationDirectiveView,
   FinanceLineView,
@@ -53,6 +56,7 @@ import type {
   LivePlayerView_Serialize,
   LiveTeamView_Serialize,
   MatchPreviewPlayerView,
+  NearSynergyView,
   MatchPreviewSideView_Serialize,
   MatchPreviewView_Serialize,
   ManagerBriefView_Serialize,
@@ -63,6 +67,7 @@ import type {
   PlayerCareerSeasonView_Serialize,
   SimProgressView,
   PlayerIdentityAuditView_Serialize,
+  PlayerPreviewView_Serialize,
   PlayerProfileView_Serialize,
   PlayerRetrainingView_Serialize,
   PlayerRetrainingOptionView,
@@ -83,6 +88,7 @@ import type {
   StaffView_Serialize,
   TacticsSlotView_Serialize,
   TacticsView_Serialize,
+  WishlistBriefView_Serialize,
   TransferMarketView_Serialize,
   TransferNegotiationView_Serialize,
   TransferOfferView,
@@ -122,6 +128,12 @@ import type {
 
 export type AppStatus = AppStatus_Serialize;
 export type PlayerSummary = PlayerSummaryView_Serialize;
+export type PlayerPreview = PlayerPreviewView_Serialize;
+export type ClubPreview = ClubPreviewView_Serialize;
+export type ActionableAlert = ActionableAlertView;
+export type EnemyIntent = EnemyIntentView;
+export type NearSynergy = NearSynergyView;
+export type WishlistBrief = WishlistBriefView_Serialize;
 export type PlayerProfile = PlayerProfileView_Serialize;
 export type PlayerRetraining = PlayerRetrainingView_Serialize;
 export type PlayerRetrainingOption = PlayerRetrainingOptionView;

@@ -86,6 +86,16 @@ export const commands = {
 	searchPlayers: (filter: PlayerSearchFilter_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PlayerSummaryView_Serialize[]>("search_players", { filter }, options),
 	/** Transfer window, budget, live negotiations, bids, and scouting briefs. */
 	getTransferMarket: (options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("get_transfer_market", undefined, options),
+	/** Pin the current player-search filters as a wishlist brief (max three). */
+	createWishlistBrief: (request: CreateWishlistBriefRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("create_wishlist_brief", { request }, options),
+	/** Remove one active wishlist brief. */
+	deleteWishlistBrief: (briefId: number, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("delete_wishlist_brief", { briefId }, options),
+	/** Mark current wishlist matches as viewed so the alert ribbon clears. */
+	acknowledgeWishlistMatches: (options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("acknowledge_wishlist_matches", undefined, options),
+	/** Lightweight cached hover-card preview for a player. */
+	getPlayerPreview: (playerId: number, options?: InvokeOptions) => __TAURI_INVOKE<PlayerPreviewView_Serialize>("get_player_preview", { playerId }, options),
+	/** Lightweight cached hover-card preview for a club. */
+	getClubPreview: (clubId: number, options?: InvokeOptions) => __TAURI_INVOKE<ClubPreviewView_Serialize>("get_club_preview", { clubId }, options),
 	/** Submit a bid and contract terms in one request. Free agents use fee 0. */
 	submitTransferBid: (request: TransferBidRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("submit_transfer_bid", { request }, options),
 	/** Accept the single counter-offer attached to a negotiation. */
@@ -389,6 +399,23 @@ export type AcademySquadView_Serialize = {
 	developmentFactor: number | null,
 };
 
+/**  Tone for a shell alert pill. */
+export type ActionableAlertTone = "danger" | "warning" | "info";
+
+/**  One compact, genuinely actionable condition shown under the global top bar. */
+export type ActionableAlertView = {
+	/**  Stable key for per-day dismissal and route handling. */
+	id: string,
+	/**
+	 *  `injured_starter`, `pending_bid`, `expiring_contracts`,
+	 *  `scout_report`, or `wishlist_match`.
+	 */
+	kind: string,
+	label: string,
+	tone: ActionableAlertTone,
+	count: number,
+};
+
 export type ActualStyleProfileView = {
 	matches: number,
 	axes: TacticalAxesView,
@@ -411,7 +438,7 @@ export type AdvanceReportView_Deserialize = {
 	goalsScored: number,
 	stop?: StopReasonView | null,
 	userMatch?: MatchSummaryView | null,
-	pendingMatch?: PendingFixtureView | null,
+	pendingMatch?: PendingFixtureView_Deserialize | null,
 	newInbox: InboxItemView_Deserialize[],
 	monthChanged: boolean,
 	seasonChanged: boolean,
@@ -428,7 +455,7 @@ export type AdvanceReportView_Serialize = {
 	goalsScored: number,
 	stop: StopReasonView | null,
 	userMatch: MatchSummaryView | null,
-	pendingMatch: PendingFixtureView | null,
+	pendingMatch: PendingFixtureView_Serialize | null,
 	newInbox: InboxItemView_Serialize[],
 	monthChanged: boolean,
 	seasonChanged: boolean,
@@ -1324,6 +1351,7 @@ export type ClubAnalyticsView_Deserialize = {
 	u23StarterPercent: number | null,
 	ethosAlignment: number,
 	overallFitRating: number,
+	startingXiFitRating: number,
 	matchLog: IdentityMatchLogView[],
 	gapSummary?: IdentityGapSummaryView_Deserialize | null,
 	units: UnitReadinessView[],
@@ -1348,6 +1376,7 @@ export type ClubAnalyticsView_Serialize = {
 	u23StarterPercent: number | null,
 	ethosAlignment: number,
 	overallFitRating: number,
+	startingXiFitRating: number,
 	matchLog: IdentityMatchLogView[],
 	gapSummary: IdentityGapSummaryView_Serialize | null,
 	units: UnitReadinessView[],
@@ -1807,6 +1836,54 @@ export type ClubPreviewPlayerView = {
 	currentAbility: number,
 };
 
+export type ClubPreviewView = ClubPreviewView_Serialize | ClubPreviewView_Deserialize;
+
+export type ClubPreviewView_Deserialize = {
+	id: number,
+	name: string,
+	shortName: string,
+	leagueId: number,
+	leagueName: string,
+	leagueTier: number,
+	position?: number | null,
+	/**  Most recent league results, newest first. */
+	form: string[],
+	reputation: number,
+	identityPresetLabel: string,
+	identityEthosLabel: string,
+	identityInPossession: string,
+	primaryColor: string,
+	secondaryColor: string,
+	badgeShape: BadgeShapeView,
+	badgePattern: BadgePatternView,
+	badgeMotif: BadgeMotifView,
+	badgeEstablished?: number | null,
+	badgeText?: string | null,
+};
+
+export type ClubPreviewView_Serialize = {
+	id: number,
+	name: string,
+	shortName: string,
+	leagueId: number,
+	leagueName: string,
+	leagueTier: number,
+	position: number | null,
+	/**  Most recent league results, newest first. */
+	form: string[],
+	reputation: number,
+	identityPresetLabel: string,
+	identityEthosLabel: string,
+	identityInPossession: string,
+	primaryColor: string,
+	secondaryColor: string,
+	badgeShape: BadgeShapeView,
+	badgePattern: BadgePatternView,
+	badgeMotif: BadgeMotifView,
+	badgeEstablished: number | null,
+	badgeText: string | null,
+};
+
 export type ClubRecordsView = ClubRecordsView_Serialize | ClubRecordsView_Deserialize;
 
 export type ClubRecordsView_Deserialize = {
@@ -2151,6 +2228,39 @@ export type ContractView_Serialize = {
 	sellOnBeneficiaryClubName: string | null,
 };
 
+/**  Request to pin the current player-search filters as a wishlist brief. */
+export type CreateWishlistBriefRequest = CreateWishlistBriefRequest_Serialize | CreateWishlistBriefRequest_Deserialize;
+
+/**  Request to pin the current player-search filters as a wishlist brief. */
+export type CreateWishlistBriefRequest_Deserialize = {
+	label?: string | null,
+	position?: string | null,
+	positionGroup?: string | null,
+	maxAge?: number | null,
+	minPace?: number | null,
+	minPassing?: number | null,
+	minFinishing?: number | null,
+	minTackling?: number | null,
+	minGoalkeeping?: number | null,
+	maxValue?: number | null,
+	realisticOnly?: boolean,
+};
+
+/**  Request to pin the current player-search filters as a wishlist brief. */
+export type CreateWishlistBriefRequest_Serialize = {
+	label: string | null,
+	position: string | null,
+	positionGroup: string | null,
+	maxAge: number | null,
+	minPace: number | null,
+	minPassing: number | null,
+	minFinishing: number | null,
+	minTackling: number | null,
+	minGoalkeeping: number | null,
+	maxValue: number | null,
+	realisticOnly: boolean,
+};
+
 export type CupRoundView = CupRoundView_Serialize | CupRoundView_Deserialize;
 
 export type CupRoundView_Deserialize = {
@@ -2280,6 +2390,7 @@ export type DepthChartCandidateView_Deserialize = {
 	isNatural: boolean,
 	isSecondary: boolean,
 	outOfPosition: boolean,
+	sharedCover: boolean,
 	retrainingPosition?: string | null,
 	retrainingProgress: number,
 	starterElsewhere?: string | null,
@@ -2303,6 +2414,7 @@ export type DepthChartCandidateView_Serialize = {
 	isNatural: boolean,
 	isSecondary: boolean,
 	outOfPosition: boolean,
+	sharedCover: boolean,
 	retrainingPosition: string | null,
 	retrainingProgress: number,
 	starterElsewhere: string | null,
@@ -2386,6 +2498,17 @@ export type EconomicWeatherView_Serialize = {
 	seasonsRemaining: number,
 };
 
+/**
+ *  Everything the pre-match screen needs without creating a live session.
+ *  One pre-match threat or exploitable weakness read for the opponent.
+ */
+export type EnemyIntentView = {
+	kind: string,
+	title: string,
+	tone: string,
+	note: string,
+};
+
 /**  The live career's current state. */
 export type EngineStatus = EngineStatus_Serialize | EngineStatus_Deserialize;
 
@@ -2411,6 +2534,10 @@ export type EngineStatus_Deserialize = {
 	leagueName: string,
 	leaguePosition?: number | null,
 	unreadInbox: number,
+	/**  Earliest unplayed user fixture across league and both cups. */
+	nextFixture?: PendingFixtureView_Deserialize | null,
+	/**  Compact, read-only actionable alerts for the shell ribbon (max 5). */
+	actionableAlerts?: ActionableAlertView[],
 };
 
 /**  The live career's current state. */
@@ -2435,6 +2562,10 @@ export type EngineStatus_Serialize = {
 	leagueName: string,
 	leaguePosition: number | null,
 	unreadInbox: number,
+	/**  Earliest unplayed user fixture across league and both cups. */
+	nextFixture: PendingFixtureView_Serialize | null,
+	/**  Compact, read-only actionable alerts for the shell ribbon (max 5). */
+	actionableAlerts: ActionableAlertView[],
 };
 
 export type EntityKindView = "player" | "club" | "match" | "staff";
@@ -2566,6 +2697,9 @@ export type FixtureView_Deserialize = {
 	awayBadgeText?: string | null,
 	homeGoals?: number | null,
 	awayGoals?: number | null,
+	/**  Current league position of both clubs, across all competitions. */
+	homeLeaguePosition?: number | null,
+	awayLeaguePosition?: number | null,
 	played: boolean,
 	isUserFixture: boolean,
 	/**  `league`, `domestic_cup`, or `continental_cup`. */
@@ -2618,6 +2752,9 @@ export type FixtureView_Serialize = {
 	awayBadgeText: string | null,
 	homeGoals: number | null,
 	awayGoals: number | null,
+	/**  Current league position of both clubs, across all competitions. */
+	homeLeaguePosition: number | null,
+	awayLeaguePosition: number | null,
 	played: boolean,
 	isUserFixture: boolean,
 	/**  `league`, `domestic_cup`, or `continental_cup`. */
@@ -3781,10 +3918,8 @@ export type MatchPreviewSideView_Serialize = {
 	bench: MatchPreviewPlayerView[],
 };
 
-/**  Everything the pre-match screen needs without creating a live session. */
 export type MatchPreviewView = MatchPreviewView_Serialize | MatchPreviewView_Deserialize;
 
-/**  Everything the pre-match screen needs without creating a live session. */
 export type MatchPreviewView_Deserialize = {
 	fixtureId: number,
 	leagueName: string,
@@ -3799,9 +3934,10 @@ export type MatchPreviewView_Deserialize = {
 	stakes?: MatchStakeView[],
 	home: MatchPreviewSideView_Deserialize,
 	away: MatchPreviewSideView_Deserialize,
+	/**  2–3 deterministic tactical threat/weakness badges for the opponent. */
+	enemyIntent?: EnemyIntentView[],
 };
 
-/**  Everything the pre-match screen needs without creating a live session. */
 export type MatchPreviewView_Serialize = {
 	fixtureId: number,
 	leagueName: string,
@@ -3816,6 +3952,8 @@ export type MatchPreviewView_Serialize = {
 	stakes: MatchStakeView[],
 	home: MatchPreviewSideView_Serialize,
 	away: MatchPreviewSideView_Serialize,
+	/**  2–3 deterministic tactical threat/weakness badges for the opponent. */
+	enemyIntent: EnemyIntentView[],
 };
 
 export type MatchReportEventView = MatchReportEventView_Serialize | MatchReportEventView_Deserialize;
@@ -4058,6 +4196,23 @@ export type NationOptionView = {
 	code: string,
 };
 
+export type NearSynergyView = {
+	kind: string,
+	name: string,
+	effect: string,
+	tier: string,
+	tierLabel: string,
+	bonusPercent: number | null,
+	startsTogether: number,
+	startsRemaining: number,
+	slotA: number,
+	slotB: number,
+	playerA: number,
+	playerB: number,
+	playerAName: string,
+	playerBName: string,
+};
+
 /**
  *  Start a career directly from a validated pack. The pack is imported into an
  *  isolated scratch database first, then its world becomes the live career.
@@ -4122,7 +4277,9 @@ export type NewGameRequest_Serialize = {
 	editorEnabled: boolean,
 };
 
-export type PendingFixtureView = {
+export type PendingFixtureView = PendingFixtureView_Serialize | PendingFixtureView_Deserialize;
+
+export type PendingFixtureView_Deserialize = {
 	fixtureId: number,
 	matchday: number,
 	dateIso: string,
@@ -4133,6 +4290,37 @@ export type PendingFixtureView = {
 	awayName: string,
 	awayShort: string,
 	leagueName: string,
+	/**  `league`, `domestic_cup`, or `continental_cup`. */
+	competition: string,
+	isCup: boolean,
+	stageLabel?: string | null,
+	roundLabel: string,
+	opponentClubId: number,
+	opponentName: string,
+	opponentShort: string,
+	isHome: boolean,
+};
+
+export type PendingFixtureView_Serialize = {
+	fixtureId: number,
+	matchday: number,
+	dateIso: string,
+	homeClubId: number,
+	homeName: string,
+	homeShort: string,
+	awayClubId: number,
+	awayName: string,
+	awayShort: string,
+	leagueName: string,
+	/**  `league`, `domestic_cup`, or `continental_cup`. */
+	competition: string,
+	isCup: boolean,
+	stageLabel: string | null,
+	roundLabel: string,
+	opponentClubId: number,
+	opponentName: string,
+	opponentShort: string,
+	isHome: boolean,
 };
 
 export type PendingTransferView = PendingTransferView_Serialize | PendingTransferView_Deserialize;
@@ -4347,6 +4535,52 @@ export type PlayerPendingTransferView = {
 	effectiveDate: string,
 };
 
+export type PlayerPreviewView = PlayerPreviewView_Serialize | PlayerPreviewView_Deserialize;
+
+export type PlayerPreviewView_Deserialize = {
+	id: number,
+	name: string,
+	clubId?: number | null,
+	clubName: string,
+	clubShort: string,
+	position: string,
+	positionLabel: string,
+	secondaryPositions: string[],
+	age: number,
+	/**  Assistant-manager star rating (1.0–5.0, half-star steps). */
+	starRating: number | null,
+	/**  Condition, 0-100. */
+	condition: number,
+	/**  1-20, with 10 neutral. */
+	form: number,
+	marketValue: number,
+	contractExpires: string,
+	contractExpiresIso: string,
+	injured: boolean,
+};
+
+export type PlayerPreviewView_Serialize = {
+	id: number,
+	name: string,
+	clubId: number | null,
+	clubName: string,
+	clubShort: string,
+	position: string,
+	positionLabel: string,
+	secondaryPositions: string[],
+	age: number,
+	/**  Assistant-manager star rating (1.0–5.0, half-star steps). */
+	starRating: number | null,
+	/**  Condition, 0-100. */
+	condition: number,
+	/**  1-20, with 10 neutral. */
+	form: number,
+	marketValue: number,
+	contractExpires: string,
+	contractExpiresIso: string,
+	injured: boolean,
+};
+
 export type PlayerProfileView = PlayerProfileView_Serialize | PlayerProfileView_Deserialize;
 
 export type PlayerProfileView_Deserialize = {
@@ -4495,6 +4729,11 @@ export type PlayerSummaryView_Deserialize = {
 	fitness: number,
 	currentAbility: number,
 	potential: number,
+	/**
+	 *  Assistant-manager star rating (1.0–5.0, half-star steps) relative to the
+	 *  player's own senior squad.
+	 */
+	starRating: number | null,
 	/**  Exact (true) or a deterministic estimate (false). */
 	scouted: boolean,
 	/**  `known`, `scouted`, `in_progress`, or `unscouted`. */
@@ -4576,6 +4815,11 @@ export type PlayerSummaryView_Serialize = {
 	fitness: number,
 	currentAbility: number,
 	potential: number,
+	/**
+	 *  Assistant-manager star rating (1.0–5.0, half-star steps) relative to the
+	 *  player's own senior squad.
+	 */
+	starRating: number | null,
 	/**  Exact (true) or a deterministic estimate (false). */
 	scouted: boolean,
 	/**  `known`, `scouted`, `in_progress`, or `unscouted`. */
@@ -5037,6 +5281,8 @@ export type SquadView_Deserialize = {
 	starters: number[],
 	captainId?: number | null,
 	viceCaptainId?: number | null,
+	/**  Assistant manager rating (0–20) backing the star-rating column. */
+	assistantRating: number,
 	players: PlayerSummaryView_Deserialize[],
 };
 
@@ -5060,6 +5306,8 @@ export type SquadView_Serialize = {
 	starters: number[],
 	captainId: number | null,
 	viceCaptainId: number | null,
+	/**  Assistant manager rating (0–20) backing the star-rating column. */
+	assistantRating: number,
 	players: PlayerSummaryView_Serialize[],
 };
 
@@ -5266,6 +5514,8 @@ export type TacticsView_Deserialize = {
 	captainId?: number | null,
 	viceCaptainId?: number | null,
 	synergies: LineupSynergyView[],
+	/**  Qualifying pairs within five starts of unlocking their Active tier. */
+	nearSynergies?: NearSynergyView[],
 };
 
 export type TacticsView_Serialize = {
@@ -5283,6 +5533,8 @@ export type TacticsView_Serialize = {
 	captainId: number | null,
 	viceCaptainId: number | null,
 	synergies: LineupSynergyView[],
+	/**  Qualifying pairs within five starts of unlocking their Active tier. */
+	nearSynergies: NearSynergyView[],
 };
 
 export type TicketPolicyImpactView = {
@@ -5358,6 +5610,9 @@ export type TransferMarketView_Deserialize = {
 	scoutingNations: ScoutingNationView[],
 	scoutingLeagues: ScoutingLeagueView[],
 	deadline?: DeadlineDayView_Deserialize | null,
+	/**  Active wishlist briefs (max three) with unviewed match counts. */
+	wishlistBriefs?: WishlistBriefView_Deserialize[],
+	wishlistNewMatchCount?: number,
 };
 
 export type TransferMarketView_Serialize = {
@@ -5384,6 +5639,9 @@ export type TransferMarketView_Serialize = {
 	scoutingNations: ScoutingNationView[],
 	scoutingLeagues: ScoutingLeagueView[],
 	deadline: DeadlineDayView_Serialize | null,
+	/**  Active wishlist briefs (max three) with unviewed match counts. */
+	wishlistBriefs: WishlistBriefView_Serialize[],
+	wishlistNewMatchCount: number,
 };
 
 export type TransferNegotiationView = TransferNegotiationView_Serialize | TransferNegotiationView_Deserialize;
@@ -5506,6 +5764,45 @@ export type WageEfficiencyView = {
 	concerns: WageEfficiencyPlayerView[],
 	squadAverageRating: number | null,
 	medianWage: number,
+};
+
+/**  One active wishlist brief with its unviewed new matches. */
+export type WishlistBriefView = WishlistBriefView_Serialize | WishlistBriefView_Deserialize;
+
+/**  One active wishlist brief with its unviewed new matches. */
+export type WishlistBriefView_Deserialize = {
+	id: number,
+	label: string,
+	position?: string | null,
+	positionGroup?: string | null,
+	maxAge?: number | null,
+	minPace?: number | null,
+	minPassing?: number | null,
+	minFinishing?: number | null,
+	minTackling?: number | null,
+	minGoalkeeping?: number | null,
+	maxValue?: number | null,
+	realisticOnly: boolean,
+	matchedPlayerIds: number[],
+	newMatchIds: number[],
+};
+
+/**  One active wishlist brief with its unviewed new matches. */
+export type WishlistBriefView_Serialize = {
+	id: number,
+	label: string,
+	position: string | null,
+	positionGroup: string | null,
+	maxAge: number | null,
+	minPace: number | null,
+	minPassing: number | null,
+	minFinishing: number | null,
+	minTackling: number | null,
+	minGoalkeeping: number | null,
+	maxValue: number | null,
+	realisticOnly: boolean,
+	matchedPlayerIds: number[],
+	newMatchIds: number[],
 };
 
 /**  Lists the current world's selector data for editor and new-game screens. */

@@ -23,6 +23,12 @@
   --color-warn: #f97316;
   --color-danger: #ef4444;
   --color-info: #38bdf8;
+  /* Cool steel-blue control accent, separate from positive emerald data. */
+  --color-steel-100: #e3f0fb;
+  --color-steel-200: #c6def4;
+  --color-steel-300: #9dc3e7;
+  --color-steel-400: #74a8d5;
+  --color-steel-500: #5289bc;
 }
 
 :root {
@@ -146,15 +152,15 @@ input[type="number"]::-webkit-outer-spin-button {
   }
 
   .entity-link:hover {
-    color: var(--color-mint);
+    color: var(--color-steel-300);
     text-decoration-line: underline;
     text-decoration-thickness: 1px;
     text-underline-offset: 3px;
-    text-decoration-color: color-mix(in srgb, var(--color-mint) 60%, transparent);
+    text-decoration-color: color-mix(in srgb, var(--color-steel-400) 60%, transparent);
   }
 
   .focus-ring:focus-visible {
-    outline: 2px solid color-mix(in srgb, var(--color-mint) 65%, transparent);
+    outline: 2px solid color-mix(in srgb, var(--color-steel-400) 70%, transparent);
     outline-offset: 1px;
   }
 
@@ -171,9 +177,9 @@ input[type="number"]::-webkit-outer-spin-button {
   }
 
   .segmented-active {
-    border-color: color-mix(in srgb, var(--color-mint) 55%, transparent);
-    background: color-mix(in srgb, var(--color-mint) 12%, transparent);
-    color: color-mix(in srgb, var(--color-mint) 82%, white);
+    border-color: color-mix(in srgb, var(--color-steel-400) 60%, transparent);
+    background: color-mix(in srgb, var(--color-steel-400) 16%, transparent);
+    color: var(--color-steel-100);
   }
 
   .goal-flash {
@@ -222,6 +228,161 @@ input[type="number"]::-webkit-outer-spin-button {
 
   .tier-4 {
     color: #10b981;
+  }
+}
+
+/* ── Tactical pitch container queries ─────────────────────────────── */
+.pitch-shell,
+.pitch-live-shell {
+  container-type: inline-size;
+}
+
+@container (max-width: 460px) {
+  .pitch-slot {
+    width: 80px;
+    gap: 1px;
+    padding: 2px 3px;
+  }
+
+  .pitch-slot-shirt {
+    width: 24px;
+    height: 24px;
+    border-width: 2px;
+  }
+
+  .pitch-slot-shirt svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  .pitch-slot-row {
+    gap: 2px;
+  }
+
+  .pitch-slot-name {
+    font-size: 10px;
+    line-height: 1.15;
+  }
+
+  .pitch-slot-captain {
+    height: 13px;
+    padding-inline: 2px;
+    font-size: 8px;
+  }
+
+  .pitch-slot-pos {
+    height: 15px;
+    min-width: 21px;
+    padding-inline: 2px;
+    font-size: 10px;
+  }
+
+  .pitch-slot-fit-badge {
+    height: 13px;
+    padding-inline: 2px;
+    font-size: 8px;
+  }
+
+  .pitch-slot-meta {
+    gap: 2px;
+  }
+
+  .pitch-slot-fitness {
+    font-size: 9px;
+  }
+
+  .pitch-slot-form {
+    height: 14px;
+    min-width: 16px;
+    padding-inline: 2px;
+    font-size: 10px;
+  }
+
+  .pitch-live-slot {
+    width: 66px;
+    padding: 2px 3px;
+  }
+
+  .pitch-live-name {
+    font-size: 10px;
+  }
+
+  .pitch-live-pos {
+    height: 15px;
+    min-width: 21px;
+    font-size: 10px;
+  }
+}
+
+@container (max-width: 380px) {
+  .pitch-slot {
+    width: 70px;
+    gap: 0.5px;
+    padding: 1px 2px;
+  }
+
+  .pitch-slot-shirt {
+    width: 21px;
+    height: 21px;
+    border-width: 2px;
+  }
+
+  .pitch-slot-shirt svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  .pitch-slot-row {
+    gap: 1px;
+  }
+
+  .pitch-slot-name {
+    font-size: 9px;
+  }
+
+  .pitch-slot-captain {
+    height: 12px;
+    padding-inline: 1px;
+    font-size: 7px;
+  }
+
+  .pitch-slot-pos {
+    height: 14px;
+    min-width: 19px;
+    padding-inline: 1.5px;
+    font-size: 9px;
+  }
+
+  .pitch-slot-fit-badge {
+    height: 12px;
+    padding-inline: 1px;
+    font-size: 7.5px;
+  }
+
+  .pitch-slot-fitness {
+    display: none;
+  }
+
+  .pitch-slot-form {
+    height: 13px;
+    min-width: 15px;
+    padding-inline: 1px;
+    font-size: 9px;
+  }
+
+  .pitch-live-slot {
+    width: 58px;
+    padding: 1px 2px;
+  }
+
+  .pitch-live-name {
+    font-size: 9px;
+  }
+
+  .pitch-live-pos {
+    height: 14px;
+    min-width: 19px;
+    font-size: 9px;
   }
 }
 
@@ -2939,5 +3100,20 @@ input[type="number"]::-webkit-outer-spin-button {
       inset 0 0 0 4px rgba(255, 42, 133, 0.95),
       inset 0 0 0 7px rgba(255, 214, 10, 0.9),
       inset 0 0 54px rgba(0, 245, 212, 0.35);
+  }
+}
+
+/* Progress ring shown while a hover preview card is waiting to lock open. */
+.hover-lock-ring {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: hover-lock-ring 300ms linear forwards;
+  transform: rotate(-90deg);
+  transform-origin: center;
+}
+
+@keyframes hover-lock-ring {
+  to {
+    stroke-dashoffset: 0;
   }
 }
