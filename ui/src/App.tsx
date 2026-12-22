@@ -869,25 +869,27 @@ export default function App() {
     );
   }
 
-  if (!careerActive || route.kind === "title") {
-    if (!careerActive && route.kind === "new_game") {
-      return (
-        <div className="flex h-dvh flex-col overflow-hidden bg-ink-950 p-4 lg:p-6">
-          {error ? (
-            <div className="mx-auto mb-3 w-full max-w-[1180px]">
-              <ErrorBlock message={error} />
-            </div>
-          ) : null}
-          <div className="mx-auto min-h-0 w-full max-w-[1180px] flex-1">
-            <NewGameScreen
-              onStarted={startCareer}
-              onCancel={back}
-              onNavigate={push}
-            />
+  if (route.kind === "new_game") {
+    return (
+      <div className="flex h-dvh flex-col overflow-hidden bg-ink-950 p-4 lg:p-6">
+        {error ? (
+          <div className="mx-auto mb-3 w-full max-w-[1180px]">
+            <ErrorBlock message={error} />
           </div>
+        ) : null}
+        <div className="mx-auto min-h-0 w-full max-w-[1180px] flex-1">
+          <NewGameScreen
+            onStarted={startCareer}
+            onCancel={back}
+            onNavigate={push}
+            initialMode={route.mode}
+          />
         </div>
-      );
-    }
+      </div>
+    );
+  }
+
+  if (!careerActive || route.kind === "title") {
     return (
       <div className="relative">
         {error ? (
@@ -1283,15 +1285,6 @@ export default function App() {
               reset({ kind: "inbox" });
             }}
             onDeleteSave={deleteSave}
-          />
-        );
-      case "new_game":
-        return (
-          <NewGameScreen
-            onStarted={startCareer}
-            onCancel={back}
-            onNavigate={push}
-            initialMode={route.mode}
           />
         );
       case "player":

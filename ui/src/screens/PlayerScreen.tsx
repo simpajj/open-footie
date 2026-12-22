@@ -834,6 +834,30 @@ export function PlayerScreen({
     }
   };
 
+  const toggleRejectAllOffers = async () => {
+    setSaving(true);
+    setSaveError(null);
+    setMessage(null);
+    try {
+      const next = await commands.setRejectAllOffers({
+        playerId,
+        rejectAllOffers: !player.rejectAllOffers,
+      });
+      onMarketChanged(next);
+      await refreshProfile();
+      setMessage(
+        player.rejectAllOffers
+          ? "Incoming offers are allowed again."
+          : "Reject all offers enabled. Incoming bids will be auto-rejected.",
+      );
+      onPlayerUpdated();
+    } catch (cause) {
+      setSaveError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto pr-0.5">
       <div className="panel flex flex-wrap items-start justify-between gap-3 p-3.5">
@@ -862,6 +886,14 @@ export function PlayerScreen({
                   {isLoanedOut
                     ? `Loaned Out (to ${loanInfo.borrowingClubName})`
                     : `On Loan (from ${loanInfo.parentClubName})`}
+                </Badge>
+              ) : null}
+              {player.rejectAllOffers ? (
+                <Badge
+                  tone="emerald"
+                  title="Auto-Reject incoming transfer and loan bids (release clauses still apply)"
+                >
+                  Not for Sale
                 </Badge>
               ) : null}
               {player.pendingTransfer ? (
@@ -1022,6 +1054,26 @@ export function PlayerScreen({
               >
                 <TransferIcon size={13} />
                 {player.transferListed ? "Remove from list" : "Transfer list"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void toggleRejectAllOffers()}
+                disabled={saving}
+                aria-pressed={player.rejectAllOffers}
+                title={
+                  player.rejectAllOffers
+                    ? "Allow incoming transfer and loan bids again"
+                    : "Auto-reject incoming transfer and loan bids (release clauses still apply)"
+                }
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[13px] font-medium disabled:opacity-45",
+                  player.rejectAllOffers
+                    ? "border-emerald-400/55 bg-emerald-400/15 text-emerald-300 hover:bg-emerald-400/25"
+                    : "border-emerald-400/30 bg-emerald-400/10 text-emerald-300 hover:bg-emerald-400/18",
+                )}
+              >
+                <AlertIcon size={13} />
+                {player.rejectAllOffers ? "Allow offers" : "Reject All Offers"}
               </button>
               <button
                 type="button"
@@ -1373,6 +1425,18 @@ export function PlayerScreen({
             />
             <InfoRow label="Squad role" value={role} />
             <InfoRow label="Squad number" value={player.squadNumber === null ? "—" : String(player.squadNumber)} />
+            <InfoRow
+              label="Transfer status"
+              value={
+                player.rejectAllOffers
+                  ? "Not for Sale · Auto-Reject"
+                  : player.transferListed
+                    ? "Transfer listed"
+                    : player.onLoanList
+                      ? "Listed for loan"
+                      : "Available"
+              }
+            />
             <InfoRow label="Nationality" value={player.nation} />
             <InfoRow
               label="Release clause"

@@ -783,6 +783,7 @@ impl Database {
                     traits,
                     release_clause,
                     sell_on_clause,
+                    reject_all_offers: false,
                 });
             }
         }

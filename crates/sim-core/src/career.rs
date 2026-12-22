@@ -3339,10 +3339,66 @@ impl Game {
             ));
         }
         if listed {
+            if let Some(player) = self
+                .world
+                .players
+                .iter_mut()
+                .find(|player| player.id == player_id)
+            {
+                player.reject_all_offers = false;
+            }
             self.transfer_list.insert(player_id);
             self.season_transfer_listed.insert(player_id);
         } else {
             self.transfer_list.remove(&player_id);
+        }
+        Ok(())
+    }
+
+    /// Set or clear the per-player "reject all offers" policy. Enabling it
+    /// clears any transfer listing and pending incoming offers so the two
+    /// transfer statuses stay mutually exclusive.
+    pub fn set_reject_all_offers(
+        &mut self,
+        player_id: PlayerId,
+        reject_all_offers: bool,
+    ) -> Result<(), CareerError> {
+        let player = self.world.player(player_id).ok_or_else(|| {
+            CareerError::InvalidState(format!("player {player_id} does not exist"))
+        })?;
+        if player.club_id != Some(self.user_club_id) {
+            return Err(CareerError::InvalidState(
+                "only your own players can reject all offers".to_string(),
+            ));
+        }
+        if self
+            .active_loan(player_id)
+            .is_some_and(|loan| loan.borrowing_club_id == self.user_club_id)
+        {
+            return Err(CareerError::InvalidState(
+                "loaned-in players cannot be set to reject offers by the borrowing club"
+                    .to_string(),
+            ));
+        }
+        if self.active_loan(player_id).is_some() {
+            return Err(CareerError::InvalidState(
+                "a player who is out on loan cannot be set to reject offers".to_string(),
+            ));
+        }
+        if let Some(player) = self
+            .world
+            .players
+            .iter_mut()
+            .find(|player| player.id == player_id)
+        {
+            player.reject_all_offers = reject_all_offers;
+        }
+        if reject_all_offers {
+            self.transfer_list.remove(&player_id);
+            self.transfer_offers
+                .retain(|offer| offer.player_id != player_id);
+            self.loan_offers
+                .retain(|offer| offer.player_id != player_id);
         }
         Ok(())
     }
@@ -4428,6 +4484,35 @@ impl Game {
         );
         self.add_record_changes(&record_changes, &mut report);
         Ok(true)
+    }
+
+    /// Reject every active incoming transfer and loan offer. Returns the number
+    /// of bids dismissed.
+    pub fn reject_all_incoming_offers(&mut self) -> u32 {
+        let transfer_ids: Vec<u64> = self
+            .transfer_offers
+            .iter()
+            .filter(|offer| offer.is_active_on(self.date) && offer.to_club_id == self.user_club_id)
+            .map(|offer| offer.id)
+            .collect();
+        let loan_ids: Vec<u64> = self
+            .loan_offers
+            .iter()
+            .filter(|offer| offer.is_active_on(self.date))
+            .map(|offer| offer.id)
+            .collect();
+        let mut rejected = 0u32;
+        for offer_id in transfer_ids {
+            if self.respond_to_transfer_offer(offer_id, false).is_ok() {
+                rejected = rejected.saturating_add(1);
+            }
+        }
+        for offer_id in loan_ids {
+            if self.respond_to_loan_offer(offer_id, false).is_ok() {
+                rejected = rejected.saturating_add(1);
+            }
+        }
+        rejected
     }
 
     fn check_user_signing_affordable(&self, terms: TransferTerms) -> Result<(), CareerError> {
@@ -7198,6 +7283,7 @@ impl Game {
             player.contract_expires = contract_expires;
             player.release_clause = release_clause.filter(|clause| *clause > 0);
             player.sell_on_clause = new_sell_on;
+            player.reject_all_offers = false;
             let morale_floor = match role {
                 SquadRole::KeyPlayer => 15,
                 SquadRole::FirstTeam => 13,
@@ -7311,6 +7397,8 @@ impl Game {
         let _ = sell_on_payout;
         self.transfer_list.remove(&player_id);
         self.loan_list.remove(&player_id);
+        self.transfer_offers
+            .retain(|offer| offer.player_id != player_id);
         self.loan_offers
             .retain(|offer| offer.player_id != player_id);
         self.pending_transfers
@@ -7619,6 +7707,7 @@ impl Game {
                 self.world
                     .senior_players_of_club(self.user_club_id)
                     .filter(|player| player.position.group() == group)
+                    .filter(|player| !player.reject_all_offers)
                     .filter(|player| !self.injuries.contains_key(&player.id))
                     .filter(|player| {
                         !self.transfer_offers.iter().any(|offer| {
@@ -8335,6 +8424,9 @@ impl Game {
         let Some(player) = self.world.player(player_id) else {
             return false;
         };
+        if player.reject_all_offers {
+            return false;
+        }
         let player_name = player.name.clone();
         let bidder_name = self.club_name(bidder_id);
         let offer_id = self.next_transfer_offer_id.max(1);
@@ -8376,6 +8468,7 @@ impl Game {
             .players
             .iter()
             .filter(|player| player.club_id == Some(self.user_club_id))
+            .filter(|player| !player.reject_all_offers)
             .filter(|player| !self.injuries.contains_key(&player.id))
             .filter(|player| {
                 !self.loans.iter().any(|loan| loan.player_id == player.id)
@@ -8565,6 +8658,7 @@ impl Game {
             .filter(|player_id| {
                 self.world.player(*player_id).is_some_and(|player| {
                     player.club_id == Some(self.user_club_id)
+                        && !player.reject_all_offers
                         && self.active_loan(*player_id).is_none()
                         && self.pending_transfer_for(*player_id).is_none()
                 })
@@ -8584,6 +8678,9 @@ impl Game {
         let Some(player) = self.world.player(player_id).cloned() else {
             return false;
         };
+        if player.reject_all_offers {
+            return false;
+        }
         let value = player_value(&player);
         let user_tier = self
             .world
@@ -17328,6 +17425,299 @@ mod tests {
             record.player_id == player_id && record.to_club_id == user_club && record.fee == 0
         }));
         game.validate().expect("bosman state valid");
+    }
+
+    #[test]
+    fn reject_all_offers_auto_rejects_incoming_bids_and_clears_transfer_list() {
+        let mut game = game();
+        let user_club = game.user_club_id;
+        let player_id = game
+            .world
+            .senior_players_of_club(user_club)
+            .next()
+            .expect("a user player")
+            .id;
+        let bidder_id = game
+            .world
+            .clubs
+            .iter()
+            .find(|club| club.id != user_club)
+            .expect("an AI club")
+            .id;
+
+        game.set_transfer_listed(player_id, true)
+            .expect("transfer list player");
+        assert!(game.transfer_list.contains(&player_id));
+        game.set_reject_all_offers(player_id, true)
+            .expect("reject all offers");
+        assert!(
+            game.world
+                .player(player_id)
+                .expect("player")
+                .reject_all_offers
+        );
+        assert!(!game.transfer_list.contains(&player_id));
+        assert!(!game.is_transfer_listed(player_id));
+
+        // The statuses are mutually exclusive in the other direction too.
+        game.set_transfer_listed(player_id, true)
+            .expect("re-list player");
+        assert!(
+            !game
+                .world
+                .player(player_id)
+                .expect("player")
+                .reject_all_offers
+        );
+
+        // Enabling the policy clears any pending incoming offers for him.
+        let mut report = DayReport::new(game.date, game.date);
+        assert!(game.create_incoming_offer(bidder_id, player_id, 1_000_000, &mut report));
+        assert_eq!(game.active_transfer_offers().len(), 1);
+        game.set_reject_all_offers(player_id, true)
+            .expect("reject all offers");
+        assert!(game.active_transfer_offers().is_empty());
+
+        // A fresh AI bid is rejected silently: no offer and no inbox interrupt.
+        let inbox_before = game.inbox.len();
+        let mut report = DayReport::new(game.date, game.date);
+        assert!(!game.create_incoming_offer(bidder_id, player_id, 2_000_000, &mut report));
+        assert!(game.active_transfer_offers().is_empty());
+        assert_eq!(game.inbox.len(), inbox_before);
+        assert!(!report.transfer_offer_received);
+
+        // Incoming loan offers are rejected by the same policy, even when the
+        // player is still on the loan list.
+        game.set_loan_listed(player_id, true)
+            .expect("loan list player");
+        assert!(!game.try_ai_loan_offer_for_user(&mut report));
+        assert!(game.loan_offers.is_empty());
+
+        // Protect the whole senior squad: Continue must never stop for a bid.
+        let protected: Vec<PlayerId> = game
+            .world
+            .players
+            .iter()
+            .filter(|player| player.club_id == Some(user_club))
+            .map(|player| player.id)
+            .collect();
+        for id in protected {
+            game.set_reject_all_offers(id, true)
+                .expect("protect player");
+        }
+        let stop_date = GameDate::new(2025, 8, 2).expect("valid date");
+        for _ in 0..40 {
+            if game.date >= stop_date {
+                break;
+            }
+            let report = game.advance_day().expect("continue");
+            assert_ne!(
+                report.stop,
+                Some(StopReason::TransferOffer),
+                "protected players must not pause Continue"
+            );
+        }
+        assert!(game.date >= stop_date);
+        assert!(game.active_transfer_offers().is_empty());
+        assert!(game.loan_offers.is_empty());
+        game.validate().expect("protected squad state is valid");
+    }
+
+    #[test]
+    fn reject_all_offers_still_allows_release_clause_transfers() {
+        let mut game = game();
+        let user_club = game.user_club_id;
+        let buyer_id = game
+            .world
+            .clubs
+            .iter()
+            .filter(|club| club.id != user_club)
+            .max_by_key(|club| club.balance)
+            .expect("an AI club")
+            .id;
+
+        // Pick a player/date pair where the AI release-clause roll fires.
+        let mut selection = None;
+        'search: for day in 1..=28u8 {
+            for player in game.world.senior_players_of_club(user_club) {
+                let roll = (player.id.wrapping_mul(17) + u32::from(day) + u32::from(7u8) * 7) % 100;
+                if roll < 35 {
+                    selection = Some((player.id, day, player.position.group()));
+                    break 'search;
+                }
+            }
+        }
+        let (player_id, day, group) = selection.expect("a release clause roll candidate");
+        game.date = GameDate::new(2025, 7, day).expect("valid date");
+        let buyer_nation = game.world.club(buyer_id).expect("buyer").nation_id;
+        {
+            let buyer = game
+                .world
+                .clubs
+                .iter_mut()
+                .find(|club| club.id == buyer_id)
+                .expect("buyer");
+            buyer.balance = 1_000_000_000;
+            buyer.wage_budget = 10_000_000;
+        }
+
+        // Create an emergency need in the target's position group so the AI
+        // attempts the signing without the discretionary RNG gate.
+        let minimum = SquadShape::minimum_for_group(group);
+        let buyer_group: Vec<PlayerId> = game
+            .world
+            .senior_players_of_club(buyer_id)
+            .filter(|player| player.position.group() == group)
+            .map(|player| player.id)
+            .collect();
+        let mut group_count = buyer_group.len() as u32;
+        for other_id in buyer_group {
+            if group_count < minimum {
+                break;
+            }
+            let other = game
+                .world
+                .players
+                .iter_mut()
+                .find(|player| player.id == other_id)
+                .expect("buyer player");
+            other.club_id = None;
+            other.squad_number = None;
+            other.hidden.current_ability = 40;
+            other.hidden.potential = 40;
+            group_count = group_count.saturating_sub(1);
+        }
+
+        // Make the protected user player the clear best target and set a
+        // mandatory release clause.
+        {
+            let player = game
+                .world
+                .players
+                .iter_mut()
+                .find(|player| player.id == player_id)
+                .expect("target player");
+            player.nation_id = buyer_nation;
+            player.age = 24;
+            player.wage = 1_000;
+            player.hidden.current_ability = 200;
+            player.hidden.potential = 200;
+            player.release_clause = Some(50_000);
+            player.traits.clear();
+            player.squad_tier = SquadTier::Senior;
+        }
+        for player in &mut game.world.players {
+            if player.id != player_id && player.position.group() == group {
+                player.hidden.current_ability = player.hidden.current_ability.min(140);
+                player.hidden.potential = player.hidden.potential.min(140);
+            }
+        }
+        game.set_reject_all_offers(player_id, true)
+            .expect("reject all offers");
+        assert!(
+            game.world
+                .player(player_id)
+                .expect("target")
+                .reject_all_offers
+        );
+
+        let inbox_before = game.inbox.len();
+        let mut report = DayReport::new(game.date, game.date);
+        let signed = game.ai_try_signing(buyer_id, &mut report, &HashSet::new());
+        assert_eq!(signed, Some(player_id));
+        assert_eq!(
+            game.world
+                .player(player_id)
+                .and_then(|player| player.club_id),
+            Some(buyer_id)
+        );
+        assert!(
+            !game
+                .world
+                .player(player_id)
+                .expect("target")
+                .reject_all_offers
+        );
+        assert!(game.active_transfer_offers().is_empty());
+        assert!(game
+            .inbox
+            .iter()
+            .skip(inbox_before)
+            .any(|item| item.headline.starts_with("Release clause triggered")));
+        game.validate().expect("release clause state is valid");
+    }
+
+    #[test]
+    fn reject_all_incoming_offers_clears_transfer_and_loan_bids() {
+        let mut game = game();
+        let user_club = game.user_club_id;
+        let players: Vec<PlayerId> = game
+            .world
+            .senior_players_of_club(user_club)
+            .take(2)
+            .map(|player| player.id)
+            .collect();
+        assert_eq!(players.len(), 2);
+        let bidder_id = game
+            .world
+            .clubs
+            .iter()
+            .find(|club| club.id != user_club)
+            .expect("AI club")
+            .id;
+        let mut report = DayReport::new(game.date, game.date);
+        for (index, player_id) in players.iter().enumerate() {
+            assert!(game.create_incoming_offer(
+                bidder_id,
+                *player_id,
+                500_000 + index as i64 * 50_000,
+                &mut report
+            ));
+        }
+        game.loan_offers.push(LoanOffer {
+            id: 1,
+            player_id: players[0],
+            from_club_id: user_club,
+            to_club_id: bidder_id,
+            wage_share_pct: 50,
+            optional_buy_fee: None,
+            can_recall: false,
+            playing_time: SquadRole::Rotation,
+            received_on: game.date,
+            expires_on: game.date.add_days(7),
+        });
+        assert_eq!(game.active_transfer_offers().len(), 2);
+        assert_eq!(game.loan_offers.len(), 1);
+
+        assert_eq!(game.reject_all_incoming_offers(), 3);
+        assert!(game.transfer_offers.is_empty());
+        assert!(game.loan_offers.is_empty());
+        game.validate().expect("bulk rejected state is valid");
+    }
+
+    #[test]
+    fn legacy_save_without_reject_all_offers_defaults_to_false() {
+        let game = game();
+        let mut value = serde_json::to_value(&game).expect("serialize game");
+        let players = value
+            .get_mut("world")
+            .and_then(|world| world.get_mut("players"))
+            .and_then(|players| players.as_array_mut())
+            .expect("players array");
+        for player in players {
+            player
+                .as_object_mut()
+                .expect("player object")
+                .remove("reject_all_offers");
+        }
+        let legacy_json = serde_json::to_string(&value).expect("legacy json");
+        let legacy: Game = serde_json::from_str(&legacy_json).expect("legacy save parses");
+        assert!(legacy
+            .world
+            .players
+            .iter()
+            .all(|player| !player.reject_all_offers));
+        legacy.validate().expect("legacy save is valid");
     }
 
     #[test]

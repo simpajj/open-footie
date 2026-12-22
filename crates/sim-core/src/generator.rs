@@ -433,6 +433,7 @@ fn build_player(draft: PlayerDraft, rng: &mut SplitMix64) -> Player {
         traits: Vec::new(),
         release_clause: None,
         sell_on_clause: None,
+        reject_all_offers: false,
     }
 }
 
@@ -868,6 +869,7 @@ fn seed_world_support_with_legacy_names(
                 traits: Vec::new(),
                 release_clause: None,
                 sell_on_clause: None,
+                reject_all_offers: false,
             });
             if let Some(player) = world.players.last_mut() {
                 player.traits = crate::personality::seed_player_traits(player, world_seed);
@@ -1118,6 +1120,7 @@ pub(crate) fn generate_youth_intake_with_legacy(
             traits: Vec::new(),
             release_clause: None,
             sell_on_clause: None,
+            reject_all_offers: false,
         });
         if let Some(player) = world.players.last_mut() {
             player.traits = crate::personality::seed_player_traits(player, world_seed);
@@ -1308,6 +1311,7 @@ pub(crate) fn generate_emergency_player(
         traits: Vec::new(),
         release_clause: None,
         sell_on_clause: None,
+        reject_all_offers: false,
     });
     if let Some(player) = world.players.last_mut() {
         player.traits = crate::personality::seed_player_traits(player, world_seed);
@@ -1985,6 +1989,7 @@ pub(crate) fn add_golden_generation_intake(
             traits: Vec::new(),
             release_clause: None,
             sell_on_clause: None,
+            reject_all_offers: false,
         });
         if let Some(player) = world.players.last_mut() {
             player.traits = crate::personality::seed_player_traits(player, world_seed);

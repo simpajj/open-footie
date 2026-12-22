@@ -163,6 +163,13 @@ pub struct TransferListRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct RejectAllOffersRequest {
+    pub player_id: u32,
+    pub reject_all_offers: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct TransferOfferResponse {
     pub offer_id: u64,
     pub accept: bool,

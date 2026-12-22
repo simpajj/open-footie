@@ -186,6 +186,12 @@ export function TitleScreen({
                 />
               </button>
               <MenuButton
+                label="New Career"
+                icon={ShieldIcon}
+                disabled={loading}
+                onClick={onNewCareer}
+              />
+              <MenuButton
                 label="Load Career"
                 icon={FolderIcon}
                 active={showLoad}

@@ -267,6 +267,10 @@ pub struct Player {
     /// Percentage of the next cash sale owed to a previous club.
     #[serde(default)]
     pub sell_on_clause: Option<SellOnClause>,
+    /// Per-player transfer policy: automatically reject incoming AI transfer
+    /// and loan bids. Release clauses still override this policy.
+    #[serde(default)]
+    pub reject_all_offers: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

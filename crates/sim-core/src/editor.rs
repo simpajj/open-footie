@@ -550,6 +550,7 @@ impl Game {
         }
 
         self.transfer_list.remove(&request.player_id);
+        player.reject_all_offers = false;
         if was_listed {
             self.season_listed_moved.insert(request.player_id);
         }

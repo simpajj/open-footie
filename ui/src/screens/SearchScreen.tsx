@@ -1456,6 +1456,7 @@ function TransferCentre({
   const activeNegotiations = market.negotiations.filter(
     (entry) => entry.status === "pending" || entry.status === "countered",
   );
+  const incomingBidCount = market.offers.length + market.loanOffers.length;
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
       {market.deadline ? (
@@ -1473,9 +1474,25 @@ function TransferCentre({
         <Panel
           title="Incoming offers"
           right={
-            <span className="text-[13px] text-faint">
-              {market.offers.length} active
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-[13px] text-faint">
+                {market.offers.length} active
+              </span>
+              {incomingBidCount >= 2 ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    void onAction("reject-all-offers", () =>
+                      commands.rejectAllIncomingOffers(),
+                    )
+                  }
+                  className="h-7 rounded border border-red-400/35 bg-red-400/10 px-2 text-[13px] font-medium text-red-300 hover:bg-red-400/18 disabled:opacity-45"
+                >
+                  Reject All
+                </button>
+              ) : null}
+            </div>
           }
           bodyClassName="p-2.5"
         >

@@ -46,8 +46,8 @@ use crate::status::{build_status, AppStatus};
 use crate::storyline_dto::{self, ClubMuseumView, JobOfferView};
 use crate::transfer_dto::{
     self, BosmanApproachRequest, CreateWishlistBriefRequest, LoanOfferRequest, LoanOfferResponse,
-    LoanOptionRequest, ScoutRequest, ScoutingAssignmentRequest, TransferBidRequest,
-    TransferListRequest, TransferMarketView, TransferOfferResponse,
+    LoanOptionRequest, RejectAllOffersRequest, ScoutRequest, ScoutingAssignmentRequest,
+    TransferBidRequest, TransferListRequest, TransferMarketView, TransferOfferResponse,
 };
 use crate::world_pack_dto::{
     ExportWorldPackRequest, ImportWorldPackRequest, WorldPackExportView, WorldPackImportView,
@@ -999,6 +999,34 @@ pub fn set_transfer_listed(
         .game
         .set_transfer_listed(request.player_id, request.listed)
         .map_err(|error| error.to_string())?;
+    Ok(transfer_dto::market_view(&state.game))
+}
+
+/// Set or clear the per-player auto-reject policy for incoming AI bids.
+#[tauri::command]
+pub fn set_reject_all_offers(
+    state: State<'_, Mutex<AppState>>,
+    request: RejectAllOffersRequest,
+) -> Result<TransferMarketView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state
+        .game
+        .set_reject_all_offers(request.player_id, request.reject_all_offers)
+        .map_err(|error| error.to_string())?;
+    Ok(transfer_dto::market_view(&state.game))
+}
+
+/// Reject every pending incoming transfer and loan bid in one action.
+#[tauri::command]
+pub fn reject_all_incoming_offers(
+    state: State<'_, Mutex<AppState>>,
+) -> Result<TransferMarketView, String> {
+    let mut state = state
+        .lock()
+        .map_err(|_| "application state is unavailable".to_string())?;
+    state.game.reject_all_incoming_offers();
     Ok(transfer_dto::market_view(&state.game))
 }
 

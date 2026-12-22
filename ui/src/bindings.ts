@@ -108,6 +108,10 @@ export const commands = {
 	respondTransferOffer: (request: TransferOfferResponse, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("respond_transfer_offer", { request }, options),
 	/** Transfer-list or unlist one of the user's players. */
 	setTransferListed: (request: TransferListRequest, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("set_transfer_listed", { request }, options),
+	/** Set or clear the per-player auto-reject policy for incoming AI bids. */
+	setRejectAllOffers: (request: RejectAllOffersRequest, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("set_reject_all_offers", { request }, options),
+	/** Reject every pending incoming transfer and loan bid in one action. */
+	rejectAllIncomingOffers: (options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("reject_all_incoming_offers", undefined, options),
 	/** List or unlist one of the user's players for loan. */
 	setLoanListed: (request: TransferListRequest, options?: InvokeOptions) => __TAURI_INVOKE<TransferMarketView_Serialize>("set_loan_listed", { request }, options),
 	/** Offer to take an AI player on loan. */
@@ -4760,6 +4764,7 @@ export type PlayerSummaryView_Deserialize = {
 	attributesLow: AttributeView,
 	attributesHigh: AttributeView,
 	transferListed: boolean,
+	rejectAllOffers: boolean,
 	value: number,
 	wage: number,
 	contractExpires: string,
@@ -4846,6 +4851,7 @@ export type PlayerSummaryView_Serialize = {
 	attributesLow: AttributeView,
 	attributesHigh: AttributeView,
 	transferListed: boolean,
+	rejectAllOffers: boolean,
 	value: number,
 	wage: number,
 	contractExpires: string,
@@ -4912,6 +4918,11 @@ export type RecruitmentPriorityView = {
 	detail: string,
 	fitRating: number,
 	misalignedCount: number,
+};
+
+export type RejectAllOffersRequest = {
+	playerId: number,
+	rejectAllOffers: boolean,
 };
 
 export type SaveSummaryView = {

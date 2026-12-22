@@ -565,6 +565,7 @@ fn build_player(
         traits,
         release_clause: None,
         sell_on_clause: None,
+        reject_all_offers: false,
     })
 }
 
