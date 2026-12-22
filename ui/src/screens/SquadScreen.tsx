@@ -233,8 +233,6 @@ export function SquadScreen({
   const [bulkBusy, setBulkBusy] = useState<string | null>(null);
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [bulkToast, setBulkToast] = useState<string | null>(null);
-  const [transferBusy, setTransferBusy] = useState<string | null>(null);
-  const [transferError, setTransferError] = useState<string | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
   const [selectedPlayerId, setSelectedPlayerId] = useState<number | null>(null);
   const [columnView, setColumnView] = useState<ColumnView>("readiness");
@@ -512,40 +510,6 @@ export function SquadScreen({
       setBulkError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setBulkBusy(null);
-    }
-  };
-
-  const toggleTransferList = async (player: PlayerSummary) => {
-    if (transferBusy) return;
-    setTransferBusy(`list-${player.id}`);
-    setTransferError(null);
-    try {
-      await commands.setTransferListed({
-        playerId: player.id,
-        listed: !player.transferListed,
-      });
-      await onSquadChanged();
-    } catch (cause) {
-      setTransferError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setTransferBusy(null);
-    }
-  };
-
-  const toggleRejectAllOffers = async (player: PlayerSummary) => {
-    if (transferBusy) return;
-    setTransferBusy(`reject-${player.id}`);
-    setTransferError(null);
-    try {
-      await commands.setRejectAllOffers({
-        playerId: player.id,
-        rejectAllOffers: !player.rejectAllOffers,
-      });
-      await onSquadChanged();
-    } catch (cause) {
-      setTransferError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setTransferBusy(null);
     }
   };
 
@@ -884,7 +848,6 @@ export function SquadScreen({
         </div>
       </div>
       {bulkError ? <ErrorBlock message={bulkError} /> : null}
-      {transferError ? <ErrorBlock message={transferError} /> : null}
 
       {view === "depth" ? (
         <SquadDepthTab clubId={squad.clubId} onNavigate={onNavigate} />
@@ -1655,7 +1618,7 @@ export function SquadScreen({
             <WhatIfPreviewStrip whatIf={whatIf} />
           ) : null}
           <div className="min-h-0 flex-1 overflow-auto">
-            <table className="w-full min-w-[760px] border-collapse text-left text-[13px]">
+            <table className="w-full min-w-[500px] border-collapse text-left text-[13px]">
               <thead className="sticky top-0 z-10 bg-ink-850 shadow-[0_1px_0_0_var(--color-line)]">
                 <tr>
                   <th className="h-8 w-[52px] px-1 text-center text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
@@ -1707,9 +1670,6 @@ export function SquadScreen({
                       </th>
                     </>
                   )}
-                  <th className="h-8 w-[154px] px-1 text-[12px] font-semibold uppercase tracking-[0.12em] text-faint">
-                    Transfer
-                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -1739,9 +1699,6 @@ export function SquadScreen({
                       onPlayerHover={(playerId) => setHoveredCandidateId(playerId)}
                       onDragStart={(playerId) => setDragSource({ kind: "player", playerId })}
                       onDragEnd={() => setDragSource(null)}
-                      transferBusy={transferBusy}
-                      onToggleTransferList={(player) => void toggleTransferList(player)}
-                      onToggleRejectAllOffers={(player) => void toggleRejectAllOffers(player)}
                       emptyMessage={
                         group.players.length === 0
                           ? group.key === "reserves"
@@ -2068,9 +2025,6 @@ function GroupRows({
   onPlayerHover,
   onDragStart,
   onDragEnd,
-  transferBusy,
-  onToggleTransferList,
-  onToggleRejectAllOffers,
   emptyMessage,
 }: {
   groupKey: "starters" | "subs" | "reserves";
@@ -2091,12 +2045,9 @@ function GroupRows({
   onPlayerHover: (playerId: number | null) => void;
   onDragStart: (playerId: number) => void;
   onDragEnd: () => void;
-  transferBusy: string | null;
-  onToggleTransferList: (player: PlayerSummary) => void;
-  onToggleRejectAllOffers: (player: PlayerSummary) => void;
   emptyMessage: string;
 }) {
-  const columns = columnView === "readiness" ? 10 : 8;
+  const columns = columnView === "readiness" ? 9 : 7;
   return (
     <>
       <tr>
@@ -2326,55 +2277,6 @@ function GroupRows({
                   </td>
                 </>
               )}
-              <td className="px-1">
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    disabled={transferBusy !== null}
-                    aria-pressed={player.transferListed}
-                    title={player.transferListed ? "Remove from transfer list" : "Add to transfer list"}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onToggleTransferList(player);
-                    }}
-                    className={cn(
-                      "h-6 rounded border px-1.5 text-[11px] font-medium disabled:opacity-45",
-                      player.transferListed
-                        ? "border-orange-400/50 bg-orange-400/15 text-orange-300"
-                        : "border-line bg-ink-900 text-muted hover:text-paper",
-                    )}
-                  >
-                    {transferBusy === `list-${player.id}` ? "…" : player.transferListed ? "Listed" : "List"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={transferBusy !== null}
-                    aria-pressed={player.rejectAllOffers}
-                    aria-label="Reject All Offers"
-                    title={
-                      player.rejectAllOffers
-                        ? "Not for Sale — allow incoming offers again"
-                        : "Reject All Offers — auto-reject incoming bids"
-                    }
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onToggleRejectAllOffers(player);
-                    }}
-                    className={cn(
-                      "h-6 rounded border px-1.5 text-[11px] font-medium disabled:opacity-45",
-                      player.rejectAllOffers
-                        ? "border-emerald-400/50 bg-emerald-400/15 text-emerald-300"
-                        : "border-line bg-ink-900 text-muted hover:text-paper",
-                    )}
-                  >
-                    {transferBusy === `reject-${player.id}`
-                      ? "…"
-                      : player.rejectAllOffers
-                        ? "Not for Sale"
-                        : "Reject All"}
-                  </button>
-                </div>
-              </td>
             </tr>
           );
         })
