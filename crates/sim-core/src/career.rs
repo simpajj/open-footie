@@ -43,8 +43,8 @@ use crate::market::{
     DEADLINE_CLOSED_BEAT, LOAN_WAGE_SHARE_OPTIONS, MAX_INCOMING_LOANS_PER_CLUB, SELL_ON_OPTIONS,
 };
 use crate::match_engine::{
-    simulate_match, InjurySeverity, MatchConfig, MatchError, MatchEvent, MatchReport, MatchTeam,
-    Tactics, TeamSide,
+    simulate_match_with_auto_subs, InjurySeverity, MatchConfig, MatchError, MatchEvent,
+    MatchReport, MatchTeam, Tactics, TeamSide,
 };
 use crate::operations::{
     assistant_morale_bonus, assistant_recovery_bonus, best_scout_for_club,
@@ -5059,11 +5059,16 @@ impl Game {
         let away_team =
             self.build_team_against(fixture.away_club_id, Some(fixture.home_club_id))?;
         let seed = match_seed(self.seed, fixture.id, fixture.season_start_year);
-        let report = simulate_match(
+        let assistant_ratings = [
+            self.staff_rating(fixture.home_club_id, StaffRole::AssistantManager),
+            self.staff_rating(fixture.away_club_id, StaffRole::AssistantManager),
+        ];
+        let report = simulate_match_with_auto_subs(
             MatchConfig::new(seed, home_team.clone(), away_team.clone())
                 .with_knockout(fixture.is_cup())
                 .with_high_stakes(self.high_stakes_fixture(&fixture))
                 .with_directive(self.current_directive_kind()),
+            assistant_ratings,
         )?;
 
         Ok(PlayedFixture {
@@ -14427,7 +14432,7 @@ mod tests {
         let _pending = advance_to_pending_match(&mut live);
         let fixture_id = live.pending_user_fixture().expect("pending fixture").id;
         let setup = live.live_match_setup(fixture_id).expect("live match setup");
-        let report = simulate_match(setup.config.clone()).expect("live match simulates");
+        let report = crate::simulate_match(setup.config.clone()).expect("live match simulates");
         let day = live
             .commit_live_match(
                 fixture_id,
@@ -14465,6 +14470,40 @@ mod tests {
         );
         assert!(live.pending_user_fixture().is_none());
         live.validate().expect("live-committed game is valid");
+    }
+
+    #[test]
+    fn instant_result_substitutes_fatigued_user_starters_under_high_pressing() {
+        let mut game = game();
+        let tactics = Tactics::new(
+            crate::Formation::ThreeFiveTwo,
+            crate::Mentality::Attacking,
+            crate::PassingStyle::Short,
+            crate::Pressing::High,
+        )
+        .marking(crate::Marking::Mixed);
+        game.set_user_tactics(tactics, None)
+            .expect("high-press tactics accepted");
+        let report = advance_until_user_match(&mut game);
+        let summary = report.user_match.expect("user match summary");
+        let user_side = if summary.home_club_id == game.user_club_id {
+            TeamSide::Home
+        } else {
+            TeamSide::Away
+        };
+        let detail = game
+            .match_details
+            .get(&summary.fixture_id)
+            .expect("match detail persisted");
+        let user_subs = detail
+            .events
+            .iter()
+            .filter(|event| event.kind == "substitution" && event.side == Some(user_side))
+            .count();
+        assert!(
+            user_subs >= 1,
+            "instant result should rotate tired high-press starters, made {user_subs} subs"
+        );
     }
 
     #[test]

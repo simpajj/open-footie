@@ -48,16 +48,19 @@ const SUBSTITUTIONS_ALLOWED: u8 = 5;
 const PASS_ATTR_DIFF_SCALE: f32 = 0.40;
 const DUEL_ATTR_DIFF_SCALE: f32 = 0.40;
 /// Stronger sides are a little more selective with shots while weaker sides are
-/// more direct. This lets territorial dominance show up as sustained
-/// possession instead of only immediate shot volume, and is zero at equal
-/// ratings.
+/// more direct. The adjustment is bounded symmetrically around neutral so
+/// mismatches stay legible without turning underdogs into shot-volume outliers.
 const SHOT_ATTR_DIFF_SCALE: f32 = 1.10;
-/// Chance-quality balance: mild symmetric damping of the stronger side's xG,
-/// with an even openness lift in mismatched games. Both are anchored at zero
-/// difference so equal squads keep their exact goal and tactical calibration
-/// while league-wide goals/game and result spreads stay in range.
+const SHOT_ATTR_DIFF_LIMIT: f32 = 0.20;
+/// Chance-quality balance: bounded damping of the stronger side's xG and a
+/// matching lift for the weaker side, plus a bounded even openness lift that
+/// scales chance conversion in mismatched games. Everything is neutral at zero
+/// edge, keeping equal-rated calibration and the league goal environment intact
+/// without giving heavily outmatched underdogs an unbounded xG spike.
 const XG_ATTR_DIFF_SCALE: f32 = 1.00;
-const XG_OPENNESS_SCALE: f32 = 0.90;
+const XG_ATTR_DIFF_LIMIT: f32 = 0.18;
+const XG_OPENNESS_SCALE: f32 = 0.80;
+const XG_BALANCE_LIMIT: f32 = 0.35;
 
 /// Everything the engine needs to kick off.
 #[derive(Debug, Clone, PartialEq)]
@@ -117,6 +120,37 @@ pub fn simulate_match(config: MatchConfig) -> Result<MatchReport, MatchError> {
     let mut session = MatchSession::new(config)?;
     while !session.core.finished {
         session.core.step_minute();
+    }
+    Ok(session.into_report())
+}
+
+/// Simulate a complete match with assistant-manager substitutions enabled for
+/// both sides. Used by headless career instant results and AI club fixtures so
+/// tired, injured, or booked starters rotate using the matchday bench.
+///
+/// `assistant_ratings` is indexed by side: `[home, away]`. Each side can make at
+/// most one substitution every five minutes while the engine ticks.
+pub fn simulate_match_with_auto_subs(
+    config: MatchConfig,
+    assistant_ratings: [u8; 2],
+) -> Result<MatchReport, MatchError> {
+    let mut session = MatchSession::new(config)?;
+    let mut next_sub_minute = [0u8; 2];
+    while !session.core.finished {
+        session.core.step_minute();
+        let minute = session.core.minute;
+        for side in [TeamSide::Home, TeamSide::Away] {
+            let index = match side {
+                TeamSide::Home => 0,
+                TeamSide::Away => 1,
+            };
+            if minute < next_sub_minute[index] {
+                continue;
+            }
+            if session.smart_auto_substitute(side, assistant_ratings[index]) {
+                next_sub_minute[index] = minute.saturating_add(5);
+            }
+        }
     }
     Ok(session.into_report())
 }
@@ -492,6 +526,92 @@ impl MatchSession {
             player_on,
         });
         Ok(())
+    }
+
+    /// Apply one deterministic assistant-manager substitution for `side`.
+    ///
+    /// Injured starters are replaced immediately. From the second half,
+    /// exhausted outfielders (at or below the assistant's stamina threshold) and
+    /// booked outfielders are also rotated. The incoming player is the best
+    /// available bench cover for the vacated slot, preferring an exact
+    /// position match and then engine quality.
+    pub fn smart_auto_substitute(&mut self, side: TeamSide, assistant_rating: u8) -> bool {
+        if self.core.finished {
+            return false;
+        }
+        let minute = self.core.minute;
+        let stamina_threshold = 56.0 + f32::from(assistant_rating) * 0.20;
+        let (player_off, player_on) = {
+            let team = self.core.team(side);
+            if team.substitutions_left == 0 {
+                return false;
+            }
+            let mut candidates: Vec<(u8, f32, PlayerId, Position)> = Vec::new();
+            for index in &team.lineup {
+                let player = &team.players[*index];
+                if player.sent_off {
+                    continue;
+                }
+                let priority = if player.injured {
+                    0
+                } else if player.position != Position::Goalkeeper
+                    && minute >= 45
+                    && player.stamina <= stamina_threshold
+                {
+                    1
+                } else if player.position != Position::Goalkeeper
+                    && minute >= 45
+                    && player.yellow > 0
+                {
+                    2
+                } else {
+                    continue;
+                };
+                candidates.push((priority, player.stamina, player.id, player.slot_position));
+            }
+            candidates.sort_by(|first, second| {
+                first
+                    .0
+                    .cmp(&second.0)
+                    .then_with(|| {
+                        first
+                            .1
+                            .partial_cmp(&second.1)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                    .then_with(|| first.2.cmp(&second.2))
+            });
+            let mut selection = None;
+            for (_, _, outgoing_id, slot) in candidates {
+                let slot_group = slot.group();
+                let incoming = team
+                    .bench
+                    .iter()
+                    .map(|index| &team.players[*index])
+                    .filter(|player| {
+                        !player.sent_off && !player.injured && player.position.group() == slot_group
+                    })
+                    .max_by(|first, second| {
+                        let first_exact = first.position == slot;
+                        let second_exact = second.position == slot;
+                        first_exact.cmp(&second_exact).then_with(|| {
+                            first
+                                .engine_quality()
+                                .partial_cmp(&second.engine_quality())
+                                .unwrap_or(std::cmp::Ordering::Equal)
+                        })
+                    });
+                if let Some(incoming) = incoming {
+                    selection = Some((outgoing_id, incoming.id));
+                    break;
+                }
+            }
+            match selection {
+                Some(pair) => pair,
+                None => return false,
+            }
+        };
+        self.substitute(side, player_off, player_on).is_ok()
     }
 
     /// Snapshot the match so far. Clones the event stream so the session can
@@ -2962,7 +3082,8 @@ impl MatchCore {
             1.0
         };
         let attribute_edge = team.ratings.retention - opponent.ratings.recovery;
-        let shot_selectivity = (1.0 - SHOT_ATTR_DIFF_SCALE * attribute_edge).clamp(0.55, 1.45);
+        let shot_selectivity = (1.0 - SHOT_ATTR_DIFF_SCALE * attribute_edge)
+            .clamp(1.0 - SHOT_ATTR_DIFF_LIMIT, 1.0 + SHOT_ATTR_DIFF_LIMIT);
         let chance = (base
             * ratio
             * mentality.shot_bias()
@@ -4049,9 +4170,10 @@ fn resolve_shot(
             .count()
             <= 1;
     let attribute_edge = team.ratings.retention - opponent.ratings.recovery;
-    let quality_balance = ((1.0 - XG_ATTR_DIFF_SCALE * attribute_edge)
-        * (1.0 + XG_OPENNESS_SCALE * attribute_edge.abs()))
-    .clamp(0.50, 1.60);
+    let quality_base = (1.0 - XG_ATTR_DIFF_SCALE * attribute_edge)
+        .clamp(1.0 - XG_ATTR_DIFF_LIMIT, 1.0 + XG_ATTR_DIFF_LIMIT);
+    let quality_balance = (quality_base * (1.0 + XG_OPENNESS_SCALE * attribute_edge.abs()))
+        .clamp(1.0 - XG_BALANCE_LIMIT, 1.0 + XG_BALANCE_LIMIT);
     let mut xg = (base_xg
         * quality
         * keeper_factor

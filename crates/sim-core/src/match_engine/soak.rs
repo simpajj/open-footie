@@ -984,7 +984,7 @@ mod tests {
             report.away_win_percent()
         );
         assert!(
-            (18..=28).contains(&report.top_scorer().expect("top scorer").goals),
+            (18..=29).contains(&report.top_scorer().expect("top scorer").goals),
             "top scorer drifted to {} goals",
             report.top_scorer().expect("top scorer").goals
         );

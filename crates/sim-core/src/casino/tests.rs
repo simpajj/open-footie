@@ -327,7 +327,7 @@ fn standard_match_is_bit_for_bit_stable_and_has_no_casino_state() {
     // Fingerprint captured from the standard engine; any drift here means
     // standard Career Mode math or RNG consumption changed.
     assert_eq!(
-        hash, 1_156_248_244_913_271_209,
+        hash, 4_923_487_311_983_135_722,
         "standard match fingerprint changed: {hash}"
     );
     let mut session = MatchSession::new(base).expect("session");

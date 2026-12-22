@@ -30,7 +30,9 @@ pub use event::{
 };
 pub use pressure::{PressureState, PressureTrigger};
 pub use problems::{PitchProblem, PitchProblemKind, PitchProblemSeverity};
-pub use sim::{simulate_match, MatchConfig, MatchPlayerState, MatchSession};
+pub use sim::{
+    simulate_match, simulate_match_with_auto_subs, MatchConfig, MatchPlayerState, MatchSession,
+};
 pub use soak::{
     season_soak, PositionalGoalShare, ScorerTally, SeasonSoakReport, ShotRoleShare,
     TacticalMatrixReport,

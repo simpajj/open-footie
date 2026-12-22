@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use db::{LiveMatchRecord, LoadedGame};
 use sim_core::{
-    Game, LiveMatchSetup, MatchPlayerState, MatchResult, MatchSession, MatchTeam, Mentality,
-    NewGameConfig, PassingStyle, Position, Pressing, ScoutingAssignment, StaffRole, TeamSide,
+    Game, LiveMatchSetup, MatchResult, MatchSession, MatchTeam, Mentality, NewGameConfig,
+    PassingStyle, Pressing, ScoutingAssignment, StaffRole, TeamSide,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -493,46 +493,10 @@ fn assistant_manager_tick(live: &mut LiveMatchState, assistant_rating: u8) {
         let _ = live.session.apply_tactics(side, next);
     }
 
-    if minute < 55 || live.session.substitutions_left(side) == 0 {
+    if live.session.substitutions_left(side) == 0 {
         return;
     }
-    let states = live.session.player_states(side);
-    let stamina_threshold = 64.0 + f32::from(assistant_rating) * 0.3;
-    let mut tired: Vec<&MatchPlayerState> = states
-        .iter()
-        .filter(|player| {
-            player.on_pitch
-                && !player.sent_off
-                && player.position != Position::Goalkeeper
-                && (player.injured || player.stamina <= stamina_threshold)
-        })
-        .collect();
-    tired.sort_by(|first, second| {
-        second.injured.cmp(&first.injured).then_with(|| {
-            first
-                .stamina
-                .partial_cmp(&second.stamina)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        })
-    });
-    let Some(outgoing) = tired.first() else {
-        return;
-    };
-    let slot = outgoing.slot_position;
-    let incoming = states
-        .iter()
-        .filter(|player| {
-            player.on_bench
-                && !player.injured
-                && !player.sent_off
-                && player.position.group() == slot.group()
-        })
-        .max_by_key(|player| if player.position == slot { 2 } else { 1 });
-    if let Some(incoming) = incoming {
-        let _ = live
-            .session
-            .substitute(side, outgoing.player_id, incoming.player_id);
-    }
+    let _ = live.session.smart_auto_substitute(side, assistant_rating);
 }
 
 /// Simulate the remainder in one call and commit the final numbers. The
@@ -575,9 +539,9 @@ pub fn instant_result_live_match(
         // default tactics at full time.
         live.persist_tactics = false;
         let max_minute = live.session.max_minute();
-        let mut checkpoints = vec![45u8, 60, 70, 80, 85];
+        let mut checkpoints = vec![15u8, 30, 45, 50, 55, 60, 65, 70, 75, 80, 85];
         if max_minute > 90 {
-            checkpoints.extend([90, 105]);
+            checkpoints.extend([90, 95, 100, 105, 110, 115]);
         }
         checkpoints.push(max_minute);
 
@@ -1896,6 +1860,69 @@ pub fn import_world_pack(request: ImportWorldPackRequest) -> Result<WorldPackImp
 mod tests {
     use super::*;
     use db::Database;
+
+    #[test]
+    fn instant_result_assistant_substitutes_fatigued_high_press_starters() {
+        let mut game = Game::new(NewGameConfig::default()).expect("new game");
+        for _ in 0..20 {
+            game.advance_to_matchday().expect("continue");
+            if game.pending_user_fixture().is_some() {
+                break;
+            }
+        }
+        let fixture_id = game
+            .pending_user_fixture()
+            .expect("pending user fixture")
+            .id;
+        let mut setup = game.live_match_setup(fixture_id).expect("setup");
+        let side = setup.user_side;
+        let tactics = sim_core::Tactics::new(
+            sim_core::Formation::ThreeFiveTwo,
+            sim_core::Mentality::Attacking,
+            sim_core::PassingStyle::Short,
+            sim_core::Pressing::High,
+        )
+        .marking(sim_core::Marking::Mixed);
+        match side {
+            TeamSide::Home => setup.config.home.tactics = tactics,
+            TeamSide::Away => setup.config.away.tactics = tactics,
+        }
+        let assistant_rating =
+            game.staff_rating(game.user_club_id, sim_core::StaffRole::AssistantManager);
+        let session = MatchSession::new(setup.config.clone()).expect("session");
+        let mut live = LiveMatchState {
+            setup,
+            session,
+            paused: false,
+            committed: false,
+            persist_tactics: false,
+        };
+        let checkpoints = [15u8, 30, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90];
+        assistant_manager_tick(&mut live, assistant_rating);
+        for target in checkpoints {
+            if live.session.minute() >= target {
+                continue;
+            }
+            live.session.advance_to(target).expect("advance");
+            assistant_manager_tick(&mut live, assistant_rating);
+        }
+        let report = live.session.report();
+        let user_subs = report
+            .events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    sim_core::match_engine::MatchEvent::Substitution { ctx, .. }
+                        if ctx.side == Some(side)
+                )
+            })
+            .count();
+        assert!(
+            user_subs >= 2,
+            "instant result assistant should rotate fatigued high-press starters, made {user_subs} subs"
+        );
+    }
 
     #[test]
     fn new_game_request_has_a_playable_default() {
