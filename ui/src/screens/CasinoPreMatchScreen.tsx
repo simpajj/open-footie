@@ -1,23 +1,27 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { sfx } from "../audio/sfx";
 import { commands } from "../bindings";
-import {
-  CasinoChipAmount,
-  CasinoHearts,
-  CasinoPlayerRow,
-  PlayerBadges,
-  WoundBadge,
-} from "../components/CasinoBits";
+import { CasinoChipAmount, CasinoHearts } from "../components/CasinoBits";
 import {
   CasinoTacticalPitch,
   getFormationSlots,
   type TacticalPitchPlayer,
 } from "../components/CasinoTacticalPitch";
 import { ErrorBlock, LoadingBlock } from "../components/ui";
-import type { CasinoRunView } from "../lib/models";
+import type { CasinoPlayer, CasinoRunView } from "../lib/models";
 import { cn } from "../lib/format";
+import { chaosError, chaosGlyph, grimCopy } from "../casino/chaosTheme";
+import {
+  bondBonus,
+  normalizeClassId,
+  portraitSubjectFromPlayer,
+} from "../casino/chaosData";
+import { ChaosPlayerCard } from "../casino/ChaosPlayerCard";
+import { ChaosPortrait } from "../casino/ChaosPortrait";
+import { ChaosTrinketFrame, ChaosTrinketIcon } from "../casino/ChaosIcons";
 
-const FORMATIONS = ["4-4-2", "4-4-3", "4-3-3", "3-5-2", "4-2-3-1"].filter((f) => f !== "4-4-3");
+const FORMATIONS = ["4-4-2", "4-3-3", "3-5-2", "4-2-3-1"];
 const MENTALITIES = [
   { value: "defensive", label: "Defensive" },
   { value: "balanced", label: "Balanced" },
@@ -67,7 +71,7 @@ export function CasinoPreMatchScreen({
       setEquipTarget(next.squad.find((player) => !player.trinket)?.id ?? next.squad[0]?.id ?? null);
       setError(null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(chaosError(cause));
     } finally {
       setLoading(false);
     }
@@ -104,7 +108,7 @@ export function CasinoPreMatchScreen({
       setView(next);
       setSelectedSlot(null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(chaosError(cause));
     } finally {
       setBusy(null);
     }
@@ -117,7 +121,7 @@ export function CasinoPreMatchScreen({
     try {
       setView(await commands.casinoSelectBounty(index));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(chaosError(cause));
     } finally {
       setBusy(null);
     }
@@ -127,6 +131,8 @@ export function CasinoPreMatchScreen({
     if (!view || busy) return;
     if (selectedSlot === null) {
       setSelectedSlot(slotIndex);
+      const starterId = view.starters[slotIndex];
+      if (starterId !== undefined) setEquipTarget(starterId);
       return;
     }
     if (selectedSlot === slotIndex) {
@@ -154,10 +160,11 @@ export function CasinoPreMatchScreen({
     setBusy("kickoff");
     setError(null);
     try {
+      sfx.unlock();
       await commands.casinoStartLiveMatch();
       onGoLive();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(chaosError(cause));
       setBusy(null);
     }
   };
@@ -169,25 +176,49 @@ export function CasinoPreMatchScreen({
     try {
       onFinished(await commands.casinoFinishMatch());
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(chaosError(cause));
       setBusy(null);
     }
   };
 
-  const equipTrinket = async (trinketId: string) => {
-    if (!view || equipTarget === null || busy) return;
+  const equipTrinket = async (playerId: number, trinketId: string) => {
+    if (!view || busy) return;
     setBusy("trinket");
     setError(null);
     try {
-      setView(await commands.casinoEquipTrinket(equipTarget, trinketId));
-      const next = await commands.casinoPrepareMatch();
+      sfx.casinoRecruit();
+      const next = await commands.casinoEquipTrinket(playerId, trinketId);
       setView(next);
-      setEquipTarget(next.squad.find((player) => !player.trinket)?.id ?? equipTarget);
+      setEquipTarget(playerId);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(chaosError(cause));
     } finally {
       setBusy(null);
     }
+  };
+
+  const unequipTrinket = async (playerId: number) => {
+    if (!view || busy) return;
+    setBusy("trinket");
+    setError(null);
+    try {
+      sfx.casinoFreeze();
+      setView(await commands.casinoUnequipTrinket(playerId));
+    } catch (cause) {
+      setError(chaosError(cause));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const quickTrinket = (player: CasinoPlayer) => {
+    if (!view || busy) return;
+    if (player.trinket) {
+      void unequipTrinket(player.id);
+      return;
+    }
+    const first = view.trinketStash[0];
+    if (first) void equipTrinket(player.id, first.id);
   };
 
   const starters = useMemo(() => view?.squad.filter((player) => player.isStarter) ?? [], [view]);
@@ -212,15 +243,36 @@ export function CasinoPreMatchScreen({
         maxStamina: player.maxStamina ?? 100,
         naturalPosition: player.position,
         slotPosition: slot.code,
+        age: player.age,
+        nation: player.nation,
+        classId: normalizeClassId(player.class?.id, player.class?.name),
         classIcon: player.class?.icon ?? null,
         classLabel: player.class?.name ?? null,
+        isDreg: player.isDreg,
         wound: player.wound,
         stress: player.stress,
+        scars: player.scars,
+        resolveState: player.resolveState,
+        trinketId: player.trinket?.id ?? null,
         trinketIcon: player.trinket?.icon ?? null,
+        trinketName: player.trinket?.name ?? null,
+        trinketRarity: player.trinket?.rarity ?? null,
+        quirks: player.quirks,
+        attributes: player.attributes,
       });
     }
     return result;
   }, [formationSlots, view]);
+
+  const focusedPlayer = useMemo(() => {
+    if (!view) return null;
+    if (selectedSlot !== null) {
+      const starterId = view.starters[selectedSlot];
+      const starter = view.squad.find((player) => player.id === starterId);
+      if (starter) return starter;
+    }
+    return view.squad.find((player) => player.id === equipTarget) ?? starters[0] ?? view.squad[0] ?? null;
+  }, [equipTarget, selectedSlot, starters, view]);
 
   if (loading && !view) {
     return (
@@ -233,7 +285,11 @@ export function CasinoPreMatchScreen({
     return (
       <div className="mx-auto w-full max-w-[1520px] px-3 py-4 lg:px-6">
         <ErrorBlock message={error ?? "Pre-match view could not load."} />
-        <button type="button" onClick={onBackToHub} className="arcade-btn arcade-btn-dark mt-3 h-9 px-3 text-[12px]">
+        <button
+          type="button"
+          onClick={onBackToHub}
+          className="arcade-btn arcade-btn-dark mt-3 h-9 px-3 text-[12px]"
+        >
           ← Back to Hub
         </button>
       </div>
@@ -249,12 +305,16 @@ export function CasinoPreMatchScreen({
   return (
     <div className="mx-auto flex h-full min-h-0 w-full max-w-[1520px] flex-col gap-3 overflow-y-auto px-3 py-3 text-paper sm:px-4 lg:px-6">
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" onClick={onBackToHub} className="arcade-btn arcade-btn-dark h-9 px-3 text-[12px]">
+        <button
+          type="button"
+          onClick={onBackToHub}
+          className="arcade-btn arcade-btn-dark h-9 px-3 text-[12px]"
+        >
           ← Hub
         </button>
         <div className="arcade-chip h-9 gap-2 px-3">
-          <span className="arcade-display text-[#DBA74E]">
-            {view.run.archetypeIcon} {view.run.archetypeName}
+          <span className="arcade-display chaos-serif text-[13px] text-[#DBA74E]">
+            {chaosGlyph(view.run.archetypeIcon)} {grimCopy(view.run.archetypeName)}
           </span>
           <span className="h-4 w-px bg-line" />
           <CasinoHearts hearts={view.run.hearts} />
@@ -286,62 +346,78 @@ export function CasinoPreMatchScreen({
       <section className="grid gap-3 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
         <div className="arcade-panel p-4">
           <div className="arcade-panel-strip">
-            <span>{view.run.matchLabel}</span>
+            <span>{shortMatchLabel(view.run.matchLabel)}</span>
             <span className="text-[11px]">MATCHDAY BRIEFING</span>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-3">
-            <span className="arcade-display text-[24px] font-black text-[#DBA74E]">
-              {view.run.archetypeName}
+            <span className="arcade-display chaos-serif text-[24px] font-black text-[#DBA74E]">
+              {grimCopy(view.run.archetypeName)}
             </span>
-            <span className="arcade-display text-[18px] font-black text-[#C92A35]">VS</span>
-            <span className="arcade-display text-[24px] font-black text-[#7C8D99]">
-              {opponent?.name ?? "Unknown"}
+            <span className="arcade-display chaos-serif text-[18px] font-black text-[#C92A35]">VS</span>
+            <span className="arcade-display chaos-serif text-[24px] font-black text-[#7C8D99]">
+              {grimCopy(opponent?.name) || "Unknown"}
             </span>
           </div>
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-[#A0988A]">
-            <span>XI OVR <b className="text-paper">{avgOverall}</b></span>
-            <span>Opponent rating <b className="text-[#C92A35]">{(opponent?.rating ?? 0).toFixed(1)}</b></span>
+            <span>
+              XI OVR <b className="text-paper">{avgOverall}</b>
+            </span>
+            <span>
+              Opponent rating{" "}
+              <b className="text-[#C92A35]">{(opponent?.rating ?? 0).toFixed(1)}</b>
+            </span>
             <span>Bench {bench.length}</span>
             <span>Torches {view.run.hearts}</span>
           </div>
           {opponent?.bossGimmick ? (
             <p className="mt-2 text-[13px] font-semibold text-[#DBA74E]">
-              ☠ {opponent.bossTitle}: {opponent.bossGimmick}
+              ☠ {grimCopy(opponent.bossTitle)} · {grimCopy(opponent.bossGimmick)}
             </p>
           ) : null}
           <p className="mt-2 text-[12px] text-[#A0988A]">
-            <b className="text-[#7FC8B8]">{view.run.archetypePassiveName}</b> ·{" "}
-            {view.run.archetypePassiveDescription}
+            <b className="text-[#4C8074]">{grimCopy(view.run.archetypePassiveName)}</b> ·{" "}
+            {grimCopy(view.run.archetypePassiveDescription)}
           </p>
         </div>
 
         <div className="arcade-panel p-4">
           <div className="arcade-panel-strip arcade-panel-strip-cyan">
             <span>BLOOD BONDS ({view.bloodBonds.length})</span>
-            <span className="text-[11px]">ADJACENT STARTER SYNERGIES</span>
+            <span className="text-[11px]">ADJACENT STARTER SYNCHRONY</span>
           </div>
           {view.bloodBonds.length === 0 ? (
             <p className="mt-2 text-[12px] text-faint">
-              No active bonds. Place linked classes adjacent or start 3+ countrymen together.
+              No active bonds. Place linked Classes adjacent or start 3+ countrymen together.
             </p>
           ) : (
             <div className="mt-2 flex flex-col gap-1.5">
-              {view.bloodBonds.map((bond) => (
-                <div key={bond.kind} className="rounded border border-[#4C8074]/50 bg-[#0E1A18] px-2 py-1.5">
-                  <p className="text-[12px] font-bold text-[#7FC8B8]">🔗 {bond.name}</p>
-                  <p className="text-[11px] text-[#A0988A]">{bond.description}</p>
-                  <p className="text-[10px] text-muted">{bond.playerNames.join(" · ")}</p>
-                </div>
-              ))}
+              {view.bloodBonds.map((bond) => {
+                const bonus = bondBonus(bond.kind);
+                return (
+                  <div
+                    key={bond.kind}
+                    className="rounded border border-[#4C8074]/55 bg-[#0E1A18] px-2.5 py-1.5"
+                  >
+                    <p className="text-[12px] font-bold text-[#C6D9D2]">
+                      {bond.name}{" "}
+                      <span className="ml-1 font-sans text-[11px] font-semibold text-[#DBA74E]">
+                        · {bonus.short}
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-[#A0988A]">{grimCopy(bond.description)}</p>
+                    <p className="text-[10px] text-muted">{bond.playerNames.join(" · ")}</p>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
       </section>
 
       <section className="arcade-panel p-3">
-        <div className="arcade-panel-strip arcade-panel-strip-cyan">
+        <div className="arcade-panel-strip arcade-panel-strip-gold">
           <span>OPTIONAL BOUNTY CONTRACT</span>
-          <span className="text-[11px]">PICK 0 OR 1 BEFORE KICK-OFF</span>
+          <span className="text-[11px]">SEAL 0 OR 1 BEFORE KICK-OFF</span>
         </div>
         <div className="mt-2 grid gap-2 md:grid-cols-2">
           {view.bountyOffers.map((bounty, index) => {
@@ -352,20 +428,20 @@ export function CasinoPreMatchScreen({
                 type="button"
                 onClick={() => void selectBounty(selected ? null : index)}
                 className={cn(
-                  "rounded border px-3 py-2 text-left",
+                  "rounded border px-3 py-2 text-left transition-colors",
                   selected
-                    ? "border-[#B8873D] bg-[#241B0C]"
+                    ? "chaos-bounty-sealed border-[#B8873D] bg-[#241B0C]"
                     : "border-[#2D2930] bg-[#111014] hover:border-[#4D4550]",
                 )}
               >
-                <p className="text-[13px] font-bold text-[#DBA74E]">
-                  {selected ? "✓ " : ""}
-                  {bounty.name}
+                <p className="chaos-serif text-[13px] font-bold text-[#DBA74E]">
+                  {selected ? "† " : ""}
+                  {grimCopy(bounty.name)}
                 </p>
-                <p className="text-[12px] text-[#A0988A]">{bounty.description}</p>
-                <p className="mt-1 text-[11px] text-[#7FC8B8]">
+                <p className="text-[12px] text-[#A0988A]">{grimCopy(bounty.description)}</p>
+                <p className="mt-1 text-[12px] text-[#4C8074]">
                   Reward: +{bounty.rewardCrowns} Crowns
-                  {bounty.rewardTrinket ? ` + 1 ${bounty.rewardTrinket} Trinket` : ""}
+                  {bounty.rewardTrinket ? ` + 1 ${bounty.rewardTrinket} Relic` : ""}
                 </p>
               </button>
             );
@@ -373,30 +449,33 @@ export function CasinoPreMatchScreen({
         </div>
       </section>
 
-      <section className="grid gap-3 xl:grid-cols-[minmax(0,1.35fr)_minmax(280px,0.9fr)_minmax(300px,1fr)]">
+      <section className="grid gap-3 xl:grid-cols-[minmax(0,1.35fr)_minmax(300px,0.9fr)_minmax(330px,1fr)]">
         <div className="arcade-panel p-3">
           <div className="arcade-panel-strip arcade-panel-strip-cyan">
             <span>FORMATION · INTERACTIVE XI</span>
             <span className="text-[11px]">
               {selectedSlot !== null
-                ? `SLOT ${formationSlots[selectedSlot]?.code ?? ""} SELECTED`
-                : "CLICK A SLOT TO SWAP"}
+                ? `SLOT ${formationSlots[selectedSlot]?.code ?? ""} SELECTED — CHOOSE A SWAP OR CLICK AGAIN`
+                : "CLICK A PORTRAIT NODE TO SWAP"}
             </span>
           </div>
           <CasinoTacticalPitch
             formation={view.tactics.formation}
             players={pitchPlayers}
+            bonds={view.bloodBonds}
             selectedSlotIndex={selectedSlot}
             onSelectSlot={selectPitchSlot}
           />
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {starters.map((player) => (
-              <span key={player.id} title={player.name}>
-                {player.class?.icon ?? "·"} {player.name.split(" ").pop()}{" "}
-                {player.wound !== "healthy" ? <WoundBadge wound={player.wound} /> : null}
-              </span>
-            ))}
-          </div>
+          <p className="mt-2 text-[12px] leading-snug text-[#A0988A]">
+            Portrait nodes carry scars, Condition, Stress, Relics and a pulsing crimson ring at
+            Death's Door. Glowing lines are active Blood Bonds between linked slots.
+          </p>
+          {starters.some((player) => player.wound === "wounded") ? (
+            <p className="mt-2 border border-[#C92A35] bg-[#2A0B0E] px-2 py-1.5 text-[12px] font-bold text-[#F4D8D0]">
+              ☠ DEATH'S DOOR IN THE XI — a Wounded starter can be claimed by the pitch. Swap or risk
+              the grave before Kick Off.
+            </p>
+          ) : null}
         </div>
 
         <div className="arcade-panel flex min-h-0 flex-col p-3">
@@ -404,25 +483,63 @@ export function CasinoPreMatchScreen({
             <span>BENCH · {bench.length}</span>
             <span className="text-[11px]">CLICK TO SWAP IN</span>
           </div>
-          <div className="mt-2 flex max-h-[520px] flex-col gap-1.5 overflow-y-auto pr-1">
+          <div className="mt-2 flex max-h-[580px] flex-col gap-1.5 overflow-y-auto pr-1">
             {bench.map((player) => (
-              <CasinoPlayerRow
+              <ChaosPlayerCard
                 key={player.id}
+                variant="compact"
                 player={player}
-                right={
+                selected={equipTarget === player.id && selectedSlot === null}
+                onClick={() => {
+                  if (selectedSlot !== null) {
+                    void swapBenchPlayer(player.id);
+                  } else {
+                    setEquipTarget(player.id);
+                  }
+                }}
+                onTrinketClick={() => quickTrinket(player)}
+                trinketDisabled={busy !== null}
+                trinketActionLabel={player.trinket ? "Click to unequip" : "Click to equip first stash relic"}
+                headerRight={
                   selectedSlot !== null ? (
-                    <span className="rounded bg-[#B8873D] px-1.5 py-0.5 text-[10px] font-black text-[#100D08]">
+                    <span className="rounded border border-[#0A0806] bg-[#B8873D] px-1.5 py-0.5 text-[10px] font-black text-[#100D08]">
                       SWAP IN
                     </span>
                   ) : undefined
                 }
-                onClick={() => void swapBenchPlayer(player.id)}
               />
             ))}
           </div>
         </div>
 
         <div className="flex flex-col gap-3">
+          {focusedPlayer ? (
+            <div className="arcade-panel p-3">
+              <div className="arcade-panel-strip arcade-panel-strip-gold">
+                <span>CAPTAIN'S DOSSIER</span>
+                <span className="text-[11px]">
+                  {focusedPlayer.isStarter ? "STARTER" : "BENCH"} · TARGET FOR RELICS
+                </span>
+              </div>
+              <div className="mt-2">
+                <ChaosPlayerCard
+                  player={focusedPlayer}
+                  selected
+                  onClick={() => setEquipTarget(focusedPlayer.id)}
+                  onTrinketClick={() => quickTrinket(focusedPlayer)}
+                  trinketDisabled={busy !== null}
+                  trinketActionLabel={
+                    focusedPlayer.trinket
+                      ? "Click to unequip"
+                      : view.trinketStash[0]
+                        ? `Click to equip ${view.trinketStash[0].name}`
+                        : "Stash empty"
+                  }
+                />
+              </div>
+            </div>
+          ) : null}
+
           <div className="arcade-panel p-3">
             <div className="arcade-panel-strip">
               <span>TACTICAL LEVERS</span>
@@ -468,60 +585,89 @@ export function CasinoPreMatchScreen({
 
           <div className="arcade-panel p-3">
             <div className="arcade-panel-strip arcade-panel-strip-green">
-              <span>TRINKET STASH ({view.trinketStash.length})</span>
+              <span>RELIC STASH ({view.trinketStash.length})</span>
+              <span className="text-[11px]">1-CLICK BIND</span>
             </div>
             <div className="mt-2 flex flex-col gap-2">
-              <select
-                value={equipTarget ?? ""}
-                onChange={(event) => setEquipTarget(Number(event.target.value))}
-                className="rounded border border-[#2D2930] bg-[#111014] px-2 py-1 text-[12px] text-paper"
-              >
-                {view.squad.map((player) => (
-                  <option key={player.id} value={player.id}>
-                    {player.name} ({player.class?.name ?? "Dreg"})
-                  </option>
-                ))}
-              </select>
-              {view.trinketStash.length === 0 ? (
-                <p className="text-[12px] text-faint">Stash empty. Buy trinkets at the Tavern.</p>
-              ) : (
-                view.trinketStash.map((trinket, index) => (
-                  <button
-                    key={`${trinket.id}-${index}`}
-                    type="button"
-                    disabled={busy !== null || equipTarget === null}
-                    onClick={() => void equipTrinket(trinket.id)}
-                    className="rounded border border-[#2D2930] bg-[#111014] px-2 py-1.5 text-left text-[12px] hover:border-[#4C8074]"
+              <div className="flex items-center gap-2">
+                <span className="relative block h-[42px] w-[36px] shrink-0 overflow-hidden border border-[#0A0806] bg-black">
+                  {focusedPlayer ? (
+                    <ChaosPortrait
+                      subject={portraitSubjectFromPlayer(focusedPlayer)}
+                      className="h-full w-full"
+                    />
+                  ) : null}
+                </span>
+                <label className="min-w-0 flex-1 text-[11px] font-bold uppercase tracking-[0.08em] text-[#6E675F]">
+                  Bind relic to
+                  <select
+                    value={equipTarget ?? ""}
+                    onChange={(event) => setEquipTarget(Number(event.target.value))}
+                    className="mt-1 w-full rounded border border-[#2D2930] bg-[#111014] px-2 py-1 text-[12px] font-semibold normal-case tracking-normal text-paper"
                   >
-                    <b className="text-paper">{trinket.icon} {trinket.name}</b>
-                    <span className="ml-1 text-[10px] text-[#DBA74E]">{trinket.rarityLabel}</span>
-                    <p className="text-[11px] text-[#A0988A]">{trinket.description}</p>
-                  </button>
-                ))
-              )}
-            </div>
-          </div>
-
-          <div className="arcade-panel p-3 text-[12px] text-[#A0988A]">
-            <div className="arcade-panel-strip">
-              <span>PRE-MATCH SQUAD</span>
-            </div>
-            <div className="mt-2 flex max-h-[220px] flex-col gap-1 overflow-y-auto">
-              {starters.slice(0, 11).map((player) => (
-                <div key={player.id} className="flex flex-col gap-0.5 rounded border border-[#242128] px-2 py-1">
-                  <span className="flex items-center justify-between text-[12px] font-semibold text-paper">
-                    <span>{player.position} {player.name}</span>
-                    <span className="tabnum text-[#DBA74E]">{player.overall}</span>
-                  </span>
-                  <PlayerBadges player={player} />
+                    {view.squad.map((player) => (
+                      <option key={player.id} value={player.id}>
+                        {player.name} ({player.class?.name ?? "Dreg"})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              {view.trinketStash.length === 0 ? (
+                <p className="text-[12px] text-faint">
+                  Stash empty. Buy Relics at the Tavern or take them from Bosses.
+                </p>
+              ) : (
+                <div className="flex max-h-[240px] flex-col gap-1.5 overflow-y-auto pr-1">
+                  {view.trinketStash.map((trinket, index) => (
+                    <button
+                      key={`${trinket.id}-${index}`}
+                      type="button"
+                      disabled={busy !== null || equipTarget === null}
+                      onClick={() => equipTarget !== null && void equipTrinket(equipTarget, trinket.id)}
+                      className="flex items-start gap-2 rounded border border-[#2D2930] bg-[#111014] px-2 py-1.5 text-left transition-colors hover:border-[#B8873D]"
+                    >
+                      <ChaosTrinketFrame
+                        rarity={trinket.rarity}
+                        trinketId={trinket.id}
+                        name={trinket.name}
+                        size={34}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5">
+                          <b className="truncate text-[12px] text-paper">{trinket.name}</b>
+                          <span
+                            className={cn(
+                              "text-[10px] font-bold uppercase tracking-[0.06em]",
+                              trinket.rarity === "boss"
+                                ? "text-[#C9B5D8]"
+                                : trinket.rarity === "rare"
+                                  ? "text-[#DBA74E]"
+                                  : "text-[#9E9689]",
+                            )}
+                          >
+                            {trinket.rarityLabel}
+                          </span>
+                        </span>
+                        <span className="block text-[11px] leading-snug text-[#A0988A]">
+                          {grimCopy(trinket.description)}
+                        </span>
+                      </span>
+                      <ChaosTrinketIcon trinketId={trinket.id} size={15} className="mt-1 text-[#B8873D]" />
+                    </button>
+                  ))}
                 </div>
-              ))}
+              )}
             </div>
           </div>
         </div>
       </section>
     </div>
   );
+}
+
+function shortMatchLabel(label: string): string {
+  return grimCopy(label).replace(/\s*\/\s*15\b/, "");
 }
 
 function TacticSelect({

@@ -1055,21 +1055,24 @@ function ironRatchet(
 function casinoGoal(): void {
   playSound("casino-goal", 220, (ctx, out, t) => {
     playSample("crowd-goal", { gain: 0.95, cooldownMs: 250 });
-    warDrum(ctx, out, t, 1.05, 1);
-    bellToll(ctx, out, t + 0.015, { carrier: 98, gain: 0.13, duration: 1.45 });
+    // Heavy war-drum thud underneath the crowd roar.
+    warDrum(ctx, out, t, 1.12, 0.95);
+    // Low resonant brass and iron bell toll layered together.
+    darkHorn(ctx, out, t + 0.02, { root: 49, gain: 0.115, duration: 1.25 });
+    bellToll(ctx, out, t + 0.015, { carrier: 87.31, gain: 0.15, duration: 1.7 });
     tone(ctx, out, {
       freq: 65.41,
       type: "sawtooth",
       start: t + 0.03,
-      duration: 0.95,
-      gain: 0.05,
+      duration: 1.05,
+      gain: 0.055,
       attack: 0.04,
     });
     tone(ctx, out, {
       freq: 98,
       type: "triangle",
       start: t + 0.05,
-      duration: 0.85,
+      duration: 0.9,
       gain: 0.05,
       attack: 0.035,
     });
@@ -1532,6 +1535,350 @@ function casinoShootoutResult(outcome: string): void {
   });
 }
 
+function casinoVirtue(): void {
+  playSound("casino-virtue", 360, (ctx, out, t) => {
+    // Deep bell strike, then a minor phrase resolving into a warm major swell.
+    bellToll(ctx, out, t, { carrier: 110, gain: 0.15, duration: 2.1 });
+    warDrum(ctx, out, t, 0.72, 0.86);
+    const minor = [110, 130.81, 164.81];
+    const major = [110, 138.59, 164.81, 220];
+    minor.forEach((freq, index) => {
+      tone(ctx, out, {
+        freq,
+        type: index === 0 ? "sawtooth" : "triangle",
+        start: t + 0.03 + index * 0.02,
+        duration: 0.5,
+        gain: 0.055,
+        attack: 0.025,
+      });
+    });
+    major.forEach((freq, index) => {
+      tone(ctx, out, {
+        freq,
+        type: index === 0 ? "triangle" : "sawtooth",
+        start: t + 0.42 + index * 0.028,
+        duration: 1.45 - index * 0.08,
+        gain: 0.072 - index * 0.008,
+        attack: 0.12,
+      });
+      fmTone(ctx, out, {
+        carrier: freq * 2,
+        modulator: freq * 2 * 1.5,
+        index: 0.7,
+        start: t + 0.48 + index * 0.028,
+        duration: 1.15,
+        gain: 0.024,
+        attack: 0.08,
+      });
+    });
+    tone(ctx, out, {
+      freq: 440,
+      type: "triangle",
+      start: t + 0.58,
+      duration: 1.25,
+      gain: 0.03,
+      attack: 0.06,
+    });
+  });
+}
+
+function casinoAffliction(): void {
+  playSound("casino-affliction", 360, (ctx, out, t) => {
+    // Low dissonant bowed/metallic groan with a downward bend.
+    tone(ctx, out, {
+      freq: 69.3,
+      endFreq: 51.91,
+      type: "sawtooth",
+      start: t,
+      duration: 1.05,
+      gain: 0.075,
+      attack: 0.09,
+    });
+    tone(ctx, out, {
+      freq: 58.27,
+      endFreq: 43.65,
+      type: "triangle",
+      start: t + 0.02,
+      duration: 1.1,
+      gain: 0.065,
+      attack: 0.12,
+    });
+    fmTone(ctx, out, {
+      carrier: 92.5,
+      modulator: 92.5 * 2.41,
+      index: 2.4,
+      start: t + 0.03,
+      duration: 0.95,
+      gain: 0.07,
+      attack: 0.08,
+    });
+    noiseBurst(ctx, out, t, {
+      duration: 0.85,
+      gain: 0.03,
+      filterType: "bandpass",
+      freq: 240,
+      endFreq: 110,
+      q: 2.2,
+      attack: 0.12,
+    });
+    // Sharp descending chime, ice down the spine.
+    tone(ctx, out, {
+      freq: 622.25,
+      endFreq: 233.08,
+      type: "triangle",
+      start: t + 0.16,
+      duration: 0.52,
+      gain: 0.085,
+      attack: 0.004,
+    });
+    tone(ctx, out, {
+      freq: 932.33,
+      endFreq: 349.23,
+      type: "sine",
+      start: t + 0.2,
+      duration: 0.4,
+      gain: 0.035,
+      attack: 0.004,
+    });
+  });
+}
+
+function casinoWounded(): void {
+  playSound("casino-wounded", 320, (ctx, out, t) => {
+    // Low double-heartbeat thump.
+    const beats = [t, t + 0.22];
+    beats.forEach((start, index) => {
+      tone(ctx, out, {
+        freq: 86 - index * 8,
+        endFreq: 36,
+        type: "sine",
+        start,
+        duration: 0.24,
+        gain: 0.2 - index * 0.03,
+        attack: 0.004,
+      });
+      tone(ctx, out, {
+        freq: 62,
+        endFreq: 29,
+        type: "triangle",
+        start: start + 0.015,
+        duration: 0.2,
+        gain: 0.1,
+        attack: 0.004,
+      });
+    });
+    // Sharp iron crack of a bone giving way.
+    ironStrike(ctx, out, t + 0.06, {
+      carrier: 620,
+      gain: 0.11,
+      duration: 0.26,
+      index: 2.8,
+    });
+    noiseBurst(ctx, out, t + 0.06, {
+      duration: 0.07,
+      gain: 0.075,
+      filterType: "highpass",
+      freq: 1500,
+      attack: 0.002,
+    });
+  });
+}
+
+function casinoClaimed(): void {
+  playSound("casino-claimed", 520, (ctx, out, t) => {
+    // Solemn deep funeral bell, low and final.
+    bellToll(ctx, out, t, { carrier: 55, gain: 0.2, duration: 3.1 });
+    bellToll(ctx, out, t + 0.04, { carrier: 73.42, gain: 0.12, duration: 2.5 });
+    darkHorn(ctx, out, t, { root: 43.65, gain: 0.12, duration: 2.4 });
+    tone(ctx, out, {
+      freq: 58,
+      endFreq: 27.5,
+      type: "sine",
+      start: t,
+      duration: 1.4,
+      gain: 0.18,
+      attack: 0.01,
+    });
+    noiseBurst(ctx, out, t, {
+      duration: 0.48,
+      gain: 0.06,
+      filterType: "lowpass",
+      freq: 180,
+      endFreq: 65,
+      attack: 0.02,
+    });
+  });
+}
+
+function casinoClassProc(): void {
+  // Crisp, damped anvil/steel clink — tightly throttled so routine class ticks never buzz.
+  playSound("casino-class-proc", 260, (ctx, out, t) => {
+    ironStrike(ctx, out, t, {
+      carrier: 286,
+      gain: 0.075,
+      duration: 0.32,
+      index: 2.15,
+    });
+    ironClink(ctx, out, t + 0.005, 0.62);
+    noiseBurst(ctx, out, t, {
+      duration: 0.035,
+      gain: 0.018,
+      filterType: "bandpass",
+      freq: 1100,
+      q: 1.1,
+      attack: 0.002,
+    });
+  });
+}
+
+function casinoBondProc(): void {
+  playSound("casino-bond-proc", 420, (ctx, out, t) => {
+    bellToll(ctx, out, t, { carrier: 146.83, gain: 0.075, duration: 1.05 });
+    tone(ctx, out, {
+      freq: 73.42,
+      type: "triangle",
+      start: t + 0.02,
+      duration: 0.55,
+      gain: 0.065,
+      attack: 0.03,
+    });
+    tone(ctx, out, {
+      freq: 110,
+      type: "sawtooth",
+      start: t + 0.05,
+      duration: 0.45,
+      gain: 0.025,
+      attack: 0.04,
+    });
+  });
+}
+
+function casinoRecruit(): void {
+  playSound("casino-recruit", 160, (ctx, out, t) => {
+    // Heavy coin and parchment thud as a sellsword signs the dossier.
+    ironClink(ctx, out, t, 1.05);
+    ironClink(ctx, out, t + 0.07, 0.8);
+    noiseBurst(ctx, out, t, {
+      duration: 0.13,
+      gain: 0.045,
+      filterType: "bandpass",
+      freq: 1250,
+      q: 0.8,
+      attack: 0.004,
+    });
+    tone(ctx, out, {
+      freq: 148,
+      endFreq: 58,
+      type: "sine",
+      start: t + 0.015,
+      duration: 0.22,
+      gain: 0.14,
+      attack: 0.003,
+    });
+  });
+}
+
+function casinoFreeze(): void {
+  playSound("casino-freeze", 130, (ctx, out, t) => {
+    // Metallic padlock latch clink.
+    ironClink(ctx, out, t, 0.85);
+    fmTone(ctx, out, {
+      carrier: 255,
+      modulator: 255 * 1.63,
+      index: 1.6,
+      start: t + 0.015,
+      duration: 0.13,
+      gain: 0.075,
+      attack: 0.002,
+    });
+    tone(ctx, out, {
+      freq: 122,
+      endFreq: 78,
+      type: "triangle",
+      start: t + 0.02,
+      duration: 0.11,
+      gain: 0.07,
+      attack: 0.003,
+    });
+  });
+}
+
+function casinoSurgeon(): void {
+  playSound("casino-surgeon", 160, (ctx, out, t) => {
+    // Glass and steel tonic clink on the apothecary bench.
+    fmTone(ctx, out, {
+      carrier: 742,
+      modulator: 742 * 2.41,
+      index: 1.1,
+      start: t,
+      duration: 0.24,
+      gain: 0.052,
+      attack: 0.002,
+    });
+    fmTone(ctx, out, {
+      carrier: 1012,
+      modulator: 1012 * 1.73,
+      index: 0.9,
+      start: t + 0.03,
+      duration: 0.18,
+      gain: 0.032,
+      attack: 0.002,
+    });
+    tone(ctx, out, {
+      freq: 186,
+      endFreq: 104,
+      type: "sine",
+      start: t + 0.01,
+      duration: 0.17,
+      gain: 0.075,
+      attack: 0.003,
+    });
+    noiseBurst(ctx, out, t + 0.012, {
+      duration: 0.08,
+      gain: 0.02,
+      filterType: "bandpass",
+      freq: 1850,
+      q: 1.2,
+      attack: 0.003,
+    });
+  });
+}
+
+function casinoAltarPact(): void {
+  playSound("casino-altar-pact", 650, (ctx, out, t) => {
+    // Deep resonant occult gong as the blood pact seals.
+    bellToll(ctx, out, t, { carrier: 43.65, gain: 0.21, duration: 3.6 });
+    bellToll(ctx, out, t + 0.05, { carrier: 65.41, gain: 0.16, duration: 2.8 });
+    darkHorn(ctx, out, t, { root: 43.65, gain: 0.13, duration: 2.6 });
+    fmTone(ctx, out, {
+      carrier: 87.31,
+      modulator: 87.31 * 2.76,
+      index: 2.7,
+      start: t + 0.02,
+      duration: 2.4,
+      gain: 0.085,
+      attack: 0.04,
+    });
+    tone(ctx, out, {
+      freq: 61.74,
+      endFreq: 32.7,
+      type: "sine",
+      start: t,
+      duration: 1.8,
+      gain: 0.16,
+      attack: 0.01,
+    });
+    noiseBurst(ctx, out, t, {
+      duration: 0.7,
+      gain: 0.055,
+      filterType: "lowpass",
+      freq: 240,
+      endFreq: 70,
+      attack: 0.03,
+    });
+  });
+}
+
 // ── Strict per-event cue mapping ─────────────────────────────────────
 
 function isBigSave(event: MatchAudioEvent): boolean {
@@ -1713,6 +2060,16 @@ export const sfx = {
   casinoEvolution,
   casinoShootoutRunup,
   casinoShootoutResult,
+  casinoVirtue,
+  casinoAffliction,
+  casinoWounded,
+  casinoClaimed,
+  casinoClassProc,
+  casinoBondProc,
+  casinoRecruit,
+  casinoFreeze,
+  casinoSurgeon,
+  casinoAltarPact,
 };
 
 // Lazy unlock on the first user gesture. Nothing is created at module load.

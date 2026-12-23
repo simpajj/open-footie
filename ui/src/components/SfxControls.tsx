@@ -223,7 +223,7 @@ export function SfxControls({
                   >
                     {casino
                       ? entry.cue === "combo"
-                        ? "Fury x8"
+                        ? "Anvil Clink"
                         : entry.cue === "fever"
                           ? "Blood Moon"
                           : entry.label

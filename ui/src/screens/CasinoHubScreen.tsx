@@ -1,10 +1,34 @@
 import { useCallback, useEffect, useState } from "react";
 
+import { sfx } from "../audio/sfx";
 import { commands } from "../bindings";
 import { CasinoChipAmount, CasinoHearts, CrownEmblem } from "../components/CasinoBits";
 import { ErrorBlock, LoadingBlock } from "../components/ui";
 import type { CasinoHubView, CasinoRunView } from "../lib/models";
 import { cn } from "../lib/format";
+import {
+  MODE_SUBTITLE,
+  MODE_TAGLINE,
+  MODE_TITLE,
+  chaosError,
+  chaosGlyph,
+  grimCopy,
+  modifierName,
+  modifierSigil,
+  shortMatchLabel,
+} from "../casino/chaosTheme";
+import {
+  CHAOS_CLASSES,
+  guildCaptain,
+  guildCaptainId,
+  normalizeClassId,
+} from "../casino/chaosData";
+import { ChaosPortrait } from "../casino/ChaosPortrait";
+import {
+  ChaosClassCrest,
+  ChaosTrinketFrame,
+  ChaosTrinketIcon,
+} from "../casino/ChaosIcons";
 
 type Tab = "play" | "compendium" | "challenges" | "hall";
 type CompendiumTab = "classes" | "trinkets" | "quirks";
@@ -15,12 +39,6 @@ const TABS: Array<{ value: Tab; label: string }> = [
   { value: "challenges", label: "Challenges" },
   { value: "hall", label: "Hall of Fame" },
 ];
-
-const RARITY_TEXT: Record<string, string> = {
-  common: "text-[#C9C1B0]",
-  rare: "text-[#7FC8B8]",
-  boss: "text-[#DBA74E]",
-};
 
 export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView) => void }) {
   const [hub, setHub] = useState<CasinoHubView | null>(null);
@@ -44,7 +62,7 @@ export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView
         if (first) setSelectedArchetype(first.id);
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(chaosError(cause));
     } finally {
       setLoading(false);
     }
@@ -59,10 +77,11 @@ export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView
     setBusy("resume");
     setError(null);
     try {
+      sfx.unlock();
       const view = await commands.casinoPrepareMatch();
       onOpenRun(view);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(chaosError(cause));
     } finally {
       setBusy(null);
     }
@@ -77,7 +96,7 @@ export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView
       setHub(next);
       setConfirmAbandon(false);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(chaosError(cause));
     } finally {
       setBusy(null);
     }
@@ -88,6 +107,7 @@ export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView
     setBusy("start");
     setError(null);
     try {
+      sfx.unlock();
       if (abandonFirst) {
         await commands.casinoAbandonRun();
       }
@@ -97,7 +117,7 @@ export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView
       setConfirmOverwrite(false);
       onOpenRun(view);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(chaosError(cause));
       const refreshed = await commands.casinoGetHub().catch(() => null);
       if (refreshed) setHub(refreshed);
     } finally {
@@ -117,7 +137,7 @@ export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView
   if (loading && !hub) {
     return (
       <div className="mx-auto w-full max-w-[1520px] px-3 py-4 lg:px-6">
-        <LoadingBlock label="Opening the gates" />
+        <LoadingBlock label="Opening the gates of the abyss" />
       </div>
     );
   }
@@ -143,30 +163,33 @@ export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView
   const groupLabels = Array.from(new Set(hub.challenges.map((entry) => entry.groupLabel)));
 
   return (
-    <div className="mx-auto flex h-full min-h-0 w-full max-w-[1520px] flex-col gap-3 overflow-hidden px-3 py-3 text-paper sm:px-4 lg:px-6">
-      <header className="arcade-panel flex shrink-0 flex-wrap items-center gap-3 px-4 py-3">
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-[1520px] flex-col gap-3 overflow-hidden px-3 py-3 text-paper sm:px-4 lg:px-6 lg:py-4">
+      <header className="arcade-panel chaos-featured-frame relative flex shrink-0 flex-wrap items-center gap-3 px-4 py-3">
         <div className="flex items-center gap-3">
-          <span className="flex h-12 w-12 items-center justify-center rounded border border-[#B8873D]/55 bg-[#0F0E11] text-[26px] text-[#C92A35]">
+          <span className="chaos-sigil flex h-12 w-12 items-center justify-center rounded border border-[#B8873D]/60 bg-[#0F0E11] text-[25px] text-[#C92A35] shadow-[0_3px_0_rgba(0,0,0,0.92)]">
             ☠
           </span>
           <div>
-            <h1 className="arcade-display text-[26px] font-black leading-none text-[#DBA74E]">
-              CHAOS MODE
+            <h1 className="arcade-display chaos-serif text-[28px] font-black leading-none text-[#DBA74E]">
+              {MODE_TITLE}
             </h1>
-            <p className="mt-1 text-[13px] text-[#A0988A]">
-              Dregs, Classes, Stress, Wounds, Blood Bonds &amp; The Tavern
+            <p className="mt-1 text-[13px] font-medium text-[#A0988A]">
+              <span className="chaos-serif text-[12px] tracking-[0.16em] text-[#7C8D99]">
+                {MODE_TAGLINE}
+              </span>{" "}
+              · {MODE_SUBTITLE}
             </p>
           </div>
         </div>
-        <div className="ml-auto flex flex-wrap items-center gap-2 text-[12px]">
+        <div className="ml-auto flex flex-wrap items-center gap-2 text-[13px]">
           <span className="arcade-chip">
             CLASSES{" "}
-            <b className="text-[#7FC8B8]">
+            <b className="text-[#7C8D99]">
               {hub.compendium.discoveredClasses}/{hub.compendium.classesTotal}
             </b>
           </span>
           <span className="arcade-chip">
-            TRINKETS{" "}
+            RELICS{" "}
             <b className="text-[#DBA74E]">
               {hub.compendium.discoveredTrinkets}/{hub.compendium.trinketsTotal}
             </b>
@@ -199,28 +222,28 @@ export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView
         {tab === "play" ? (
           <div className="flex flex-col gap-4">
             {active ? (
-              <section className="arcade-panel arcade-panel-gold p-4">
+              <section className="arcade-panel arcade-panel-gold chaos-featured-frame relative p-4">
                 <div className="flex flex-wrap items-center gap-4">
                   <div className="min-w-0 flex-1">
-                    <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#DBA74E]">
-                      Active Run · {active.archetypeName}
+                    <p className="chaos-serif text-[11px] font-black uppercase tracking-[0.18em] text-[#DBA74E]">
+                      Active Run · {grimCopy(active.archetypeName)}
                     </p>
                     <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[14px] font-semibold">
-                      <span>{active.matchLabel}</span>
+                      <span>{shortMatchLabel(active.matchLabel)}</span>
                       <CasinoHearts hearts={active.hearts} />
                       <CasinoChipAmount value={active.chips} />
-                      <span className="text-[12px] font-normal text-muted">
-                        Tavern Tier {active.tavernTier} · {active.matchesPlayed} matches ·{" "}
+                      <span className="text-[13px] font-normal text-muted">
+                        Tavern Renown Tier {active.tavernTier} · {active.matchesPlayed} matches ·{" "}
                         {active.dregsPromoted} Dregs awakened
                       </span>
                     </p>
                     <p className="mt-1 text-[13px] text-[#A0988A]">
                       {active.phase === "post_match"
-                        ? "The Tavern and Camp are open."
+                        ? "The Tavern Wagon and camp are open."
                         : active.phase === "awaiting_endless_choice"
                           ? "Gauntlet cleared — bank the run or descend into Endless."
-                          : `Next: ${active.opponentName}${
-                              active.bossTitle ? ` · ${active.bossTitle}` : ""
+                          : `Next: ${grimCopy(active.opponentName)}${
+                              active.bossTitle ? ` · ${grimCopy(active.bossTitle)}` : ""
                             }`}
                     </p>
                   </div>
@@ -269,14 +292,26 @@ export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView
             ) : null}
 
             <section>
-              <h2 className="arcade-display text-[19px] font-black text-[#E6DFCE]">Guild Origins</h2>
-              <p className="mb-2 mt-0.5 text-[13px] text-[#A0988A]">
-                Each guild starts with 14 Dregs, 1 named Captain Hero with a signature Class and
-                Trinket, 3 Torches, and a unique Guild Passive.
-              </p>
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <div>
+                  <h2 className="arcade-display chaos-serif text-[21px] font-black text-[#E6DFCE]">
+                    Guild Origins
+                  </h2>
+                  <p className="mb-2 mt-0.5 text-[13px] text-[#A0988A]">
+                    Six iron-framed charters. Each guild raises 14 Dregs and one named Captain Hero
+                    with a signature Class, Relic, and Guild Passive.
+                  </p>
+                </div>
+                <span className="arcade-chip text-[12px] text-[#9E9689]">
+                  14 Dregs + 1 Captain · 15-Match Gauntlet + Endless Descent
+                </span>
+              </div>
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
                 {hub.archetypes.map((archetype) => {
                   const selected = selectedArchetype === archetype.id;
+                  const captain = guildCaptain(archetype);
+                  const classId = normalizeClassId(archetype.starterClass, archetype.starterClassName);
+                  const classMeta = classId ? CHAOS_CLASSES[classId] ?? null : null;
                   return (
                     <button
                       key={archetype.id}
@@ -284,46 +319,82 @@ export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView
                       disabled={!archetype.unlocked}
                       onClick={() => setSelectedArchetype(archetype.id)}
                       className={cn(
-                        "arcade-fighter-card text-left",
+                        "arcade-fighter-card chaos-guild-charter relative overflow-hidden text-left",
                         selected && archetype.unlocked && "arcade-fighter-selected",
                         !archetype.unlocked && "opacity-50",
                       )}
                     >
                       <div className="arcade-fighter-banner">
-                        <span className="arcade-fighter-icon">{archetype.icon}</span>
+                        <span className="arcade-fighter-icon">
+                          {chaosGlyph(archetype.icon)}
+                        </span>
                         <span className="min-w-0 flex-1">
-                          <span className="arcade-display block truncate text-[17px] font-black">
-                            {archetype.name}
+                          <span className="arcade-display chaos-serif block truncate text-[17px] font-black">
+                            {grimCopy(archetype.name)}
                           </span>
                           <span className="block truncate text-[12px] uppercase tracking-[0.06em] text-[#A0988A]">
-                            {archetype.tagline}
+                            {grimCopy(archetype.tagline)}
                           </span>
                         </span>
                       </div>
                       <div className="p-3">
-                        <p className="text-[13px] leading-relaxed text-[#A0988A]">
-                          {archetype.description}
-                        </p>
-                        <div className="arcade-subpanel mt-2 border-l-2 border-l-[#4C8074] px-2 py-1.5">
-                          <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-faint">
-                            Guild Passive · {archetype.passiveName}
-                          </p>
-                          <p className="text-[13px] text-paper/95">{archetype.passiveDescription}</p>
+                        <div className="flex items-start gap-3">
+                          <span className="relative block h-[84px] w-[72px] shrink-0 overflow-hidden border-2 border-[#0A0806] bg-[#070709] shadow-[0_3px_0_rgba(0,0,0,0.9)]">
+                            <ChaosPortrait
+                              subject={{
+                                id: guildCaptainId(archetype.id),
+                                name: captain.name,
+                                nation: archetype.name,
+                                age: captain.age,
+                                classId,
+                                className: archetype.starterClassName,
+                                isDreg: false,
+                              }}
+                            />
+                            <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/70 px-1 py-0.5 text-center text-[9px] font-bold uppercase tracking-[0.08em] text-[#DBA74E]">
+                              Captain
+                            </span>
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[13px] font-bold text-[#E6DFCE]">
+                              {captain.name}
+                            </p>
+                            <p className="mt-0.5 flex flex-wrap items-center gap-1 text-[12px] text-[#A0988A]">
+                              <ChaosClassCrest classId={classId} size={14} className="text-[#DBA74E]" />
+                              {archetype.starterClassName}
+                              {classMeta ? ` · ${classMeta.group}` : ""}
+                            </p>
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex items-center gap-1 border border-[#B8873D]/55 bg-[#B8873D]/10 px-1.5 py-0.5 text-[12px] font-bold tabnum text-[#DBA74E]">
+                                <CrownEmblem /> {archetype.startingChips} Crowns
+                              </span>
+                              <span
+                                className="inline-flex items-center gap-1 border border-[#4C8074]/55 bg-[#0E1A18] px-1.5 py-0.5 text-[11px] font-semibold text-[#C6D9D2]"
+                                title={archetype.starterTrinketName}
+                              >
+                                <ChaosTrinketIcon
+                                  trinketId={archetype.starterTrinket}
+                                  size={14}
+                                />
+                                {archetype.starterTrinketName}
+                              </span>
+                            </div>
+                            <p className="mt-2 text-[12px] leading-relaxed text-[#A0988A]">
+                              {grimCopy(archetype.description)}
+                            </p>
+                          </div>
                         </div>
-                        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px]">
-                          <span className="arcade-chip border-[#B8873D]/60 text-[#DBA74E]">
-                            <CrownEmblem /> {archetype.startingChips} Crowns
-                          </span>
-                          <span className="arcade-chip">
-                            {archetype.starterClassIcon} {archetype.starterClassName} Captain
-                          </span>
-                          <span className="arcade-chip">
-                            {archetype.starterTrinketIcon} {archetype.starterTrinketName}
-                          </span>
+                        <div className="arcade-subpanel mt-2.5 border-l-2 border-l-[#4C8074] px-2 py-1.5">
+                          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#6E675F]">
+                            Guild Passive · {grimCopy(archetype.passiveName)}
+                          </p>
+                          <p className="text-[13px] leading-snug text-[#E6DFCE]/95">
+                            {grimCopy(archetype.passiveDescription)}
+                          </p>
                         </div>
                         {!archetype.unlocked ? (
                           <p className="mt-2 text-[12px] font-bold text-[#C92A35]">
-                            Locked: complete {archetype.unlockChallengeName ?? "a challenge"}
+                            Sealed: complete {grimCopy(archetype.unlockChallengeName) || "a challenge"}
                           </p>
                         ) : null}
                       </div>
@@ -335,11 +406,11 @@ export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView
 
             <section className="arcade-panel p-3">
               <div className="arcade-panel-strip arcade-panel-strip-cyan">
-                <span>OATHS · OPTIONAL RUN MODIFIERS</span>
-                <span className="text-[11px]">
+                <span>OATHS · CARVED IRON RUN MODIFIERS</span>
+                <span className="text-[12px]">
                   {selectedModifiers.length > 0
-                    ? `x${selectedModifierScore.toFixed(2)} multiplier`
-                    : "Bind them for a harder run"}
+                    ? `x${selectedModifierScore.toFixed(2)} score multiplier`
+                    : "Swear an Oath for a harder descent"}
                 </span>
               </div>
               <div className="mt-2 grid gap-2 md:grid-cols-2 xl:grid-cols-5">
@@ -352,50 +423,55 @@ export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView
                       disabled={!modifier.unlocked}
                       onClick={() => toggleModifier(modifier.id)}
                       className={cn(
-                        "rounded border px-2.5 py-2 text-left",
-                        selected
-                          ? "border-[#B8873D] bg-[#241B0C]"
-                          : "border-[#2D2930] bg-[#111014]",
+                        "chaos-oath-toggle px-2.5 py-2 text-left",
+                        selected && "chaos-oath-active",
                         !modifier.unlocked && "cursor-not-allowed opacity-45",
                       )}
                     >
                       <div className="flex items-center justify-between gap-1">
-                        <span className="text-[12px] font-bold">
-                          {modifier.icon} {modifier.name}
+                        <span className="text-[12px] font-bold text-[#E6DFCE]">
+                          <span className="mr-1 text-[#DBA74E]">{modifierSigil(modifier.id)}</span>
+                          {modifierName(modifier.id, modifier.name)}
                         </span>
-                        <span className="text-[10px] tabnum text-[#DBA74E]">
+                        <span className="text-[12px] font-bold tabnum text-[#DBA74E]">
                           x{(modifier.scoreMultiplier ?? 1).toFixed(2)}
                         </span>
                       </div>
-                      <p className="mt-1 text-[11px] leading-snug text-[#A0988A]">
-                        {modifier.unlocked ? modifier.description : `Locked: ${modifier.unlockHint}`}
+                      <p className="mt-1 text-[12px] leading-snug text-[#A0988A]">
+                        {modifier.unlocked
+                          ? grimCopy(modifier.description)
+                          : `Locked: ${grimCopy(modifier.unlockHint)}`}
+                      </p>
+                      <p className="mt-1 text-[10px] font-bold uppercase tracking-[0.12em] text-[#6E675F]">
+                        {selected ? "Oath Sworn" : modifier.unlocked ? "Tap to swear" : "Sealed"}
                       </p>
                     </button>
                   );
                 })}
               </div>
-              <div className="mt-3 flex flex-wrap items-center gap-3">
+              <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-[#2D2930] pt-3">
                 <div className="min-w-0 flex-1 text-[13px] text-[#A0988A]">
                   {selectedArchetypeView && !selectedLocked ? (
                     <>
                       Sworn:{" "}
                       <b className="text-[#DBA74E]">
-                        {selectedArchetypeView.icon} {selectedArchetypeView.name}
+                        {chaosGlyph(selectedArchetypeView.icon)}{" "}
+                        {grimCopy(selectedArchetypeView.name)}
                       </b>{" "}
-                      · 14 Dregs + {selectedArchetypeView.starterClassName} Captain · 15-match
-                      Gauntlet + Endless
+                      · Captain {guildCaptain(selectedArchetypeView).name} (
+                      {selectedArchetypeView.starterClassName}) · 14 Dregs · 15-match Gauntlet + Endless
                     </>
                   ) : (
-                    "Select a guild to begin."
+                    "Select an unlocked Guild Charter to begin."
                   )}
                 </div>
                 <button
                   type="button"
                   onClick={() => void startRun()}
                   disabled={!selectedArchetype || selectedLocked || busy !== null}
-                  className="arcade-btn arcade-btn-green h-11 px-6 text-[15px]"
+                  className="arcade-btn arcade-btn-green h-12 px-7 text-[15px]"
                 >
-                  {busy === "start" ? "Binding…" : "ENTER THE PITCH"}
+                  {busy === "start" ? "Binding..." : "ENTER THE PITCH"}
                 </button>
               </div>
             </section>
@@ -406,10 +482,12 @@ export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView
           <div className="flex flex-col gap-3">
             <div className="arcade-panel flex flex-wrap items-center justify-between gap-2 px-4 py-3">
               <div>
-                <h2 className="arcade-display text-[19px] font-black text-[#DBA74E]">Compendium</h2>
+                <h2 className="arcade-display chaos-serif text-[20px] font-black text-[#DBA74E]">
+                  Compendium
+                </h2>
                 <p className="text-[13px] text-[#A0988A]">
-                  Classes · Trinkets · Quirks. Discover them through recruitment, matches, and the
-                  Tavern.
+                  Twelve Classes, twenty-four Relics, twelve Quirks. Discover them through the
+                  Tavern, the pitch, and the Blood Altar.
                 </p>
               </div>
               <div className="flex gap-1.5">
@@ -427,17 +505,35 @@ export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView
             </div>
             {compendiumTab === "classes" ? (
               <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-4">
-                {hub.compendium.classes.map((entry) => (
-                  <article key={entry.id} className={cn("arcade-panel p-3", !entry.discovered && "opacity-55")}>
-                    <p className="arcade-display text-[14px] font-bold text-paper">
-                      {entry.discovered ? `${entry.icon} ${entry.name}` : "??? Class"}
-                    </p>
-                    <p className="text-[10px] font-bold text-[#7FC8B8]">{entry.group}</p>
-                    <p className="mt-1 text-[12px] leading-relaxed text-[#A0988A]">
-                      {entry.discovered ? entry.description : "Recruit or awaken this class to reveal it."}
-                    </p>
-                  </article>
-                ))}
+                {hub.compendium.classes.map((entry) => {
+                  const classId = normalizeClassId(entry.id, entry.name);
+                  return (
+                    <article
+                      key={entry.id}
+                      className={cn(
+                        "arcade-panel p-3",
+                        !entry.discovered && "opacity-55",
+                      )}
+                    >
+                      <p className="chaos-serif flex items-center gap-1.5 text-[14px] font-bold text-[#E6DFCE]">
+                        <ChaosClassCrest
+                          classId={classId}
+                          size={16}
+                          className="text-[#DBA74E]"
+                        />
+                        {entry.discovered ? entry.name : "??? Class"}
+                      </p>
+                      <p className="mt-0.5 text-[11px] font-bold uppercase tracking-[0.1em] text-[#7C8D99]">
+                        {entry.group}
+                      </p>
+                      <p className="mt-1 text-[12px] leading-relaxed text-[#A0988A]">
+                        {entry.discovered
+                          ? grimCopy(entry.description)
+                          : "Recruit or awaken this Class to reveal it."}
+                      </p>
+                    </article>
+                  );
+                })}
               </div>
             ) : null}
             {compendiumTab === "trinkets" ? (
@@ -445,17 +541,41 @@ export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView
                 {hub.compendium.trinkets.map((entry) => (
                   <article
                     key={entry.id}
-                    className={cn("arcade-panel p-3", !entry.discovered && "opacity-55")}
+                    className={cn(
+                      "arcade-panel p-3",
+                      !entry.discovered && "opacity-55",
+                    )}
                   >
-                    <p className="arcade-display text-[14px] font-bold text-paper">
-                      {entry.discovered ? `${entry.icon} ${entry.name}` : "??? Trinket"}
-                    </p>
-                    <p className={cn("text-[10px] font-bold uppercase", RARITY_TEXT[entry.rarity] ?? "text-muted")}>
-                      {entry.rarityLabel}
-                      {entry.discovered ? ` · x${entry.ownedCount} owned` : ""}
-                    </p>
-                    <p className="mt-1 text-[12px] leading-relaxed text-[#A0988A]">
-                      {entry.discovered ? entry.description : "Found in the Tavern or taken from a Boss."}
+                    <div className="flex items-start gap-2">
+                      <ChaosTrinketFrame
+                        rarity={entry.rarity}
+                        trinketId={entry.id}
+                        name={entry.name}
+                        size={36}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="chaos-serif truncate text-[14px] font-bold text-[#E6DFCE]">
+                          {entry.discovered ? entry.name : "??? Relic"}
+                        </p>
+                        <p
+                          className={cn(
+                            "text-[11px] font-bold uppercase tracking-[0.1em]",
+                            entry.rarity === "boss"
+                              ? "text-[#C9B5D8]"
+                              : entry.rarity === "rare"
+                                ? "text-[#DBA74E]"
+                                : "text-[#9E9689]",
+                          )}
+                        >
+                          {entry.rarityLabel}
+                          {entry.discovered ? ` · x${entry.ownedCount} owned` : ""}
+                        </p>
+                      </div>
+                    </div>
+                    <p className="mt-2 text-[12px] leading-relaxed text-[#A0988A]">
+                      {entry.discovered
+                        ? grimCopy(entry.description)
+                        : "Found in the Tavern or taken from a slain Boss."}
                     </p>
                   </article>
                 ))}
@@ -464,15 +584,28 @@ export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView
             {compendiumTab === "quirks" ? (
               <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-4">
                 {hub.compendium.quirks.map((entry) => (
-                  <article key={entry.id} className={cn("arcade-panel p-3", !entry.discovered && "opacity-55")}>
-                    <p className="arcade-display text-[14px] font-bold text-paper">
-                      {entry.discovered ? `${entry.icon} ${entry.name}` : "??? Quirk"}
+                  <article
+                    key={entry.id}
+                    className={cn(
+                      "arcade-panel p-3",
+                      !entry.discovered && "opacity-55",
+                    )}
+                  >
+                    <p className="chaos-serif text-[14px] font-bold text-[#E6DFCE]">
+                      {entry.discovered ? `${chaosGlyph(entry.icon) || "◆"} ${entry.name}` : "??? Quirk"}
                     </p>
-                    <p className={cn("text-[10px] font-bold", entry.positive ? "text-[#7FC8B8]" : "text-[#C92A35]")}>
-                      {entry.positive ? "POSITIVE" : "NEGATIVE"}
+                    <p
+                      className={cn(
+                        "text-[11px] font-bold uppercase tracking-[0.1em]",
+                        entry.positive ? "text-[#4C8074]" : "text-[#C92A35]",
+                      )}
+                    >
+                      {entry.positive ? "Positive Quirk" : "Negative Quirk"}
                     </p>
                     <p className="mt-1 text-[12px] leading-relaxed text-[#A0988A]">
-                      {entry.discovered ? entry.description : "Encounter this quirk to reveal it."}
+                      {entry.discovered
+                        ? grimCopy(entry.description)
+                        : "Encounter this quirk to reveal it."}
                     </p>
                   </article>
                 ))}
@@ -484,7 +617,7 @@ export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView
         {tab === "challenges" ? (
           <div className="flex flex-col gap-3">
             <div className="arcade-panel px-4 py-3">
-              <h2 className="arcade-display text-[19px] font-black text-[#E6DFCE]">
+              <h2 className="arcade-display chaos-serif text-[20px] font-black text-[#E6DFCE]">
                 Challenges · {hub.completedChallenges} / {hub.challengeTotal}
               </h2>
               <p className="text-[13px] text-[#A0988A]">
@@ -497,8 +630,10 @@ export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView
               return (
                 <section key={groupLabel}>
                   <div className="mb-1.5 flex items-center justify-between">
-                    <h3 className="arcade-display text-[15px] font-black text-[#7C8D99]">{groupLabel}</h3>
-                    <span className="arcade-chip text-[11px]">
+                    <h3 className="arcade-display chaos-serif text-[15px] font-black text-[#9E9689]">
+                      {grimCopy(groupLabel)}
+                    </h3>
+                    <span className="arcade-chip text-[12px]">
                       {done}/{entries.length}
                     </span>
                   </div>
@@ -506,13 +641,17 @@ export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView
                     {entries.map((challenge) => (
                       <article
                         key={challenge.id}
-                        className={cn("arcade-panel p-3", challenge.completed && "arcade-panel-gold")}
+                        className={cn(
+                          "arcade-panel p-3",
+                          challenge.completed && "arcade-panel-gold",
+                        )}
                       >
-                        <p className="arcade-display text-[14px] font-bold text-paper">
-                          {challenge.icon} {challenge.name}
+                        <p className="chaos-serif text-[14px] font-bold text-[#E6DFCE]">
+                          <span className="mr-1 text-[#DBA74E]">{chaosGlyph(challenge.icon)}</span>
+                          {grimCopy(challenge.name)}
                         </p>
                         <p className="mt-0.5 text-[12px] leading-relaxed text-[#A0988A]">
-                          {challenge.description}
+                          {grimCopy(challenge.description)}
                         </p>
                         <div className="mt-2 h-1.5 overflow-hidden rounded bg-[#1C1A1F]">
                           <div
@@ -523,7 +662,9 @@ export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView
                             style={{ width: `${challenge.completed ? 100 : challenge.progressPct}%` }}
                           />
                         </div>
-                        <p className="mt-2 text-[11px] text-[#DBA74E]">† {challenge.rewardLabel}</p>
+                        <p className="mt-2 text-[12px] text-[#DBA74E]">
+                          † {grimCopy(challenge.rewardLabel)}
+                        </p>
                       </article>
                     ))}
                   </div>
@@ -542,15 +683,20 @@ export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView
               <Stat label="Claimed by the Pitch" value={hub.lifetime.totalClaims} />
               <Stat label="Death's Door Survivals" value={hub.lifetime.deathsDoorSurvived} />
               <Stat label="Virtues Triggered" value={hub.lifetime.totalVirtues} />
-              <Stat label="Dregs Awakened" value={hub.lifetime.totalDregsPromoted} />
-              <Stat label="Trinkets Found" value={hub.lifetime.totalTrinketsFound} />
+              <Stat
+                label="Cursed Classes Discovered"
+                value={hub.compendium.discoveredClasses}
+              />
+              <Stat label="Relics Found" value={hub.lifetime.totalTrinketsFound} />
             </div>
             <div className="arcade-panel p-3">
-              <h2 className="arcade-display mb-2 text-[19px] font-black text-[#DBA74E]">
+              <h2 className="arcade-display chaos-serif mb-2 text-[19px] font-black text-[#DBA74E]">
                 Hall of Fame
               </h2>
               {hub.hallOfFame.length === 0 ? (
-                <p className="py-6 text-center text-[13px] text-faint">No runs recorded yet.</p>
+                <p className="py-6 text-center text-[13px] text-faint">
+                  No souls recorded yet. The ledger is patient.
+                </p>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="arcade-table w-full min-w-[780px] border-collapse text-[13px]">
@@ -572,7 +718,7 @@ export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView
                         <tr key={`${entry.seed}-${index}`} className="border-b border-line-soft">
                           <td className="py-1.5 pr-3 text-faint">{index + 1}</td>
                           <td className="py-1.5 pr-3 font-semibold">
-                            {entry.archetypeIcon} {entry.archetypeName}
+                            {chaosGlyph(entry.archetypeIcon)} {grimCopy(entry.archetypeName)}
                           </td>
                           <td className="py-1.5 pr-3 font-bold tabnum text-[#DBA74E]">
                             {entry.score.toLocaleString()}
@@ -604,13 +750,13 @@ export function CasinoHubScreen({ onOpenRun }: { onOpenRun: (view: CasinoRunView
 
       {confirmOverwrite && active && selectedArchetypeView ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-          <div className="arcade-panel w-full max-w-[560px] p-5">
-            <h2 className="arcade-display text-[24px] font-black text-[#DBA74E]">
+          <div className="arcade-panel chaos-featured-frame w-full max-w-[560px] p-5">
+            <h2 className="arcade-display chaos-serif text-[24px] font-black text-[#DBA74E]">
               ABANDON THE CURRENT RUN?
             </h2>
             <p className="mt-2 text-[13px] text-[#A0988A]">
-              Starting as {selectedArchetypeView.name} will abandon the active {active.archetypeName}{" "}
-              run and record it in the Hall of Fame.
+              Starting as {grimCopy(selectedArchetypeView.name)} will abandon the active{" "}
+              {grimCopy(active.archetypeName)} run and record it in the Hall of Fame.
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button
@@ -639,7 +785,9 @@ function Stat({ label, value }: { label: string; value: number }) {
   return (
     <div className="arcade-stat-tile px-3 py-2">
       <p className="text-[11px] font-bold uppercase tracking-[0.1em] text-faint">{label}</p>
-      <p className="mt-0.5 text-[18px] font-bold tabnum text-[#DBA74E]">{value.toLocaleString()}</p>
+      <p className="mt-0.5 text-[18px] font-bold tabnum text-[#DBA74E]">
+        {value.toLocaleString()}
+      </p>
     </div>
   );
 }

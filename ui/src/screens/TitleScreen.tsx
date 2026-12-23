@@ -7,6 +7,7 @@ import { ArrowRightIcon, FolderIcon, ShieldIcon } from "../components/icons";
 import { ClubBadge } from "../components/ClubBadge";
 import { EmptyState, LoadingBlock } from "../components/ui";
 import {
+  MODE_TAGLINE,
   MODE_TITLE,
   chaosGlyph,
   grimCopy,
@@ -14,6 +15,7 @@ import {
   torchesPhrase,
   torchesRemainingLabel,
 } from "../casino/chaosTheme";
+import { ChaosPortrait } from "../casino/ChaosPortrait";
 
 type ActiveCareer = {
   clubName: string;
@@ -170,8 +172,19 @@ export function TitleScreen({
                 disabled={loading}
                 className="casino-launch-btn chaos-grim group relative flex w-full items-center gap-3 overflow-hidden px-3 py-3 text-left disabled:opacity-50"
               >
-                <span className="chaos-sigil flex h-9 w-9 shrink-0 items-center justify-center rounded border border-[#B8873D]/55 bg-[#0F0E11] text-[20px] text-[#C92A35] shadow-[0_2px_0_rgba(0,0,0,0.9)]">
-                  ☠
+                <span className="chaos-title-portrait relative block h-[46px] w-[40px] shrink-0 overflow-hidden border-2 border-[#B8873D]/70 bg-[#070709] shadow-[0_2px_0_rgba(0,0,0,0.92)]">
+                  <ChaosPortrait
+                    subject={{
+                      id: 1,
+                      name: "The Condemned",
+                      nation: "Abyss",
+                      age: 31,
+                      classId: "executioner",
+                      className: "Executioner",
+                      isDreg: false,
+                    }}
+                    className="h-full w-full"
+                  />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="arcade-display chaos-serif flex flex-wrap items-center gap-2 text-[14px] font-black text-[#DBA74E]">
@@ -185,7 +198,7 @@ export function TitleScreen({
                   <span className="mt-0.5 block text-[12px] leading-snug text-[#A0988A]">
                     {casinoRun
                       ? `${chaosGlyph(casinoRun.archetypeIcon)} ${grimCopy(casinoRun.archetypeName)} · ${torchesPhrase(casinoRun.hearts)} · ${casinoRun.chips.toLocaleString()} Crowns${casinoRun.phase === "post_match" ? " · The Tavern open" : ""}`
-                      : "24 Relics · 8 Dark Ascensions · Dread Adversaries · Endless Descent"}
+                      : `${MODE_TAGLINE} · 12 Cursed Classes · 24 Relics · Endless Descent`}
                   </span>
                 </span>
                 <ArrowRightIcon
