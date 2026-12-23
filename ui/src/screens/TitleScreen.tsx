@@ -6,6 +6,14 @@ import type { CasinoRunSummary, DeleteSaveResult, SaveSummary } from "../lib/mod
 import { ArrowRightIcon, FolderIcon, ShieldIcon } from "../components/icons";
 import { ClubBadge } from "../components/ClubBadge";
 import { EmptyState, LoadingBlock } from "../components/ui";
+import {
+  MODE_TITLE,
+  chaosGlyph,
+  grimCopy,
+  shortMatchLabel,
+  torchesPhrase,
+  torchesRemainingLabel,
+} from "../casino/chaosTheme";
 
 type ActiveCareer = {
   clubName: string;
@@ -160,29 +168,29 @@ export function TitleScreen({
                 type="button"
                 onClick={onCasino}
                 disabled={loading}
-                className="casino-launch-btn group relative flex w-full items-center gap-3 overflow-hidden px-3 py-3 text-left disabled:opacity-50"
+                className="casino-launch-btn chaos-grim group relative flex w-full items-center gap-3 overflow-hidden px-3 py-3 text-left disabled:opacity-50"
               >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-amber-400/40 bg-ink-950/60 text-[20px] shadow-[0_0_20px_-8px_rgba(245,158,11,0.9)]">
-                  🎰
+                <span className="chaos-sigil flex h-9 w-9 shrink-0 items-center justify-center rounded border border-[#B8873D]/55 bg-[#0F0E11] text-[20px] text-[#C92A35] shadow-[0_2px_0_rgba(0,0,0,0.9)]">
+                  ☠
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="arcade-display flex items-center gap-2 text-[14px] font-black text-[#FFD60A]">
-                    Casino Mode
+                  <span className="arcade-display chaos-serif flex flex-wrap items-center gap-2 text-[14px] font-black text-[#DBA74E]">
+                    {MODE_TITLE}
                     {casinoRun ? (
-                      <span className="rounded border border-emerald-400/50 bg-emerald-400/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-emerald-200">
-                        Resume ready
+                      <span className="chaos-title-run-badge">
+                        {shortMatchLabel(casinoRun.matchLabel)} · {torchesRemainingLabel(casinoRun.hearts)}
                       </span>
                     ) : null}
                   </span>
-                  <span className="mt-0.5 block text-[12px] leading-snug text-muted">
+                  <span className="mt-0.5 block text-[12px] leading-snug text-[#A0988A]">
                     {casinoRun
-                      ? `${casinoRun.archetypeIcon} ${casinoRun.archetypeName} · ${casinoRun.matchLabel} · ♥${casinoRun.hearts} · 🪙 ${casinoRun.chips.toLocaleString()}${casinoRun.phase === "post_match" ? " · Shop open" : ""}`
-                      : "24 Perks · 8 Evolutions · Boss Fixtures · Endless Mode"}
+                      ? `${chaosGlyph(casinoRun.archetypeIcon)} ${grimCopy(casinoRun.archetypeName)} · ${torchesPhrase(casinoRun.hearts)} · ${casinoRun.chips.toLocaleString()} Crowns${casinoRun.phase === "post_match" ? " · The Tavern open" : ""}`
+                      : "24 Relics · 8 Dark Ascensions · Dread Adversaries · Endless Descent"}
                   </span>
                 </span>
                 <ArrowRightIcon
                   size={15}
-                  className="shrink-0 text-amber-300/80 transition-colors group-hover:text-amber-200"
+                  className="shrink-0 text-[#B8873D] transition-colors group-hover:text-[#DBA74E]"
                 />
               </button>
               <MenuButton

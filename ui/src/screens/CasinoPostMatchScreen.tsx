@@ -6,6 +6,7 @@ import {
   CasinoChipAmount,
   CasinoHearts,
   CasinoPlayerRow,
+  CrownEmblem,
   PerkBadge,
   RARITY_CLASS,
   RARITY_TEXT,
@@ -14,6 +15,15 @@ import { ErrorBlock, LoadingBlock } from "../components/ui";
 import type { CasinoRunView, CasinoPlayer } from "../lib/models";
 import { peekCachedCasinoRunView } from "../lib/casinoStore";
 import { cn } from "../lib/format";
+import {
+  chaosError,
+  chaosGlyph,
+  contractSigil,
+  contractSubtitle,
+  contractTitle,
+  grimCopy,
+  torchesPhrase,
+} from "../casino/chaosTheme";
 
 export function CasinoPostMatchScreen({
   onBackToHub,
@@ -52,7 +62,7 @@ export function CasinoPostMatchScreen({
       setMutationPlayerId(next.squad[0]?.id ?? null);
       setClinicPlayerId(next.squad[0]?.id ?? null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(chaosError(cause));
     } finally {
       setLoading(false);
     }
@@ -94,7 +104,7 @@ export function CasinoPostMatchScreen({
       setView(next);
       if (!mutationPlayerId && next.squad[0]) setMutationPlayerId(next.squad[0].id);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(chaosError(cause));
     } finally {
       setBusy(null);
     }
@@ -106,7 +116,7 @@ export function CasinoPostMatchScreen({
     setError(null);
     try {
       sfx.casinoWheelSpin();
-      // Let the wheel animation breathe before showing the RNGezus verdict.
+      // Let the ritual wheel grind before revealing the Blood Altar's verdict.
       await new Promise((resolve) => window.setTimeout(resolve, 520));
       const next = insuredSpin
         ? await commands.casinoSpinMutationInsured(mutationPlayerId)
@@ -114,7 +124,7 @@ export function CasinoPostMatchScreen({
       setView(next);
       sfx.casinoWheelResult(next.lastMutation?.outcome === "cursed_knees");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(chaosError(cause));
     } finally {
       setSpinning(false);
     }
@@ -128,7 +138,7 @@ export function CasinoPostMatchScreen({
       await commands.casinoAdvanceNextMatch();
       onNextMatch();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(chaosError(cause));
       setBusy(null);
     }
   };
@@ -141,7 +151,7 @@ export function CasinoPostMatchScreen({
       await commands.casinoBankAndEnd();
       onBackToHub();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(chaosError(cause));
       setBusy(null);
     }
   };
@@ -172,7 +182,7 @@ export function CasinoPostMatchScreen({
   if (loading && !view) {
     return (
       <div className="mx-auto w-full max-w-[1520px] px-3 py-4 lg:px-6">
-        <LoadingBlock label="Counting the Chips" />
+        <LoadingBlock label="Weighing the Crowns" />
       </div>
     );
   }
@@ -186,7 +196,7 @@ export function CasinoPostMatchScreen({
           onClick={onBackToHub}
           className="arcade-btn arcade-btn-dark mt-3 h-9 px-3 text-[12px]"
         >
-          ← Back to Casino Hub
+          ← Back to Chaos Hub
         </button>
       </div>
     );
@@ -199,28 +209,28 @@ export function CasinoPostMatchScreen({
   const pendingPack = view.pendingPack;
 
   return (
-    <div className="casino-arcade relative mx-auto flex h-full min-h-0 w-full max-w-[1520px] flex-col gap-3 overflow-y-auto px-3 py-3 sm:px-4 lg:px-6 lg:py-4">
+    <div className="chaos-grim relative mx-auto flex h-full min-h-0 w-full max-w-[1520px] flex-col gap-3 overflow-y-auto px-3 py-3 sm:px-4 lg:px-6 lg:py-4">
       <header className="arcade-panel flex shrink-0 flex-wrap items-center gap-3 px-4 py-3">
         <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-amber-300">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#DBA74E]">
             {summary ? (summary.isEndless ? `Endless #${Math.max(1, summary.matchNumber - 15)}` : `Match ${summary.matchNumber} / 15`) : view.run.matchLabel}
-            {summary?.isBoss ? " · Boss Fixture" : ""}
+            {summary?.isBoss ? " · Dread Adversary" : ""}
           </p>
-          <h1 className="arcade-display mt-0.5 flex flex-wrap items-center gap-2 text-[22px] font-black leading-tight text-paper">
+          <h1 className="arcade-display chaos-serif mt-0.5 flex flex-wrap items-center gap-2 text-[22px] font-black leading-tight text-paper">
             {summary ? (
               <>
-                <span className={summary.won ? "text-emerald-300" : "text-rose-300"}>
+                <span className={summary.won ? "text-[#7C8D99]" : "text-[#C92A35]"}>
                   {summary.won ? "VICTORY" : "DEFEAT"}
                 </span>
                 <span>
                   {summary.homeGoals}–{summary.awayGoals}
                 </span>
                 <span className="text-[14px] font-semibold text-muted">
-                  vs {summary.opponentName}
-                  {summary.bossTitle ? ` (${summary.bossTitle})` : ""}
+                  vs {grimCopy(summary.opponentName)}
+                  {summary.bossTitle ? ` (${grimCopy(summary.bossTitle)})` : ""}
                 </span>
                 {summary.shootoutHome !== null && summary.shootoutHome !== undefined ? (
-                  <span className="rounded border border-amber-400/40 bg-amber-400/10 px-1.5 py-0.5 text-[11px] font-semibold text-amber-200">
+                  <span className="rounded border border-[#B8873D]/40 bg-[#B8873D]/10 px-1.5 py-0.5 text-[11px] font-semibold text-[#DBA74E]">
                     PENS {summary.shootoutHome}–{summary.shootoutAway ?? 0}
                   </span>
                 ) : null}
@@ -236,7 +246,7 @@ export function CasinoPostMatchScreen({
             <CasinoChipAmount value={view.run.chips} />
           </span>
           <span className="arcade-chip">
-            {view.run.archetypeIcon} {view.run.archetypeName}
+            {chaosGlyph(view.run.archetypeIcon)} {grimCopy(view.run.archetypeName)}
           </span>
           <button
             type="button"
@@ -257,12 +267,12 @@ export function CasinoPostMatchScreen({
               key={challenge.id}
               className="arcade-panel arcade-panel-gold casino-toast-in flex items-center gap-2 px-3 py-2"
             >
-              <span className="text-[20px]">{challenge.icon}</span>
+              <span className="text-[20px]">{chaosGlyph(challenge.icon)}</span>
               <div>
-                <p className="text-[13px] font-bold text-[#FFD60A]">
-                  CHALLENGE UNLOCKED! {challenge.name}
+                <p className="text-[13px] font-bold text-[#DBA74E]">
+                  DEED FULFILLED! {grimCopy(challenge.name)}
                 </p>
-                <p className="text-[13px] text-[#c6bfe0]">{challenge.rewardLabel}</p>
+                <p className="text-[13px] text-[#A0988A]">{grimCopy(challenge.rewardLabel)}</p>
               </div>
             </div>
           ))}
@@ -272,46 +282,46 @@ export function CasinoPostMatchScreen({
       {view.phase === "awaiting_endless_choice" ? (
         <section className="arcade-panel arcade-panel-gold flex flex-col items-center gap-4 p-6 text-center">
           <div className="arcade-panel-strip arcade-panel-strip-gold w-full">
-            <span>🏆 GAUNTLET CLEARED</span>
+            <span>♛ GAUNTLET CLEARED</span>
             <span className="text-[11px]">MATCH 15 / 15 · THE GALACTICOS DEFEATED</span>
           </div>
-          <span className="text-[62px] leading-none drop-shadow-[0_0_24px_rgba(255,214,10,0.85)]">🏆</span>
+          <span className="arcade-display chaos-serif text-[58px] leading-none text-[#B8873D] drop-shadow-[0_4px_0_#000]">♛</span>
           <div>
-            <h2 className="arcade-display text-[46px] font-black leading-none text-[#FFD60A]">
-              CASINO CHAMPION!
+            <h2 className="arcade-display chaos-serif text-[44px] font-black leading-none text-[#DBA74E]">
+              CHAOS CHAMPION!
             </h2>
-            <p className="mt-2 text-[15px] font-semibold text-[#fff8e7]">
-              {view.run.archetypeIcon} {view.run.archetypeName} conquered the 15-match gauntlet.
+            <p className="mt-2 text-[15px] font-semibold text-[#E6DFCE]">
+              {chaosGlyph(view.run.archetypeIcon)} {grimCopy(view.run.archetypeName)} conquered the 15-match gauntlet.
             </p>
           </div>
           <div className="grid w-full max-w-[780px] grid-cols-2 gap-2 text-left sm:grid-cols-3">
-            <RunStat label="Archetype" value={`${view.run.archetypeIcon} ${view.run.archetypeName}`} />
+            <RunStat label="Banner" value={`${chaosGlyph(view.run.archetypeIcon)} ${grimCopy(view.run.archetypeName)}`} />
             <RunStat
               label="Final Score"
               value={
                 summary
-                  ? `${summary.homeGoals}–${summary.awayGoals} vs ${summary.opponentName}`
+                  ? `${summary.homeGoals}–${summary.awayGoals} vs ${grimCopy(summary.opponentName)}`
                   : "—"
               }
             />
-            <RunStat label="Peak Combo" value={`x${view.peakComboRun}`} />
-            <RunStat label="Evolutions Forged" value={String(view.evolutionsForged)} />
-            <RunStat label="Total Chips Earned" value={view.chipsEarned.toLocaleString()} />
-            <RunStat label="Hearts Remaining" value={"♥".repeat(view.run.hearts) || "0"} />
+            <RunStat label="Peak Fury" value={`x${view.peakComboRun}`} />
+            <RunStat label="Ascensions Forged" value={String(view.evolutionsForged)} />
+            <RunStat label="Total Crowns Earned" value={view.chipsEarned.toLocaleString()} />
+            <RunStat label="Torches Remaining" value={torchesPhrase(view.run.hearts)} />
           </div>
           {view.lastChallengesCompleted.some((challenge) => challenge.id === "casino_champion") ? (
             <div className="arcade-panel arcade-panel-cyan flex items-center gap-3 px-4 py-2.5">
-              <span className="text-[26px]">👑</span>
-              <p className="text-[13px] font-bold text-[#00F5D4]">
-                CASINO CHAMPION UNLOCKED! Wonderkid Factory archetype + Hall of Fame Crown are now
+              <span className="arcade-display text-[26px] text-[#DBA74E]">♛</span>
+              <p className="text-[13px] font-bold text-[#C6D0D5]">
+                CHAOS CHAMPION UNLOCKED! Wonderkid Factory archetype + Hall of Fame Crown are now
                 available.
               </p>
             </div>
           ) : null}
-          <p className="max-w-[700px] text-[13px] leading-relaxed text-[#c6bfe0]">
-            Bank the victory and end this run in the Hall of Fame, or keep the squad, perks, and
-            Chips rolling into Endless Mode. Entering Endless takes you to the Match 15 Level-Up
-            Draft &amp; Shop before Endless #1 (Match 16+).
+          <p className="max-w-[700px] text-[13px] leading-relaxed text-[#A0988A]">
+            Bank the victory and seal this run in the Hall of Fame, or carry your squad, relics, and
+            Crowns down into Endless Mode. The descent begins with the Match 15 Relic Draft &amp;
+            The Tavern before Endless #1 (Match 16+).
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3">
             <button
@@ -320,7 +330,7 @@ export function CasinoPostMatchScreen({
               disabled={busy !== null}
               className="arcade-btn arcade-btn-gold h-12 px-6 text-[15px]"
             >
-              {busy === "bank" ? "BANKING VICTORY…" : "🏆 BANK VICTORY & END RUN"}
+              {busy === "bank" ? "BANKING VICTORY…" : "BANK VICTORY & END RUN"}
             </button>
             <button
               type="button"
@@ -328,30 +338,30 @@ export function CasinoPostMatchScreen({
               disabled={busy !== null}
               className="arcade-btn arcade-btn-magenta h-12 px-6 text-[15px]"
             >
-              {busy === "endless" ? "OPENING ENDLESS…" : "🔥 ENTER ENDLESS MODE"}
+              {busy === "endless" ? "OPENING THE ABYSS…" : "DESCEND INTO ENDLESS"}
             </button>
           </div>
         </section>
       ) : view.runOver ? (
         <section className="arcade-panel arcade-panel-magenta flex flex-col items-center gap-3 p-6 text-center">
-          <span className="text-[44px]">💀</span>
+          <span className="arcade-display chaos-serif text-[44px] leading-none text-[#C92A35]">☠</span>
           <div>
-            <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-rose-300">
-              Hearts depleted
+            <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#C92A35]">
+              Torches extinguished
             </p>
-            <h2 className="arcade-display text-[38px] font-black leading-none text-[#FFD60A]">RUN OVER</h2>
+            <h2 className="arcade-display chaos-serif text-[38px] font-black leading-none text-[#DBA74E]">RUN OVER</h2>
             <p className="mt-1 text-[13px] text-muted">
-              {view.run.archetypeIcon} {view.run.archetypeName} · {view.run.matchesPlayed} matches · {view.run.wins} wins
-              {view.cleared15 ? " · 15-Match Gauntlet Cleared 👑" : ""}
+              {chaosGlyph(view.run.archetypeIcon)} {grimCopy(view.run.archetypeName)} · {view.run.matchesPlayed} matches · {view.run.wins} wins
+              {view.cleared15 ? " · 15-Match Gauntlet Cleared ♛" : ""}
             </p>
           </div>
           <div className="grid w-full max-w-[620px] grid-cols-2 gap-2 text-left sm:grid-cols-4">
-            <RunStat label="Chips" value={view.run.chips.toLocaleString()} />
-            <RunStat label="Evolutions" value={String(view.evolutionsForged)} />
-            <RunStat label="Peak Combo" value={`x${view.peakComboRun}`} />
-            <RunStat label="Max Chips Held" value={view.maxChipsHeld.toLocaleString()} />
+            <RunStat label="Crowns" value={view.run.chips.toLocaleString()} />
+            <RunStat label="Ascensions" value={String(view.evolutionsForged)} />
+            <RunStat label="Peak Fury" value={`x${view.peakComboRun}`} />
+            <RunStat label="Max Crowns Held" value={view.maxChipsHeld.toLocaleString()} />
           </div>
-          <p className="text-[13px] text-[#c6bfe0]">
+          <p className="text-[13px] text-[#A0988A]">
             Your run has been recorded in the Hall of Fame.
           </p>
           <button
@@ -359,24 +369,25 @@ export function CasinoPostMatchScreen({
             onClick={onBackToHub}
             className="arcade-btn arcade-btn-gold h-11 px-6 text-[14px]"
           >
-            Back to Casino Hub →
+            Back to Chaos Hub →
           </button>
         </section>
       ) : view.phase === "post_match" && !view.draftPicked ? (
         <section className="flex flex-col gap-3">
           <div className="arcade-panel arcade-panel-gold flex flex-wrap items-center justify-between gap-2 px-4 py-3">
             <div className="arcade-panel-strip arcade-panel-strip-gold w-full">
-              <span>FREE LEVEL-UP DRAFT · PICK 1 OF 3</span>
-              <span className="text-[11px]">NEW! / UPGRADE / EVOLUTION!</span>
+              <span>RELIC DRAFT · CLAIM 1 OF 3</span>
+              <span className="text-[11px]">NEW RELIC / TEMPERED / DARK ASCENSION</span>
             </div>
             <div>
-              <p className="text-[13px] text-[#c6bfe0]">
-                Offers favor owned upgrades, evolution partners, and ready EVOLUTIONS. Reach Lv 5 Core + Catalyst to fuse.
+              <p className="text-[13px] text-[#A0988A]">
+                Offers favour owned relics, ascension partners, and ready DARK ASCENSIONS. Raise a
+                Lv 5 core + catalyst to fuse.
               </p>
             </div>
             <div className="flex items-center gap-2">
               {view.freeRerollsLeft > 0 ? (
-                <span className="arcade-chip border-[#39FF14]/60 text-[#39FF14]">
+                <span className="arcade-chip border-[#4C8074]/60 text-[#C6D9D2]">
                   {view.freeRerollsLeft} FREE REROLL{view.freeRerollsLeft === 1 ? "" : "S"}
                 </span>
               ) : null}
@@ -387,10 +398,10 @@ export function CasinoPostMatchScreen({
                 className="arcade-btn arcade-btn-cyan h-9 px-3 text-[12px]"
               >
                 {busy === "reroll"
-                  ? "Rerolling…"
+                  ? "Scrying…"
                   : view.rerollFree
-                    ? "🎲 Free Shop Reroll"
-                    : `🎲 Shop Reroll · ${view.rerollCost} Chips`}
+                    ? "Free Tavern Reroll"
+                    : `Tavern Reroll · ${view.rerollCost} Crowns`}
               </button>
             </div>
           </div>
@@ -410,47 +421,47 @@ export function CasinoPostMatchScreen({
                   style={{ animationDelay: `${index * 70}ms` }}
                 >
                   <div className="flex items-start gap-3">
-                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded border-2 border-black bg-[#090616] text-[27px] shadow-[3px_3px_0_rgba(0,0,0,0.85)]">
-                      {card.icon}
+                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded border border-[#3A343D] bg-[#070709] text-[27px] shadow-[0_3px_0_rgba(0,0,0,0.9)]">
+                      {chaosGlyph(card.icon)}
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         {evolution ? (
-                          <span className="rounded border border-amber-300/70 bg-amber-400/25 px-1.5 py-0.5 text-[10px] font-black tracking-[0.08em] text-amber-100">
-                            🧬 EVOLUTION!
+                          <span className="chaos-ascension-seal rounded border px-1.5 py-0.5 text-[10px] font-black">
+                            DARK ASCENSION
                           </span>
                         ) : card.isNew ? (
-                          <span className="rounded border border-emerald-400/50 bg-emerald-400/15 px-1.5 py-0.5 text-[10px] font-black tracking-[0.08em] text-emerald-200">
-                            NEW!
+                          <span className="rounded border border-[#4C8074]/50 bg-[#4C8074]/15 px-1.5 py-0.5 text-[10px] font-bold tracking-[0.08em] text-[#E6DFCE]">
+                            NEW RELIC
                           </span>
                         ) : (
-                          <span className="rounded border border-sky-400/50 bg-sky-400/15 px-1.5 py-0.5 text-[10px] font-black tracking-[0.08em] text-sky-200">
+                          <span className="rounded border border-[#7C8D99]/50 bg-[#7C8D99]/15 px-1.5 py-0.5 text-[10px] font-bold tracking-[0.08em] text-[#E6DFCE]">
                             Lv {card.currentLevel} → Lv {card.offeredLevel}
                           </span>
                         )}
                         <span className={cn("text-[10px] font-bold uppercase tracking-[0.1em]", RARITY_TEXT[card.rarity] ?? "text-muted")}>
-                          {card.rarityLabel}
+                          {grimCopy(card.rarityLabel)}
                         </span>
                       </div>
-                      <h3 className="arcade-display mt-1 text-[19px] font-black leading-tight text-paper">{card.name}</h3>
+                      <h3 className="arcade-display mt-1 text-[19px] font-black leading-tight text-paper">{grimCopy(card.name)}</h3>
                     </div>
                   </div>
                   {evolution && card.ingredients.length > 0 ? (
-                    <div className="arcade-subpanel mt-3 flex flex-wrap items-center gap-1.5 border-[#FFD60A]/50 px-2 py-1.5 text-[12px] font-bold text-[#FFD60A]">
+                    <div className="arcade-subpanel mt-3 flex flex-wrap items-center gap-1.5 border-[#DBA74E]/50 px-2 py-1.5 text-[13px] font-bold text-[#DBA74E]">
                       {card.ingredientIcons.map((icon, ingredientIndex) => (
                         <span key={`${icon}-${ingredientIndex}`} className="inline-flex items-center gap-1">
-                          <span className="text-[15px]">{icon}</span>
-                          {card.ingredientNames[ingredientIndex]}
+                          <span className="text-[15px]">{chaosGlyph(icon)}</span>
+                          {grimCopy(card.ingredientNames[ingredientIndex])}
                           {ingredientIndex < card.ingredientIcons.length - 1 ? (
-                            <span className="mx-1 text-amber-300">+</span>
+                            <span className="mx-1 text-[#DBA74E]">+</span>
                           ) : null}
                         </span>
                       ))}
                     </div>
                   ) : null}
-                  <p className="mt-2 flex-1 text-[13px] leading-relaxed text-[#d6d0ee]">{card.description}</p>
+                  <p className="mt-2 flex-1 text-[13px] leading-relaxed text-[#C9C1B0]">{grimCopy(card.description)}</p>
                   <p className="arcade-subpanel mt-2 px-2.5 py-1.5 text-[13px] font-bold text-paper/95">
-                    {card.levelSummary}
+                    {grimCopy(card.levelSummary)}
                   </p>
                   <button
                     type="button"
@@ -464,7 +475,13 @@ export function CasinoPostMatchScreen({
                       evolution ? "arcade-btn-gold" : "arcade-btn-green",
                     )}
                   >
-                    {busy === "draft" ? "Forging…" : evolution ? "🧬 EVOLVE!" : `Take ${card.name}`}
+                    {busy === "draft"
+                      ? evolution
+                        ? "Ascending…"
+                        : "Claiming…"
+                      : evolution
+                        ? "DARK ASCENSION"
+                        : `Claim ${grimCopy(card.name)}`}
                   </button>
                 </article>
               );
@@ -475,22 +492,25 @@ export function CasinoPostMatchScreen({
         <section className="flex flex-col gap-3">
           <div className="grid gap-3 xl:grid-cols-[1.15fr_1fr]">
             <div className="flex flex-col gap-3">
-              <div className="arcade-panel p-3">
+              <div className="arcade-panel chaos-tavern-table p-3">
                 <div className="arcade-panel-strip arcade-panel-strip-gold">
-                  <span>🎁 MYSTERY PLAYER PACKS</span>
-                  <span className="text-[11px]">🪙 {view.run.chips.toLocaleString()}</span>
+                  <span>THE TAVERN · CONTRACT DOSSIERS</span>
+                  <span className="inline-flex items-center gap-1 text-[11px]">
+                    <CrownEmblem /> {view.run.chips.toLocaleString()}
+                  </span>
                 </div>
-                <p className="mb-2 text-[13px] text-[#c6bfe0]">
-                  Open 3 players, sign 1. Replaces the weakest at that role (or fills the bench).
+                <p className="mb-2 text-[13px] text-[#A0988A]">
+                  Unseal three sellsword dossiers laid on dark oak and bind one to your banner.
+                  Replaces the weakest at that role (or fills the bench).
                 </p>
                 <div className="grid gap-2 sm:grid-cols-3">
                   {view.packs.map((pack) => {
                     const tone =
                       pack.tier === "bronze"
-                        ? "border-orange-400/40 bg-orange-400/10 hover:bg-orange-400/20"
+                        ? "border-[#B8873D]/45 bg-[#B8873D]/10 hover:bg-[#B8873D]/16"
                         : pack.tier === "gold"
-                          ? "border-amber-300/50 bg-amber-400/15 hover:bg-amber-400/25"
-                          : "border-fuchsia-400/50 bg-fuchsia-500/15 hover:bg-fuchsia-500/25";
+                          ? "border-[#DBA74E]/55 bg-[#B8873D]/14 hover:bg-[#B8873D]/22"
+                          : "border-[#71428F]/60 bg-[#71428F]/15 hover:bg-[#71428F]/24";
                     return (
                       <button
                         key={pack.tier}
@@ -507,15 +527,24 @@ export function CasinoPostMatchScreen({
                           tone,
                         )}
                       >
-                        <span className="text-[24px]">
-                          {pack.tier === "bronze" ? "🥉" : pack.tier === "gold" ? "🥇" : "💎"}
+                        <span className="chaos-sigil text-[24px] text-[#B8873D]">
+                          {contractSigil(pack.tier)}
                         </span>
-                        <span className="arcade-display text-[14px] font-black text-paper">{pack.name}</span>
-                        <span className="text-[12px] font-semibold tabnum text-amber-200">
-                          🪙 {pack.cost}
+                        <span className="arcade-display text-[14px] font-black text-[#E6DFCE]">
+                          {contractTitle(pack.tier)}
                         </span>
-                        <span className="text-[10px] uppercase tracking-[0.1em] text-faint">
-                          {busy === `pack-${pack.tier}` ? "Opening…" : pack.affordable ? "Tap to open" : "Need Chips"}
+                        <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-[#A0988A]">
+                          {contractSubtitle(pack.tier)}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-[13px] font-semibold tabnum text-[#DBA74E]">
+                          <CrownEmblem /> {pack.cost}
+                        </span>
+                        <span className="text-[11px] uppercase tracking-[0.08em] text-[#6E675F]">
+                          {busy === `pack-${pack.tier}`
+                            ? "Unsealing…"
+                            : pack.affordable
+                              ? "Unseal dossier"
+                              : "Not enough Crowns"}
                         </span>
                       </button>
                     );
@@ -525,20 +554,20 @@ export function CasinoPostMatchScreen({
 
               <div className="arcade-panel p-3">
                 <div className="arcade-panel-strip arcade-panel-strip-cyan">
-                  <span>⚡ ONE-MATCH BOOSTERS</span>
+                  <span>ONE-MATCH RITES</span>
                   <span className="text-[11px]">NEXT FIXTURE ONLY · MAX 1</span>
                 </div>
-                <p className="mb-2 text-[13px] text-[#c6bfe0]">
-                  Rotating high-roller power-ups for the next match only. Buy one before you advance.
+                <p className="mb-2 text-[13px] text-[#A0988A]">
+                  Dark one-match rites for the next fixture only. Seal one before you advance.
                 </p>
                 {view.activeBooster ? (
-                  <div className="arcade-subpanel flex items-center gap-2 border-[#39FF14]/60 px-3 py-2 text-[13px]">
-                    <span className="text-[20px]">{view.activeBooster.icon}</span>
+                  <div className="arcade-subpanel flex items-center gap-2 border-[#4C8074]/60 px-3 py-2 text-[13px]">
+                    <span className="text-[20px]">{chaosGlyph(view.activeBooster.icon)}</span>
                     <div>
-                      <p className="font-black text-[#39FF14]">
-                        {view.activeBooster.name} ACTIVE NEXT MATCH
+                      <p className="font-black text-[#C6D9D2]">
+                        {grimCopy(view.activeBooster.name)} ACTIVE NEXT MATCH
                       </p>
-                      <p className="text-[12px] text-[#c6bfe0]">{view.activeBooster.description}</p>
+                      <p className="text-[13px] text-[#A0988A]">{grimCopy(view.activeBooster.description)}</p>
                     </div>
                   </div>
                 ) : (
@@ -559,14 +588,14 @@ export function CasinoPostMatchScreen({
                         }
                         className="arcade-btn arcade-btn-cyan flex flex-col items-start gap-0.5 px-2.5 py-2 text-left disabled:cursor-not-allowed disabled:opacity-40"
                       >
-                        <span className="text-[15px] font-black">
-                          {booster.icon} {booster.name}
+                        <span className="text-[15px] font-black normal-case">
+                          {chaosGlyph(booster.icon)} {grimCopy(booster.name)}
                         </span>
-                        <span className="text-[11px] font-medium normal-case text-paper/80">
-                          {booster.description}
+                        <span className="text-[13px] font-medium normal-case text-paper/80">
+                          {grimCopy(booster.description)}
                         </span>
-                        <span className="text-[11px] font-black tabnum text-[#FFD60A]">
-                          🪙 {booster.cost}
+                        <span className="inline-flex items-center gap-1 text-[12px] font-black tabnum text-[#DBA74E]">
+                          <CrownEmblem /> {booster.cost}
                         </span>
                       </button>
                     ))}
@@ -576,11 +605,14 @@ export function CasinoPostMatchScreen({
 
               <div className="arcade-panel p-3">
                 <div className="arcade-panel-strip arcade-panel-strip-magenta">
-                  <span>🎡 MUTATION WHEEL</span>
-                  <span className="text-[11px]">RNGezus EDITION</span>
+                  <span>THE BLOOD ALTAR</span>
+                  <span className="text-[11px]">RITES OF FLESH AND IRON</span>
                 </div>
-                <p className="mb-2 text-[13px] text-[#c6bfe0]">
-                  Pick any squad player and spin for: +5 random attribute · Stat Clone · Role Flip · Supercharge +3 all · or Cursed Knees (-10% max stamina). Insured Spin (+150 Chips) blocks negative outcomes; Cleanse Curse removes Cursed Knees.
+                <p className="mb-2 text-[13px] text-[#A0988A]">
+                  Choose a squad player and set them upon the iron wheel: +5 random attribute · Stat
+                  Clone · Role Flip · Supercharge +3 all · or Cursed Knees (-10% max stamina). A
+                  Warded Ritual (+{view.insuredMutationCost} Crowns) bars the dark outcomes; Purge
+                  Affliction removes Cursed Knees.
                 </p>
                 <div className="grid gap-2 md:grid-cols-[1fr_220px]">
                   <div className="max-h-[230px] overflow-y-auto pr-1">
@@ -598,15 +630,18 @@ export function CasinoPostMatchScreen({
                     </div>
                   </div>
                   <div className="flex flex-col gap-2">
+                    <div className="chaos-ritual-wheel" data-spinning={spinning ? "true" : "false"}>
+                      <span className="chaos-ritual-glyph">☠</span>
+                    </div>
                     {selectedPlayer ? (
-                      <div className="arcade-subpanel border-[#FF2A85]/60 px-2.5 py-2 text-[12px] text-[#c6bfe0]">
+                      <div className="arcade-subpanel border-[#9E1F28]/60 px-2.5 py-2 text-[13px] text-[#A0988A]">
                         <p className="arcade-display text-[14px] font-black text-paper">
                           {selectedPlayer.name}
                         </p>
                         <p className="mt-0.5">
                           {selectedPlayer.positionLabel} · OVR {selectedPlayer.overall} · {selectedPlayer.age} yrs
                         </p>
-                        <div className="mt-1.5 grid grid-cols-3 gap-1 text-[10px]">
+                        <div className="mt-1.5 grid grid-cols-3 gap-1 text-[13px] tabnum">
                           <span>Fin {selectedPlayer.attributes.finishing}</span>
                           <span>Pas {selectedPlayer.attributes.passing}</span>
                           <span>Dri {selectedPlayer.attributes.dribbling}</span>
@@ -620,13 +655,15 @@ export function CasinoPostMatchScreen({
                       type="button"
                       onClick={() => setInsuredSpin((current) => !current)}
                       className={cn(
-                        "rounded border-2 px-2.5 py-1.5 text-[12px] font-bold transition-colors",
+                        "rounded border px-2.5 py-1.5 text-[13px] font-bold transition-colors",
                         insuredSpin
-                          ? "border-[#39FF14] bg-[#39FF14]/15 text-[#39FF14]"
-                          : "border-black bg-[#090616]/70 text-[#c6bfe0]",
+                          ? "border-[#4C8074] bg-[#4C8074]/18 text-[#C6D9D2]"
+                          : "border-[#2D2930] bg-[#070709]/70 text-[#A0988A] hover:border-[#4C8074]/50",
                       )}
                     >
-                      {insuredSpin ? "✅ INSURED SPIN ON (+150)" : "🛡️ Insured Spin (+150 Chips)"}
+                      {insuredSpin
+                        ? `WARDED RITUAL BOUND (+${view.insuredMutationCost})`
+                        : `Warded Ritual (+${view.insuredMutationCost} Crowns)`}
                     </button>
                     <button
                       type="button"
@@ -639,12 +676,9 @@ export function CasinoPostMatchScreen({
                       }
                       className="arcade-btn arcade-btn-magenta flex h-11 items-center justify-center gap-2 px-3 text-[13px]"
                     >
-                      <span className={cn("inline-block text-[18px]", spinning && "casino-wheel-spin")}>
-                        🎡
-                      </span>
                       {spinning
-                        ? "Spinning the wheel…"
-                        : `Spin Wheel · ${insuredSpin ? view.insuredMutationCost : view.mutationCost} Chips`}
+                        ? "The wheel grinds…"
+                        : `Turn the Wheel · ${insuredSpin ? view.insuredMutationCost : view.mutationCost} Crowns`}
                     </button>
                     {selectedHasCurse && selectedPlayer ? (
                       <button
@@ -659,7 +693,7 @@ export function CasinoPostMatchScreen({
                         }
                         className="arcade-btn arcade-btn-gold h-10 px-3 text-[12px]"
                       >
-                        🧼 Cleanse Curse · {view.cleanseCurseCost} Chips
+                        Purge Affliction · {view.cleanseCurseCost} Crowns
                       </button>
                     ) : null}
                     {view.lastMutation ? (
@@ -667,18 +701,18 @@ export function CasinoPostMatchScreen({
                         key={`${view.lastMutation.title}-${view.lastMutation.changes.length}-${view.lastMutation.detail}`}
                         className="arcade-panel arcade-panel-gold casino-wheel-spin px-2.5 py-2"
                       >
-                        <p className="text-[13px] font-black text-amber-100">
-                          {view.lastMutation.title}
+                        <p className="text-[13px] font-black text-[#E6DFCE]">
+                          {grimCopy(view.lastMutation.title)}
                         </p>
-                        <p className="text-[11px] text-muted">
-                          {view.lastMutation.playerName}: {view.lastMutation.detail}
+                        <p className="text-[13px] text-muted">
+                          {grimCopy(view.lastMutation.playerName)}: {grimCopy(view.lastMutation.detail)}
                         </p>
                         {view.lastMutation.changes.length > 0 ? (
                           <div className="mt-1 flex flex-wrap gap-1">
                             {view.lastMutation.changes.map((change) => (
                               <span
                                 key={change.attribute}
-                                className="rounded border-2 border-black bg-[#090616] px-1.5 py-0.5 text-[11px] font-bold tabnum text-[#00F5D4]"
+                                className="rounded border border-[#2D2930] bg-[#070709] px-1.5 py-0.5 text-[11px] font-bold tabnum text-[#7C8D99]"
                               >
                                 {change.attribute} {change.before} → {change.after}
                               </span>
@@ -695,18 +729,19 @@ export function CasinoPostMatchScreen({
             <div className="flex flex-col gap-3">
               <div className="arcade-panel p-3">
                 <div className="arcade-panel-strip arcade-panel-strip-gold">
-                  <span>⬆️ PERK UPGRADE TERMINAL</span>
+                  <span>RELIC FORGE</span>
                   <span className="text-[11px]">
-                    NEXT +1 LV · {view.perkUpgradeCost} CHIPS
-                    {view.perkLevelTokens > 0 ? ` · ${view.perkLevelTokens} FREE TOKEN${view.perkLevelTokens === 1 ? "" : "S"}` : ""}
+                    NEXT TEMPER · {view.perkUpgradeCost} CROWNS
+                    {view.perkLevelTokens > 0 ? ` · ${view.perkLevelTokens} FREE TEMPER${view.perkLevelTokens === 1 ? "" : "S"}` : ""}
                   </span>
                 </div>
-                <p className="mb-2 text-[13px] text-[#c6bfe0]">
-                  Buy +1 Lv on any owned non-maxed base perk. Cost escalates each purchase; push a Lv 4 core to Lv 5 to unlock its Evolution.
+                <p className="mb-2 text-[13px] text-[#A0988A]">
+                  Temper any owned relic by +1 Lv. Each strike costs more; raise a Lv 4 core to Lv 5
+                  to unlock its dark ascension.
                 </p>
                 {upgradeablePerks.length === 0 ? (
-                  <p className="arcade-subpanel px-2.5 py-2 text-[12px] text-muted">
-                    No owned base perks can be upgraded right now.
+                  <p className="arcade-subpanel px-2.5 py-2 text-[13px] text-muted">
+                    No relics can be tempered right now.
                   </p>
                 ) : (
                   <div className="flex max-h-[190px] flex-col gap-1 overflow-y-auto pr-1">
@@ -715,9 +750,9 @@ export function CasinoPostMatchScreen({
                         key={badge.id}
                         className="arcade-subpanel flex items-center justify-between gap-2 px-2 py-1.5"
                       >
-                        <span className="min-w-0 truncate text-[12px] font-bold text-paper">
-                          {badge.icon} {badge.name}{" "}
-                          <span className="text-[#FFD60A]">Lv {badge.level} → {badge.level + 1}</span>
+                        <span className="min-w-0 truncate text-[13px] font-bold text-paper">
+                          {chaosGlyph(badge.icon)} {grimCopy(badge.name)}{" "}
+                          <span className="text-[#DBA74E]">Lv {badge.level} → {badge.level + 1}</span>
                         </span>
                         <span className="flex shrink-0 items-center gap-1">
                           <button
@@ -732,7 +767,8 @@ export function CasinoPostMatchScreen({
                             }
                             className="arcade-btn arcade-btn-gold h-7 px-2 text-[11px]"
                           >
-                            🪙 {view.perkUpgradeCost}
+                            <CrownEmblem className="mr-1" />
+                            {view.perkUpgradeCost}
                           </button>
                           {view.perkLevelTokens > 0 ? (
                             <button
@@ -745,7 +781,7 @@ export function CasinoPostMatchScreen({
                               }
                               className="arcade-btn arcade-btn-green h-7 px-2 text-[11px]"
                             >
-                              Free token
+                              Free temper
                             </button>
                           ) : null}
                         </span>
@@ -757,17 +793,18 @@ export function CasinoPostMatchScreen({
 
               <div className="arcade-panel p-3">
                 <div className="arcade-panel-strip arcade-panel-strip-cyan">
-                  <span>🏥 TARGETED STAT CLINIC</span>
-                  <span className="text-[11px]">SAFE TRAINING · {view.statClinicCost} CHIPS</span>
+                  <span>SURGEON'S TABLE</span>
+                  <span className="text-[11px]">STEADY HANDS · {view.statClinicCost} CROWNS</span>
                 </div>
-                <p className="mb-2 text-[13px] text-[#c6bfe0]">
-                  Pick any squad player for a guaranteed +2 to their 3 key position attributes (capped at 20, zero curse risk). Cost escalates each visit.
+                <p className="mb-2 text-[13px] text-[#A0988A]">
+                  Choose a patient for the surgeon's table: guaranteed +2 to their 3 key attributes
+                  (capped at 20, no curse risk). The price climbs with every visit.
                 </p>
                 <div className="grid gap-2 md:grid-cols-[1fr_170px]">
                   <select
                     value={clinicPlayerId ?? ""}
                     onChange={(event) => setClinicPlayerId(Number(event.target.value))}
-                    className="rounded border-2 border-black bg-[#090616] px-2 py-2 text-[13px] font-semibold text-paper"
+                    className="rounded border border-[#2D2930] bg-[#0B0A0C] px-2 py-2 text-[13px] font-semibold text-paper"
                   >
                     {view.squad.map((player) => (
                       <option key={player.id} value={player.id}>
@@ -790,19 +827,19 @@ export function CasinoPostMatchScreen({
                     }
                     className="arcade-btn arcade-btn-cyan h-10 px-2 text-[12px]"
                   >
-                    💉 Train · 🪙 {view.statClinicCost}
+                    Operate · <CrownEmblem className="mx-1" /> {view.statClinicCost}
                   </button>
                 </div>
                 {view.lastClinic ? (
-                  <div className="arcade-subpanel mt-2 px-2.5 py-1.5 text-[12px]">
-                    <p className="font-black text-[#00F5D4]">
-                      {view.lastClinic.playerName} trained for {view.lastClinic.cost} Chips
+                  <div className="arcade-subpanel mt-2 px-2.5 py-1.5 text-[13px]">
+                    <p className="font-black text-[#C6D0D5]">
+                      {grimCopy(view.lastClinic.playerName)} operated on for {view.lastClinic.cost} Crowns
                     </p>
                     <div className="mt-1 flex flex-wrap gap-1">
                       {view.lastClinic.changes.map((change) => (
                         <span
                           key={change.attribute}
-                          className="rounded border-2 border-black bg-[#090616] px-1.5 py-0.5 text-[11px] font-bold tabnum text-[#39FF14]"
+                          className="rounded border border-[#2D2930] bg-[#070709] px-1.5 py-0.5 text-[11px] font-bold tabnum text-[#7C8D99]"
                         >
                           {change.attribute} {change.before} → {change.after}
                         </span>
@@ -814,11 +851,11 @@ export function CasinoPostMatchScreen({
 
               <div className="arcade-panel p-3">
                 <div className="arcade-panel-strip arcade-panel-strip-green">
-                  <span>💉 TONICS &amp; HEARTS</span>
-                  <span className="text-[11px]">RECOVERY BAY</span>
+                  <span>FIELD TRIAGE &amp; TORCHES</span>
+                  <span className="text-[11px]">THE INFIRMARY</span>
                 </div>
-                <p className="mb-2 text-[13px] text-[#c6bfe0]">
-                  Patch up the squad or buy back a lost Heart at a premium.
+                <p className="mb-2 text-[13px] text-[#A0988A]">
+                  Stitch the wounded or buy back an extinguished Torch at a grim price.
                 </p>
                 <div className="mt-2 grid gap-2 sm:grid-cols-2">
                   <button
@@ -835,10 +872,12 @@ export function CasinoPostMatchScreen({
                     }
                     className="arcade-btn arcade-btn-green flex flex-col items-start px-3 py-2.5 text-left disabled:cursor-not-allowed"
                   >
-                    <p className="text-[13px] font-black">Stamina Tonic</p>
-                    <p className="text-[12px] font-medium normal-case text-[#0b2a05]/80">Restore every player to max stamina.</p>
-                    <p className="mt-1 text-[12px] font-semibold tabnum text-amber-200">
-                      🪙 {view.tonicStaminaCost}
+                    <p className="text-[13px] font-black">Field Triage</p>
+                    <p className="text-[13px] font-medium normal-case text-[#C6D9D2]">
+                      Haul every exhausted player back to full stamina.
+                    </p>
+                    <p className="mt-1 inline-flex items-center gap-1 text-[12px] font-semibold tabnum text-[#DBA74E]">
+                      <CrownEmblem /> {view.tonicStaminaCost}
                     </p>
                   </button>
                   <button
@@ -851,10 +890,12 @@ export function CasinoPostMatchScreen({
                     }
                     className="arcade-btn arcade-btn-danger flex flex-col items-start px-3 py-2.5 text-left disabled:cursor-not-allowed"
                   >
-                    <p className="text-[13px] font-black">Medical Heart</p>
-                    <p className="text-[12px] font-medium normal-case text-[#2a0508]/85">Buy back 1 lost Heart (max 3).</p>
-                    <p className="mt-1 text-[12px] font-semibold tabnum text-amber-200">
-                      🪙 {view.tonicHeartCost}
+                    <p className="text-[13px] font-black">Laudanum</p>
+                    <p className="text-[13px] font-medium normal-case text-[#EAD3CD]">
+                      Re-light 1 lost Torch (max 3).
+                    </p>
+                    <p className="mt-1 inline-flex items-center gap-1 text-[12px] font-semibold tabnum text-[#DBA74E]">
+                      <CrownEmblem /> {view.tonicHeartCost}
                     </p>
                   </button>
                 </div>
@@ -862,29 +903,29 @@ export function CasinoPostMatchScreen({
                   <CasinoHearts hearts={view.run.hearts} />
                   <span className="text-muted">
                     {view.run.hearts === 3
-                      ? "Full Hearts"
+                      ? "All torches burning"
                       : view.run.hearts === 1
-                        ? "One more loss ends the run!"
-                        : "One Heart lost — patch up if you can."}
+                        ? "One more dark night ends the run."
+                        : "A torch gutters — re-light it if you can."}
                   </span>
                 </div>
               </div>
 
               <div className="arcade-panel p-3">
                 <div className="arcade-panel-strip arcade-panel-strip-cyan">
-                  <span>ACTIVE PERKS</span>
-                  <span className="text-[11px]">{view.perks.length} OWNED</span>
+                  <span>ACTIVE RELICS</span>
+                  <span className="text-[11px]">{view.perks.length} BOUND</span>
                 </div>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {view.perks.map((badge) => (
                     <PerkBadge key={badge.id} badge={badge} compact />
                   ))}
                 </div>
-                <div className="arcade-subpanel mt-3 grid grid-cols-2 gap-2 p-2.5 text-[12px] text-[#c6bfe0]">
-                  <span>Evolutions forged <b className="text-fuchsia-200">{view.evolutionsForged}</b></span>
-                  <span>Clean sheets <b className="text-emerald-200">{view.cleanSheetsRun}</b></span>
-                  <span>Peak combo <b className="text-amber-200">x{view.peakComboRun}</b></span>
-                  <span>Fever triggers <b className="text-rose-300">{view.totalFeverTriggers}</b></span>
+                <div className="arcade-subpanel mt-3 grid grid-cols-2 gap-2 p-2.5 text-[13px] text-[#A0988A]">
+                  <span>Ascensions forged <b className="text-[#9A63BD]">{view.evolutionsForged}</b></span>
+                  <span>Clean sheets <b className="text-[#E6DFCE]">{view.cleanSheetsRun}</b></span>
+                  <span>Peak Fury <b className="text-[#DBA74E]">x{view.peakComboRun}</b></span>
+                  <span>Blood Moon triggers <b className="text-[#C92A35]">{view.totalFeverTriggers}</b></span>
                 </div>
               </div>
 
@@ -895,14 +936,14 @@ export function CasinoPostMatchScreen({
                 className="arcade-next-btn h-14 px-5"
               >
                 {busy === "next"
-                  ? "Shuffling next fixture…"
+                  ? "Summoning the next adversary…"
                   : view.cleared15 && view.run.matchNumber === 15 && view.phase === "post_match"
-                    ? "🔥 ENTER ENDLESS #1 →"
-                    : "Next Match →"}
+                    ? "DESCEND INTO ENDLESS #1 →"
+                    : "NEXT MATCH →"}
               </button>
               {pendingPack ? (
-                <p className="text-center text-[11px] text-amber-300">
-                  Pick a player from the Mystery Pack to unlock Next Match.
+                <p className="text-center text-[11px] text-[#DBA74E]">
+                  Bind a sellsword from the Tavern Contract to unlock the next fixture.
                 </p>
               ) : null}
             </div>
@@ -910,25 +951,25 @@ export function CasinoPostMatchScreen({
         </section>
       )}
 
-      {/* Payout Tally Modal */}
+      {/* The Spoils — Iron Ledger Modal */}
       {showPayout && payout ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
           <div className="arcade-scoreboard-modal casino-card-in w-full max-w-[680px] p-5">
             <div className="arcade-panel-strip arcade-panel-strip-gold mb-3">
-              <span>★ ARCADE SCOREBOARD</span>
-              <span className="text-[11px]">PAYOUT TALLY</span>
+              <span>THE SPOILS</span>
+              <span className="text-[11px]">IRON LEDGER</span>
             </div>
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="arcade-display text-[13px] font-black tracking-[0.2em] text-[#00F5D4]">
-                  HOUSE PAYOUT RESULTS
+                <p className="text-[12px] font-bold uppercase tracking-[0.2em] text-[#7C8D99]">
+                  SPOILS OF THE PITCH
                 </p>
-                <h2 className="arcade-display mt-1 text-[28px] font-black leading-none text-[#FFD60A]">
-                  {summary?.won ? "💰 THE HOUSE PAYS OUT!" : "Tough beat — here's your cut"}
+                <h2 className="arcade-display chaos-serif mt-1 text-[28px] font-black leading-none text-[#DBA74E]">
+                  {summary?.won ? "THE SPOILS ARE CLAIMED!" : "A cold cut for a cold night"}
                 </h2>
                 {summary ? (
-                  <p className="text-[13px] text-[#c6bfe0]">
-                    {summary.won ? "Win" : "Loss"} · {summary.homeGoals}–{summary.awayGoals} vs {summary.opponentName}
+                  <p className="text-[13px] text-[#A0988A]">
+                    {summary.won ? "Victory" : "Defeat"} · {summary.homeGoals}–{summary.awayGoals} vs {grimCopy(summary.opponentName)}
                   </p>
                 ) : null}
               </div>
@@ -936,34 +977,35 @@ export function CasinoPostMatchScreen({
             </div>
 
             <div className="arcade-subpanel mt-4 flex flex-col gap-2 p-3">
-              <PayoutRow label="Base Win Bonus" value={payout.baseWinBonus} index={0} />
+              <PayoutRow label="Base Victory Tithe" value={payout.baseWinBonus} index={0} />
               <PayoutRow label="Goals Scored" value={payout.goalsBonus} index={1} />
-              <PayoutRow label="Clean Sheet Bonus" value={payout.cleanSheetBonus} index={2} />
-              <PayoutRow label="Boss Bonus" value={payout.bossBonus} index={3} />
-              <PayoutRow label="Peak Combo Multiplier" value={payout.comboBonus} index={4} />
-              <PayoutRow label="Live Chaos Chips" value={payout.liveChips} index={5} />
-              <PayoutRow label="High Roller Bonus" value={payout.highRollerBonus} index={6} />
+              <PayoutRow label="Clean Sheet Tithe" value={payout.cleanSheetBonus} index={2} />
+              <PayoutRow label="Adversary Slain Tithe" value={payout.bossBonus} index={3} />
+              <PayoutRow label="Peak Fury Multiplier" value={payout.comboBonus} index={4} />
+              <PayoutRow label="Live Crowns" value={payout.liveChips} index={5} />
+              <PayoutRow label="Reckless Valour Bonus" value={payout.highRollerBonus} index={6} />
               {payout.fortressBonusChips > 0 ? (
-                <PayoutRow label="Fortress Clean Sheet Bonus" value={payout.fortressBonusChips} index={7} />
+                <PayoutRow label="Fortress Clean Sheet Tithe" value={payout.fortressBonusChips} index={7} />
               ) : null}
               <div
-                className="mt-2 flex items-center justify-between border-t-[3px] border-black pt-3"
+                className="mt-2 flex items-center justify-between border-t border-[#2D2930] pt-3"
               >
-                <span className="arcade-display text-[18px] font-black tracking-[0.06em] text-[#00F5D4]">
-                  TOTAL CHIPS
+                <span className="arcade-display chaos-serif text-[18px] font-black tracking-[0.08em] text-[#E6DFCE]">
+                  TOTAL CROWNS
                 </span>
-                <span className="arcade-total-count text-[34px] font-black tabnum">
-                  +{countedTotal.toLocaleString()}
+                <span className="arcade-total-count inline-flex items-center gap-1 text-[34px] font-black tabnum">
+                  <CrownEmblem large />
+                  {countedTotal.toLocaleString()}
                 </span>
               </div>
             </div>
 
             {summary ? (
-              <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-[#c6bfe0]">
-                <span>Peak Combo <b className="text-amber-200">x{summary.peakCombo}</b></span>
-                <span>Fever triggers <b className="text-rose-300">{summary.feverTriggers}</b></span>
-                <span>Top scorer <b className="text-paper">{summary.topScorerName} ({summary.topScorerGoals})</b></span>
-                {summary.cleanSheet ? <span className="text-emerald-300">Clean sheet ✓</span> : null}
+              <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-[#A0988A]">
+                <span>Peak Fury <b className="text-[#DBA74E]">x{summary.peakCombo}</b></span>
+                <span>Blood Moon triggers <b className="text-[#C92A35]">{summary.feverTriggers}</b></span>
+                <span>Top scorer <b className="text-paper">{grimCopy(summary.topScorerName)} ({summary.topScorerGoals})</b></span>
+                {summary.cleanSheet ? <span className="text-[#7C8D99]">Clean sheet ✓</span> : null}
               </div>
             ) : null}
 
@@ -974,12 +1016,12 @@ export function CasinoPostMatchScreen({
                     key={challenge.id}
                     className="arcade-panel arcade-panel-gold casino-toast-in flex items-center gap-2 px-3 py-2"
                   >
-                    <span className="text-[22px]">{challenge.icon}</span>
+                    <span className="text-[22px]">{chaosGlyph(challenge.icon)}</span>
                     <div>
-                      <p className="text-[13px] font-black text-[#FFD60A]">
-                        CHALLENGE UNLOCKED! {challenge.name}
+                      <p className="text-[13px] font-black text-[#DBA74E]">
+                        DEED FULFILLED! {grimCopy(challenge.name)}
                       </p>
-                      <p className="text-[13px] text-[#c6bfe0]">{challenge.rewardLabel}</p>
+                      <p className="text-[13px] text-[#A0988A]">{grimCopy(challenge.rewardLabel)}</p>
                     </div>
                   </div>
                 ))}
@@ -992,32 +1034,37 @@ export function CasinoPostMatchScreen({
               className="arcade-btn arcade-btn-gold mt-4 h-12 w-full text-[15px]"
             >
               {view.phase === "awaiting_endless_choice"
-                ? "👑 Claim Your Crown →"
+                ? "CLAIM YOUR CROWN →"
                 : view.runOver
-                  ? "See Run Summary →"
+                  ? "SEE RUN SUMMARY →"
                   : view.draftPicked
-                    ? "Enter Casino Shop →"
-                    : "Continue to Level-Up Draft →"}
+                    ? "ENTER THE TAVERN →"
+                    : "CONTINUE TO RELIC DRAFT →"}
             </button>
           </div>
         </div>
       ) : null}
 
-      {/* Mystery Pack reveal modal */}
+      {/* Tavern Contract reveal modal */}
       {pendingPack ? (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4">
           <div className="arcade-scoreboard-modal casino-card-in w-full max-w-[980px] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="arcade-display text-[13px] font-black tracking-[0.2em] text-[#00F5D4]">
-                  {pendingPack.tierName} Opened!
+                <p className="text-[12px] font-bold uppercase tracking-[0.2em] text-[#7C8D99]">
+                  THE TAVERN · {contractSubtitle(pendingPack.tier)} · UNSEALED
                 </p>
-                <h2 className="arcade-display text-[26px] font-black leading-none text-[#FFD60A]">Pick 1 player to join your squad</h2>
-                <p className="text-[13px] text-[#c6bfe0]">
-                  Auto-replaces the weakest player at that role (or fills the bench).
+                <h2 className="arcade-display chaos-serif text-[26px] font-black leading-none text-[#DBA74E]">
+                  {contractTitle(pendingPack.tier)}
+                </h2>
+                <p className="text-[13px] text-[#A0988A]">
+                  Choose one sellsword for your banner. Auto-replaces the weakest at that role (or
+                  fills the bench).
                 </p>
               </div>
-              <span className="text-[12px] text-amber-200">🪙 {view.run.chips.toLocaleString()}</span>
+              <span className="inline-flex items-center gap-1 text-[12px] font-bold text-[#DBA74E]">
+                <CrownEmblem /> {view.run.chips.toLocaleString()}
+              </span>
             </div>
             <div className="mt-3 grid gap-3 md:grid-cols-3">
               {pendingPack.players.map((entry, index) => {
@@ -1027,18 +1074,12 @@ export function CasinoPostMatchScreen({
                 return (
                   <article
                     key={player.id}
-                    className="arcade-foil-card arcade-pack-reveal flex flex-col bg-gradient-to-b from-[#3a2570] to-[#0d0822] p-3"
+                    className="arcade-foil-card arcade-pack-reveal flex flex-col border-[#B8873D]/45 bg-gradient-to-b from-[#2A241B] to-[#100E0C] p-3"
                     style={{ animationDelay: `${index * 110}ms` }}
                   >
                     <div className="flex items-center gap-2">
-                      <span className="flex h-10 w-10 items-center justify-center rounded border-2 border-black bg-[#090616] text-[20px] shadow-[2px_2px_0_rgba(0,0,0,0.85)]">
-                        {player.positionGroup === "GK"
-                          ? "🧤"
-                          : player.positionGroup === "DEF"
-                            ? "🛡️"
-                            : player.positionGroup === "MID"
-                              ? "🎯"
-                              : "⚡"}
+                      <span className="flex h-10 w-10 items-center justify-center rounded border border-[#3A343D] bg-[#070709] text-[14px] font-bold text-[#DBA74E] shadow-[0_2px_0_rgba(0,0,0,0.9)]">
+                        {player.positionGroup}
                       </span>
                       <div className="min-w-0 flex-1">
                         <p className="arcade-display truncate text-[16px] font-black text-paper">
@@ -1049,11 +1090,11 @@ export function CasinoPostMatchScreen({
                           {player.isU21 ? " · U21" : ""}
                         </p>
                       </div>
-                      <span className="arcade-display arcade-on-bright rounded border-2 border-black bg-[#FFD60A] px-2 py-1 text-[18px] font-black tabnum shadow-[2px_2px_0_#000]">
+                      <span className="arcade-display arcade-on-bright rounded border-2 border-black bg-[#DBA74E] px-2 py-1 text-[18px] font-black tabnum shadow-[2px_2px_0_#000]">
                         {player.overall}
                       </span>
                     </div>
-                    <div className="mt-2 grid grid-cols-3 gap-1 text-[13px] text-[#c6bfe0]">
+                    <div className="mt-2 grid grid-cols-3 gap-1 text-[13px] text-[#A0988A]">
                       <span>Fin {player.attributes.finishing}</span>
                       <span>Pas {player.attributes.passing}</span>
                       <span>Dri {player.attributes.dribbling}</span>
@@ -1064,20 +1105,20 @@ export function CasinoPostMatchScreen({
                     <div
                       className={cn(
                         "arcade-subpanel mt-2.5 px-2.5 py-2 text-[13px] font-bold leading-snug",
-                        upgrade ? "border-[#39FF14]/60" : "border-[#FF3344]/70",
+                        upgrade ? "border-[#4C8074]/60" : "border-[#C92A35]/70",
                       )}
                     >
                       {replacement.fillsBench ? (
-                        <span className={cn(upgrade ? "text-[#39FF14]" : "text-[#FF3344]")}>
-                          ADDS TO BENCH ({player.position})
+                        <span className={cn(upgrade ? "text-[#C6D9D2]" : "text-[#C92A35]")}>
+                          JOINS THE BENCH ({player.position})
                         </span>
                       ) : (
-                        <span className={upgrade ? "text-[#39FF14]" : "text-[#FF3344]"}>
+                        <span className={upgrade ? "text-[#C6D9D2]" : "text-[#C92A35]"}>
                           REPLACES: {replacement.replacesName} ({replacement.replacesPosition} · OVR{" "}
                           {replacement.replacesOverall} → OVR {replacement.newOverall},{" "}
                           {replacement.overallDelta >= 0 ? "+" : ""}
                           {replacement.overallDelta})
-                          <span className="mt-1 block text-[11px] font-black uppercase tracking-[0.06em] text-[#FFD60A]">
+                          <span className="mt-1 block text-[11px] font-black uppercase tracking-[0.06em] text-[#DBA74E]">
                             CURRENT {replacement.replacesIsStarter ? "STARTER" : "BENCH"}
                           </span>
                         </span>
@@ -1094,8 +1135,8 @@ export function CasinoPostMatchScreen({
                       className="arcade-btn arcade-btn-green mt-3 h-10 text-[13px]"
                     >
                       {busy === `pick-pack-${index}`
-                        ? "Signing…"
-                        : `Sign ${player.name.split(" ")[0]}`}
+                        ? "Binding…"
+                        : `Bind ${player.name.split(" ")[0]}`}
                     </button>
                   </article>
                 );
@@ -1122,11 +1163,11 @@ function PayoutRow({
       className="arcade-tally-row flex items-center justify-between"
       style={{ animationDelay: `${index * 95}ms` }}
     >
-      <span className="font-bold text-[#d6d0ee]">{label}</span>
+      <span className="text-[15px] font-semibold text-[#C9C1B0]">{label}</span>
       <span
         className={cn(
           "arcade-display font-black tabnum",
-          value > 0 ? "text-[#FFD60A]" : "text-faint",
+          value > 0 ? "text-[#DBA74E]" : "text-faint",
         )}
       >
         +{value.toLocaleString()}
@@ -1163,8 +1204,8 @@ function useCountUp(target: number, duration = 900, delay = 320) {
 function RunStat({ label, value }: { label: string; value: string }) {
   return (
     <div className="arcade-stat-tile px-2.5 py-2">
-      <p className="arcade-display text-[11px] font-black tracking-[0.12em] text-[#00F5D4]">{label}</p>
-      <p className="arcade-display mt-0.5 truncate text-[17px] font-black tabnum text-[#FFD60A]">{value}</p>
+      <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#A0988A]">{label}</p>
+      <p className="mt-0.5 truncate text-[17px] font-bold tabnum text-[#DBA74E]">{value}</p>
     </div>
   );
 }

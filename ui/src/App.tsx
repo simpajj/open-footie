@@ -52,6 +52,7 @@ import {
   saveShortlist,
 } from "./lib/preferences";
 import { cacheCasinoRunView } from "./lib/casinoStore";
+import { MODE_TAGLINE, MODE_TITLE } from "./casino/chaosTheme";
 import { CasinoHubScreen } from "./screens/CasinoHubScreen";
 import { CasinoLiveScreen } from "./screens/CasinoLiveScreen";
 import { CasinoPostMatchScreen } from "./screens/CasinoPostMatchScreen";
@@ -775,8 +776,8 @@ export default function App() {
 
   if (inCasinoRoute) {
     return (
-      <div className="casino-arcade casino-shell flex h-dvh flex-col overflow-hidden text-paper">
-        <header className="arcade-topbar flex h-[58px] shrink-0 items-center gap-2 border-b-[3px] border-black bg-[#130D2A] px-3 shadow-[0_4px_0_rgba(0,0,0,0.85)]">
+      <div className="chaos-grim chaos-shell flex h-dvh flex-col overflow-hidden text-paper">
+        <header className="arcade-topbar flex h-[58px] shrink-0 items-center gap-2 border-b-2 border-[#2D2930] bg-[#0B0A0C] px-3 shadow-[0_4px_0_rgba(0,0,0,0.92)]">
           <button
             type="button"
             onClick={back}
@@ -795,15 +796,15 @@ export default function App() {
             }}
             className="flex items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-ink-850"
           >
-            <span className="flex h-9 w-9 items-center justify-center rounded border-2 border-black bg-[#090616] text-[22px] shadow-[2px_2px_0_rgba(0,0,0,0.85)]">
-              🎰
+            <span className="chaos-sigil flex h-9 w-9 items-center justify-center rounded border border-[#B8873D]/55 bg-[#0F0E11] text-[19px] text-[#C92A35] shadow-[0_2px_0_rgba(0,0,0,0.9)]">
+              ☠
             </span>
             <span>
-              <span className="arcade-display block text-[15px] font-black leading-tight text-[#FFD60A]">
-                Casino Mode
+              <span className="arcade-display chaos-serif block text-[15px] font-black leading-tight text-[#DBA74E]">
+                {MODE_TITLE}
               </span>
-              <span className="arcade-display block text-[11px] tracking-[0.18em] text-[#00F5D4]">
-                RNGezus Arena
+              <span className="arcade-display block text-[11px] tracking-[0.18em] text-[#7C8D99]">
+                {MODE_TAGLINE}
               </span>
             </span>
           </button>
@@ -817,7 +818,7 @@ export default function App() {
                 }}
                 className="arcade-btn arcade-btn-cyan h-9 px-3 text-[12px]"
               >
-                Casino Hub
+                Chaos Hub
               </button>
             ) : null}
             <button

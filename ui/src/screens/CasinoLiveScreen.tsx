@@ -27,6 +27,7 @@ import type {
   LiveTeam,
 } from "../lib/models";
 import { cn } from "../lib/format";
+import { chaosError, chaosGlyph, grimCopy } from "../casino/chaosTheme";
 
 type Speed = "slow" | "normal" | "fast" | "veryFast";
 type TouchlineTab = "team" | "tactics";
@@ -67,25 +68,25 @@ function comboRank(combo: number): number {
 }
 
 const TONE_DOT: Record<CasinoCommentaryTone, string> = {
-  goal: "bg-[#FFD60A]",
-  chance: "bg-[#00F5D4]",
-  save: "bg-cyan-300",
-  card: "bg-[#FF3344]",
-  sub: "bg-slate-400",
-  whistle: "bg-paper",
-  info: "bg-faint",
-  chaos: "bg-[#FF2A85]",
+  goal: "bg-[#DBA74E]",
+  chance: "bg-[#7C8D99]",
+  save: "bg-[#4C8074]",
+  card: "bg-[#C92A35]",
+  sub: "bg-[#6E675F]",
+  whistle: "bg-[#E6DFCE]",
+  info: "bg-[#6E675F]",
+  chaos: "bg-[#9A63BD]",
 };
 
 const TONE_LABEL: Record<CasinoCommentaryTone, string> = {
-  goal: "border-[#FFD60A] bg-[#FFD60A]/25 text-[#FFD60A]",
-  chance: "border-[#00F5D4] bg-[#00F5D4]/20 text-[#00F5D4]",
-  save: "border-cyan-300 bg-cyan-400/20 text-cyan-100",
-  card: "border-[#FF3344] bg-[#FF3344]/25 text-[#ffc2c7]",
-  sub: "border-[#3b2570] bg-[#1a1238] text-[#c6bfe0]",
-  whistle: "border-white/40 bg-white/15 text-white",
-  info: "border-[#3b2570] bg-[#1a1238] text-[#9a90bd]",
-  chaos: "border-[#FF2A85] bg-[#FF2A85]/25 text-[#ffc2e2]",
+  goal: "border-[#B8873D] bg-[#B8873D]/20 text-[#DBA74E]",
+  chance: "border-[#7C8D99] bg-[#7C8D99]/18 text-[#B9C6CC]",
+  save: "border-[#4C8074] bg-[#4C8074]/20 text-[#C6D9D2]",
+  card: "border-[#C92A35] bg-[#9E1F28]/25 text-[#E6DFCE]",
+  sub: "border-[#2D2930] bg-[#18161B] text-[#A0988A]",
+  whistle: "border-[#4D4550] bg-[#1B191D] text-[#E6DFCE]",
+  info: "border-[#2D2930] bg-[#18161B] text-[#6E675F]",
+  chaos: "border-[#71428F] bg-[#71428F]/20 text-[#C9B5D8]",
 };
 
 type ChipPopup = { key: number; amount: number };
@@ -179,7 +180,7 @@ export function CasinoLiveScreen({
       })
       .catch((cause: unknown) => {
         if (seq >= appliedSeq.current) {
-          setError(cause instanceof Error ? cause.message : String(cause));
+          setError(chaosError(cause));
         }
         return null;
       });
@@ -319,7 +320,7 @@ export function CasinoLiveScreen({
         previousLiveChips.current = next.casino?.chipsEarnedLive ?? 0;
       })
       .catch((cause: unknown) => {
-        if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
+        if (!cancelled) setError(chaosError(cause));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -463,7 +464,7 @@ export function CasinoLiveScreen({
         }
         case "yellow_card": {
           considerBanner(isUser ? "wild" : "action", "YELLOW CARD", 3);
-          if (isUser) tacticalReason = tacticalReason ?? "Yellow Card";
+          if (isUser) tacticalReason = tacticalReason ?? "Card Given";
           break;
         }
         case "red_card": {
@@ -552,8 +553,8 @@ export function CasinoLiveScreen({
         considerSplash(
           {
             badge: calloutKindBadge(callout),
-            title: callout.title,
-            subtitle: callout.subtitle,
+            title: grimCopy(callout.title),
+            subtitle: grimCopy(callout.subtitle),
             chipsDelta: callout.chipsDelta > 0 ? callout.chipsDelta : undefined,
             minute: callout.minute,
             intensity: callout.intensity === "jackpot" ? "jackpot" : "big",
@@ -582,9 +583,9 @@ export function CasinoLiveScreen({
           calloutTier,
         );
       } else if (kind === "perkproc") {
-        considerBanner(isBig ? "wild" : "action", "PERK PROC!", calloutTier);
+        considerBanner(isBig ? "wild" : "action", "RELIC PROC!", calloutTier);
       } else if (kind === "jackpotchips") {
-        considerBanner(isBig ? "wild" : "action", "CHIPS!", calloutTier);
+        considerBanner(isBig ? "wild" : "action", "CROWN WINDFALL!", calloutTier);
       }
     }
 
@@ -599,7 +600,7 @@ export function CasinoLiveScreen({
         )
       ) {
         staminaWarned.current = true;
-        tacticalReason = tacticalReason ?? "Stamina < 55%";
+        tacticalReason = tacticalReason ?? "Stamina Failing";
       }
       if (!lateTension.current && live.minute >= 75) {
         const diff = Math.abs(live.home.score - live.away.score);
@@ -775,7 +776,7 @@ export function CasinoLiveScreen({
       onFinished(next);
     } catch (cause) {
       finishingRef.current = false;
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(chaosError(cause));
       setBusy(false);
     }
   }, [onFinished]);
@@ -803,7 +804,7 @@ export function CasinoLiveScreen({
       const next = await commands.casinoFinishMatch();
       onFinished(next);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(chaosError(cause));
       setBusy(false);
     }
   };
@@ -859,9 +860,9 @@ export function CasinoLiveScreen({
 
   if (loading && !live) {
     return (
-      <div className="casino-arcade mx-auto w-full max-w-[1520px] px-3 py-4 lg:px-6">
+      <div className="chaos-grim mx-auto w-full max-w-[1520px] px-3 py-4 lg:px-6">
         <div className="arcade-panel p-5">
-          <LoadingBlock label="Warming up the RNGezus Arena" />
+          <LoadingBlock label="Lighting the floodlights" />
         </div>
       </div>
     );
@@ -869,15 +870,15 @@ export function CasinoLiveScreen({
 
   if (!live) {
     return (
-      <div className="casino-arcade mx-auto w-full max-w-[1520px] px-3 py-4 lg:px-6">
+      <div className="chaos-grim mx-auto w-full max-w-[1520px] px-3 py-4 lg:px-6">
         <div className="arcade-panel p-4">
-          <ErrorBlock message={error ?? "The Casino live match could not start."} />
+          <ErrorBlock message={error ?? "The Chaos live match could not start."} />
           <button
             type="button"
             onClick={onBackToHub}
             className="arcade-btn arcade-btn-dark mt-3 h-9 px-3 text-[12px]"
           >
-            ← Back to Casino Hub
+            ← Back to Chaos Hub
           </button>
         </div>
       </div>
@@ -955,25 +956,25 @@ export function CasinoLiveScreen({
             : "arcade-combo-low";
   const comboSub =
     combo >= 32
-      ? "RNGEZUS MODE!"
+      ? "BLOODLUST"
       : combo >= 16
-        ? "UNSTOPPABLE!"
+        ? "UNHINGED"
         : combo >= 8
-          ? "ON FIRE!"
+          ? "SEARING"
           : combo >= 4
-            ? "HEATING UP!"
-            : "COMBO METER";
+            ? "SMOLDERING"
+            : "FURY METER";
   const clock = clockState(live);
   const substitutionsUsed = live.maxSubstitutions - live.substitutionsLeft;
   const slowMoActive = impactHold || impactSlow;
 
   return (
-    <div className="casino-arcade relative mx-auto flex h-full min-h-0 w-full max-w-[1520px] flex-col gap-2.5 overflow-y-auto rounded-md px-3 py-3 sm:px-4 lg:px-6 xl:overflow-hidden">
+    <div className="chaos-grim relative mx-auto flex h-full min-h-0 w-full max-w-[1520px] flex-col gap-2.5 overflow-y-auto rounded-md px-3 py-3 sm:px-4 lg:px-6 xl:overflow-hidden">
       {error ? <ErrorBlock message={error} /> : null}
 
       {/* Zone 1 — Rock-Steady Control Bar */}
       <section className="arcade-panel shrink-0 overflow-hidden">
-        <div className="flex h-[52px] items-center gap-2 overflow-hidden border-b-2 border-black bg-[#1a1238] px-3">
+        <div className="flex h-[52px] items-center gap-2 overflow-hidden border-b-2 border-black bg-[#18161B] px-3">
           <button
             type="button"
             onClick={togglePause}
@@ -990,10 +991,10 @@ export function CasinoLiveScreen({
             {live.finished
               ? "Full time"
               : live.paused && live.minute === 45
-                ? "▶ Start 2nd Half"
+                ? "Start 2nd Half"
                 : live.paused
-                  ? "▶ Resume"
-                  : "❚❚ Pause"}
+                  ? "Resume"
+                  : "Pause"}
             <span className="text-[10px] font-bold opacity-75">SPACE</span>
           </button>
           <Segmented
@@ -1016,7 +1017,7 @@ export function CasinoLiveScreen({
             AUTO SLOW-MO {autoSlowMo ? "ON" : "OFF"}
           </button>
           <span className="arcade-chip hidden shrink-0 text-[11px] sm:inline-flex">
-            🎙 WILD COMMENTARY
+            OMEN COMMENTARY
           </span>
           <div className="ml-auto flex shrink-0 items-center gap-2">
             <SfxControls variant="casino" />
@@ -1026,17 +1027,17 @@ export function CasinoLiveScreen({
               disabled={live.finished || busy}
               className="arcade-btn arcade-btn-dark h-8 shrink-0 px-3 text-[12px]"
             >
-              ⚡ Simulate to Full Time
+              Simulate to Full Time
             </button>
           </div>
         </div>
-        <div className="flex h-[32px] items-center gap-2 overflow-hidden whitespace-nowrap bg-[#120b28] px-3 text-[11px] font-bold uppercase tracking-[0.08em] text-[#9a90bd]">
+        <div className="flex h-[32px] items-center gap-2 overflow-hidden whitespace-nowrap bg-[#0E0D10] px-3 text-[11px] font-bold uppercase tracking-[0.08em] text-[#6E675F]">
           {hardPauseNotice ? (
-            <span className="arcade-chip h-6 shrink-0 border-[#FF3344] text-[11px] text-[#ffc2c7]">
+            <span className="arcade-chip h-6 shrink-0 border-[#C92A35] text-[11px] text-[#E6DFCE]">
               ⚠ {hardPauseNotice} — MATCH PAUSED
             </span>
           ) : tacticalSlow ? (
-            <span className="inline-flex shrink-0 items-center gap-2 text-[#00F5D4]">
+            <span className="inline-flex shrink-0 items-center gap-2 text-[#7C8D99]">
               ⏱ TACTICAL SLOW-DOWN · {tacticalSlow.reason}
               <button
                 type="button"
@@ -1047,16 +1048,16 @@ export function CasinoLiveScreen({
               </button>
             </span>
           ) : slowMoActive && impactLabel ? (
-            <span className="arcade-chip h-6 shrink-0 border-[#00F5D4] text-[11px] text-[#00F5D4]">
+            <span className="arcade-chip h-6 shrink-0 border-[#7C8D99] text-[11px] text-[#7C8D99]">
               SLOW-MO · {impactLabel}
             </span>
           ) : (
             <span className="min-w-0 truncate">
-              {live.leagueName} · {live.venue}
+              {grimCopy(live.leagueName)} · {grimCopy(live.venue)}
               {live.shootoutHome !== null && live.shootoutHome !== undefined
                 ? ` · PENALTIES ${live.shootoutHome}–${live.shootoutAway ?? 0}`
                 : ""}
-              {" · "}SPACE pause · control deck steady
+              {" · "}SPACE pause · iron deck steady
             </span>
           )}
         </div>
@@ -1083,28 +1084,28 @@ export function CasinoLiveScreen({
           <div className="relative z-10 grid gap-x-4 gap-y-3 px-4 py-3 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_minmax(230px,270px)] lg:items-center">
             <div className="min-w-0">
               <div className="mb-1.5 flex flex-wrap items-center gap-2">
-                <span className="arcade-display text-[13px] font-black leading-none text-[#FFD60A]">
+                <span className="arcade-display chaos-serif text-[13px] font-black leading-none text-[#DBA74E]">
                   {casino
                     ? casino.isEndless
                       ? `ENDLESS #${Math.max(1, casino.matchNumber - 15)}`
                       : `MATCH ${casino.matchNumber} / 15`
-                    : "CASINO LIVE"}
+                    : "CHAOS LIVE"}
                 </span>
                 {casino?.isBoss ? (
-                  <span className="inline-flex w-fit rounded border-2 border-black bg-[#FF3344] px-2 py-0.5 text-[10px] font-black uppercase tracking-[0.04em] text-white shadow-[2px_2px_0_#000]">
-                    ☠ BOSS · {casino.bossTitle ?? "Unknown"}
+                  <span className="arcade-display chaos-serif inline-flex w-fit rounded border border-[#9E1F28] bg-[#2A0B0E] px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.05em] text-[#E6DFCE] shadow-[0_2px_0_#000]">
+                    ☠ DREAD ADVERSARY · {grimCopy(casino.bossTitle) || "Unknown"}
                   </span>
                 ) : null}
                 <CasinoHearts hearts={casino?.hearts ?? 0} />
                 <span className="relative inline-flex items-center">
                   <span
                     key={chipsPulse}
-                    className="inline-flex items-center rounded border-2 border-black bg-[#090616] px-2 py-0.5 shadow-[2px_2px_0_#000]"
+                    className="inline-flex items-center rounded border border-[#B8873D]/50 bg-[#0B0A0C] px-2 py-0.5 shadow-[0_2px_0_#000]"
                   >
                     <CasinoChipAmount value={liveChips} className="text-[13px]" />
                   </span>
                   {casino && casino.chipsEarnedLive > 0 ? (
-                    <span className="ml-1.5 text-[11px] font-black text-[#39FF14]">
+                    <span className="ml-1.5 text-[11px] font-bold text-[#DBA74E]">
                       +{casino.chipsEarnedLive.toLocaleString()}
                     </span>
                   ) : null}
@@ -1112,9 +1113,9 @@ export function CasinoLiveScreen({
                     {chipPopups.map((popup) => (
                       <span
                         key={popup.key}
-                        className="casino-chip-float text-[17px] font-black text-[#FFD60A] drop-shadow-[0_0_12px_rgba(255,214,10,0.95)]"
+                        className="casino-chip-float text-[15px] font-black text-[#DBA74E] drop-shadow-[0_2px_0_#000]"
                       >
-                        +{popup.amount.toLocaleString()}
+                        +{popup.amount.toLocaleString()} CROWNS
                       </span>
                     ))}
                   </span>
@@ -1128,9 +1129,9 @@ export function CasinoLiveScreen({
             </div>
 
             <div className="flex min-w-[200px] flex-col items-center gap-1">
-              <p className="arcade-display text-4xl font-black leading-none tracking-[0.04em] text-white">
+              <p className="arcade-display text-4xl font-black leading-none tracking-[0.04em] text-[#E6DFCE]">
                 {live.home.score}
-                <span className="mx-2 text-[#FF2A85]">–</span>
+                <span className="mx-2 text-[#C92A35]">–</span>
                 {live.away.score}
               </p>
               <MatchClock live={live} clock={clock} slowMoActive={slowMoActive} />
@@ -1139,8 +1140,8 @@ export function CasinoLiveScreen({
             <div className="min-w-0">
               <div className="mb-1.5 flex items-center justify-end gap-2">
                 {casino?.isBoss && casino.bossGimmick ? (
-                  <span className="hidden max-w-[260px] truncate text-[11px] font-bold text-[#ff8d96] xl:inline">
-                    ⚠ {casino.bossGimmick}
+                  <span className="hidden max-w-[260px] truncate text-[11px] font-bold text-[#C92A35] xl:inline">
+                    ⚠ {grimCopy(casino.bossGimmick)}
                   </span>
                 ) : null}
               </div>
@@ -1154,8 +1155,8 @@ export function CasinoLiveScreen({
             {casino ? (
               <aside className="flex min-w-0 flex-col gap-1.5">
                 <div className={cn("arcade-combo-box arcade-combo-box-stage", comboClass)}>
-                  <span className="text-[9px] font-black uppercase tracking-[0.14em] text-[#9a90bd]">
-                    COMBO · {casino.comboPoints ?? 0} PTS
+                  <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#6E675F]">
+                    FURY · {casino.comboPoints ?? 0} PTS
                   </span>
                   <div key={comboPulse} className="arcade-combo-tier-up">
                     <span className="arcade-combo-value">x{combo}</span>
@@ -1164,12 +1165,12 @@ export function CasinoLiveScreen({
                     className={cn(
                       "arcade-combo-sub",
                       combo >= 16
-                        ? "text-[#FFD60A]"
+                        ? "text-[#E6DFCE]"
                         : combo >= 8
-                          ? "text-[#FF8A1F]"
+                          ? "text-[#C92A35]"
                           : combo >= 4
-                            ? "text-[#FFD60A]"
-                            : "text-[#00F5D4]",
+                            ? "text-[#DBA74E]"
+                            : "text-[#7C8D99]",
                     )}
                   >
                     {comboSub}
@@ -1180,7 +1181,7 @@ export function CasinoLiveScreen({
                     "arcade-fever-strip",
                     feverActive && "arcade-fever-strip-active",
                   )}
-                  title="Fever Time: 0% drain, cash rain, pace boost"
+                  title="Blood Moon: 0% drain, crown rain, pace surge"
                 >
                   <div className="flex items-center justify-between gap-1.5">
                     <span
@@ -1190,10 +1191,10 @@ export function CasinoLiveScreen({
                       )}
                     >
                       {feverActive
-                        ? `🔥 FEVER TIME · ${casino.feverMinutesLeft}'`
-                        : "🔥 FEVER STANDBY"}
+                        ? `BLOOD MOON · ${casino.feverMinutesLeft}'`
+                        : "BLOOD MOON STANDBY"}
                     </span>
-                    <span className="arcade-display text-[10px] font-black tabnum text-[#FFD60A]">
+                    <span className="arcade-display text-[10px] font-bold tabnum text-[#DBA74E]">
                       PEAK x{casino.peakCombo}
                     </span>
                   </div>
@@ -1211,7 +1212,7 @@ export function CasinoLiveScreen({
             ) : null}
           </div>
 
-          {/* Prominent RNGEZUS LIVE WIRE commentary banner spanning full width */}
+          {/* THE OMEN WIRE commentary banner spanning full width */}
           <div
             key={`${bannerBoost.intensity}-${bannerBoost.nonce}`}
             className={cn(
@@ -1225,36 +1226,32 @@ export function CasinoLiveScreen({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <span className="arcade-display text-[16px] font-black tracking-[0.1em] text-[#FFD60A]">
-                  📡 RNGezus Live Wire
+                <span className="arcade-display chaos-serif text-[16px] font-black tracking-[0.1em] text-[#DBA74E]">
+                  THE OMEN WIRE
                 </span>
                 <span
-                  className="inline-flex max-w-full items-center gap-1.5 rounded border-2 bg-[#090616] px-2 py-0.5"
-                  style={{
-                    borderColor: possessionTeam.primaryColor,
-                    boxShadow: `3px 3px 0 #000, 0 0 0 1px ${possessionTeam.primaryColor}`,
-                  }}
-                  title={`${possessionTeam.name} currently has possession`}
+                  className="inline-flex max-w-full items-center gap-1.5 rounded border border-[#2D2930] bg-[#0B0A0C] px-2 py-0.5 shadow-[0_2px_0_#000]"
+                  title={`${grimCopy(possessionTeam.name)} currently has possession`}
                 >
                   <span
-                    className="h-2.5 w-2.5 shrink-0 rounded-full border border-white/60"
+                    className="h-2.5 w-2.5 shrink-0 rounded-full border border-white/40"
                     style={{ backgroundColor: possessionTeam.primaryColor }}
                   />
-                  <span className="arcade-display shrink-0 text-[11px] font-black tracking-[0.08em] text-[#00F5D4]">
+                  <span className="shrink-0 text-[11px] font-bold uppercase tracking-[0.08em] text-[#7C8D99]">
                     IN POSSESSION
                   </span>
-                  <span className="truncate text-[13px] font-black uppercase text-white">
-                    {possessionTeam.name}
+                  <span className="truncate text-[13px] font-semibold uppercase text-[#E6DFCE]">
+                    {grimCopy(possessionTeam.name)}
                   </span>
                 </span>
               </div>
               <div className="flex items-center gap-2">
                 {bannerBoost.label ? (
-                  <span className="arcade-chip arcade-tilt-badge border-[#FFD60A] text-[13px] font-black text-[#FFD60A]">
+                  <span className="arcade-chip arcade-tilt-badge border-[#DBA74E] text-[13px] font-black text-[#DBA74E]">
                     {bannerBoost.label}
                   </span>
                 ) : null}
-                <span className="arcade-display text-[13px] font-black tabnum text-[#c6bfe0]">
+                <span className="arcade-display text-[13px] font-black tabnum text-[#A0988A]">
                   {live.paused
                     ? live.minute === 45
                       ? "HALF TIME"
@@ -1278,7 +1275,7 @@ export function CasinoLiveScreen({
                     {latestLine.text}
                   </>
                 ) : (
-                  "The RNGezus Arena is buzzing. First whistle is moments away…"
+                  "The floodlights hum over the abyss. First whistle is moments away…"
                 )}
               </p>
             </div>
@@ -1291,26 +1288,26 @@ export function CasinoLiveScreen({
                 className={cn(
                   "arcade-callout-splash max-w-[min(760px,94%)]",
                   splash.intensity === "jackpot"
-                    ? "arcade-callout-jackpot bg-gradient-to-br from-[#5c1a00]/95 via-[#ff2a85]/90 to-[#ffd60a]/95 text-[#160c00]"
-                    : "arcade-callout-big bg-gradient-to-br from-[#061b3a]/95 via-[#0d3b5b]/92 to-[#ff2a85]/90 text-white",
+                    ? "arcade-callout-jackpot bg-gradient-to-br from-[#3A0B0F]/96 via-[#9E1F28]/93 to-[#B8873D]/95 text-[#E6DFCE]"
+                    : "arcade-callout-big bg-gradient-to-br from-[#0B0A0C]/96 via-[#18161B]/94 to-[#5A1218]/92 text-[#E6DFCE]",
                 )}
               >
                 <p
                   className={cn(
-                    "arcade-display text-[14px] font-black tracking-[0.22em]",
-                    splash.intensity === "jackpot" ? "text-black/80" : "text-[#00F5D4]",
+                    "arcade-display chaos-serif text-[14px] font-black tracking-[0.22em]",
+                    splash.intensity === "jackpot" ? "text-[#DBA74E]" : "text-[#C92A35]",
                   )}
                 >
                   {splash.badge}
                   {splash.minute !== undefined ? ` · ${splash.minute}'` : ""}
                 </p>
                 <p className="arcade-callout-title mt-1">{splash.title}</p>
-                <p className="arcade-display mt-1.5 text-[16px] font-black leading-snug opacity-95">
+                <p className="arcade-display chaos-serif mt-1.5 text-[16px] font-bold leading-snug text-[#E6DFCE]">
                   {splash.subtitle}
                 </p>
                 {splash.chipsDelta && splash.chipsDelta > 0 ? (
-                  <p className="arcade-display mt-2 inline-flex rounded border-4 border-black bg-black/85 px-3 py-0.5 text-[19px] font-black tabnum text-[#FFD60A] shadow-[3px_3px_0_rgba(0,0,0,0.85)]">
-                    +{splash.chipsDelta.toLocaleString()} CHIPS
+                  <p className="arcade-display mt-2 inline-flex rounded border-4 border-black bg-black/85 px-3 py-0.5 text-[19px] font-black tabnum text-[#DBA74E] shadow-[3px_3px_0_rgba(0,0,0,0.85)]">
+                    +{splash.chipsDelta.toLocaleString()} CROWNS
                   </p>
                 ) : null}
               </div>
@@ -1322,7 +1319,7 @@ export function CasinoLiveScreen({
       {/* Zone 3 — Steady Tactical Command Deck */}
       <div className="grid min-h-0 flex-1 gap-2.5 overflow-y-auto xl:overflow-hidden xl:grid-cols-[minmax(0,1.62fr)_minmax(360px,1fr)]">
         <section className="arcade-panel flex min-h-[420px] flex-col overflow-hidden xl:min-h-0">
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b-[3px] border-black bg-gradient-to-r from-[#ff2a85] to-[#d11363] px-3 py-2 shadow-[0_2px_0_rgba(0,0,0,0.75)]">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#2D2930] bg-gradient-to-r from-[#241013] to-[#121013] px-3 py-2 shadow-[0_2px_0_rgba(0,0,0,0.9)]">
             <div className="flex items-center gap-1.5">
               {(["team", "tactics"] as const).map((entry) => (
                 <button
@@ -1344,7 +1341,7 @@ export function CasinoLiveScreen({
           </div>
 
           {selectedOff !== null ? (
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b-2 border-black bg-[#3a1e00] px-3 py-1.5 text-[13px] font-black text-[#FFD60A]">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#2D2930] bg-[#1A1410] px-3 py-1.5 text-[13px] font-bold text-[#DBA74E]">
               <span>Choose a bench player to bring on (match paused)</span>
               <button
                 type="button"
@@ -1359,7 +1356,7 @@ export function CasinoLiveScreen({
           {tab === "team" ? (
             <div className="grid min-h-0 flex-1 gap-2 overflow-y-auto p-2 md:grid-cols-2">
               <div>
-                <p className="arcade-display mb-1.5 text-[12px] font-black tracking-[0.1em] text-[#00F5D4]">
+                <p className="arcade-display mb-1.5 text-[12px] font-black tracking-[0.1em] text-[#7C8D99]">
                   ON PITCH ({userOnPitch.length})
                 </p>
                 <div className="flex flex-col gap-1.5">
@@ -1375,7 +1372,7 @@ export function CasinoLiveScreen({
                       }
                       right={
                         selectedOff === player.id ? (
-                          <span className="rounded border-2 border-black bg-[#FFD60A] px-1.5 py-0.5 text-[10px] font-black text-black">
+                          <span className="rounded border border-[#0A0806] bg-[#B8873D] px-1.5 py-0.5 text-[10px] font-black text-[#100D08]">
                             OFF?
                           </span>
                         ) : undefined
@@ -1385,7 +1382,7 @@ export function CasinoLiveScreen({
                 </div>
               </div>
               <div>
-                <p className="arcade-display mb-1.5 text-[12px] font-black tracking-[0.1em] text-[#FF2A85]">
+                <p className="arcade-display mb-1.5 text-[12px] font-black tracking-[0.1em] text-[#C92A35]">
                   BENCH ({userBench.length})
                 </p>
                 <div className="flex flex-col gap-1.5">
@@ -1400,7 +1397,7 @@ export function CasinoLiveScreen({
                       }
                       right={
                         selectedOff !== null ? (
-                          <span className="rounded border-2 border-black bg-[#39FF14] px-1.5 py-0.5 text-[10px] font-black text-black">
+                          <span className="rounded border border-[#0A0806] bg-[#4C8074] px-1.5 py-0.5 text-[10px] font-black text-[#08100E]">
                             ON
                           </span>
                         ) : undefined
@@ -1449,7 +1446,7 @@ export function CasinoLiveScreen({
                   onChange={(value) => setLiveTactics({ marking: value })}
                 />
               </div>
-              <div className="arcade-subpanel border-[#FFD60A]/40 px-3 py-2 text-[13px] font-medium leading-snug text-[#c6bfe0]">
+              <div className="arcade-subpanel border-[#B8873D]/45 px-3 py-2 text-[13px] font-medium leading-snug text-[#A0988A]">
                 Tactics apply from the next minute and half-time pauses automatically. Tap a pitch
                 node to select that starter for a substitution.
               </div>
@@ -1468,10 +1465,10 @@ export function CasinoLiveScreen({
                     }
                   }}
                 />
-                <p className="mt-2 text-[13px] font-medium text-[#c6bfe0]">
+                <p className="mt-2 text-[13px] font-medium text-[#A0988A]">
                   Slot badge = exact formation assignment ·{" "}
-                  <span className="font-bold text-[#FFD60A]">OOP</span> = out of natural position ·{" "}
-                  <span className="font-bold text-[#FF3344]">OUT</span> = wrong unit
+                  <span className="font-bold text-[#DBA74E]">OOP</span> = out of natural position ·{" "}
+                  <span className="font-bold text-[#C92A35]">OUT</span> = wrong unit
                 </p>
               </div>
             </div>
@@ -1482,9 +1479,9 @@ export function CasinoLiveScreen({
           {casino ? (
             <div className="arcade-panel shrink-0 p-2.5">
               <div className="arcade-panel-strip arcade-panel-strip-gold">
-                <span>ACTIVE PERKS</span>
+                <span>ACTIVE RELICS</span>
                 <span className="text-[11px]">
-                  PEAK x{casino.peakCombo} · {casino.perks.length} OWNED
+                  PEAK FURY x{casino.peakCombo} · {casino.perks.length} BOUND
                 </span>
               </div>
               <div className="grid max-h-[124px] grid-cols-2 gap-1.5 overflow-y-auto pr-1">
@@ -1511,20 +1508,20 @@ export function CasinoLiveScreen({
               <div className="arcade-perk-rail-detail mt-2">
                 {hoveredPerk ? (
                   <>
-                    <span className="text-[14px] leading-none">{hoveredPerk.icon}</span>
+                    <span className="text-[14px] leading-none">{chaosGlyph(hoveredPerk.icon)}</span>
                     <span className="min-w-0 flex-1">
-                      <b className="text-white">
-                        {hoveredPerk.name} Lv {hoveredPerk.level}/{hoveredPerk.maxLevel}
+                      <b className="text-[#E6DFCE]">
+                        {grimCopy(hoveredPerk.name)} Lv {hoveredPerk.level}/{hoveredPerk.maxLevel}
                       </b>{" "}
-                      — {hoveredPerk.description}{" "}
-                      <span className="font-bold text-[#FFD60A]">
-                        · {hoveredPerk.levelSummary}
+                      — {grimCopy(hoveredPerk.description)}{" "}
+                      <span className="font-bold text-[#DBA74E]">
+                        · {grimCopy(hoveredPerk.levelSummary)}
                       </span>
                     </span>
                   </>
                 ) : (
-                  <span className="text-[11px] text-[#9a90bd]">
-                    Hover or focus a perk chip to inspect its live effect.
+                  <span className="text-[13px] text-[#6E675F]">
+                    Hover or focus a relic to inspect its live curse.
                   </span>
                 )}
               </div>
@@ -1539,13 +1536,13 @@ export function CasinoLiveScreen({
           </div>
           <div className="arcade-panel flex min-h-0 flex-1 flex-col overflow-hidden">
             <div className="arcade-panel-strip arcade-panel-strip-magenta arcade-panel-strip-flush shrink-0">
-              <span>CHAOS FEED</span>
+              <span>OMEN FEED</span>
               <span className="text-[11px]">{feed.length} MOMENTS</span>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto">
               {feed.length === 0 ? (
                 <div className="flex h-full min-h-32 items-center justify-center px-4 text-center text-[13px] text-faint">
-                  WAITING FOR THE RNGezus TO WAKE UP…
+                  THE ABYSS IS LISTENING…
                 </div>
               ) : (
                 feed.map((event) => <FeedRow key={event.id} event={event} live={live} />)
@@ -1559,11 +1556,11 @@ export function CasinoLiveScreen({
         <section className="arcade-panel arcade-panel-gold shrink-0 px-4 py-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <p className="arcade-display text-[15px] font-black tracking-[0.08em] text-[#FFD60A]">
-                FULL TIME · {live.home.name} {live.home.score}–{live.away.score} {live.away.name}
+              <p className="arcade-display text-[15px] font-black tracking-[0.08em] text-[#DBA74E]">
+                FULL TIME · {grimCopy(live.home.name)} {live.home.score}–{live.away.score} {grimCopy(live.away.name)}
               </p>
-              <p className="text-[13px] text-[#c6bfe0]">
-                {busy ? "Counting the Chips…" : "The payout desk opens automatically in a moment."}
+              <p className="text-[13px] text-[#A0988A]">
+                {busy ? "Weighing the Crowns…" : "The spoils are tallied in a moment."}
               </p>
             </div>
             <button
@@ -1572,7 +1569,7 @@ export function CasinoLiveScreen({
               disabled={busy}
               className="arcade-btn arcade-btn-gold h-10 px-4 text-[13px]"
             >
-              {busy ? "Counting…" : "💰 Collect Payout"}
+              {busy ? "Weighing…" : "CLAIM THE SPOILS"}
             </button>
           </div>
         </section>
@@ -1597,27 +1594,27 @@ function clockState(live: LiveMatch): ClockState {
     return {
       label: live.shootoutHome !== null && live.shootoutHome !== undefined ? "PENS" : "FT",
       sub: `${live.minute}'${pens}`,
-      tone: "border-[#FFD60A] bg-[#FFD60A]/20 text-[#FFD60A]",
+      tone: "border-[#B8873D] bg-[#B8873D]/15 text-[#DBA74E]",
     };
   }
   if (live.paused && live.minute === 45) {
     return {
       label: "HT",
       sub: "45'",
-      tone: "border-[#FFD60A] bg-[#FFD60A]/20 text-[#FFD60A]",
+      tone: "border-[#B8873D] bg-[#B8873D]/15 text-[#DBA74E]",
     };
   }
   if (live.paused) {
     return {
       label: "PAUSED",
       sub: `${live.minute}'`,
-      tone: "border-[#FFD60A] bg-[#FFD60A]/20 text-[#FFD60A]",
+      tone: "border-[#B8873D] bg-[#B8873D]/15 text-[#DBA74E]",
     };
   }
   return {
     label: "LIVE",
     sub: `${live.minute}'`,
-    tone: "border-[#39FF14] bg-[#39FF14]/15 text-[#39FF14]",
+    tone: "border-[#4C8074] bg-[#4C8074]/15 text-[#B9CFC8]",
   };
 }
 
@@ -1640,8 +1637,8 @@ function MatchClock({
       >
         {!live.finished && !live.paused ? (
           <span className="relative flex h-2 w-2">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#39FF14] opacity-75" />
-            <span className="relative inline-flex h-2 w-2 rounded-full bg-[#39FF14]" />
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#4C8074] opacity-60" />
+            <span className="relative inline-flex h-2 w-2 rounded-full bg-[#7C8D99]" />
           </span>
         ) : null}
         {clock.label}
@@ -1665,11 +1662,11 @@ function TeamHeader({
     <div className={cn("min-w-0", align === "left" ? "text-left" : "text-right")}>
       <p
         className={cn(
-          "arcade-display truncate text-[18px] font-black leading-tight",
-          team.isUser ? "text-[#FFD60A]" : "text-[#00F5D4]",
+          "arcade-display chaos-serif truncate text-[18px] font-black leading-tight",
+          team.isUser ? "text-[#DBA74E]" : "text-[#7C8D99]",
         )}
       >
-        {team.name}
+        {grimCopy(team.name)}
       </p>
       <div
         className={cn(
@@ -1677,12 +1674,12 @@ function TeamHeader({
           align === "right" && "justify-end",
         )}
       >
-        <p className="text-[11px] font-black uppercase tracking-[0.12em] text-[#9a90bd]">
+        <p className="text-[11px] font-black uppercase tracking-[0.12em] text-[#6E675F]">
           {team.isUser ? "YOUR XI" : "OPPOSITION"}
         </p>
         {possessing ? (
-          <span className="inline-flex items-center gap-1 rounded border-2 border-black bg-[#FFD60A] px-1.5 py-0.5 text-[10px] font-black uppercase tracking-[0.05em] text-black shadow-[1px_1px_0_#000]">
-            <span className="h-1.5 w-1.5 rounded-full bg-black" />
+          <span className="inline-flex items-center gap-1 rounded border border-[#B8873D]/70 bg-[#2D2110] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.05em] text-[#DBA74E] shadow-[0_1px_0_#000]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#DBA74E]" />
             IN POSSESSION
           </span>
         ) : null}
@@ -1704,7 +1701,7 @@ function Segmented({
 }) {
   return (
     <div className="flex items-center gap-1.5">
-      <span className="arcade-display text-[11px] font-black uppercase tracking-[0.08em] text-[#9a90bd]">
+      <span className="arcade-display text-[11px] font-black uppercase tracking-[0.08em] text-[#6E675F]">
         {label}
       </span>
       <div className="flex items-center">
@@ -1741,7 +1738,7 @@ function LiveTacticSelect({
 }) {
   return (
     <div className={cn("flex flex-col gap-1.5", disabled && "opacity-60")}>
-      <span className="arcade-display text-[11px] font-black uppercase tracking-[0.08em] text-[#9a90bd]">
+      <span className="arcade-display text-[11px] font-black uppercase tracking-[0.08em] text-[#6E675F]">
         {label}
       </span>
       <div className="flex flex-wrap gap-1.5">
@@ -1780,12 +1777,12 @@ function LivePlayerRow({
       onClick={onClick}
       className={cn(
         "arcade-player-row flex w-full items-center gap-2 px-2 py-1.5 text-left text-[13px] transition-colors",
-        selected ? "arcade-player-row-selected text-[#FFD60A]" : "text-paper",
+        selected ? "arcade-player-row-selected text-[#DBA74E]" : "text-paper",
         onClick && "cursor-pointer",
       )}
     >
       <span
-        className="arcade-display arcade-on-bright inline-flex h-[22px] w-[42px] shrink-0 items-center justify-center rounded border-2 border-black bg-[#FFD60A] px-1 text-[11px] font-black uppercase shadow-[1px_1px_0_#000]"
+        className="arcade-display arcade-on-bright inline-flex h-[22px] w-[42px] shrink-0 items-center justify-center rounded border border-[#0A0806] bg-[#B8873D] px-1 text-[11px] font-black uppercase shadow-[0_1px_0_#000]"
         title={`Slot ${player.slotPosition || player.position} · natural ${player.positionLabel}`}
       >
         {player.slotPosition || player.position}
@@ -1794,32 +1791,37 @@ function LivePlayerRow({
         <span className="flex items-center gap-1.5">
           <span className="truncate font-bold">{player.name}</span>
           {player.mutationLabel ? (
-            <span className="max-w-[96px] truncate rounded border border-black bg-[#FF2A85] px-1 text-[10px] font-black uppercase text-white">
-              {player.mutationLabel}
+            <span className="max-w-[96px] truncate rounded border border-[#71428F]/75 bg-[#71428F]/25 px-1 text-[10px] font-semibold uppercase text-[#D9C6E6]">
+              {grimCopy(player.mutationLabel)}
             </span>
           ) : null}
           {player.sentOff ? (
-            <span className="rounded bg-[#FF3344]/40 px-1 text-[10px] font-black text-white">
+            <span className="rounded border border-[#9E1F28] bg-[#9E1F28]/40 px-1 text-[10px] font-bold text-[#E6DFCE]">
               OFF
             </span>
           ) : null}
           {player.yellowCards > 0 ? (
-            <span className="text-[11px] text-[#FFD60A]">
-              {"🟨".repeat(Math.min(2, player.yellowCards))}
+            <span className="inline-flex items-center gap-0.5">
+              {Array.from({ length: Math.min(2, player.yellowCards) }, (_, index) => (
+                <span
+                  key={index}
+                  className="inline-block h-[11px] w-[8px] border border-[#B8873D]/80 bg-[#DBA74E]"
+                />
+              ))}
             </span>
           ) : null}
         </span>
-        <span className="mt-0.5 flex items-center gap-2 text-[13px] text-[#9a90bd]">
+        <span className="mt-0.5 flex items-center gap-2 text-[13px] text-[#6E675F]">
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-16 overflow-hidden rounded-sm border border-black bg-[#090616]">
+            <span className="h-2 w-16 overflow-hidden rounded-sm border border-[#2D2930] bg-[#070709]">
               <span
                 className={cn(
                   "block h-full",
                   stamina >= 65
-                    ? "bg-[#39FF14]"
+                    ? "bg-[#4C8074]"
                     : stamina >= 40
-                      ? "bg-[#FFD60A]"
-                      : "bg-[#FF3344]",
+                      ? "bg-[#B8873D]"
+                      : "bg-[#C92A35]",
                 )}
                 style={{ width: `${Math.max(0, Math.min(100, stamina))}%` }}
               />
@@ -1832,10 +1834,10 @@ function LivePlayerRow({
           {player.pressureState && player.pressureState !== "composed" ? (
             <span
               className={cn(
-                "rounded border border-black px-1 text-[10px] font-black uppercase",
+                "rounded border px-1 text-[10px] font-semibold uppercase",
                 player.pressureState === "locked_in"
-                  ? "bg-[#39FF14]/25 text-[#39FF14]"
-                  : "bg-[#FFD60A]/25 text-[#FFD60A]",
+                  ? "border-[#4C8074]/70 bg-[#4C8074]/25 text-[#C6D9D2]"
+                  : "border-[#B8873D]/60 bg-[#B8873D]/20 text-[#DBA74E]",
               )}
             >
               {player.pressureState === "locked_in" ? "Locked In" : "Rattled"}
@@ -1874,7 +1876,7 @@ function MiniStats({ live }: { live: LiveMatch }) {
       {rows.map((row) => (
         <div key={row.label} className="flex items-center justify-between gap-2 text-[13px]">
           <span className="w-16 text-left font-black tabnum text-paper">{row.home}</span>
-          <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#9a90bd]">
+          <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#A0988A]">
             {row.label}
           </span>
           <span className="w-16 text-right font-black tabnum text-paper">{row.away}</span>
@@ -1889,11 +1891,11 @@ function FeedRow({ event, live }: { event: LiveEvent; live: LiveMatch }) {
   return (
     <div
       className={cn(
-        "flex items-start gap-2 border-b border-white/5 px-2.5 py-1.5 text-[13px] leading-snug",
-        line.tone === "goal" && "bg-[#FFD60A]/10",
+        "flex items-start gap-2 border-b border-[#2D2930]/70 px-2.5 py-1.5 text-[13px] leading-snug",
+        line.tone === "goal" && "bg-[#9E1F28]/12",
       )}
     >
-      <span className="w-7 shrink-0 pt-px text-right text-[11px] font-bold tabnum text-[#9a90bd]">
+      <span className="w-7 shrink-0 pt-px text-right text-[11px] font-bold tabnum text-[#A0988A]">
         {event.minute}&apos;
       </span>
       <span className={cn("mt-[6px] h-2 w-2 shrink-0 rounded-sm", TONE_DOT[line.tone])} />

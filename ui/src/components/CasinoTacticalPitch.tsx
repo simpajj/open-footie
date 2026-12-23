@@ -1,4 +1,5 @@
 import { cn } from "../lib/format";
+import { grimCopy } from "../casino/chaosTheme";
 
 export type FormationSlotLayout = {
   index: number;
@@ -178,10 +179,10 @@ export function CasinoTacticalPitch({
                       className={cn(
                         "block h-full",
                         staminaPct >= 65
-                          ? "bg-[#39FF14]"
+                          ? "bg-[#4C8074]"
                           : staminaPct >= 40
-                            ? "bg-[#FFD60A]"
-                            : "bg-[#FF3344]",
+                            ? "bg-[#B8873D]"
+                            : "bg-[#C92A35]",
                       )}
                       style={{ width: `${staminaPct}%` }}
                     />
@@ -189,11 +190,16 @@ export function CasinoTacticalPitch({
                 </span>
                 <span className="mt-1 flex min-h-[16px] flex-wrap items-center justify-center gap-1">
                   {player.mutationLabel ? (
-                    <span className="arcade-pitch-mutation">{player.mutationLabel}</span>
+                    <span className="arcade-pitch-mutation">{grimCopy(player.mutationLabel)}</span>
                   ) : null}
                   {(player.yellowCards ?? 0) > 0 ? (
-                    <span className="text-[10px] text-[#FFD60A]">
-                      {"🟨".repeat(Math.min(2, player.yellowCards ?? 0))}
+                    <span className="inline-flex items-center gap-0.5">
+                      {Array.from({ length: Math.min(2, player.yellowCards ?? 0) }, (_, index) => (
+                        <span
+                          key={index}
+                          className="inline-block h-[11px] w-[8px] border border-[#B8873D]/80 bg-[#DBA74E]"
+                        />
+                      ))}
                     </span>
                   ) : null}
                   {player.sentOff ? (

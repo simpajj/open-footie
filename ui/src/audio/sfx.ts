@@ -1,10 +1,11 @@
 /**
- * Hybrid sample + synth sound engine for Career and Casino Mode.
+ * Hybrid sample + synth sound engine for Career Mode and Chaos Mode.
  *
  * Crowds are real audio samples fetched lazily from /sfx/ and played through
- * AudioBufferSourceNode. Everything else (whistles, goal arpeggios, clangs,
- * arcade blips) is synthesized with Web Audio oscillators. If an optional
- * sample file is missing, playback is skipped silently — there is no
+ * AudioBufferSourceNode. Everything else (whistles, war drums, iron strikes,
+ * low bells, clangs) is synthesized with Web Audio oscillators. Chaos Mode
+ * uses dark, damped textures while Career Mode keeps its original cues. If an
+ * optional sample file is missing, playback is skipped silently — there is no
  * synthesized noise fallback.
  */
 
@@ -720,40 +721,357 @@ function careerSave(): void {
   });
 }
 
-// ── Casino Mode ──────────────────────────────────────────────────────
+// ── Chaos Mode (grim Web Audio textures) ─────────────────────────────
+//
+// Chaos Mode replaces bright arcade chimes with heavy, damped, low-register
+// synth patches: forged iron, war drums, low bells, parchment thuds, stone
+// ratchets, and resonant minor chords. Career Mode patches above are untouched
+// and stadium crowd samples keep playing through the same AudioBuffer path.
+
+let chaosNoiseBuffer: AudioBuffer | null = null;
+
+function chaosNoise(ctx: AudioContext): AudioBuffer {
+  if (chaosNoiseBuffer && chaosNoiseBuffer.sampleRate === ctx.sampleRate) {
+    return chaosNoiseBuffer;
+  }
+  const length = Math.max(1, Math.floor(ctx.sampleRate * 1.2));
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let index = 0; index < length; index += 1) {
+    data[index] = Math.random() * 2 - 1;
+  }
+  chaosNoiseBuffer = buffer;
+  return buffer;
+}
+
+type NoiseOptions = {
+  duration: number;
+  gain: number;
+  filterType?: BiquadFilterType;
+  freq?: number;
+  endFreq?: number;
+  q?: number;
+  attack?: number;
+};
+
+function noiseBurst(
+  ctx: AudioContext,
+  dest: AudioNode,
+  start: number,
+  options: NoiseOptions,
+): void {
+  const {
+    duration,
+    gain,
+    filterType = "lowpass",
+    freq = 600,
+    endFreq,
+    q = 0.8,
+    attack = 0.004,
+  } = options;
+  if (gain <= 0 || duration <= 0) return;
+  try {
+    const source = ctx.createBufferSource();
+    source.buffer = chaosNoise(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.Q.value = q;
+    filter.frequency.setValueAtTime(Math.max(40, freq), start);
+    if (endFreq !== undefined) {
+      filter.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), start + duration);
+    }
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, start);
+    env.gain.exponentialRampToValueAtTime(
+      Math.max(0.0002, gain),
+      start + Math.max(0.002, Math.min(attack, duration * 0.6)),
+    );
+    env.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+    source.connect(filter);
+    filter.connect(env);
+    env.connect(dest);
+    source.start(start, Math.random() * 0.25);
+    source.stop(start + duration + 0.03);
+    source.onended = () => {
+      try {
+        source.disconnect();
+        filter.disconnect();
+        env.disconnect();
+      } catch {
+        // Nodes may already be disconnected.
+      }
+    };
+  } catch {
+    // Audio is cosmetic; ignore playback errors.
+  }
+}
+
+function warDrum(
+  ctx: AudioContext,
+  out: AudioNode,
+  start: number,
+  scale = 1,
+  pitch = 1,
+): void {
+  tone(ctx, out, {
+    freq: 116 * pitch,
+    endFreq: 39 * pitch,
+    type: "sine",
+    start,
+    duration: 0.42,
+    gain: 0.22 * scale,
+    attack: 0.002,
+  });
+  tone(ctx, out, {
+    freq: 78 * pitch,
+    endFreq: 34 * pitch,
+    type: "triangle",
+    start,
+    duration: 0.3,
+    gain: 0.1 * scale,
+    attack: 0.003,
+  });
+  noiseBurst(ctx, out, start, {
+    duration: 0.16,
+    gain: 0.095 * scale,
+    filterType: "lowpass",
+    freq: 210 * pitch,
+    attack: 0.002,
+  });
+}
+
+function bellToll(
+  ctx: AudioContext,
+  out: AudioNode,
+  start: number,
+  options: { carrier?: number; gain?: number; duration?: number },
+): void {
+  const { carrier = 98, gain = 0.13, duration = 1.4 } = options;
+  fmTone(ctx, out, {
+    carrier,
+    modulator: carrier * 2.76,
+    index: 2.1,
+    start,
+    duration,
+    gain,
+    attack: 0.008,
+  });
+  fmTone(ctx, out, {
+    carrier: carrier * 0.5,
+    modulator: carrier * 1.41,
+    index: 1.4,
+    start,
+    duration: duration * 0.85,
+    gain: gain * 0.6,
+    attack: 0.012,
+  });
+  tone(ctx, out, {
+    freq: carrier * 0.5,
+    type: "sawtooth",
+    start,
+    duration: duration * 0.7,
+    gain: gain * 0.22,
+    attack: 0.03,
+  });
+}
+
+function darkHorn(
+  ctx: AudioContext,
+  dest: AudioNode,
+  start: number,
+  options: { root?: number; gain?: number; duration?: number } = {},
+): void {
+  const { root = 55, gain = 0.12, duration = 1.5 } = options;
+  try {
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.Q.value = 1.1;
+    filter.frequency.setValueAtTime(240, start);
+    filter.frequency.exponentialRampToValueAtTime(760, start + 0.2);
+    filter.frequency.exponentialRampToValueAtTime(300, start + duration);
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, start);
+    env.gain.exponentialRampToValueAtTime(
+      Math.max(0.0002, gain),
+      start + Math.min(0.18, duration * 0.25),
+    );
+    env.gain.setValueAtTime(gain, start + Math.max(0.2, duration * 0.55));
+    env.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+    filter.connect(env);
+    env.connect(dest);
+    const specs: Array<{ freq: number; type: OscillatorType; detune: number; level: number }> = [
+      { freq: root, type: "sawtooth", detune: 4, level: 0.8 },
+      { freq: root * 1.5, type: "sawtooth", detune: -7, level: 0.45 },
+      { freq: root * 2.01, type: "triangle", detune: 0, level: 0.3 },
+    ];
+    const oscs = specs.map((spec) => {
+      const osc = ctx.createOscillator();
+      osc.type = spec.type;
+      osc.frequency.setValueAtTime(Math.max(20, spec.freq), start);
+      osc.detune.setValueAtTime(spec.detune, start);
+      const g = ctx.createGain();
+      g.gain.value = spec.level;
+      osc.connect(g);
+      g.connect(filter);
+      osc.start(start);
+      osc.stop(start + duration + 0.03);
+      return osc;
+    });
+    oscs[0].onended = () => {
+      try {
+        for (const osc of oscs) osc.disconnect();
+        filter.disconnect();
+        env.disconnect();
+      } catch {
+        // Nodes may already be disconnected.
+      }
+    };
+  } catch {
+    // Audio is cosmetic; ignore playback errors.
+  }
+}
+
+function ironStrike(
+  ctx: AudioContext,
+  dest: AudioNode,
+  start: number,
+  options: { carrier: number; gain: number; duration?: number; index?: number },
+): void {
+  const { carrier, gain, duration = 0.55, index = 2.8 } = options;
+  fmTone(ctx, dest, {
+    carrier,
+    modulator: carrier * 1.41,
+    index,
+    start,
+    duration,
+    gain,
+    attack: 0.004,
+  });
+  fmTone(ctx, dest, {
+    carrier: carrier * 1.83,
+    modulator: carrier * 2.17,
+    index: index * 0.65,
+    start,
+    duration: duration * 0.68,
+    gain: gain * 0.42,
+    attack: 0.003,
+  });
+  tone(ctx, dest, {
+    freq: carrier * 0.46,
+    endFreq: carrier * 0.26,
+    type: "sine",
+    start,
+    duration: Math.min(0.24, duration * 0.5),
+    gain: gain * 0.85,
+    attack: 0.003,
+  });
+  noiseBurst(ctx, dest, start, {
+    duration: 0.055,
+    gain: gain * 0.45,
+    filterType: "highpass",
+    freq: 620,
+    attack: 0.002,
+  });
+}
+
+function ironClink(
+  ctx: AudioContext,
+  out: AudioNode,
+  t: number,
+  gainScale = 1,
+): void {
+  // Damped low-register coin/iron clink (no bright arcade ping).
+  fmTone(ctx, out, {
+    carrier: 410,
+    modulator: 410 * 1.41,
+    index: 1.7,
+    start: t,
+    duration: 0.16,
+    gain: 0.085 * gainScale,
+    attack: 0.003,
+  });
+  fmTone(ctx, out, {
+    carrier: 585,
+    modulator: 585 * 1.63,
+    index: 1.05,
+    start: t + 0.004,
+    duration: 0.11,
+    gain: 0.038 * gainScale,
+    attack: 0.002,
+  });
+  tone(ctx, out, {
+    freq: 178,
+    endFreq: 132,
+    type: "triangle",
+    start: t,
+    duration: 0.075,
+    gain: 0.05 * gainScale,
+    attack: 0.002,
+  });
+  noiseBurst(ctx, out, t, {
+    duration: 0.026,
+    gain: 0.028 * gainScale,
+    filterType: "bandpass",
+    freq: 860,
+    q: 1.3,
+    attack: 0.002,
+  });
+}
+
+function ironRatchet(
+  ctx: AudioContext,
+  out: AudioNode,
+  start: number,
+  gain: number,
+  pitch = 1,
+): void {
+  fmTone(ctx, out, {
+    carrier: 185 * pitch,
+    modulator: 185 * pitch * 1.41,
+    index: 2.2,
+    start,
+    duration: 0.06,
+    gain,
+    attack: 0.002,
+  });
+  tone(ctx, out, {
+    freq: 118 * pitch,
+    endFreq: 66 * pitch,
+    type: "sine",
+    start,
+    duration: 0.08,
+    gain: gain * 0.8,
+    attack: 0.002,
+  });
+  noiseBurst(ctx, out, start, {
+    duration: 0.03,
+    gain: gain * 0.6,
+    filterType: "lowpass",
+    freq: 460 * pitch,
+    attack: 0.002,
+  });
+}
 
 function casinoGoal(): void {
   playSound("casino-goal", 220, (ctx, out, t) => {
     playSample("crowd-goal", { gain: 0.95, cooldownMs: 250 });
-    const arpeggio = [523.25, 659.25, 783.99, 1046.5]; // C5 E5 G5 C6
-    arpeggio.forEach((freq, index) => {
-      const start = t + index * 0.09;
-      tone(ctx, out, {
-        freq,
-        type: "sawtooth",
-        start,
-        duration: 0.16,
-        gain: 0.085,
-        attack: 0.006,
-      });
-      tone(ctx, out, {
-        freq: freq * 2,
-        type: "square",
-        start,
-        duration: 0.1,
-        gain: 0.026,
-        attack: 0.004,
-      });
+    warDrum(ctx, out, t, 1.05, 1);
+    bellToll(ctx, out, t + 0.015, { carrier: 98, gain: 0.13, duration: 1.45 });
+    tone(ctx, out, {
+      freq: 65.41,
+      type: "sawtooth",
+      start: t + 0.03,
+      duration: 0.95,
+      gain: 0.05,
+      attack: 0.04,
     });
-    [523.25, 659.25, 783.99, 1046.5].forEach((freq) => {
-      tone(ctx, out, {
-        freq,
-        type: "sawtooth",
-        start: t + 0.36,
-        duration: 0.32,
-        gain: 0.04,
-        attack: 0.01,
-      });
+    tone(ctx, out, {
+      freq: 98,
+      type: "triangle",
+      start: t + 0.05,
+      duration: 0.85,
+      gain: 0.05,
+      attack: 0.035,
     });
   });
 }
@@ -761,37 +1079,16 @@ function casinoGoal(): void {
 function casinoConcededGoal(): void {
   playSound("casino-conceded", 250, (ctx, out, t) => {
     playSample("crowd-boo", { gain: 0.88, cooldownMs: 250 });
-    // Low, moody descending two-note drop.
-    tone(ctx, out, {
-      freq: 246.94,
-      type: "sawtooth",
+    warDrum(ctx, out, t, 0.8, 0.82);
+    darkHorn(ctx, out, t, { root: 55, gain: 0.1, duration: 0.95 });
+    darkHorn(ctx, out, t + 0.38, { root: 41.2, gain: 0.095, duration: 1.15 });
+    fmTone(ctx, out, {
+      carrier: 82.41,
+      modulator: 82.41 * 2.41,
+      index: 1.8,
       start: t + 0.04,
-      duration: 0.28,
-      gain: 0.08,
-      attack: 0.012,
-    });
-    tone(ctx, out, {
-      freq: 246.94 / 2,
-      type: "triangle",
-      start: t + 0.04,
-      duration: 0.3,
-      gain: 0.055,
-      attack: 0.012,
-    });
-    tone(ctx, out, {
-      freq: 164.81,
-      type: "sawtooth",
-      start: t + 0.32,
-      duration: 0.46,
+      duration: 1.1,
       gain: 0.075,
-      attack: 0.015,
-    });
-    tone(ctx, out, {
-      freq: 164.81 / 2,
-      type: "triangle",
-      start: t + 0.32,
-      duration: 0.5,
-      gain: 0.05,
       attack: 0.015,
     });
   });
@@ -799,26 +1096,19 @@ function casinoConcededGoal(): void {
 
 function casinoDoubleGoal(): void {
   playSound("casino-double-goal", 200, (ctx, out, t) => {
-    // Second octave-up burst: E6 -> G6 -> C7.
-    const burst = [1318.51, 1567.98, 2093];
-    burst.forEach((freq, index) => {
-      const start = t + index * 0.07;
-      tone(ctx, out, {
-        freq,
-        type: "sawtooth",
-        start,
-        duration: 0.18,
-        gain: 0.075,
-        attack: 0.004,
-      });
-      tone(ctx, out, {
-        freq: freq * 2,
-        type: "square",
-        start,
-        duration: 0.11,
-        gain: 0.024,
-        attack: 0.003,
-      });
+    playSample("crowd-goal", { gain: 0.9, cooldownMs: 250 });
+    // Deeper resonant double-toll: two war drums and two descending bell strikes.
+    warDrum(ctx, out, t, 1.05, 1);
+    warDrum(ctx, out, t + 0.46, 0.95, 0.86);
+    bellToll(ctx, out, t + 0.01, { carrier: 98, gain: 0.15, duration: 1.5 });
+    bellToll(ctx, out, t + 0.47, { carrier: 73.42, gain: 0.18, duration: 1.85 });
+    tone(ctx, out, {
+      freq: 49,
+      type: "sawtooth",
+      start: t + 0.02,
+      duration: 1.35,
+      gain: 0.06,
+      attack: 0.05,
     });
   });
 }
@@ -826,217 +1116,204 @@ function casinoDoubleGoal(): void {
 function casinoSave(): void {
   playSound("casino-save", 160, (ctx, out, t) => {
     gloveThump(ctx, out, t);
-    // Short arcade power-block chime.
+    ironStrike(ctx, out, t + 0.015, { carrier: 165, gain: 0.065, duration: 0.3, index: 1.6 });
     tone(ctx, out, {
-      freq: 880,
-      type: "square",
+      freq: 110,
+      type: "triangle",
       start: t + 0.02,
-      duration: 0.07,
+      duration: 0.25,
       gain: 0.05,
-      attack: 0.003,
-    });
-    tone(ctx, out, {
-      freq: 1318.51,
-      type: "square",
-      start: t + 0.08,
-      duration: 0.09,
-      gain: 0.045,
-      attack: 0.003,
+      attack: 0.01,
     });
     playSample("crowd-cheer", { gain: 0.82, cooldownMs: 180 });
   });
 }
 
 function casinoComboUp(combo: number): void {
-  const freq =
-    combo >= 32
-      ? 1046.5 // C6
-      : combo >= 16
-        ? 880 // A5
-        : combo >= 8
-          ? 698.46 // F5
-          : combo >= 4
-            ? 587.33 // D5
-            : 523.25; // C5
+  const tier = combo >= 32 ? 4 : combo >= 16 ? 3 : combo >= 8 ? 2 : combo >= 4 ? 1 : 0;
+  // Rising roots with a minor-second/minor-third tension cluster per tier.
+  const roots = [73.42, 82.41, 92.5, 103.83, 116.54];
+  const anvilCarriers = [178, 198, 222, 248, 278];
+  const root = roots[tier];
+  const anvilCarrier = anvilCarriers[tier];
+  const gainScale = 0.76 + tier * 0.12;
   playSound("casino-combo-up", 80, (ctx, out, t) => {
+    ironStrike(ctx, out, t, {
+      carrier: anvilCarrier,
+      gain: 0.115 * gainScale,
+      duration: 0.5 + tier * 0.05,
+      index: 2.6 + tier * 0.28,
+    });
+    const minorSecond = root * 1.0595;
+    const minorThird = root * 1.1892;
+    const tones: Array<{ freq: number; type: OscillatorType; gain: number; offset: number }> = [
+      { freq: root, type: "triangle", gain: 0.085 * gainScale, offset: 0.012 },
+      { freq: minorSecond, type: "sawtooth", gain: 0.032 * gainScale, offset: 0.03 },
+      { freq: minorThird, type: "sawtooth", gain: 0.042 * gainScale, offset: 0.045 },
+    ];
+    if (tier >= 2) {
+      tones.push({
+        freq: root * 2,
+        type: "triangle",
+        gain: 0.026 * gainScale,
+        offset: 0.06,
+      });
+    }
+    if (tier >= 3) {
+      tones.push({
+        freq: root * 2 * 1.0595,
+        type: "sawtooth",
+        gain: 0.02 * gainScale,
+        offset: 0.075,
+      });
+    }
+    for (const entry of tones) {
+      tone(ctx, out, {
+        freq: entry.freq,
+        type: entry.type,
+        start: t + entry.offset,
+        duration: 0.3 + tier * 0.085,
+        gain: entry.gain,
+        attack: 0.02,
+      });
+    }
     tone(ctx, out, {
-      freq,
+      freq: root * 0.5,
       type: "sine",
       start: t,
-      duration: 0.18,
-      gain: 0.1,
-      attack: 0.004,
-    });
-    tone(ctx, out, {
-      freq: freq * 2,
-      type: "triangle",
-      start: t + 0.012,
-      duration: 0.14,
-      gain: 0.055,
-      attack: 0.004,
-    });
-    tone(ctx, out, {
-      freq: freq * 3,
-      type: "square",
-      start: t + 0.024,
-      duration: 0.09,
-      gain: 0.018,
-      attack: 0.003,
+      duration: 0.4 + tier * 0.06,
+      gain: 0.065 * gainScale,
+      attack: 0.015,
     });
   });
 }
 
 function casinoComboBreak(): void {
   playSound("casino-combo-break", 150, (ctx, out, t) => {
+    // Deep ominous sub-drop and a dull iron shudder.
     tone(ctx, out, {
-      freq: 440,
-      endFreq: 140,
-      type: "sawtooth",
+      freq: 132,
+      endFreq: 26,
+      type: "sine",
       start: t,
-      duration: 0.22,
-      gain: 0.11,
-      attack: 0.008,
+      duration: 0.65,
+      gain: 0.2,
+      attack: 0.006,
     });
     tone(ctx, out, {
-      freq: 220,
-      endFreq: 70,
-      type: "square",
-      start: t,
-      duration: 0.2,
-      gain: 0.04,
+      freq: 84,
+      endFreq: 31,
+      type: "sawtooth",
+      start: t + 0.01,
+      duration: 0.52,
+      gain: 0.07,
+      attack: 0.01,
+    });
+    fmTone(ctx, out, {
+      carrier: 148,
+      modulator: 148 * 1.41,
+      index: 2,
+      start: t + 0.02,
+      duration: 0.34,
+      gain: 0.06,
       attack: 0.008,
+    });
+    noiseBurst(ctx, out, t + 0.03, {
+      duration: 0.42,
+      gain: 0.05,
+      filterType: "lowpass",
+      freq: 180,
+      endFreq: 70,
+      attack: 0.02,
     });
   });
 }
 
 function casinoFever(): void {
   playSound("casino-fever", 260, (ctx, out, t) => {
-    // Bright four-note upward arcade siren/fanfare (distinct from goal C-major).
-    const siren = [659.25, 830.61, 987.77, 1318.51];
-    siren.forEach((freq, index) => {
-      const start = t + index * 0.075;
-      tone(ctx, out, {
-        freq,
-        type: "sawtooth",
-        start,
-        duration: 0.16,
-        gain: 0.075,
-        attack: 0.006,
-      });
-      tone(ctx, out, {
-        freq: freq * 2,
-        type: "square",
-        start,
-        duration: 0.1,
-        gain: 0.022,
-        attack: 0.004,
-      });
-    });
-    tone(ctx, out, {
-      freq: 330,
-      endFreq: 1320,
-      type: "sawtooth",
-      start: t,
-      duration: 0.38,
-      gain: 0.045,
-      attack: 0.02,
-    });
-  });
-}
-
-function coinPing(
-  ctx: AudioContext,
-  out: AudioNode,
-  t: number,
-  gainScale = 1,
-): void {
-  // Crisp high metallic coin ping: B5 -> E6 over 70ms.
-  tone(ctx, out, {
-    freq: 987.77,
-    endFreq: 1318.51,
-    type: "triangle",
-    start: t,
-    duration: 0.07,
-    gain: 0.09 * gainScale,
-    attack: 0.002,
-  });
-  tone(ctx, out, {
-    freq: 1975.53,
-    endFreq: 2637.02,
-    type: "sine",
-    start: t + 0.008,
-    duration: 0.055,
-    gain: 0.032 * gainScale,
-    attack: 0.002,
+    // Blood Moon: deep ominous horn and low resonant bell toll.
+    darkHorn(ctx, out, t, { root: 49, gain: 0.14, duration: 1.75 });
+    bellToll(ctx, out, t + 0.02, { carrier: 65.41, gain: 0.17, duration: 2.05 });
+    warDrum(ctx, out, t, 1.1, 0.82);
   });
 }
 
 function casinoChipTick(): void {
   playSound("casino-chip", 70, (ctx, out, t) => {
-    coinPing(ctx, out, t);
+    ironClink(ctx, out, t, 1);
   });
 }
 
 function casinoPayoutTally(): void {
   playSound("casino-payout", 900, (ctx, out, t) => {
-    for (let index = 0; index < 9; index += 1) {
-      coinPing(ctx, out, t + index * 0.085, 0.72 + index * 0.03);
+    for (let index = 0; index < 6; index += 1) {
+      ironClink(ctx, out, t + index * 0.09, 0.62 + index * 0.05);
     }
+    const slam = t + 0.64;
+    // Heavy iron seal slam on the final total.
+    ironStrike(ctx, out, slam, { carrier: 148, gain: 0.16, duration: 0.85, index: 2.9 });
+    warDrum(ctx, out, slam, 1.15, 0.75);
+    noiseBurst(ctx, out, slam, {
+      duration: 0.22,
+      gain: 0.09,
+      filterType: "lowpass",
+      freq: 260,
+      attack: 0.002,
+    });
+    bellToll(ctx, out, slam + 0.03, { carrier: 73.42, gain: 0.12, duration: 1.55 });
   });
 }
 
 function casinoBribedRef(): void {
   playSound("casino-bribed-ref", 150, (ctx, out, t) => {
-    // Sneaky coin-clink + alarm blip.
+    ironClink(ctx, out, t, 0.95);
+    ironClink(ctx, out, t + 0.12, 0.78);
     tone(ctx, out, {
-      freq: 1175,
-      endFreq: 1568,
-      type: "sine",
-      start: t,
-      duration: 0.085,
-      gain: 0.09,
-      attack: 0.004,
+      freq: 155.56,
+      type: "sawtooth",
+      start: t + 0.22,
+      duration: 0.36,
+      gain: 0.05,
+      attack: 0.02,
     });
     tone(ctx, out, {
-      freq: 1760,
-      endFreq: 2349,
-      type: "triangle",
-      start: t + 0.09,
-      duration: 0.1,
-      gain: 0.075,
-      attack: 0.004,
+      freq: 164.81,
+      type: "sawtooth",
+      start: t + 0.22,
+      duration: 0.36,
+      gain: 0.045,
+      attack: 0.02,
     });
-    tone(ctx, out, {
-      freq: 220,
-      endFreq: 180,
-      type: "square",
-      start: t + 0.2,
-      duration: 0.12,
-      gain: 0.055,
-      attack: 0.008,
-    });
+    warDrum(ctx, out, t + 0.2, 0.5, 0.8);
   });
 }
 
 function casinoPackOpen(): void {
   playSound("casino-pack-open", 130, (ctx, out, t) => {
-    tone(ctx, out, {
-      freq: 440,
-      endFreq: 660,
-      type: "triangle",
-      start: t,
-      duration: 0.09,
-      gain: 0.075,
+    // Damp card/leather dossier thud with a brief parchment rustle.
+    noiseBurst(ctx, out, t, {
+      duration: 0.12,
+      gain: 0.05,
+      filterType: "bandpass",
+      freq: 1350,
+      q: 0.8,
       attack: 0.004,
     });
     tone(ctx, out, {
-      freq: 900,
-      endFreq: 600,
-      type: "square",
+      freq: 152,
+      endFreq: 62,
+      type: "sine",
       start: t + 0.01,
-      duration: 0.035,
-      gain: 0.03,
-      attack: 0.002,
+      duration: 0.2,
+      gain: 0.13,
+      attack: 0.003,
+    });
+    noiseBurst(ctx, out, t + 0.025, {
+      duration: 0.07,
+      gain: 0.034,
+      filterType: "highpass",
+      freq: 2100,
+      attack: 0.003,
     });
   });
 }
@@ -1044,24 +1321,32 @@ function casinoPackOpen(): void {
 function casinoPackReveal(): void {
   playSound("casino-pack-reveal", 170, (ctx, out, t) => {
     for (let index = 0; index < 3; index += 1) {
-      const start = t + index * 0.065;
-      tone(ctx, out, {
-        freq: 520 + index * 150,
-        endFreq: 720 + index * 180,
-        type: "triangle",
-        start,
-        duration: 0.09,
-        gain: 0.07,
+      const start = t + index * 0.085;
+      noiseBurst(ctx, out, start, {
+        duration: 0.1,
+        gain: 0.042,
+        filterType: "bandpass",
+        freq: 1080 + index * 180,
+        q: 0.7,
         attack: 0.004,
       });
       tone(ctx, out, {
-        freq: 1040 + index * 300,
-        endFreq: 720 + index * 180,
-        type: "square",
-        start,
-        duration: 0.03,
-        gain: 0.02,
-        attack: 0.002,
+        freq: 146 - index * 12,
+        endFreq: 60,
+        type: "sine",
+        start: start + 0.005,
+        duration: 0.18,
+        gain: 0.09 - index * 0.012,
+        attack: 0.003,
+      });
+      fmTone(ctx, out, {
+        carrier: 205 + index * 24,
+        modulator: 288,
+        index: 1.05,
+        start: start + 0.01,
+        duration: 0.16,
+        gain: 0.026,
+        attack: 0.006,
       });
     }
   });
@@ -1069,25 +1354,18 @@ function casinoPackReveal(): void {
 
 function casinoWheelSpin(): void {
   playSound("casino-wheel-spin", 380, (ctx, out, t) => {
+    // Heavy stone/iron ratchet grinding through ten damped clicks.
+    noiseBurst(ctx, out, t, {
+      duration: 0.55,
+      gain: 0.038,
+      filterType: "lowpass",
+      freq: 175,
+      endFreq: 130,
+      attack: 0.02,
+    });
     for (let index = 0; index < 10; index += 1) {
-      const start = t + (index / 10) * 0.52;
-      const freq = 900 - index * 45;
-      tone(ctx, out, {
-        freq,
-        type: "square",
-        start,
-        duration: 0.024,
-        gain: 0.05,
-        attack: 0.002,
-      });
-      tone(ctx, out, {
-        freq: freq * 1.5,
-        type: "triangle",
-        start,
-        duration: 0.02,
-        gain: 0.03,
-        attack: 0.002,
-      });
+      const start = t + Math.pow(index / 10, 1.15) * 0.52;
+      ironRatchet(ctx, out, start, 0.07 - index * 0.0032, 1.08 - index * 0.03);
     }
   });
 }
@@ -1095,103 +1373,85 @@ function casinoWheelSpin(): void {
 function casinoWheelResult(cursed: boolean): void {
   if (cursed) {
     playSound("casino-wheel-result", 180, (ctx, out, t) => {
-      // Comedic descending slide.
-      const slides: Array<[number, number, number]> = [
-        [329.63, 277.18, 0],
-        [277.18, 233.08, 0.18],
-        [233.08, 174.61, 0.36],
-      ];
-      for (const [from, to, offset] of slides) {
-        const start = t + offset;
+      // Grim dissonant chime: clustered minor-second/tritone bells.
+      const cluster = [185, 196, 277.18];
+      cluster.forEach((freq, index) => {
+        const start = t + index * 0.03;
+        fmTone(ctx, out, {
+          carrier: freq,
+          modulator: freq * 2.41,
+          index: 2.1,
+          start,
+          duration: 1.05 - index * 0.1,
+          gain: 0.085,
+          attack: 0.014,
+        });
         tone(ctx, out, {
-          freq: from,
-          endFreq: to,
+          freq: freq * 0.5,
           type: "sawtooth",
           start,
-          duration: 0.19,
-          gain: 0.08,
-          attack: 0.012,
+          duration: 0.72,
+          gain: 0.034,
+          attack: 0.02,
         });
-        tone(ctx, out, {
-          freq: from * 0.5,
-          endFreq: to * 0.5,
-          type: "triangle",
-          start,
-          duration: 0.19,
-          gain: 0.05,
-          attack: 0.012,
-        });
-      }
-      tone(ctx, out, {
-        freq: 174.61,
-        endFreq: 110,
-        type: "sawtooth",
-        start: t + 0.54,
-        duration: 0.28,
-        gain: 0.065,
-        attack: 0.015,
       });
+      warDrum(ctx, out, t + 0.04, 0.58, 0.76);
     });
     return;
   }
   playSound("casino-wheel-result", 180, (ctx, out, t) => {
-    const notes = [523.25, 659.25, 783.99, 1046.5];
-    notes.forEach((freq, index) => {
-      const start = t + index * 0.06;
+    // Resonant dark minor chord.
+    const chord = [73.42, 110, 146.83, 174.61];
+    chord.forEach((freq, index) => {
+      const start = t + 0.02 + index * 0.025;
       tone(ctx, out, {
         freq,
-        type: "triangle",
+        type: index % 2 === 0 ? "sawtooth" : "triangle",
         start,
-        duration: 0.22,
-        gain: 0.075,
-        attack: 0.008,
+        duration: 1.15,
+        gain: 0.052,
+        attack: 0.05,
       });
-      tone(ctx, out, {
-        freq: freq * 2,
-        type: "square",
+      fmTone(ctx, out, {
+        carrier: freq * 2,
+        modulator: freq * 2 * 2.41,
+        index: 1.6,
         start,
-        duration: 0.12,
-        gain: 0.022,
-        attack: 0.004,
+        duration: 0.95,
+        gain: 0.026,
+        attack: 0.02,
       });
     });
+    bellToll(ctx, out, t + 0.03, { carrier: 73.42, gain: 0.085, duration: 1.45 });
   });
 }
 
 function casinoEvolution(): void {
   playSound("casino-evolution", 450, (ctx, out, t) => {
-    // Big power-chord fanfare.
-    const chord = [130.81, 196, 261.63, 392];
+    // Resonant dark chord for Dark Ascension.
+    const chord = [65.41, 98, 130.81, 155.56, 196];
     chord.forEach((freq, index) => {
-      const start = t + 0.04 + index * 0.025;
+      const start = t + 0.04 + index * 0.03;
       tone(ctx, out, {
         freq,
-        type: "sawtooth",
+        type: index % 2 === 0 ? "sawtooth" : "triangle",
         start,
-        duration: 0.7,
-        gain: 0.08,
-        attack: 0.014,
+        duration: 1.9,
+        gain: 0.052,
+        attack: 0.07,
       });
-      tone(ctx, out, {
-        freq: freq * 2,
-        type: "square",
+      fmTone(ctx, out, {
+        carrier: freq * 2,
+        modulator: freq * 2 * 2.41,
+        index: 1.8,
         start,
-        duration: 0.5,
-        gain: 0.025,
-        attack: 0.01,
+        duration: 1.35,
+        gain: 0.028,
+        attack: 0.03,
       });
     });
-    const sparkle = [1046.5, 1318.51, 1567.98, 2093];
-    sparkle.forEach((freq, index) => {
-      tone(ctx, out, {
-        freq,
-        type: "triangle",
-        start: t + 0.44 + index * 0.06,
-        duration: 0.3,
-        gain: 0.05,
-        attack: 0.006,
-      });
-    });
+    bellToll(ctx, out, t + 0.06, { carrier: 65.41, gain: 0.12, duration: 2.1 });
+    warDrum(ctx, out, t + 0.02, 0.78, 0.72);
   });
 }
 
@@ -1199,25 +1459,18 @@ function casinoShootoutRunup(): void {
   playSound("casino-shootout-runup", 500, (ctx, out, t) => {
     for (let index = 0; index < 4; index += 1) {
       const start = t + index * 0.22;
-      const freq = 105 + index * 16;
-      tone(ctx, out, {
-        freq,
-        endFreq: freq * 0.58,
-        type: "sine",
-        start,
-        duration: 0.13,
-        gain: 0.11,
-        attack: 0.005,
-      });
-      tone(ctx, out, {
-        freq: 660 + index * 110,
-        type: "square",
-        start,
-        duration: 0.04,
-        gain: 0.03,
-        attack: 0.002,
-      });
+      warDrum(ctx, out, start, 0.38 + index * 0.1, 0.8 + index * 0.04);
+      ironRatchet(ctx, out, start + 0.03, 0.02, 0.88);
     }
+    tone(ctx, out, {
+      freq: 54,
+      endFreq: 64,
+      type: "sawtooth",
+      start: t,
+      duration: 0.86,
+      gain: 0.038,
+      attack: 0.2,
+    });
   });
 }
 
@@ -1225,26 +1478,9 @@ function casinoShootoutResult(outcome: string): void {
   if (outcome === "goal") {
     playSound("casino-shootout-goal", 240, (ctx, out, t) => {
       playSample("crowd-goal", { gain: 0.92, cooldownMs: 250 });
-      const fanfare = [523.25, 659.25, 783.99, 1046.5, 1318.51];
-      fanfare.forEach((freq, index) => {
-        const start = t + index * 0.06;
-        tone(ctx, out, {
-          freq,
-          type: "sawtooth",
-          start,
-          duration: 0.22,
-          gain: 0.09,
-          attack: 0.006,
-        });
-        tone(ctx, out, {
-          freq: freq * 2,
-          type: "square",
-          start,
-          duration: 0.15,
-          gain: 0.03,
-          attack: 0.004,
-        });
-      });
+      warDrum(ctx, out, t, 1.05, 1);
+      bellToll(ctx, out, t + 0.02, { carrier: 98, gain: 0.14, duration: 1.55 });
+      darkHorn(ctx, out, t + 0.04, { root: 65.41, gain: 0.085, duration: 1.25 });
     });
     return;
   }
@@ -1253,13 +1489,13 @@ function casinoShootoutResult(outcome: string): void {
       woodworkClang(ctx, out, t);
       playSample("crowd-ooh", { gain: 0.75, cooldownMs: 180 });
       tone(ctx, out, {
-        freq: 150,
-        endFreq: 62,
-        type: "square",
+        freq: 126,
+        endFreq: 38,
+        type: "sine",
         start: t + 0.03,
-        duration: 0.2,
-        gain: 0.075,
-        attack: 0.006,
+        duration: 0.34,
+        gain: 0.13,
+        attack: 0.005,
       });
     });
     return;
@@ -1267,22 +1503,31 @@ function casinoShootoutResult(outcome: string): void {
   playSound("casino-shootout-fail", 200, (ctx, out, t) => {
     playSample("crowd-ooh", { gain: 0.42, cooldownMs: 180 });
     tone(ctx, out, {
-      freq: 165,
-      endFreq: 82,
+      freq: 112,
+      endFreq: 40,
       type: "sawtooth",
       start: t,
-      duration: 0.24,
-      gain: 0.1,
-      attack: 0.006,
+      duration: 0.34,
+      gain: 0.085,
+      attack: 0.01,
     });
     tone(ctx, out, {
-      freq: 96,
-      endFreq: 42,
+      freq: 86,
+      endFreq: 34,
       type: "sine",
       start: t,
-      duration: 0.22,
-      gain: 0.12,
-      attack: 0.005,
+      duration: 0.4,
+      gain: 0.13,
+      attack: 0.006,
+    });
+    fmTone(ctx, out, {
+      carrier: 148,
+      modulator: 148 * 1.41,
+      index: 1.7,
+      start: t + 0.03,
+      duration: 0.28,
+      gain: 0.045,
+      attack: 0.01,
     });
   });
 }

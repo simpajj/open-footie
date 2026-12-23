@@ -15,6 +15,13 @@ import {
 import { ErrorBlock, LoadingBlock } from "../components/ui";
 import type { CasinoRunView } from "../lib/models";
 import { cn } from "../lib/format";
+import {
+  chaosError,
+  chaosGlyph,
+  grimCopy,
+  modifierName,
+  modifierSigil,
+} from "../casino/chaosTheme";
 
 const FORMATIONS = ["4-4-2", "4-3-3", "3-5-2", "4-2-3-1"] as const;
 const MENTALITIES = [
@@ -65,7 +72,7 @@ export function CasinoPreMatchScreen({
       setView(next);
       setError(null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(chaosError(cause));
     } finally {
       setLoading(false);
     }
@@ -103,7 +110,7 @@ export function CasinoPreMatchScreen({
       setView(next);
       setSelectedSlot(null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(chaosError(cause));
     } finally {
       setSavingTactics(false);
     }
@@ -143,7 +150,7 @@ export function CasinoPreMatchScreen({
       await commands.casinoStartLiveMatch();
       onGoLive();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(chaosError(cause));
       setBusy(null);
     }
   };
@@ -156,7 +163,7 @@ export function CasinoPreMatchScreen({
       const next = await commands.casinoFinishMatch();
       onFinished(next);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(chaosError(cause));
       setBusy(null);
     }
   };
@@ -198,7 +205,7 @@ export function CasinoPreMatchScreen({
   if (loading && !view) {
     return (
       <div className="mx-auto w-full max-w-[1520px] px-3 py-4 lg:px-6">
-        <LoadingBlock label="Walking out of the tunnel" />
+        <LoadingBlock label="Walking out under the floodlights" />
       </div>
     );
   }
@@ -212,7 +219,7 @@ export function CasinoPreMatchScreen({
           onClick={onBackToHub}
           className="arcade-btn arcade-btn-dark mt-3 h-9 px-3 text-[12px]"
         >
-          ← Back to Casino Hub
+          ← Back to Chaos Hub
         </button>
       </div>
     );
@@ -229,17 +236,19 @@ export function CasinoPreMatchScreen({
   const u21Count = view.squad.filter((player) => player.isU21).length;
 
   return (
-    <div className="casino-arcade mx-auto flex h-full min-h-0 w-full max-w-[1520px] flex-col gap-3 overflow-y-auto px-3 py-3 sm:px-4 lg:px-6 lg:py-4">
+    <div className="chaos-grim mx-auto flex h-full min-h-0 w-full max-w-[1520px] flex-col gap-3 overflow-y-auto px-3 py-3 sm:px-4 lg:px-6 lg:py-4">
       <div className="flex flex-wrap items-center gap-3">
         <button
           type="button"
           onClick={onBackToHub}
           className="arcade-btn arcade-btn-dark h-9 px-3 text-[12px]"
         >
-          ← Casino Hub
+          ← Chaos Hub
         </button>
         <div className="arcade-chip h-9 gap-2 px-3">
-          <span className="arcade-display text-[#FFD60A]">{view.run.archetypeIcon} {view.run.archetypeName}</span>
+          <span className="arcade-display chaos-serif text-[#DBA74E]">
+            {chaosGlyph(view.run.archetypeIcon)} {grimCopy(view.run.archetypeName)}
+          </span>
           <span className="h-4 w-px bg-line" />
           <CasinoHearts hearts={view.run.hearts} />
           <span className="h-4 w-px bg-line" />
@@ -252,7 +261,7 @@ export function CasinoPreMatchScreen({
             disabled={busy !== null || !opponent}
             className="arcade-btn arcade-btn-dark h-11 px-4 text-[13px]"
           >
-            {busy === "instant" ? "Simulating…" : "⚡ Instant Result"}
+            {busy === "instant" ? "Simulating…" : "Instant Result"}
           </button>
           <button
             type="button"
@@ -260,7 +269,7 @@ export function CasinoPreMatchScreen({
             disabled={busy !== null || !opponent}
             className="arcade-btn arcade-btn-green h-11 px-6 text-[15px]"
           >
-            {busy === "kickoff" ? "Kicking off…" : "▶ KICK OFF"}
+            {busy === "kickoff" ? "Descending…" : "KICK OFF"}
           </button>
         </div>
       </div>
@@ -268,31 +277,31 @@ export function CasinoPreMatchScreen({
       {error ? <ErrorBlock message={error} /> : null}
 
       <section className="arcade-panel arcade-panel-cyan flex flex-wrap items-center gap-3 px-4 py-2.5">
-        <span className="flex h-10 w-10 items-center justify-center rounded border-2 border-black bg-[#090616] text-[22px] shadow-[2px_2px_0_rgba(0,0,0,0.85)]">
-          {view.run.archetypeIcon}
+        <span className="flex h-10 w-10 items-center justify-center rounded border border-[#3A343D] bg-[#070709] text-[22px] shadow-[0_2px_0_rgba(0,0,0,0.9)]">
+          {chaosGlyph(view.run.archetypeIcon)}
         </span>
         <div className="min-w-0 flex-1">
-          <p className="arcade-display text-[12px] font-black uppercase tracking-[0.12em] text-[#00F5D4]">
-            TEAM PASSIVE · {view.run.archetypePassiveName}
+          <p className="arcade-display text-[12px] font-black uppercase tracking-[0.12em] text-[#7C8D99]">
+            BANNER PASSIVE · {grimCopy(view.run.archetypePassiveName)}
           </p>
           <p className="mt-0.5 text-[13px] font-semibold leading-snug text-paper">
-            {view.run.archetypePassiveDescription}
+            {grimCopy(view.run.archetypePassiveDescription)}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {view.run.runModifiers.map((id) => (
-            <span key={id} className="arcade-chip border-[#FF2A85]/50 text-[#FF2A85]">
-              {id.replaceAll("_", " ").toUpperCase()}
+            <span key={id} className="arcade-chip border-[#9E1F28]/60 text-[#E6DFCE]">
+              {modifierSigil(id)} {modifierName(id)}
             </span>
           ))}
           {view.run.runModifiers.length > 0 ? (
-            <span className="arcade-chip border-[#FFD60A]/60 text-[#FFD60A]">
-              x{(view.run.scoreMultiplier ?? 1).toFixed(2)} SCORE
+            <span className="arcade-chip border-[#B8873D]/60 text-[#DBA74E]">
+              x{(view.run.scoreMultiplier ?? 1).toFixed(2)} MULTIPLIER
             </span>
           ) : null}
           {view.activeBooster ? (
-            <span className="arcade-chip border-[#39FF14]/60 text-[#39FF14]">
-              {view.activeBooster.icon} {view.activeBooster.name} ACTIVE
+            <span className="arcade-chip border-[#4C8074]/60 text-[#C6D9D2]">
+              {chaosGlyph(view.activeBooster.icon)} {grimCopy(view.activeBooster.name)} ACTIVE
             </span>
           ) : null}
         </div>
@@ -301,23 +310,21 @@ export function CasinoPreMatchScreen({
       {isBoss && opponent ? (
         <section className="arcade-boss-banner">
           <div className="arcade-boss-stripe">
-            <span className="arcade-boss-ribbon">
-              ☠ BOSS FIGHT · {opponent.bossTitle ?? "Unknown Boss"}
-            </span>
-            <span className="ml-auto hidden rounded border-2 border-black bg-black/80 px-2 py-1 text-[12px] font-black uppercase tracking-[0.08em] text-[#FFD60A] sm:inline-flex">
-              {opponent.matchLabel}
+            <span className="arcade-boss-ribbon">☠ DREAD ADVERSARY</span>
+            <span className="ml-auto hidden rounded border border-[#9E1F28]/70 bg-black/70 px-2 py-1 text-[11px] font-bold uppercase tracking-[0.1em] text-[#DBA74E] sm:inline-flex">
+              BOSS ENCOUNTER · {opponent.matchLabel}
             </span>
           </div>
           <div className="arcade-boss-inner flex flex-wrap items-center gap-3">
-            <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded border-[3px] border-black bg-[#220812] text-[32px] shadow-[3px_3px_0_rgba(0,0,0,0.85)]">
-              ☠️
+            <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded border border-[#C92A35]/60 bg-[#16090B] text-[30px] text-[#C92A35] shadow-[0_3px_0_rgba(0,0,0,0.92)]">
+              ☠
             </span>
             <div className="min-w-0 flex-1">
-              <p className="arcade-display text-[24px] font-black leading-none text-white">
-                {opponent.bossTitle ?? opponent.name}
+              <p className="arcade-display chaos-serif text-[24px] font-black leading-none text-[#E6DFCE]">
+                {grimCopy(opponent.bossTitle) || grimCopy(opponent.name)}
               </p>
-              <p className="mt-1.5 text-[14px] font-bold leading-snug text-[#FFD60A]">
-                {opponent.bossGimmick}
+              <p className="mt-1.5 text-[14px] font-semibold leading-snug text-[#DBA74E]">
+                {grimCopy(opponent.bossGimmick)}
               </p>
             </div>
           </div>
@@ -329,33 +336,36 @@ export function CasinoPreMatchScreen({
           <div className="arcade-panel-strip">
             <span>
               {view.run.isEndless
-                ? `ENDLESS MODE · #${Math.max(1, view.run.matchNumber - 15)}`
+                ? `ENDLESS DESCENT · #${Math.max(1, view.run.matchNumber - 15)}`
                 : view.run.matchLabel}
             </span>
             <span className="text-[11px]">MATCHDAY BRIEFING</span>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-3">
-            <span className="arcade-display text-[28px] font-black leading-none text-white">
-              {view.run.archetypeName}
+            <span className="arcade-display chaos-serif text-[26px] font-black leading-none text-[#DBA74E]">
+              {grimCopy(view.run.archetypeName)}
             </span>
-            <span className="arcade-display text-[20px] font-black text-[#FF2A85]">VS</span>
-            <span className="arcade-display text-[28px] font-black leading-none text-[#00F5D4]">
-              {opponent?.name ?? "Mystery Opponent"}
+            <span className="arcade-display chaos-serif text-[20px] font-black text-[#C92A35]">VS</span>
+            <span className="arcade-display chaos-serif text-[26px] font-black leading-none text-[#7C8D99]">
+              {grimCopy(opponent?.name) || "Unknown Adversary"}
             </span>
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-[#c6bfe0]">
+          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-[#A0988A]">
             <span>
               {starters.length} starters · OVR{" "}
               <span className="font-semibold text-paper">{avgOverall}</span>
             </span>
             <span>{u21Count} U21 prospects</span>
-            <span>Opponent rating <span className="font-semibold text-rose-300">{opponent?.rating?.toFixed?.(1) ?? "?"}</span></span>
+            <span>
+              Opponent rating{" "}
+              <span className="font-semibold text-[#C92A35]">{opponent?.rating?.toFixed?.(1) ?? "?"}</span>
+            </span>
             <span>Bench {bench.length}</span>
           </div>
         </div>
         <div className="arcade-panel p-4">
           <div className="arcade-panel-strip arcade-panel-strip-cyan">
-            <span>ACTIVE PERKS ({view.perks.length})</span>
+            <span>ACTIVE RELICS ({view.perks.length})</span>
             <span className="text-[11px]">
               CLEAN SHEETS {view.cleanSheetsRun} · WINS {view.run.wins}
             </span>
@@ -371,7 +381,7 @@ export function CasinoPreMatchScreen({
       <section className="grid gap-3 xl:grid-cols-[minmax(0,1.35fr)_minmax(280px,0.9fr)_minmax(300px,1fr)]">
         <div className="arcade-panel p-3">
           <div className="arcade-panel-strip arcade-panel-strip-cyan">
-            <span>FORMATION PITCH · INTERACTIVE XI</span>
+            <span>FORMATION BOARD · INTERACTIVE XI</span>
             <span className="text-[11px]">
               {selectedSlot !== null
                 ? `SLOT ${formationSlots[selectedSlot]?.code ?? ""} SELECTED · PICK BENCH OR ANOTHER SLOT`
@@ -384,7 +394,7 @@ export function CasinoPreMatchScreen({
             selectedSlotIndex={selectedSlot}
             onSelectSlot={selectPitchSlot}
           />
-          <p className="mt-2 text-[13px] font-medium leading-snug text-[#c6bfe0]">
+          <p className="mt-2 text-[13px] font-medium leading-snug text-[#A0988A]">
             Click a starter slot, then click a bench player or another starter slot to swap them
             immediately. Changing Formation remaps all 11 slots live.
           </p>
@@ -404,7 +414,7 @@ export function CasinoPreMatchScreen({
                 player={player}
                 right={
                   selectedSlot !== null ? (
-                    <span className="rounded border-2 border-black bg-[#FFD60A] px-1.5 py-0.5 text-[10px] font-black text-black shadow-[1px_1px_0_#000]">
+                    <span className="rounded border border-[#0A0806] bg-[#B8873D] px-1.5 py-0.5 text-[10px] font-black text-[#100D08] shadow-[0_1px_0_#000]">
                       SWAP IN
                     </span>
                   ) : undefined
@@ -418,8 +428,8 @@ export function CasinoPreMatchScreen({
         <div className="flex flex-col gap-3">
           <div className="arcade-panel p-3">
             <div className="arcade-panel-strip">
-              <span>TACTICS TWEAK</span>
-              <span className="text-[11px]">ARCADE PILLS</span>
+              <span>TACTICAL LEVERS</span>
+              <span className="text-[11px]">IRON SETTINGS</span>
             </div>
             <div className="grid gap-2.5">
               <TacticSelect
@@ -459,21 +469,33 @@ export function CasinoPreMatchScreen({
               />
             </div>
             {savingTactics ? (
-              <p className="mt-2 text-[13px] font-bold text-[#FFD60A]">Saving tactics…</p>
+              <p className="mt-2 text-[13px] font-bold text-[#DBA74E]">Saving tactics…</p>
             ) : null}
           </div>
-          <div className="arcade-panel p-3 text-[13px] text-[#c6bfe0]">
+          <div className="arcade-panel p-3 text-[13px] text-[#A0988A]">
             <div className="arcade-panel-strip arcade-panel-strip-green">
               <span>RUN LEDGER</span>
-              <span className="text-[11px]">{view.run.archetypeName}</span>
+              <span className="text-[11px]">{grimCopy(view.run.archetypeName)}</span>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <span>Chips earned <b className="text-[#FFD60A]">{view.chipsEarned.toLocaleString()}</b></span>
-              <span>Chips spent <b className="text-muted">{view.chipsSpent.toLocaleString()}</b></span>
-              <span>Evolutions <b className="text-[#FF2A85]">{view.evolutionsForged}</b></span>
-              <span>Peak combo <b className="text-[#FFD60A]">x{view.peakComboRun}</b></span>
-              <span>Fever triggers <b className="text-[#FF3344]">{view.totalFeverTriggers}</b></span>
-              <span>Max Chips held <b className="text-[#FFD60A]">{view.maxChipsHeld.toLocaleString()}</b></span>
+              <span>
+                Crowns earned <b className="text-[#DBA74E]">{view.chipsEarned.toLocaleString()}</b>
+              </span>
+              <span>
+                Crowns spent <b className="text-muted">{view.chipsSpent.toLocaleString()}</b>
+              </span>
+              <span>
+                Ascensions <b className="text-[#9A63BD]">{view.evolutionsForged}</b>
+              </span>
+              <span>
+                Peak Fury <b className="text-[#DBA74E]">x{view.peakComboRun}</b>
+              </span>
+              <span>
+                Blood Moon triggers <b className="text-[#C92A35]">{view.totalFeverTriggers}</b>
+              </span>
+              <span>
+                Max Crowns held <b className="text-[#DBA74E]">{view.maxChipsHeld.toLocaleString()}</b>
+              </span>
             </div>
           </div>
         </div>
@@ -497,7 +519,7 @@ function TacticSelect({
 }) {
   return (
     <div className={cn("flex flex-col gap-1.5", disabled && "opacity-60")}>
-      <span className="arcade-display text-[11px] font-black uppercase tracking-[0.08em] text-[#9a90bd]">
+      <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-[#6E675F]">
         {label}
       </span>
       <div className="flex flex-wrap gap-1.5">

@@ -1,4 +1,5 @@
 import type { CasinoCallout, CasinoPenaltyKick, LiveEvent, LiveTeam } from "./models";
+import { grimCopy } from "../casino/chaosTheme";
 
 export type CasinoCommentaryTone =
   | "goal"
@@ -29,8 +30,9 @@ function pick(seed: number, lines: string[]): string {
 }
 
 /**
- * Dedicated, unapologetically arcade Casino commentary. Career Mode keeps its
- * measured football prose; this layer turns every tick into a slot machine.
+ * Dedicated grim bloodsport narration for Chaos Mode. Career Mode keeps its
+ * measured football prose; this layer treats every minute under the floodlights
+ * as a small, fatalistic struggle in the abyss.
  */
 export function casinoCommentaryFor(
   event: LiveEvent,
@@ -38,8 +40,8 @@ export function casinoCommentaryFor(
   away: LiveTeam,
 ): CasinoCommentaryLine {
   const side = event.side === "home" ? home : event.side === "away" ? away : null;
-  const team = side?.name ?? "The house";
-  const actor = event.actorName ?? "Mystery Man";
+  const team = grimCopy(side?.name) || "The condemned";
+  const actor = event.actorName ?? "A nameless soul";
   const partner = event.partnerName ?? "his accomplice";
   const opponent = event.opponentName ?? "some poor defender";
   const score = `${event.scoreHome ?? 0}–${event.scoreAway ?? 0}`;
@@ -53,10 +55,10 @@ export function casinoCommentaryFor(
           tone: "whistle",
           label: "KICK-OFF",
           text: pick(seed, [
-            "Ladies and gentlemen, place your bets! The whistle blows and the chaos begins!",
-            `Kick-off! ${team} storm out like they have a parlay riding on the first minute!`,
-            "The ref blows up and the confetti cannons go off! Let's get weird!",
-            "We are LIVE from the RNGezus Arena! No draws, no mercy, no refunds!",
+            "The floodlights hum over the abyss. The whistle sounds, and eleven souls step into the dark.",
+            `Kick-off. ${team} march out as though the night owes them blood.`,
+            "The referee raises the whistle. Somewhere in the stands, a torch gutters.",
+            "We begin under a cold sky. No mercy is promised, and none is expected.",
           ]),
         };
       }
@@ -64,9 +66,9 @@ export function casinoCommentaryFor(
         tone: "whistle",
         label: "SECOND HALF",
         text: pick(seed, [
-          "Second half! The slot machine reels are spinning again!",
-          "Back under way! Someone check the referee's bank account.",
-          "Second half kick-off! The crowd is already chanting for a Jackpot!",
+          "Second half. The mud is heavier now, and so are the consciences.",
+          "Back under way. The abyss has tasted blood and wants the rest of the match.",
+          "Second half kick-off. The foul air thickens; somebody will limp from this pitch.",
         ]),
       };
     }
@@ -87,26 +89,26 @@ export function casinoCommentaryFor(
       const lines =
         goalKind === "equaliser"
           ? [
-              `EQUALISER!! ${actor} makes it ${score} and the arena ERUPTS!`,
-              `${actor} ties it up at ${score}! The RNGezus Arena is SHAKING!`,
-              `LEVEL! ${actor} drags ${team} back to ${score} with a thunderbolt!`,
+              `EQUALISER. ${actor} drags ${team} level at ${score}, and the floodlights shiver.`,
+              `${actor} makes it ${score}. The dark grows louder; hope is a dangerous thing.`,
+              `LEVEL AT ${score}. ${actor} drives it home and the night holds its breath.`,
             ]
           : goalKind === "pullback"
             ? [
-                `${actor} pulls one back for ${team}! It's ${score}, still work to do!`,
-                `CONSOLATION? ${actor} makes it ${score} — the crowd wants more!`,
-                `${actor} keeps hope alive at ${score}!`,
+                `${actor} claws one back for ${team}. ${score} — a wound, not yet a death.`,
+                `${actor} makes it ${score}. The crowd stirs, hungry and unconvinced.`,
+                `${actor} keeps ${team} breathing at ${score}. The abyss is not finished with them.`,
               ]
             : goalKind === "lead"
               ? [
-                  `LEAD THE CHAOS!! ${actor} makes it ${score} for ${team}!`,
-                  `${actor} fires ${team} in front ${score}! The place goes berserk!`,
-                  `GET IN! ${actor} puts ${team} ahead ${score}!`,
+                  `LEAD! ${actor} puts ${team} ahead at ${score}. The iron gutters around the pit.`,
+                  `${actor} strikes, and ${team} move in front ${score}. Something dark wakes in the stands.`,
+                  `${actor} makes it ${score}. The tide turns, cold and merciless.`,
                 ]
               : [
-                  `${actor} EXTENDS the lead to ${score}! ${team} are running riot!`,
-                  `ANOTHER ONE! ${actor} makes it ${score} and this is turning into a rout!`,
-                  `${actor} piles it on! ${score} for ${team}!`,
+                  `${actor} extends the ruin to ${score}. ${team} smell blood and do not relent.`,
+                  `ANOTHER. ${actor} makes it ${score} and the night tilts toward the grave.`,
+                  `${actor} piles on the misery. ${score} for ${team}; the crowd howls for more.`,
                 ];
       return {
         tone: "goal",
@@ -117,11 +119,11 @@ export function casinoCommentaryFor(
     case "woodwork": {
       return {
         tone: "chaos",
-        label: "WOODWORK!",
+        label: "IRON WORK",
         text: pick(seed, [
-          `${actor} rattles the frame! The crossbar is still vibrating like a tuning fork!`,
-          `OFF THE POST! Inches from immortality for ${actor}!`,
-          `The woodwork denies ${actor} — for now! The RNGezus is watching!`,
+          `${actor} strikes the frame. The iron rings like a struck coffin lid.`,
+          `OFF THE POST! ${actor} was inches from a moment that would outlive him.`,
+          `The woodwork refuses ${actor}. The abyss is not without a sense of humour.`,
         ]),
       };
     }
@@ -130,10 +132,10 @@ export function casinoCommentaryFor(
         tone: "save",
         label: "SAVE!",
         text: pick(seed, [
-          `${actor} pulls off a save that defies geometry!`,
-          `DENIED! ${actor} stands tall like a brick wall with reflexes!`,
-          `${partner} thought that was in. ${actor} said NOT TODAY.`,
-          `Huge stop by ${actor}! The keeper is cooking!`,
+          `${actor} throws himself into the dark and comes up with the ball.`,
+          `DENIED. ${actor} stands tall while the strikers curse beneath the floodlights.`,
+          `${partner} already saw the net tremble. ${actor} had other designs.`,
+          `A brutal stop by ${actor}. The keeper has no intention of yielding tonight.`,
         ]),
       };
     }
@@ -142,23 +144,23 @@ export function casinoCommentaryFor(
         tone: "chance",
         label: tags.includes("big_chance") ? "BIG CHANCE!" : "ON TARGET",
         text: pick(seed, [
-          `${actor} unloads! The keeper has to deal with it!`,
-          `CRACK! ${actor} tests the keeper from range!`,
+          `${actor} lets fly; the keeper must earn his evening now.`,
+          `A hammer from ${actor}, forcing a save and a ripple of unease.`,
           tags.includes("long_range")
-            ? `${actor} hits it from the parking lot! The keeper just sees a blur!`
-            : `${actor} whips it goalward! The crowd rises!`,
+            ? `${actor} strikes from an outrageous distance. The keeper barely sees it through the murk.`
+            : `${actor} drives it goalward. The black air fills with a thousand held breaths.`,
         ]),
       };
     }
     case "shot_off_target": {
       return {
         tone: "chance",
-        label: "MISSED!",
+        label: "WIDE!",
         text: pick(seed, [
-          `${actor} launches it into the upper atmosphere. The satellites are furious.`,
-          `Wide! ${actor} might be aiming for the concession stand.`,
-          `${actor} slices it into row Z. The seagulls dive for cover.`,
-          `That one had potential. Now it has a zip code.`,
+          `${actor} skies it into the dark. Somewhere above, a flock of crows scatters.`,
+          `Wide. ${actor} may have been aiming for the distant chimneys.`,
+          `${actor} drags it into the stand. The night offers no refund for such waste.`,
+          `That one had ambition, at least. It now has a postcode and a frost.`,
         ]),
       };
     }
@@ -167,11 +169,11 @@ export function casinoCommentaryFor(
         if (event.tags.includes("key_pass")) {
           return {
             tone: "chance",
-            label: "LASER PASS",
+            label: "RAZOR PASS",
             text: pick(seed, [
-              `${actor} splits the defence like a hot knife through butter! ${partner} is away!`,
-              `OH! ${actor} just found ${partner} with a pass that requires a manual!`,
-              `Silky from ${actor}! ${partner} is through and the crowd is on its feet!`,
+              `${actor} cuts the defence apart like wet parchment. ${partner} is through!`,
+              `A pass of cold precision from ${actor}; ${partner} gallops into the dark.`,
+              `Silken from ${actor}. ${partner} has the exit in sight and the crowd rises.`,
             ]),
           };
         }
@@ -180,20 +182,20 @@ export function casinoCommentaryFor(
             tone: "chance",
             label: "THROUGH BALL",
             text: pick(seed, [
-              `${actor} threads it through the eye of a needle for ${partner}!`,
-              `Telepathic! ${actor} finds ${partner} in behind!`,
+              `${actor} threads it through the eye of a needle for ${partner}.`,
+              `Blind faith from ${actor}, and ${partner} finds it in behind.`,
             ]),
           };
         }
         return {
           tone: "info",
-          label: "TIKI-TAKA",
+          label: "PROBING",
           text: pick(seed, [
-            `${actor} taps it to ${partner}. The combo meter twitches.`,
-            `Neat link-up: ${actor} to ${partner}. Keep the reels spinning!`,
-            `${actor} keeps the ball rolling toward ${partner}.`,
-            `${partner} receives it cleanly from ${actor}.`,
-            `Simple stuff from ${actor}, but every pass feeds the machine!`,
+            `${actor} slips it to ${partner}. The fury meter turns like a rusted wheel.`,
+            `Neat link-up: ${actor} to ${partner}. The pressure gathers in the dark.`,
+            `${actor} keeps the ball moving toward ${partner}.`,
+            `${partner} collects cleanly from ${actor}.`,
+            `Simple enough from ${actor} — every pass winds the mechanism a turn tighter.`,
           ]),
         };
       }
@@ -202,9 +204,9 @@ export function casinoCommentaryFor(
           tone: "card",
           label: "FREE KICK",
           text: pick(seed, [
-            `${opponent} clatters ${actor}! The ref reaches for his pocket!`,
-            `CRUNCH! ${opponent} goes through the back of ${actor}. Free kick!`,
-            `${actor} is chopped down by ${opponent}. The crowd demands a card!`,
+            `${opponent} clatters ${actor}. The referee reaches for his book with grim duty.`,
+            `CRUNCH. ${opponent} goes through the back of ${actor}. Free kick.`,
+            `${actor} is hacked down by ${opponent}. The crowd bays for iron and consequence.`,
           ]),
         };
       }
@@ -213,8 +215,8 @@ export function casinoCommentaryFor(
           tone: "info",
           label: "TURNOVER",
           text: pick(seed, [
-            `${opponent} picks off ${actor}'s pass! The combo counter shudders!`,
-            `Intercepted! ${opponent} steals it right off ${actor}'s toes.`,
+            `${opponent} picks off ${actor}'s pass. The fury counter shudders on its chain.`,
+            `Intercepted. ${opponent} steals it right off ${actor}'s toes.`,
             `${actor} is picked clean by ${opponent}. Ouch.`,
           ]),
         };
@@ -223,9 +225,9 @@ export function casinoCommentaryFor(
         tone: "info",
         label: "LOOSE BALL",
         text: pick(seed, [
-          `${actor}'s pass squirts out of play. The crowd groans.`,
-          `Overhit by ${actor}. Goal kick.`,
-          `Loose and loose from ${actor}.`,
+          `${actor}'s pass squirts out of play. The crowd groans into the cold.`,
+          `Overhit by ${actor}. Goal kick, and a moment of quiet dread.`,
+          `Loose and listless from ${actor}.`,
         ]),
       };
     }
@@ -234,13 +236,13 @@ export function casinoCommentaryFor(
       if (event.completed) {
         return {
           tone: "chance",
-          label: wide ? "SOLO RUN!" : "SKILLS!",
+          label: wide ? "SOLO RUN!" : "SKILL!",
           text: pick(seed, [
-            `${actor} leaves ${opponent} for dead! The crowd howls!`,
+            `${actor} leaves ${opponent} for dead. The crowd howls like something starved.`,
             wide
-              ? `${actor} turns on the afterburners and glides past half the team!`
-              : `${actor} wriggles past ${opponent} like it's a video game!`,
-            `ANKLES BROKEN! ${actor} dances around ${opponent}!`,
+              ? `${actor} turns and glides past half the team through the black air.`
+              : `${actor} wriggles past ${opponent} as though the dark itself were a dance floor.`,
+            `ANKLES BROKEN. ${actor} dances around ${opponent}!`,
           ]),
         };
       }
@@ -249,8 +251,8 @@ export function casinoCommentaryFor(
           tone: "card",
           label: "FOUL",
           text: pick(seed, [
-            `${opponent} hacks ${actor} down! Fashionable? No. Effective? Maybe.`,
-            `${actor} is scythed down by ${opponent}!`,
+            `${opponent} hacks ${actor} down. Unpleasant? Yes. Effective? For now.`,
+            `${actor} is scythed down by ${opponent}.`,
           ]),
         };
       }
@@ -258,9 +260,9 @@ export function casinoCommentaryFor(
         tone: "info",
         label: "TACKLED",
         text: pick(seed, [
-          `${opponent} dispossesses ${actor} with a crunching tackle!`,
+          `${opponent} dispossesses ${actor} with a crunching tackle.`,
           `${actor} runs into a wall named ${opponent}.`,
-          `Turnover! ${opponent} rips the ball away from ${actor}.`,
+          `Turnover. ${opponent} rips the ball away from ${actor}.`,
         ]),
       };
     }
@@ -269,10 +271,10 @@ export function casinoCommentaryFor(
         tone: "card",
         label: "YELLOW CARD",
         text: pick(seed, [
-          `The referee books ${actor}. Ka-ching! The crowd smells Chips!`,
-          `YELLOW! ${actor} enters the referee's little black book!`,
-          `${actor} goes into the book after ${CARD_LABEL[event.reason ?? "foul"] ?? "a foul"}.`,
-          `That's a booking for ${actor}. The Chaos Meter approves.`,
+          `The referee books ${actor}. The crowd scent crowns and cruelty in equal measure.`,
+          `BOOKED. ${actor} enters the referee's little black ledger.`,
+          `${actor} is cautioned after ${CARD_LABEL[event.reason ?? "foul"] ?? "a foul"}.`,
+          `A yellow card for ${actor}. The wheel of consequence turns a notch.`,
         ]),
       };
     case "red_card":
@@ -280,9 +282,9 @@ export function casinoCommentaryFor(
         tone: "card",
         label: "RED CARD",
         text: pick(seed, [
-          `RED CARD!! ${actor} is off! And the crowd loses its collective mind!`,
-          `OFF! ${actor} sees red for ${CARD_LABEL[event.reason ?? "serious_foul"] ?? "a foul"}!`,
-          `The referee points to the tunnel! ${actor} takes the long walk!`,
+          `RED CARD. ${actor} is sent into the dark, and the crowd roars for more.`,
+          `OFF. ${actor} sees crimson for ${CARD_LABEL[event.reason ?? "serious_foul"] ?? "a foul"}.`,
+          `The referee points to the tunnel. ${actor} begins the long walk alone.`,
         ]),
       };
     case "injury":
@@ -290,8 +292,8 @@ export function casinoCommentaryFor(
         tone: "info",
         label: "INJURY",
         text: pick(seed, [
-          `${actor} goes down in a heap. ${event.severity ?? "knock"}.`,
-          `Uh oh, ${actor} is hurt. The physio sprints on with the magic spray.`,
+          `${actor} goes down in a heap. ${event.severity ?? "a knock"} — the physio hurries in.`,
+          `Bad news. ${actor} is hurt, and the night grows a shade darker.`,
         ]),
       };
     case "substitution":
@@ -299,9 +301,9 @@ export function casinoCommentaryFor(
         tone: "sub",
         label: "SUB",
         text: pick(seed, [
-          `Fresh legs! ${partner} replaces ${actor}!`,
-          `Substitution: ${actor} off, ${partner} on. The bench mob stirs!`,
-          `A change! ${actor} makes way for ${partner}.`,
+          `Fresh legs. ${partner} replaces ${actor}; the bench stirs like a waking beast.`,
+          `Substitution: ${actor} leaves the pitch, ${partner} steps into the gloom.`,
+          `A change. ${actor} makes way for ${partner}.`,
         ]),
       };
     case "pressure_shift": {
@@ -310,8 +312,8 @@ export function casinoCommentaryFor(
         tone: locked ? "chance" : "info",
         label: locked ? "LOCKED IN" : "RATTLED",
         text: locked
-          ? `${actor} is LOCKED IN! The crowd can feel something ridiculous brewing.`
-          : `${actor} looks rattled. The slot machine is wobbling.`,
+          ? `${actor} is LOCKED IN. The crowd can feel something terrible gathering.`
+          : `${actor} looks rattled. The mechanism groans, a tooth slipping out of place.`,
       };
     }
     case "full_time":
@@ -319,9 +321,9 @@ export function casinoCommentaryFor(
         tone: "whistle",
         label: "FULL TIME",
         text: pick(seed, [
-          `FULL TIME! ${score}! The payout desk is opening!`,
-          `That's the whistle! ${score}! Count the Chips!`,
-          `Full time! What a ride! ${score}!`,
+          `FULL TIME. ${score}. The ledger opens and the spoils are weighed.`,
+          `That is the whistle. ${score}. Count your crowns, if any remain.`,
+          `Full time. What a grim little spectacle. ${score}.`,
         ]),
       };
     default:
@@ -329,9 +331,9 @@ export function casinoCommentaryFor(
         tone: "info",
         label: "LIVE",
         text: pick(seed, [
-          `${team} keep the ball moving. The RNGezus is watching.`,
-          "The crowd is on its feet. Something wild is coming.",
-          "Chaos in the air at the RNGezus Arena.",
+          `${team} keep the ball moving. The abyss watches from the stands.`,
+          "The floodlights cut the dark. Something ugly is gathering.",
+          "Tension curls through the pit. No one here is safe.",
         ]),
       };
   }
@@ -377,24 +379,23 @@ export function calloutKindKey(kind: string): string {
 export function calloutKindBadge(callout: CasinoCallout): string {
   switch (calloutKindKey(callout.kind)) {
     case "critgoal":
-      return "CRITICAL!";
+      return "CRITICAL STRIKE!";
     case "doublegoal":
       return "DOUBLE GOAL!";
     case "woodworkmiracle":
       return "WOODWORK MIRACLE!";
     case "bribedref":
-      return "REF BRIBED!";
+      return "CORRUPT OFFICIAL!";
     case "fevertriggered":
-      return "FEVER TIME!";
+      return "BLOOD MOON!";
     case "jackpotchips":
-      return "JACKPOT!";
+      return "CROWN WINDFALL!";
     case "combomilestone":
-      return "COMBO!";
+      return "FURY!";
     default:
-      return "PERK PROC!";
+      return "RELIC PROC!";
   }
 }
-
 
 export function casinoShootoutLine(
   kick: CasinoPenaltyKick,
@@ -406,36 +407,36 @@ export function casinoShootoutLine(
   const seed = kick.round * 53 + kick.kickerName.length * 17 + (aiming ? 7 : 3);
   if (aiming) {
     return pick(seed, [
-      `${kick.kickerName} steps up for ${team.name}... ${kick.keeperName} bounces on the line!`,
-      `Round ${kick.round}: ${kick.kickerName} vs ${kick.keeperName}. The whole arena holds its breath!`,
-      `Here comes ${kick.kickerName}! ${kick.keeperName} stretches those gloves wide...`,
+      `${kick.kickerName} steps up for ${grimCopy(team.name)}. ${kick.keeperName} crouches in the gloom.`,
+      `Round ${kick.round}. ${kick.kickerName} against ${kick.keeperName}. The abyss holds its breath.`,
+      `Here comes ${kick.kickerName}. ${kick.keeperName} stretches wide across the line...`,
     ]);
   }
   const prefix = kick.perkProc ? `${kick.perkProc} ` : "";
   switch (kick.outcome) {
     case "goal":
       return `${prefix}${pick(seed, [
-        `SCORED!! ${kick.kickerName} buries it past ${kick.keeperName}!`,
-        `${kick.kickerName} smashes it home! ${kick.keeperName} had no chance!`,
-        `Ice cold from ${kick.kickerName}! ${team.name} cash in!`,
+        `BURIED. ${kick.kickerName} drives it past ${kick.keeperName} into the dark.`,
+        `${kick.kickerName} hammers it home. ${kick.keeperName} never had a chance.`,
+        `Cold as the grave from ${kick.kickerName}. ${grimCopy(team.name)} draw blood.`,
       ])}`;
     case "saved":
       return `${prefix}${pick(seed, [
-        `SAVED!! ${kick.keeperName} guesses right and swats ${kick.kickerName}'s effort away!`,
-        `${kick.keeperName} is a WALL! ${kick.kickerName} is denied!`,
-        `Huge stop by ${kick.keeperName}! The shootout twists again!`,
+        `SAVED. ${kick.keeperName} guesses right and beats ${kick.kickerName}'s effort away.`,
+        `${kick.keeperName} is a wall of iron. ${kick.kickerName} is denied.`,
+        `A huge stop by ${kick.keeperName}. The shootout twists in the wind.`,
       ])}`;
     case "woodwork":
       return `${prefix}${pick(seed, [
-        `CLANG!! ${kick.kickerName} rattles the post! Millimetres from glory!`,
-        `OFF THE WOODWORK! ${kick.kickerName} stares at the crossbar in disbelief!`,
-        `The frame saves ${team.name}! ${kick.kickerName} hits the upright!`,
+        `CLANG. ${kick.kickerName} strikes the post. Inches from something like glory.`,
+        `OFF THE IRON. ${kick.kickerName} stares at the crossbar as if it betrayed him.`,
+        `The frame saves ${grimCopy(team.name)}. ${kick.kickerName} hits the upright.`,
       ])}`;
     default:
       return `${prefix}${pick(seed, [
-        `MISSED!! ${kick.kickerName} launches it into orbit!`,
-        `WIDE! ${kick.kickerName} drags it past the post under all that pressure!`,
-        `${kick.kickerName} skies it! The keeper ${kick.keeperName} can only grin.`,
+        `MISSED. ${kick.kickerName} sends it into the night sky.`,
+        `WIDE. ${kick.kickerName} drags it past the post under the weight of it all.`,
+        `${kick.kickerName} skies it. ${kick.keeperName} offers a thin, joyless smile.`,
       ])}`;
   }
 }

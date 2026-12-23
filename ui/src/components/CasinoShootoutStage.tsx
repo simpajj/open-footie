@@ -5,6 +5,7 @@ import { SfxControls } from "./SfxControls";
 import type { CasinoPenaltyKick, CasinoShootout, LiveMatch } from "../lib/models";
 import { casinoShootoutLine } from "../lib/casinoCommentary";
 import { cn } from "../lib/format";
+import { grimCopy } from "../casino/chaosTheme";
 
 function outcomeLabel(kick: CasinoPenaltyKick): string {
   switch (kick.outcome) {
@@ -22,13 +23,13 @@ function outcomeLabel(kick: CasinoPenaltyKick): string {
 function outcomeTone(kick: CasinoPenaltyKick): string {
   switch (kick.outcome) {
     case "goal":
-      return "text-[#39FF14]";
+      return "text-[#DBA74E]";
     case "saved":
-      return "text-[#00F5D4]";
+      return "text-[#7C8D99]";
     case "woodwork":
-      return "text-[#FFD60A]";
+      return "text-[#DBA74E]";
     default:
-      return "text-[#FF3344]";
+      return "text-[#C92A35]";
   }
 }
 
@@ -137,19 +138,19 @@ export function CasinoShootoutStage({
   const progressKick = activeKick ?? null;
   const commentary = progressKick
     ? casinoShootoutLine(progressKick, homeTeam, awayTeam, activeIsAiming)
-    : "The shootout is about to begin...";
+    : "The abyss holds its breath. The first kick awaits...";
 
   return (
     <div
       className={cn(
-        "casino-arcade arcade-shootout-stage mx-auto flex min-h-full w-full max-w-[1520px] flex-col gap-3",
+        "chaos-grim arcade-shootout-stage mx-auto flex min-h-full w-full max-w-[1520px] flex-col gap-3",
         shaking && "arcade-screen-shake",
       )}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="arcade-display text-[13px] font-black tracking-[0.2em] text-[#00F5D4]">
-            {live.home.name} vs {live.away.name} · {live.minute}&apos; FULL TIME
+          <p className="arcade-display text-[13px] font-black tracking-[0.2em] text-[#7C8D99]">
+            {grimCopy(live.home.name)} vs {grimCopy(live.away.name)} · {live.minute}&apos; FULL TIME
           </p>
           <h1 className="arcade-shootout-title mt-1">PENALTY SHOOTOUT!</h1>
         </div>
@@ -185,8 +186,8 @@ export function CasinoShootoutStage({
 
       <section className="arcade-shootout-scoreboard">
         <div className="min-w-0">
-          <p className="arcade-display truncate text-[20px] font-black text-[#FFD60A]">
-            {homeTeam.name}
+          <p className="arcade-display truncate text-[20px] font-black text-[#DBA74E]">
+            {grimCopy(homeTeam.name)}
           </p>
           <div className="arcade-shootout-pips">
             {Array.from({ length: 5 }, (_, index) => {
@@ -207,16 +208,16 @@ export function CasinoShootoutStage({
         <div className="text-center">
           <p className="arcade-shootout-score">
             {scoreHome}
-            <span className="mx-3 text-[#FF2A85]">–</span>
+            <span className="mx-3 text-[#C92A35]">–</span>
             {scoreAway}
           </p>
-          <p className="arcade-display text-[12px] font-black tracking-[0.14em] text-[#00F5D4]">
-            SHOOTOUT SCORE
+          <p className="arcade-display text-[12px] font-black tracking-[0.14em] text-[#7C8D99]">
+            PENALTY RECKONING
           </p>
         </div>
         <div className="min-w-0 text-right">
-          <p className="arcade-display truncate text-[20px] font-black text-[#00F5D4]">
-            {awayTeam.name}
+          <p className="arcade-display truncate text-[20px] font-black text-[#7C8D99]">
+            {grimCopy(awayTeam.name)}
           </p>
           <div className="arcade-shootout-pips justify-end">
             {Array.from({ length: 5 }, (_, index) => {
@@ -238,7 +239,7 @@ export function CasinoShootoutStage({
 
       {suddenDeathActive ? (
         <div className="arcade-sudden-death">
-          <div className="arcade-sudden-inner">🔥 SUDDEN DEATH!! 🔥</div>
+          <div className="arcade-sudden-inner">SUDDEN DEATH</div>
         </div>
       ) : null}
 
@@ -246,30 +247,30 @@ export function CasinoShootoutStage({
         {progressKick ? (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
-              <p className="arcade-display text-[13px] font-black tracking-[0.12em] text-[#FF2A85]">
+              <p className="arcade-display text-[13px] font-black tracking-[0.12em] text-[#C92A35]">
                 {progressKick.isSuddenDeath
-                  ? `🔥 SUDDEN DEATH · ROUND ${progressKick.round}`
+                  ? `SUDDEN DEATH · ROUND ${progressKick.round}`
                   : `ROUND ${progressKick.round} · ${progressKick.side === "home" ? "HOME" : "AWAY"} KICK`}
               </p>
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="arcade-display text-[22px] font-black text-paper">
-                  {progressKick.kickerName}
+                  {grimCopy(progressKick.kickerName)}
                 </span>
-                <span className="arcade-display text-[14px] font-black text-[#FFD60A]">VS</span>
-                <span className="arcade-display text-[18px] font-black text-[#00F5D4]">
-                  {progressKick.keeperName}
+                <span className="arcade-display text-[14px] font-black text-[#DBA74E]">VS</span>
+                <span className="arcade-display text-[18px] font-black text-[#7C8D99]">
+                  {grimCopy(progressKick.keeperName)}
                 </span>
               </div>
-              <p className="mt-1 text-[15px] font-semibold leading-snug text-[#fff8e7]">
+              <p className="mt-1 text-[15px] font-semibold leading-snug text-[#E6DFCE]">
                 {commentary}
               </p>
             </div>
             {progressKick.perkProc ? (
               <span
                 key={`${progressKick.round}-${progressKick.perkProc}`}
-                className="arcade-perk-proc arcade-display arcade-on-bright inline-flex items-center rounded border-2 border-black bg-[#FFD60A] px-3 py-1.5 text-[14px] font-black shadow-[3px_3px_0_#000]"
+                className="arcade-perk-proc arcade-display arcade-on-bright inline-flex items-center rounded border border-[#0A0806] bg-[#B8873D] px-3 py-1.5 text-[14px] font-black shadow-[0_3px_0_#000]"
               >
-                {progressKick.perkProc}
+                {grimCopy(progressKick.perkProc)}
               </span>
             ) : null}
           </div>
@@ -287,15 +288,15 @@ export function CasinoShootoutStage({
                 width: "100%",
                 background:
                   progressKick?.outcome === "goal"
-                    ? "linear-gradient(90deg,#39FF14,#FFD60A)"
-                    : "linear-gradient(90deg,#FF3344,#FF2A85)",
+                    ? "linear-gradient(90deg,#4C8074,#DBA74E)"
+                    : "linear-gradient(90deg,#9E1F28,#C92A35)",
               }}
             />
           )}
         </div>
         {activeIsAiming ? (
-          <p className="arcade-display mt-2 text-center text-[12px] font-black tracking-[0.18em] text-[#FFD60A]">
-            TENSION BUILDING… KICK {revealed + 1} OF {kicks.length}
+          <p className="arcade-display mt-2 text-center text-[12px] font-black tracking-[0.18em] text-[#DBA74E]">
+            THE ABYSS HOLDS ITS BREATH… KICK {revealed + 1} OF {kicks.length}
           </p>
         ) : null}
       </section>
@@ -314,7 +315,7 @@ export function CasinoShootoutStage({
             {outcomeLabel(lastKick)}
           </p>
           <p className="arcade-display text-[15px] font-black text-paper">
-            {lastKick.kickerName} ({lastKick.side === "home" ? homeTeam.shortName : awayTeam.shortName})
+            {grimCopy(lastKick.kickerName)} ({lastKick.side === "home" ? homeTeam.shortName : awayTeam.shortName})
             {" · "}
             {scoreHome}–{scoreAway}
           </p>
@@ -323,11 +324,11 @@ export function CasinoShootoutStage({
 
       {finished ? (
         <section className="arcade-winner-banner">
-          <p className="arcade-display text-[14px] font-black tracking-[0.18em]">
-            🏆 SHOOTOUT WINNER!
+          <p className="arcade-display chaos-serif text-[14px] font-black tracking-[0.18em] text-[#DBA74E]">
+            ♛ SHOOTOUT VICTOR
           </p>
-          <p className="arcade-display mt-1 text-[38px] font-black leading-none">
-            {winnerTeam.name}
+          <p className="arcade-display chaos-serif mt-1 text-[38px] font-black leading-none">
+            {grimCopy(winnerTeam.name)}
           </p>
           <p className="arcade-display mt-1 text-[18px] font-black">
             {detail.homePenalties}–{detail.awayPenalties} ON PENALTIES
@@ -338,13 +339,13 @@ export function CasinoShootoutStage({
             disabled={busy}
             className="arcade-btn arcade-btn-gold mt-4 h-12 px-6 text-[15px]"
           >
-            {busy ? "COUNTING THE CHIPS…" : "CONTINUE TO PAYOUT →"}
+            {busy ? "WEIGHING THE CROWNS…" : "CONTINUE TO THE SPOILS →"}
           </button>
         </section>
       ) : null}
 
       {finished ? (
-        <p className="arcade-display text-center text-[12px] font-black tracking-[0.12em] text-[#9a90bd]">
+        <p className="arcade-display text-center text-[12px] font-black tracking-[0.12em] text-[#6E675F]">
           CONTROLS: AUTO-PLAY / NEXT KICK / SKIP TO RESULT · SHOOTOUT COMPLETE
         </p>
       ) : null}
