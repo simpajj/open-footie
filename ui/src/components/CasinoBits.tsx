@@ -1,78 +1,47 @@
 import type { ReactNode } from "react";
 
-import type { CasinoPerkBadge, CasinoPlayer } from "../lib/models";
+import type { CasinoPlayer } from "../lib/models";
 import { cn } from "../lib/format";
-import { chaosGlyph, grimCopy } from "../casino/chaosTheme";
 
 export const RARITY_CLASS: Record<string, string> = {
-  common: "casino-rarity-common",
-  rare: "casino-rarity-rare",
-  epic: "casino-rarity-epic",
-  evolved: "casino-rarity-evolved",
+  common: "border-[#7C8D99]/50 bg-[#141318]",
+  rare: "border-[#4C8074]/70 bg-[#0E1A18]",
+  boss: "border-[#B8873D]/80 bg-[#21180A]",
 };
 
 export const RARITY_TEXT: Record<string, string> = {
   common: "text-[#C9C1B0]",
-  rare: "text-[#7C8D99]",
-  epic: "text-[#9A63BD]",
-  evolved: "text-[#DBA74E]",
+  rare: "text-[#7FC8B8]",
+  boss: "text-[#DBA74E]",
 };
 
-export function TorchEmblem({
-  lit,
-  className,
-}: {
-  lit: boolean;
-  className?: string;
-}) {
+export function TorchEmblem({ lit, className }: { lit: boolean; className?: string }) {
   return (
-    <svg
-      viewBox="0 0 20 24"
-      aria-hidden
-      className={cn("chaos-torch-svg", lit ? "chaos-torch-lit" : "chaos-torch-dead", className)}
-    >
-      {lit ? (
-        <path
-          className="chaos-torch-flame"
-          fill="currentColor"
-          d="M10 1.4c2.6 3 4.2 5.2 4.2 7.6 0 2.4-1.9 4.1-4.2 4.1S5.8 11.4 5.8 9c0-2.4 1.6-4.6 4.2-7.6Zm0 3.9c-1 .1-1.6 1.2-1.5 2.3.1 1 .7 1.7 1.5 1.7s1.4-.7 1.5-1.7c.1-1.1-.5-2.2-1.5-2.3Z"
-        />
-      ) : (
-        <path
-          className="chaos-iron-crack"
-          d="M10 2.6 11.4 6 10 8.2 8.6 6 10 2.6ZM8.7 10.4 10 12.6l1.3-2.2M10 12.6v2.2"
-        />
-      )}
-      <path
-        className="chaos-torch-cup"
-        d="M4.6 14.2h10.8l-1.4 4.9H6L4.6 14.2Zm2 5.5h6.8l-1 3H7.6l-1-3Z"
-      />
-    </svg>
-  );
-}
-
-export function CrownEmblem({
-  className,
-  large = false,
-}: {
-  className?: string;
-  large?: boolean;
-}) {
-  return (
-    <svg
-      viewBox="0 0 16 12"
+    <span
       aria-hidden
       className={cn(
-        "chaos-crown-mark inline-block shrink-0",
-        large ? "h-[22px] w-[28px]" : "h-[11px] w-[14px]",
+        "inline-flex h-[18px] w-[12px] items-center justify-center text-[14px] leading-none",
+        lit ? "text-[#DBA74E]" : "text-[#4A444E]",
         className,
       )}
     >
-      <path
-        fill="currentColor"
-        d="M1.2 10.4h13.6L13.3 3.7l-3 2.5L8 1.7 5.7 6.2l-3-2.5-1.5 6.7Zm0 .9v1h13.6v-1H1.2Z"
-      />
-    </svg>
+      {lit ? "🔥" : "✕"}
+    </span>
+  );
+}
+
+export function CrownEmblem({ className, large = false }: { className?: string; large?: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "inline-flex shrink-0 items-center justify-center text-[#DBA74E]",
+        large ? "text-[20px]" : "text-[12px]",
+        className,
+      )}
+    >
+      ♛
+    </span>
   );
 }
 
@@ -87,7 +56,7 @@ export function CasinoHearts({
 }) {
   return (
     <span
-      className={cn("inline-flex items-center gap-1 leading-none", className)}
+      className={cn("inline-flex items-center gap-0.5", className)}
       title={`${hearts} / ${max} Torches burning`}
       aria-label={`${hearts} of ${max} torches burning`}
     >
@@ -109,81 +78,17 @@ export function CasinoChipAmount({
 }) {
   return (
     <span
-      className={cn("inline-flex items-baseline gap-1.5 tabnum", className)}
+      className={cn("inline-flex items-baseline gap-1 tabnum", className)}
       title={`${value.toLocaleString()} Crowns`}
     >
       <CrownEmblem />
       <span className="font-semibold text-[#DBA74E]">{value.toLocaleString()}</span>
       {delta && delta !== 0 ? (
-        <span
-          className={cn(
-            "text-[12px] font-semibold",
-            delta > 0 ? "text-[#7C8D99]" : "text-[#C92A35]",
-          )}
-        >
+        <span className={cn("text-[12px]", delta > 0 ? "text-[#7FC8B8]" : "text-[#C92A35]")}>
           {delta > 0 ? "+" : ""}
           {delta.toLocaleString()}
         </span>
       ) : null}
-    </span>
-  );
-}
-
-export function PerkBadge({
-  badge,
-  active = false,
-  compact = false,
-  mini = false,
-  className,
-  nativeTitle = true,
-}: {
-  badge: CasinoPerkBadge;
-  active?: boolean;
-  compact?: boolean;
-  mini?: boolean;
-  className?: string;
-  nativeTitle?: boolean;
-}) {
-  const rarityClass = RARITY_CLASS[badge.rarity] ?? RARITY_CLASS.common;
-  const name = grimCopy(badge.name);
-  const description = grimCopy(badge.description);
-  const levelSummary = grimCopy(badge.levelSummary);
-  return (
-    <span
-      title={
-        nativeTitle
-          ? `${name} Lv ${badge.level}/${badge.maxLevel} — ${levelSummary}`
-          : undefined
-      }
-      aria-label={`${name} Lv ${badge.level}/${badge.maxLevel} — ${description}`}
-      className={cn(
-        "arcade-perk-badge relative inline-flex shrink-0 items-center rounded-md border transition-transform",
-        mini ? "gap-1 px-1.5 py-0.5" : "gap-1.5 px-2 py-1",
-        rarityClass,
-        active && "arcade-perk-proc z-20",
-        mini ? "text-[11px]" : compact ? "text-[12px]" : "text-[13px]",
-        className,
-      )}
-    >
-      <span className={mini ? "text-[12px] leading-none" : "text-[14px] leading-none"}>
-        {chaosGlyph(badge.icon)}
-      </span>
-      <span
-        className={cn(
-          "truncate font-bold text-[#E6DFCE]",
-          mini ? "max-w-[92px]" : "max-w-[126px]",
-        )}
-      >
-        {name}
-      </span>
-      <span
-        className={cn(
-          "rounded bg-black/60 px-1 font-bold tabnum text-[#DBA74E]",
-          mini ? "text-[10px]" : "text-[10px]",
-        )}
-      >
-        Lv {badge.level}/{badge.maxLevel}
-      </span>
     </span>
   );
 }
@@ -198,86 +103,144 @@ export function PositionChip({ group, position }: { group: string; position: str
           ? "border-[#4C8074]/60 bg-[#4C8074]/14 text-[#CBDDD6]"
           : "border-[#9E1F28]/65 bg-[#9E1F28]/16 text-[#EAD3CD]";
   return (
+    <span className={cn("inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-bold", tone)}>
+      {position}
+    </span>
+  );
+}
+
+export function WoundBadge({ wound }: { wound: string }) {
+  if (wound === "healthy") return null;
+  const wounded = wound === "wounded";
+  return (
     <span
       className={cn(
-        "inline-flex h-[19px] min-w-[32px] items-center justify-center rounded border px-1 text-[11px] font-bold",
-        tone,
+        "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-black uppercase",
+        wounded
+          ? "border-[#C92A35] bg-[#9E1F28]/30 text-[#F4D8D0]"
+          : "border-[#B8873D]/60 bg-[#B8873D]/15 text-[#DBA74E]",
       )}
-      title={position}
+      title={wounded ? "Death's Door: another severe hit claims this player" : "Battered"}
     >
-      {group}
+      {wounded ? "☠ Death's Door" : "🩹 Battered"}
+    </span>
+  );
+}
+
+export function StressBar({ stress, wound }: { stress: number; wound: string }) {
+  const tone =
+    wound === "wounded"
+      ? "bg-[#C92A35]"
+      : stress >= 80
+        ? "bg-[#C92A35]"
+        : stress >= 50
+          ? "bg-[#B8873D]"
+          : "bg-[#4C8074]";
+  return (
+    <span className="inline-flex items-center gap-1.5" title={`${stress} / 100 Stress`}>
+      <span className="h-1.5 w-12 overflow-hidden rounded bg-[#1C1A1F]">
+        <span className={cn("block h-full", tone)} style={{ width: `${Math.min(100, stress)}%` }} />
+      </span>
+      <span className="text-[10px] tabnum text-muted">{stress}</span>
+    </span>
+  );
+}
+
+export function PlayerBadges({ player }: { player: CasinoPlayer }) {
+  return (
+    <span className="flex flex-wrap items-center gap-1">
+      {player.class ? (
+        <span
+          className="arcade-chip border-[#B8873D]/50 text-[#DBA74E]"
+          title={player.class.description}
+        >
+          {player.class.icon} {player.class.name}
+        </span>
+      ) : (
+        <span className="arcade-chip border-[#4A444E] text-faint">DREG</span>
+      )}
+      {player.trinket ? (
+        <span className="arcade-chip border-[#4C8074]/60 text-[#C6D9D2]" title={player.trinket.description}>
+          {player.trinket.icon} {player.trinket.name}
+        </span>
+      ) : null}
+      {player.quirks.map((quirk) => (
+        <span
+          key={quirk.id}
+          title={`${quirk.name}: ${quirk.description}`}
+          className={cn(
+            "inline-flex items-center rounded border px-1 py-0.5 text-[10px]",
+            quirk.positive
+              ? "border-[#4C8074]/60 bg-[#4C8074]/10 text-[#C6D9D2]"
+              : "border-[#C92A35]/50 bg-[#9E1F28]/15 text-[#EAD3CD]",
+          )}
+        >
+          {quirk.icon}
+        </span>
+      ))}
+      {player.veteranStars > 0 ? (
+        <span
+          className="text-[11px] text-[#DBA74E]"
+          title={`Veteran ${player.veteranStars} star(s): +${player.veteranStars} to core attributes`}
+        >
+          {"★".repeat(player.veteranStars)}
+        </span>
+      ) : null}
     </span>
   );
 }
 
 export function CasinoPlayerRow({
   player,
-  selected = false,
-  onClick,
   right,
-  className,
+  onClick,
+  selected = false,
+  compact = false,
 }: {
   player: CasinoPlayer;
-  selected?: boolean;
-  onClick?: () => void;
   right?: ReactNode;
-  className?: string;
+  onClick?: () => void;
+  selected?: boolean;
+  compact?: boolean;
 }) {
-  const stamina = player.stamina ?? 0;
-  const maxStamina = player.maxStamina ?? 100;
-  const pct = Math.max(0, Math.min(100, (stamina / Math.max(1, maxStamina)) * 100));
-  const mutationLabel = grimCopy(player.mutationLabel);
-  const Wrapper = onClick ? "button" : "div";
-  return (
-    <Wrapper
-      type={onClick ? "button" : undefined}
-      onClick={onClick}
-      className={cn(
-        "arcade-player-row flex w-full items-center gap-2 rounded-md border px-2 py-1.5 text-left text-[13px] transition-colors",
-        selected
-          ? "arcade-player-row-selected border-[#B8873D]/70 bg-[#B8873D]/12 text-[#E6DFCE]"
-          : "border-[#2D2930] bg-[#0D0C0F] text-[#E6DFCE] hover:border-[#7C8D99]/45 hover:bg-[#151418]",
-        onClick && "cursor-pointer",
-        className,
-      )}
-    >
-      <PositionChip group={player.positionGroup} position={player.position} />
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-1.5">
-          <span className="truncate font-semibold">{player.name}</span>
-          {player.isU21 ? (
-            <span className="rounded border border-[#4C8074]/50 px-1 text-[10px] font-semibold text-[#9FB8B0]">
-              U21
-            </span>
-          ) : null}
-          {mutationLabel ? (
-            <span className="truncate rounded border border-[#71428F]/70 bg-[#71428F]/20 px-1 text-[10px] font-semibold text-[#C9B5D8]">
-              {mutationLabel}
-            </span>
-          ) : null}
-        </span>
-        <span className="mt-0.5 flex items-center gap-2 text-[13px] text-[#A0988A]">
-          <span>Ovr {player.overall}</span>
-          <span>Age {player.age}</span>
-          <span className="inline-flex flex-1 items-center gap-1">
-            <span className="h-1.5 w-16 overflow-hidden rounded-full bg-[#1C1A1F]">
-              <span
-                className={cn(
-                  "block h-full rounded-full",
-                  pct >= 70
-                    ? "bg-[#4C8074]"
-                    : pct >= 40
-                      ? "bg-[#B8873D]"
-                      : "bg-[#C92A35]",
-                )}
-                style={{ width: `${pct}%` }}
-              />
-            </span>
-            <span className="tabnum">{Math.round(stamina)}%</span>
+  const content = (
+    <>
+      <span className="flex min-w-0 flex-1 flex-col gap-1 text-left">
+        <span className="flex flex-wrap items-center gap-1.5">
+          <PositionChip group={player.positionGroup} position={player.position} />
+          <span className="truncate text-[13px] font-bold text-paper">{player.name}</span>
+          <span className="rounded bg-black/50 px-1 py-0.5 text-[10px] font-bold tabnum text-[#DBA74E]">
+            {player.overall}
           </span>
+          <WoundBadge wound={player.wound} />
+          <span className="text-[10px] tabnum text-muted">{player.age}y · {player.nation}</span>
         </span>
+        {!compact ? (
+          <span className="flex flex-wrap items-center gap-1.5">
+            <PlayerBadges player={player} />
+            <StressBar stress={player.stress} wound={player.wound} />
+            <span className="text-[10px] tabnum text-muted">
+              STA {Math.round(player.stamina ?? 0)}% · {player.scars} scar{player.scars === 1 ? "" : "s"}
+            </span>
+          </span>
+        ) : null}
       </span>
-      {right}
-    </Wrapper>
+      {right ? <span className="shrink-0">{right}</span> : null}
+    </>
   );
+  const className = cn(
+    "flex w-full items-center gap-2 rounded-md border px-2.5 py-1.5 transition-colors",
+    selected
+      ? "border-[#B8873D] bg-[#241B0C]"
+      : "border-[#2D2930] bg-[#111014] hover:border-[#4D4550]",
+    onClick && "cursor-pointer",
+  );
+  if (onClick) {
+    return (
+      <button type="button" onClick={onClick} className={className}>
+        {content}
+      </button>
+    );
+  }
+  return <div className={className}>{content}</div>;
 }

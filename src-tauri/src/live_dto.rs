@@ -39,12 +39,21 @@ pub struct LivePlayerView {
     pub injured: bool,
     /// Derived live pressure state: `composed`, `rattled`, or `locked_in`.
     pub pressure_state: String,
-    /// Casino squad overall (1–200). `None` in Career Mode matches.
+    /// Chaos squad overall (1–200). `None` in Career Mode matches.
     #[serde(default)]
     pub overall: Option<u8>,
-    /// Casino mutation label, if any.
+    /// Chaos class name, if any.
     #[serde(default)]
-    pub mutation_label: Option<String>,
+    pub chaos_class: Option<String>,
+    /// Chaos wound state code, if any.
+    #[serde(default)]
+    pub chaos_wound: Option<String>,
+    /// Chaos Stress 0–100, if any.
+    #[serde(default)]
+    pub chaos_stress: Option<u8>,
+    /// Equipped Chaos trinket name, if any.
+    #[serde(default)]
+    pub chaos_trinket: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -410,7 +419,10 @@ fn player_views(states: Vec<MatchPlayerState>, ratings: &HashMap<u32, f64>) -> V
             injured: state.injured,
             pressure_state: state.pressure_state.code().to_string(),
             overall: None,
-            mutation_label: None,
+            chaos_class: None,
+            chaos_wound: None,
+            chaos_stress: None,
+            chaos_trinket: None,
         })
         .collect();
     views.sort_by(|first, second| {

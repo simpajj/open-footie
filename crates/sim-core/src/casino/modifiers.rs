@@ -1,10 +1,8 @@
-//! Unlockable run modifiers and one-match shop boosters.
-//!
-//! Modifiers are Vampire-Survivors-style toggles chosen before a run. They
-//! stack for a combined Hall-of-Fame score multiplier and are persisted on the
-//! active run and its Hall of Fame entry.
+//! Unlockable run modifiers (Oaths) and optional pre-match bounty contracts.
 
 use serde::{Deserialize, Serialize};
+
+use super::rpg::TrinketRarity;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -62,30 +60,30 @@ impl RunModifier {
     pub const fn description(self) -> &'static str {
         match self {
             Self::HyperMode => {
-                "+35% Combo gain · +25% Chips · opponents +1.5 OVR · +20% Score Multiplier"
+                "+35% Stress gain · +25% Crowns · opponents +1.5 OVR · +20% Score Multiplier"
             }
             Self::HighStakes => {
-                "Start with -1 Heart (min 1) · opponents +2.5 OVR · +1 free Draft Reroll per match · +50% Score Multiplier"
+                "Start with -1 Torch (min 1) · opponents +2.5 OVR · +1 free Tavern refresh per visit · +50% Score Multiplier"
             }
             Self::GreedMode => {
-                "+40% Chips earned · Shop prices +25% · opponents +1.5 OVR · +25% Score Multiplier"
+                "+40% Crowns earned · Tavern prices +25% · opponents +1.5 OVR · +25% Score Multiplier"
             }
             Self::ChaosOverdrive => {
-                "Higher card, penalty, and woodwork chaos for both teams · +35% Score Multiplier"
+                "More fouls, cards, and wounds for both teams · +35% Score Multiplier"
             }
             Self::NoSafetyNet => {
-                "Medical Hearts disabled in Shop · +60% Score Multiplier"
+                "Relight Torch disabled · +60% Score Multiplier"
             }
         }
     }
 
     pub const fn unlock_hint(self) -> &'static str {
         match self {
-            Self::HyperMode => "Beat the Match 5 Boss",
-            Self::HighStakes => "Beat the Match 15 Boss",
-            Self::GreedMode => "Complete the High Roller challenge",
-            Self::ChaosOverdrive => "Forge 2+ Evolutions in one run",
-            Self::NoSafetyNet => "Clear Match 15 with 3 different archetypes",
+            Self::HyperMode => "Defeat the Match 5 Boss",
+            Self::HighStakes => "Defeat the Match 15 Boss",
+            Self::GreedMode => "Hold 1,500+ Crowns at once",
+            Self::ChaosOverdrive => "Trigger 3 Blood Bonds in one run",
+            Self::NoSafetyNet => "Clear Match 15 with 3 different Guilds",
         }
     }
 
@@ -99,7 +97,7 @@ impl RunModifier {
         }
     }
 
-    pub const fn chip_multiplier(self) -> f32 {
+    pub const fn crown_multiplier(self) -> f32 {
         match self {
             Self::HyperMode => 1.25,
             Self::GreedMode => 1.40,
@@ -107,7 +105,7 @@ impl RunModifier {
         }
     }
 
-    pub const fn combo_multiplier(self) -> f32 {
+    pub const fn stress_gain_multiplier(self) -> f32 {
         match self {
             Self::HyperMode => 1.35,
             _ => 1.0,
@@ -130,23 +128,35 @@ impl RunModifier {
     }
 }
 
-/// Rotating one-match shop booster. Max one active per fixture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum BoosterKind {
-    HotStart,
-    OverdriveSerum,
-    BossBreaker,
+pub enum BountyKind {
+    DregVanguard,
+    CleanSheet,
+    GoalFest,
+    WinByTwo,
+    NoCards,
+    Brace,
 }
 
-impl BoosterKind {
-    pub const ALL: [Self; 3] = [Self::HotStart, Self::OverdriveSerum, Self::BossBreaker];
+impl BountyKind {
+    pub const ALL: [Self; 6] = [
+        Self::DregVanguard,
+        Self::CleanSheet,
+        Self::GoalFest,
+        Self::WinByTwo,
+        Self::NoCards,
+        Self::Brace,
+    ];
 
     pub const fn code(self) -> &'static str {
         match self {
-            Self::HotStart => "hot_start",
-            Self::OverdriveSerum => "overdrive_serum",
-            Self::BossBreaker => "boss_breaker",
+            Self::DregVanguard => "dreg_vanguard",
+            Self::CleanSheet => "clean_sheet",
+            Self::GoalFest => "goal_fest",
+            Self::WinByTwo => "win_by_two",
+            Self::NoCards => "no_cards",
+            Self::Brace => "brace",
         }
     }
 
@@ -156,44 +166,41 @@ impl BoosterKind {
 
     pub const fn name(self) -> &'static str {
         match self {
-            Self::HotStart => "Hot Start",
-            Self::OverdriveSerum => "Overdrive Serum",
-            Self::BossBreaker => "Boss Breaker",
-        }
-    }
-
-    pub const fn icon(self) -> &'static str {
-        match self {
-            Self::HotStart => "🔥",
-            Self::OverdriveSerum => "🧪",
-            Self::BossBreaker => "💥",
+            Self::DregVanguard => "Dreg Vanguard",
+            Self::CleanSheet => "Iron Curtain",
+            Self::GoalFest => "Bloodbath",
+            Self::WinByTwo => "Dominant Display",
+            Self::NoCards => "Clean Conduct",
+            Self::Brace => "Twin Blades",
         }
     }
 
     pub const fn description(self) -> &'static str {
         match self {
-            Self::HotStart => "Start the next match at x4 Combo.",
-            Self::OverdriveSerum => "Guaranteed Fever Time at 60' next match.",
-            Self::BossBreaker => "+2 to all attributes for every player next match.",
+            Self::DregVanguard => "Win with 3+ Dregs in the starting XI.",
+            Self::CleanSheet => "Keep a clean sheet.",
+            Self::GoalFest => "Score 3+ goals.",
+            Self::WinByTwo => "Win by 2+ goals.",
+            Self::NoCards => "Win without receiving a card.",
+            Self::Brace => "One player scores 2+ goals.",
         }
     }
 
-    pub const fn cost(self) -> u32 {
+    pub const fn reward_crowns(self) -> u32 {
         match self {
-            Self::HotStart => 700,
-            Self::OverdriveSerum => 900,
-            Self::BossBreaker => 1_100,
+            Self::DregVanguard => 120,
+            Self::CleanSheet => 80,
+            Self::GoalFest => 110,
+            Self::WinByTwo => 100,
+            Self::NoCards => 130,
+            Self::Brace => 95,
         }
     }
-}
 
-/// Gradual match-stage payout curve. Early matches deliberately pay little so
-/// a Match 1 victory cannot fund two Mythic packs.
-pub fn stage_payout_multiplier(match_number: u32) -> f32 {
-    match match_number {
-        0..=2 => 0.20,
-        3..=5 => 0.65,
-        6..=10 => 1.0,
-        _ => 1.25,
+    pub const fn reward_trinket(self) -> Option<TrinketRarity> {
+        match self {
+            Self::CleanSheet => Some(TrinketRarity::Rare),
+            _ => None,
+        }
     }
 }

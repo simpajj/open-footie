@@ -9,10 +9,14 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::attributes::{Attributes, Position, PositionGroup};
-use crate::casino::archetypes::StarterArchetype;
+use crate::casino::archetypes::archetype_def;
 use crate::casino::engine::{CalloutIntensity, CalloutKind, CasinoRuntime};
-use crate::casino::modifiers::{BoosterKind, RunModifier};
-use crate::casino::{CasinoLiveState, CasinoMatchCallout, CasinoMatchModifiers, PerkId};
+use crate::casino::modifiers::RunModifier;
+use crate::casino::rpg::{
+    bump_attribute, position_core_attributes, trinket_effects, AfflictionKind, BloodBondKind,
+    PlayerClass, QuirkId, ResolveState, VirtueKind, WoundState,
+};
+use crate::casino::{CasinoLiveState, CasinoMatchCallout, CasinoMatchModifiers};
 use crate::federation::FederationDirectiveKind;
 use crate::personality::{hot_head_active, PlayerTrait};
 use crate::rng::SplitMix64;
@@ -174,6 +178,9 @@ pub struct MatchPlayerState {
     pub on_bench: bool,
     /// Remaining stamina, 0–100.
     pub stamina: f32,
+    /// Minutes completed on the pitch this match.
+    #[serde(default)]
+    pub minutes_played: u8,
     pub yellow_cards: u8,
     pub sent_off: bool,
     pub injured: bool,
@@ -217,11 +224,6 @@ impl MatchSession {
                     }
                 }
             }
-            let (user_goals, opponent_goals) = match runtime.modifiers.user_side {
-                TeamSide::Home => (initial_score.0, initial_score.1),
-                TeamSide::Away => (initial_score.1, initial_score.0),
-            };
-            runtime.live.update_deficit(user_goals, opponent_goals);
         }
         let mut core = MatchCore {
             seed: config.seed,
@@ -340,6 +342,7 @@ impl MatchSession {
                 on_pitch: team.lineup.contains(&index),
                 on_bench: team.bench.contains(&index),
                 stamina: player.stamina.clamp(0.0, 100.0),
+                minutes_played: player.minutes_played,
                 yellow_cards: player.yellow,
                 sent_off: player.sent_off,
                 injured: player.injured,
@@ -416,13 +419,6 @@ impl MatchSession {
         let zone = self.core.ball_zone;
         let carrier_was_subbed =
             self.core.possession == side && self.core.carrier == Some(player_off);
-        let casino_sub_stats = self.core.casino.as_ref().and_then(|casino| {
-            if casino.modifiers.user_side == side {
-                Some(casino.modifiers.stats)
-            } else {
-                None
-            }
-        });
         {
             let team = self.core.team_mut(side);
             if team.substitutions_left == 0 {
@@ -462,18 +458,6 @@ impl MatchSession {
             {
                 team.players[incoming].super_sub_active = true;
             }
-            if let Some(stats) = casino_sub_stats {
-                if stats.sub_all_stats_bonus != 0 {
-                    casino_add_all_attributes(
-                        &mut team.players[incoming].attributes,
-                        stats.sub_all_stats_bonus,
-                    );
-                }
-                if stats.sub_stamina_pct > 100.0 {
-                    team.players[incoming].stamina = 100.0 * stats.sub_stamina_pct / 100.0;
-                }
-                team.players[incoming].casino_fresh_legs = stats.sub_xg_boost;
-            }
             team.substitutions_left -= 1;
             team.stats.substitutions += 1;
             team.recompute_ratings();
@@ -481,45 +465,6 @@ impl MatchSession {
         if carrier_was_subbed {
             self.core.carrier = Some(player_on);
         }
-        if let Some(casino) = self.core.casino.as_mut() {
-            if casino.modifiers.user_side == side {
-                if casino.has_perk(PerkId::SuperSubSerum) {
-                    casino.proc_simple(
-                        PerkId::SuperSubSerum,
-                        minute,
-                        "🧪 SUPER-SUB SERUM!",
-                        "Fresh legs injected with bonus stats",
-                        CalloutIntensity::Normal,
-                    );
-                }
-                if casino.has_perk(PerkId::BenchMob) {
-                    casino.proc_simple(
-                        PerkId::BenchMob,
-                        minute,
-                        "🪑 BENCH MOB!",
-                        "Fresh-legs xG boost active",
-                        CalloutIntensity::Normal,
-                    );
-                }
-                if casino.modifiers.stats.sub_crit_shot {
-                    casino.sixth_man_crit_pending = true;
-                    casino.proc_simple(
-                        PerkId::SixthManOverdrive,
-                        minute,
-                        "💉 SIXTH-MAN OVERDRIVE!",
-                        "Next shot is a Critical Strike",
-                        CalloutIntensity::Jackpot,
-                    );
-                }
-                if casino
-                    .modifiers
-                    .has_archetype(StarterArchetype::SixthManSyndicate)
-                {
-                    casino.trigger_mini_fever(minute, "Sixth-Man Syndicate fresh legs");
-                }
-            }
-        }
-
         self.core.emit(MatchEvent::Substitution {
             ctx: EventContext::new(minute, zone, Some(side)),
             player_off,
@@ -665,6 +610,16 @@ impl MatchCore {
         }
         let pressure_start = self.events.len();
         self.minute += 1;
+        for side in [TeamSide::Home, TeamSide::Away] {
+            let team = self.team_mut(side);
+            let lineup = team.lineup.clone();
+            for index in lineup {
+                if !team.players[index].sent_off {
+                    team.players[index].minutes_played =
+                        team.players[index].minutes_played.saturating_add(1);
+                }
+            }
+        }
         self.casino_step_start();
 
         if self.minute == SECOND_HALF {
@@ -730,108 +685,640 @@ impl MatchCore {
         }
     }
 
-    fn casino_step_start(&mut self) {
-        let minute = self.minute;
-        let user_high_press = self.casino.as_ref().is_some_and(|casino| {
-            self.team(casino.modifiers.user_side)
-                .tactics
-                .pressing
-                .is_high()
+    fn chaos_user_side(&self) -> Option<TeamSide> {
+        self.casino
+            .as_ref()
+            .map(|casino| casino.modifiers.user_side)
+    }
+
+    fn chaos_player_class(&self, player_id: PlayerId) -> Option<PlayerClass> {
+        self.casino
+            .as_ref()
+            .and_then(|casino| casino.player(player_id))
+            .and_then(|player| player.class)
+    }
+
+    fn chaos_active_class(&self, side: TeamSide, class: PlayerClass) -> Option<PlayerId> {
+        let casino = self.casino.as_ref()?;
+        let team = self.team(side);
+        team.lineup.iter().find_map(|index| {
+            let player = &team.players[*index];
+            if player.sent_off {
+                return None;
+            }
+            casino
+                .player(player.id)
+                .filter(|runtime| runtime.class == Some(class) && !runtime.claimed)
+                .map(|_| player.id)
+        })
+    }
+
+    fn chaos_active_quirk(&self, side: TeamSide, quirk: QuirkId) -> bool {
+        let Some(casino) = self.casino.as_ref() else {
+            return false;
+        };
+        let team = self.team(side);
+        team.lineup.iter().any(|index| {
+            let player = &team.players[*index];
+            !player.sent_off
+                && casino
+                    .player(player.id)
+                    .is_some_and(|runtime| runtime.has_quirk(quirk) && !runtime.claimed)
+        })
+    }
+
+    fn chaos_active_affliction(&self, side: TeamSide, kind: AfflictionKind) -> bool {
+        let Some(casino) = self.casino.as_ref() else {
+            return false;
+        };
+        if kind == AfflictionKind::Selfish && casino.selfish_active {
+            return true;
+        }
+        let team = self.team(side);
+        team.lineup.iter().any(|index| {
+            let player = &team.players[*index];
+            !player.sent_off
+                && casino
+                    .player(player.id)
+                    .is_some_and(|runtime| runtime.affliction() == Some(kind))
+        })
+    }
+
+    fn chaos_has_bond(&self, kind: BloodBondKind) -> bool {
+        self.casino
+            .as_ref()
+            .is_some_and(|casino| casino.modifiers.bonds.iter().any(|bond| bond.kind == kind))
+    }
+
+    fn chaos_opponent_shaken(&self) -> bool {
+        let Some(user_side) = self.chaos_user_side() else {
+            return false;
+        };
+        let opponent = self.team(user_side.other());
+        opponent.average_stamina() < 60.0 || opponent.fatigue_factor() < 0.85
+    }
+
+    fn chaos_active_ids(&self, side: TeamSide) -> Vec<PlayerId> {
+        self.team(side)
+            .lineup
+            .iter()
+            .filter_map(|index| {
+                let player = &self.team(side).players[*index];
+                if player.sent_off {
+                    None
+                } else {
+                    Some(player.id)
+                }
+            })
+            .collect()
+    }
+
+    fn chaos_active_defender_ids(&self, side: TeamSide) -> Vec<PlayerId> {
+        let team = self.team(side);
+        team.lineup
+            .iter()
+            .filter_map(|index| {
+                let player = &team.players[*index];
+                if player.sent_off
+                    || !matches!(
+                        player.position.group(),
+                        PositionGroup::Defence | PositionGroup::Goalkeeper
+                    )
+                {
+                    None
+                } else {
+                    Some(player.id)
+                }
+            })
+            .collect()
+    }
+
+    fn chaos_adjacent_wounded(&self, player_id: PlayerId) -> bool {
+        let Some(casino) = self.casino.as_ref() else {
+            return false;
+        };
+        let Some(adjacent) = casino.modifiers.adjacency.get(&player_id) else {
+            return false;
+        };
+        adjacent.iter().any(|id| {
+            casino
+                .player(*id)
+                .is_some_and(|player| player.wound == WoundState::Wounded && !player.claimed)
+        })
+    }
+
+    fn chaos_adjust_stress(&mut self, player_id: PlayerId, raw_delta: i32, minute: u8) {
+        if self.casino.is_none() {
+            return;
+        }
+        if let Some(casino) = self.casino.as_mut() {
+            casino.adjust_stress(player_id, raw_delta);
+        }
+        self.chaos_maybe_resolve_test(player_id, minute);
+    }
+
+    fn chaos_maybe_resolve_test(&mut self, player_id: PlayerId, minute: u8) {
+        let Some(user_side) = self.chaos_user_side() else {
+            return;
+        };
+        let Some(casino) = self.casino.as_ref() else {
+            return;
+        };
+        let Some(runtime) = casino.player(player_id) else {
+            return;
+        };
+        if runtime.claimed
+            || runtime.resolve_tested
+            || runtime.stress < 100
+            || runtime.resolve_state.is_some()
+        {
+            return;
+        }
+        let on_pitch = self.team(user_side).lineup.iter().any(|index| {
+            let player = &self.team(user_side).players[*index];
+            player.id == player_id && !player.sent_off
         });
+        if !on_pitch {
+            return;
+        }
+        let position = runtime.position;
+        let quirks = runtime.quirks.clone();
+        let trinket = runtime.trinket;
+        let is_captain = casino.modifiers.captain_id == Some(player_id);
+        let captain_on_pitch = casino.modifiers.captain_id.is_some_and(|captain| {
+            self.team(user_side).lineup.iter().any(|index| {
+                let player = &self.team(user_side).players[*index];
+                player.id == captain && !player.sent_off
+            })
+        });
+        let adjacent_to_captain = casino
+            .modifiers
+            .captain_id
+            .and_then(|captain| casino.modifiers.adjacency.get(&captain))
+            .is_some_and(|adjacent| adjacent.contains(&player_id));
+        let guild_virtue = casino
+            .modifiers
+            .archetype
+            .map(|arch| archetype_def(arch).virtue_bonus)
+            .unwrap_or(0.0);
+        let sworn = casino.modifiers.bonds.iter().any(|bond| {
+            bond.kind == BloodBondKind::SwornBrethren && bond.player_ids.contains(&player_id)
+        });
+        let (composure, leadership) = self
+            .team(user_side)
+            .players
+            .iter()
+            .find(|player| player.id == player_id)
+            .map(|player| (player.attributes.composure, player.attributes.leadership))
+            .unwrap_or((10, 10));
+        if let Some(casino) = self.casino.as_mut() {
+            if let Some(runtime) = casino.player_mut(player_id) {
+                runtime.resolve_tested = true;
+            }
+        }
+        let mut chance = 0.40f32;
+        chance += ((f32::from(composure) + f32::from(leadership) - 20.0) * 0.006).clamp(0.0, 0.15);
+        if quirks.contains(&QuirkId::Stoic) {
+            chance += 0.08;
+        }
+        if let Some(trinket) = trinket {
+            chance += trinket_effects(trinket).virtue_bonus;
+        }
+        chance += guild_virtue;
+        if is_captain || (captain_on_pitch && adjacent_to_captain) {
+            chance += 0.05;
+        }
+        if sworn {
+            chance += 0.05;
+        }
+        if self.chaos_active_quirk(user_side, QuirkId::FieldMarshal) {
+            chance += 0.02;
+        }
+        let virtue_chance = chance.clamp(0.40, 0.65);
+        let is_virtue = self.rng.chance_f32(virtue_chance);
+        let roll_index = self.rng.range_usize(0, 2);
+        if is_virtue {
+            let kind = VirtueKind::ALL[roll_index.min(2)];
+            if let Some(casino) = self.casino.as_mut() {
+                if let Some(runtime) = casino.player_mut(player_id) {
+                    runtime.stress = 40;
+                    runtime.resolve_state = Some(ResolveState::Virtuous(kind));
+                    runtime.virtued_this_match = true;
+                }
+                casino.sync_update(player_id);
+                casino.note_virtue(player_id, kind, minute);
+            }
+            {
+                let team = self.team_mut(user_side);
+                if let Some(player) = team
+                    .players
+                    .iter_mut()
+                    .find(|player| player.id == player_id)
+                {
+                    for attr in position_core_attributes(position) {
+                        bump_attribute(&mut player.attributes, attr, 3);
+                    }
+                }
+                team.recompute_ratings();
+            }
+            let adjacent = self
+                .casino
+                .as_ref()
+                .and_then(|casino| casino.modifiers.adjacency.get(&player_id).cloned())
+                .unwrap_or_default();
+            let active_ids = self.chaos_active_ids(user_side);
+            for mate in adjacent {
+                if mate != player_id && active_ids.contains(&mate) {
+                    if let Some(casino) = self.casino.as_mut() {
+                        casino.adjust_stress(mate, -10);
+                    }
+                    self.chaos_maybe_resolve_test(mate, minute);
+                }
+            }
+        } else {
+            let kind = AfflictionKind::ALL[roll_index.min(2)];
+            if let Some(casino) = self.casino.as_mut() {
+                if let Some(runtime) = casino.player_mut(player_id) {
+                    runtime.resolve_state = Some(ResolveState::Afflicted(kind));
+                }
+                casino.sync_update(player_id);
+                casino.note_affliction(player_id, kind, minute);
+                if kind == AfflictionKind::Selfish {
+                    casino.selfish_active = true;
+                }
+                if kind == AfflictionKind::Reckless {
+                    casino.reckless_active = true;
+                }
+            }
+            match kind {
+                AfflictionKind::Rattled => {
+                    let team = self.team_mut(user_side);
+                    if let Some(player) = team
+                        .players
+                        .iter_mut()
+                        .find(|player| player.id == player_id)
+                    {
+                        bump_attribute(&mut player.attributes, 0, -2);
+                        bump_attribute(&mut player.attributes, 9, -2);
+                    }
+                    team.recompute_ratings();
+                }
+                AfflictionKind::Reckless => {
+                    let team = self.team_mut(user_side);
+                    team.casino_foul_multiplier *= 1.35;
+                    team.casino_yellow_multiplier *= 1.25;
+                }
+                AfflictionKind::Selfish => {}
+            }
+        }
+    }
+
+    fn chaos_claim_player(&mut self, player_id: PlayerId, minute: u8) {
+        let Some(user_side) = self.chaos_user_side() else {
+            return;
+        };
+        let claimed = self
+            .casino
+            .as_mut()
+            .is_some_and(|casino| casino.claim_player(player_id));
+        if !claimed {
+            return;
+        }
+        if let Some(casino) = self.casino.as_mut() {
+            casino.note_claimed(player_id, minute);
+            casino.sync_update(player_id);
+        }
+        {
+            let team = self.team_mut(user_side);
+            if let Some(index) = team
+                .players
+                .iter()
+                .position(|player| player.id == player_id)
+            {
+                team.players[index].sent_off = true;
+                team.players[index].injured = true;
+                team.lineup.retain(|entry| *entry != index);
+                team.recompute_ratings();
+            }
+        }
+        if self.carrier == Some(player_id) {
+            self.carrier = None;
+        }
+        let active = self.chaos_active_ids(user_side);
+        for mate in active {
+            if mate == player_id {
+                continue;
+            }
+            if let Some(casino) = self.casino.as_mut() {
+                casino.adjust_stress(mate, 15);
+            }
+            self.chaos_maybe_resolve_test(mate, minute);
+        }
+    }
+
+    fn chaos_raise_wound(&mut self, player_id: PlayerId, target: WoundState, minute: u8) {
         let Some(casino) = self.casino.as_mut() else {
             return;
         };
-        let user_side = casino.modifiers.user_side;
-        let (user_goals, opponent_goals) = match user_side {
-            TeamSide::Home => (self.score.0, self.score.1),
-            TeamSide::Away => (self.score.1, self.score.0),
+        let mut changed = false;
+        while casino
+            .player(player_id)
+            .is_some_and(|player| player.wound.rank() < target.rank() && !player.claimed)
+        {
+            if casino.move_wound_up(player_id).is_some() {
+                changed = true;
+            } else {
+                break;
+            }
+        }
+        if changed {
+            if let Some(wound) = casino.player(player_id).map(|player| player.wound) {
+                casino.note_wound(player_id, wound, minute);
+            }
+        }
+    }
+
+    #[allow(dead_code)]
+    fn chaos_take_hit(
+        &mut self,
+        player_id: PlayerId,
+        minute: u8,
+        wound_factor: f32,
+        force_severe: bool,
+    ) {
+        let Some(casino) = self.casino.as_ref() else {
+            return;
         };
-        if minute == 1 && user_high_press && casino.has_perk(PerkId::OverclockedLungs) {
-            casino.proc_simple(
-                PerkId::OverclockedLungs,
-                minute,
-                "🫁 OVERCLOCKED LUNGS!",
-                "High press stamina drain slashed",
-                CalloutIntensity::Normal,
-            );
+        let Some(runtime) = casino.player(player_id) else {
+            return;
+        };
+        if runtime.claimed {
+            return;
         }
-        if minute == 1 && casino.has_perk(PerkId::LightspeedBlitz) {
-            casino.proc_simple(
-                PerkId::LightspeedBlitz,
-                minute,
-                "⚡ LIGHTSPEED BLITZ!",
-                "Zero stamina drain and warp pace",
-                CalloutIntensity::Big,
-            );
+        let wound = runtime.wound;
+        match wound {
+            WoundState::Wounded => {
+                let claim_chance = if force_severe {
+                    1.0
+                } else {
+                    (0.55 * wound_factor).clamp(0.25, 1.0)
+                };
+                if self.rng.chance_f32(claim_chance) {
+                    self.chaos_claim_player(player_id, minute);
+                }
+            }
+            WoundState::Battered => {
+                let target = WoundState::Wounded;
+                let chance = if force_severe {
+                    1.0
+                } else {
+                    (0.60 * wound_factor).clamp(0.2, 1.0)
+                };
+                if self.rng.chance_f32(chance) {
+                    self.chaos_raise_wound(player_id, target, minute);
+                }
+            }
+            WoundState::Healthy => {
+                let chance = if force_severe {
+                    1.0
+                } else {
+                    (0.50 * wound_factor).clamp(0.2, 1.0)
+                };
+                if self.rng.chance_f32(chance) {
+                    self.chaos_raise_wound(player_id, WoundState::Battered, minute);
+                }
+            }
         }
-        if minute == 1 && casino.has_perk(PerkId::TwelfthMan) && !casino.twelfth_man_proc_done {
-            casino.twelfth_man_proc_done = true;
-            casino.proc_simple(
-                PerkId::TwelfthMan,
-                minute,
-                "📣 12TH MAN!",
-                "The home crowd lifts the XI",
-                CalloutIntensity::Normal,
-            );
+    }
+
+    fn chaos_on_injury(
+        &mut self,
+        side: TeamSide,
+        player_id: PlayerId,
+        severity: InjurySeverity,
+        minute: u8,
+    ) {
+        let Some(user_side) = self.chaos_user_side() else {
+            return;
+        };
+        if side != user_side {
+            return;
         }
-        if minute == 1 && casino.modifiers.active_booster == Some(BoosterKind::HotStart) {
-            casino.push_callout(
-                minute,
-                CalloutKind::PerkProc,
-                "🔥 HOT START!",
-                "Kick-off begins at x4 Combo",
-                None,
-                0,
-                CalloutIntensity::Big,
-                false,
-            );
+        let Some(casino) = self.casino.as_ref() else {
+            return;
+        };
+        let Some(runtime) = casino.player(player_id) else {
+            return;
+        };
+        let wound = runtime.wound;
+        let guild_factor = casino
+            .modifiers
+            .archetype
+            .map(|arch| archetype_def(arch).wound_chance_mult)
+            .unwrap_or(1.0);
+        let trinket_factor = runtime
+            .trinket
+            .map(|trinket| trinket_effects(trinket).injury_mult)
+            .unwrap_or(1.0);
+        let glass_bones = if runtime.has_quirk(QuirkId::GlassBones) {
+            1.5
+        } else {
+            1.0
+        };
+        let factor = (guild_factor * trinket_factor * glass_bones).clamp(0.4, 2.5);
+        if let Some(casino) = self.casino.as_mut() {
+            casino.knock_this_match(player_id);
         }
-        if minute == 1 && casino.modifiers.active_booster == Some(BoosterKind::BossBreaker) {
-            casino.push_callout(
-                minute,
-                CalloutKind::PerkProc,
-                "💥 BOSS BREAKER!",
-                "+2 all stats active for the XI",
-                None,
-                0,
-                CalloutIntensity::Big,
-                false,
-            );
+        self.chaos_adjust_stress(player_id, 18, minute);
+        let severe = matches!(severity, InjurySeverity::Serious);
+        if wound == WoundState::Wounded {
+            let claim_chance = match severity {
+                InjurySeverity::Serious => 1.0,
+                InjurySeverity::Minor => (0.65 * factor).clamp(0.35, 1.0),
+                InjurySeverity::Knock => (0.22 * factor).clamp(0.08, 0.8),
+            };
+            if self.rng.chance_f32(claim_chance) {
+                self.chaos_claim_player(player_id, minute);
+            }
+            return;
         }
-        if minute == 60
-            && casino.modifiers.active_booster == Some(BoosterKind::OverdriveSerum)
-            && !casino.booster_overdrive_done
-        {
-            casino.booster_overdrive_done = true;
-            casino.trigger_fever_special(
-                minute,
-                "Overdrive Serum ignites Fever Time at 60'!",
-                CalloutIntensity::Jackpot,
-            );
+        match severity {
+            InjurySeverity::Serious => {
+                if self.rng.chance_f32((0.88 * factor).clamp(0.4, 1.0)) {
+                    self.chaos_raise_wound(player_id, WoundState::Wounded, minute);
+                } else {
+                    self.chaos_raise_wound(player_id, WoundState::Battered, minute);
+                }
+            }
+            InjurySeverity::Minor => {
+                if wound == WoundState::Battered {
+                    if self.rng.chance_f32((0.62 * factor).clamp(0.2, 1.0)) {
+                        self.chaos_raise_wound(player_id, WoundState::Wounded, minute);
+                    }
+                } else if self.rng.chance_f32((0.82 * factor).clamp(0.25, 1.0)) {
+                    self.chaos_raise_wound(player_id, WoundState::Battered, minute);
+                }
+            }
+            InjurySeverity::Knock => {
+                if wound == WoundState::Battered {
+                    if self.rng.chance_f32((0.28 * factor).clamp(0.1, 0.9)) {
+                        self.chaos_raise_wound(player_id, WoundState::Wounded, minute);
+                    }
+                } else if self.rng.chance_f32((0.48 * factor).clamp(0.15, 0.95)) {
+                    self.chaos_raise_wound(player_id, WoundState::Battered, minute);
+                }
+            }
         }
-        if minute >= 80 && casino.has_perk(PerkId::LastMinuteDrama) && !casino.last_minute_proc_done
-        {
-            casino.last_minute_proc_done = true;
-            casino.proc_simple(
-                PerkId::LastMinuteDrama,
-                minute,
-                "⏱️ LAST-MINUTE DRAMA!",
-                "80'+ xG surge and triple Combo",
-                CalloutIntensity::Big,
-            );
+        let _ = severe;
+    }
+
+    fn casino_step_start(&mut self) {
+        if self.casino.is_none() {
+            return;
         }
-        if opponent_goals > user_goals
-            && casino.has_perk(PerkId::UnderdogGrit)
-            && !casino.underdog_proc_done
-        {
-            casino.underdog_proc_done = true;
-            casino.proc_simple(
-                PerkId::UnderdogGrit,
-                minute,
-                "🐺 UNDERDOG GRIT!",
-                "Trailing — the team surges forward",
-                CalloutIntensity::Big,
-            );
+        let minute = self.minute;
+        let Some(user_side) = self.chaos_user_side() else {
+            return;
+        };
+        if minute == 1 {
+            let bonds = self
+                .casino
+                .as_ref()
+                .map(|casino| casino.modifiers.bonds.clone())
+                .unwrap_or_default();
+            for bond in bonds {
+                if let Some(casino) = self.casino.as_mut() {
+                    casino.note_bond_callout(
+                        bond.kind,
+                        minute,
+                        format!(
+                            "🔗 {} · {}",
+                            bond.kind.name().to_uppercase(),
+                            bond.kind.name()
+                        ),
+                        bond.kind.description(),
+                        Some(bond.player_ids.clone()),
+                    );
+                }
+            }
+            let vessel_ids: Vec<PlayerId> = self
+                .casino
+                .as_ref()
+                .map(|casino| {
+                    let team = self.team(user_side);
+                    team.lineup
+                        .iter()
+                        .filter_map(|index| {
+                            let player = &team.players[*index];
+                            if player.sent_off {
+                                return None;
+                            }
+                            casino
+                                .player(player.id)
+                                .filter(|runtime| runtime.class == Some(PlayerClass::Vessel))
+                                .map(|_| player.id)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            for id in vessel_ids {
+                if let Some(casino) = self.casino.as_mut() {
+                    casino.note_vessel(id, minute);
+                }
+            }
+            let wounded: Vec<(PlayerId, String)> = self
+                .casino
+                .as_ref()
+                .map(|casino| {
+                    let team = self.team(user_side);
+                    team.lineup
+                        .iter()
+                        .filter_map(|index| {
+                            let player = &team.players[*index];
+                            if player.sent_off {
+                                return None;
+                            }
+                            casino
+                                .player(player.id)
+                                .filter(|runtime| runtime.wound == WoundState::Wounded)
+                                .map(|_| (player.id, player.name.clone()))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            for (id, name) in wounded {
+                if let Some(casino) = self.casino.as_mut() {
+                    casino.push_callout(
+                        minute,
+                        CalloutKind::Wound,
+                        format!("💀 DEATH'S DOOR · {name}"),
+                        "Starting while Wounded is a deadly gamble",
+                        Some(id),
+                        None,
+                        None,
+                        0,
+                        CalloutIntensity::Grim,
+                    );
+                }
+            }
+        }
+        // Flagellant burns extra personal stamina every tick.
+        let flagellants: Vec<PlayerId> = self
+            .casino
+            .as_ref()
+            .map(|casino| {
+                let team = self.team(user_side);
+                team.lineup
+                    .iter()
+                    .filter_map(|index| {
+                        let player = &team.players[*index];
+                        if player.sent_off {
+                            return None;
+                        }
+                        casino
+                            .player(player.id)
+                            .filter(|runtime| runtime.class == Some(PlayerClass::Flagellant))
+                            .map(|_| player.id)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !flagellants.is_empty() {
+            let team = self.team_mut(user_side);
+            for id in flagellants {
+                if let Some(player) = team.players.iter_mut().find(|player| player.id == id) {
+                    player.stamina = (player.stamina - 0.35).max(0.0);
+                }
+            }
+        }
+        // Existing high Stress at kick-off can trigger Resolve immediately.
+        let test_ids: Vec<PlayerId> = self
+            .casino
+            .as_ref()
+            .map(|casino| {
+                let team = self.team(user_side);
+                team.lineup
+                    .iter()
+                    .filter_map(|index| {
+                        let player = &team.players[*index];
+                        if player.sent_off {
+                            return None;
+                        }
+                        casino
+                            .player(player.id)
+                            .filter(|runtime| {
+                                runtime.stress >= 100
+                                    && !runtime.resolve_tested
+                                    && runtime.resolve_state.is_none()
+                                    && !runtime.claimed
+                            })
+                            .map(|_| player.id)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        for id in test_ids {
+            self.chaos_maybe_resolve_test(id, minute);
         }
     }
 
@@ -841,62 +1328,131 @@ impl MatchCore {
         progress: u8,
         counter_active: bool,
     ) -> Option<CasinoShotBias> {
-        let (user_side, stats, fever_active, boss_counter, archetype, chaos_overdrive) = {
-            let casino = self.casino.as_ref()?;
-            (
-                casino.modifiers.user_side,
-                casino.modifiers.stats,
-                casino.fever_active(),
-                casino.modifiers.boss_counter_bonus,
-                casino.modifiers.archetype,
-                casino.modifiers.has_modifier(RunModifier::ChaosOverdrive),
-            )
-        };
+        let user_side = self.chaos_user_side()?;
+        let chaos_overdrive = self.casino.as_ref().is_some_and(|casino| {
+            casino
+                .modifiers
+                .run_modifiers
+                .contains(&RunModifier::ChaosOverdrive)
+        });
+        if side != user_side {
+            let mut xg_multiplier = 1.0f32;
+            if self
+                .chaos_active_class(user_side, PlayerClass::HexKeeper)
+                .is_some()
+            {
+                xg_multiplier *= 0.88;
+            }
+            if self
+                .chaos_active_class(user_side, PlayerClass::Sentinel)
+                .is_some()
+            {
+                xg_multiplier *= 0.90;
+            }
+            let boss_counter = self
+                .casino
+                .as_ref()
+                .map_or(0.0, |casino| casino.modifiers.boss_counter_bonus);
+            if counter_active && boss_counter > 0.0 {
+                xg_multiplier *= 1.0 + boss_counter;
+            }
+            return Some(CasinoShotBias {
+                xg_multiplier,
+                on_target_bonus: 0.0,
+                set_piece: false,
+                set_piece_xg_mult: 1.0,
+                force_big_chance: false,
+                chaos_overdrive,
+                finishing_bonus: 0.0,
+                composure_bonus: 0.0,
+            });
+        }
+        let minute = self.minute;
         let (user_goals, opponent_goals) = match user_side {
             TeamSide::Home => (self.score.0, self.score.1),
             TeamSide::Away => (self.score.1, self.score.0),
         };
         let trailing = opponent_goals > user_goals;
+        let tied = opponent_goals == user_goals;
+        let opponent_shaken = self.chaos_opponent_shaken();
+        let has_executioner = self
+            .chaos_active_class(user_side, PlayerClass::Executioner)
+            .is_some();
+        let has_marauder = self
+            .chaos_active_class(user_side, PlayerClass::Marauder)
+            .is_some();
+        let has_highwayman = self
+            .chaos_active_class(user_side, PlayerClass::Highwayman)
+            .is_some();
+        let has_juggernaut = self
+            .chaos_active_class(user_side, PlayerClass::Juggernaut)
+            .is_some();
+        let guillotine = self.chaos_has_bond(BloodBondKind::Guillotine);
+        let gallows_cross = self.chaos_has_bond(BloodBondKind::GallowsCross);
+        let dead_ball = self.chaos_active_quirk(user_side, QuirkId::DeadBallSavant);
+        let clutch = self.chaos_active_quirk(user_side, QuirkId::Clutch);
+        let bloodthirsty = self.chaos_active_quirk(user_side, QuirkId::Bloodthirsty);
+        let selfish_quirk = self.chaos_active_quirk(user_side, QuirkId::Selfish);
+        let selfish_affliction = self.chaos_active_affliction(user_side, AfflictionKind::Selfish);
+
         let mut xg_multiplier = 1.0f32;
         let mut on_target_bonus = 0.0f32;
-        let mut set_piece = false;
+        let mut set_piece_rate = 0.0f32;
         let mut set_piece_xg_mult = 1.0f32;
         let mut force_big_chance = false;
-        if side == user_side {
-            if self.minute >= 80 && stats.last_minute_xg_bonus > 0.0 {
-                xg_multiplier *= 1.0 + stats.last_minute_xg_bonus;
-            }
-            if trailing && stats.underdog_surge > 0.0 {
-                xg_multiplier *= 1.0 + stats.underdog_surge * 0.5;
-            }
-            if fever_active {
-                xg_multiplier *= 1.05;
-            }
-            if stats.counter_big_chance && counter_active {
-                force_big_chance = true;
-            }
-            if counter_active && archetype == Some(StarterArchetype::PaceMerchants) {
-                xg_multiplier *= 1.15;
-            }
-            on_target_bonus = stats.on_target_bonus;
-            let set_piece_rate = stats.set_piece_rate_bonus
-                + if archetype == Some(StarterArchetype::SetPieceBruisers) {
-                    0.10
-                } else {
-                    0.0
-                };
-            if progress >= 3 && set_piece_rate > 0.0 {
-                set_piece = self.rng.chance_f32(set_piece_rate.min(0.9));
-                if set_piece {
-                    set_piece_xg_mult = stats.set_piece_xg_mult.max(1.0);
-                    if archetype == Some(StarterArchetype::SetPieceBruisers) {
-                        set_piece_xg_mult *= 1.30;
-                    }
-                }
-            }
-        } else if counter_active && boss_counter > 0.0 {
-            xg_multiplier *= 1.0 + boss_counter;
+        if guillotine {
+            xg_multiplier *= 1.06;
         }
+        if has_executioner && opponent_shaken {
+            xg_multiplier *= 1.22;
+        }
+        if has_marauder && (progress >= 3 || counter_active) {
+            xg_multiplier *= 1.08;
+        }
+        if has_highwayman && counter_active {
+            xg_multiplier *= 1.18;
+            on_target_bonus += 0.08;
+            force_big_chance = true;
+        }
+        if progress >= 3 {
+            if has_juggernaut {
+                set_piece_rate += 0.18;
+                set_piece_xg_mult *= 1.35;
+            }
+            if dead_ball {
+                set_piece_rate += 0.15;
+                set_piece_xg_mult *= 1.20;
+            }
+            if gallows_cross {
+                set_piece_rate += 0.08;
+                set_piece_xg_mult *= 1.15;
+            }
+        }
+        if clutch && minute >= 75 && (i16::from(user_goals) - i16::from(opponent_goals)).abs() <= 1
+        {
+            xg_multiplier *= 1.08;
+        }
+        if bloodthirsty && (trailing || (tied && minute >= 70)) {
+            xg_multiplier *= 1.08;
+        }
+        if selfish_quirk {
+            xg_multiplier *= 0.97;
+        }
+        if selfish_affliction {
+            xg_multiplier *= 0.85;
+        }
+        let mut finishing_bonus = 0.0f32;
+        let mut composure_bonus = 0.0f32;
+        if let Some((pass_side, passer_id)) = self.assist_candidate {
+            if pass_side == user_side
+                && self.chaos_player_class(passer_id) == Some(PlayerClass::Puppeteer)
+            {
+                finishing_bonus = 0.15;
+                composure_bonus = 0.15;
+            }
+        }
+        let set_piece =
+            progress >= 3 && set_piece_rate > 0.0 && self.rng.chance_f32(set_piece_rate.min(0.9));
         Some(CasinoShotBias {
             xg_multiplier,
             on_target_bonus,
@@ -904,6 +1460,8 @@ impl MatchCore {
             set_piece_xg_mult,
             force_big_chance,
             chaos_overdrive,
+            finishing_bonus,
+            composure_bonus,
         })
     }
 
@@ -952,641 +1510,459 @@ impl MatchCore {
         counter_active: bool,
         result: &mut ShotResult,
     ) {
-        let (user_side, stats) = match self.casino.as_ref() {
-            Some(casino) => (casino.modifiers.user_side, casino.modifiers.stats),
-            None => return,
+        let Some(user_side) = self.chaos_user_side() else {
+            return;
         };
         let tags = result.tags.clone();
         if side == user_side {
-            if tags.contains(&StatTag::SetPiece) || tags.contains(&StatTag::Header) {
-                if let Some(casino) = self.casino.as_mut() {
-                    if casino.has_perk(PerkId::ToweringPresence) {
-                        casino.proc_simple(
-                            PerkId::ToweringPresence,
-                            minute,
-                            "🗼 TOWERING PRESENCE!",
-                            "Set-piece threat rises",
-                            CalloutIntensity::Normal,
-                        );
-                    }
-                    if tags.contains(&StatTag::SetPiece)
-                        && casino.has_perk(PerkId::PinpointDelivery)
-                    {
-                        casino.proc_simple(
-                            PerkId::PinpointDelivery,
-                            minute,
-                            "🎯 PINPOINT DELIVERY!",
-                            "Corner drilled into the mixer",
-                            CalloutIntensity::Normal,
-                        );
-                    }
-                    if casino.has_perk(PerkId::SiegeEngine) {
-                        casino.proc_simple(
-                            PerkId::SiegeEngine,
-                            minute,
-                            "🏰 SIEGE ENGINE!",
-                            "Set-piece loaded",
-                            CalloutIntensity::Normal,
-                        );
-                    }
-                }
-            }
-            if stats.counter_big_chance
-                && counter_active
-                && self
-                    .casino
-                    .as_ref()
-                    .is_some_and(|casino| casino.has_perk(PerkId::LightspeedBlitz))
-            {
-                if let Some(casino) = self.casino.as_mut() {
-                    casino.proc_simple(
-                        PerkId::LightspeedBlitz,
-                        minute,
-                        "⚡ LIGHTSPEED BLITZ!",
-                        "Counter attack is a guaranteed Big Chance",
-                        CalloutIntensity::Big,
-                    );
-                }
-            }
-            if tags.contains(&StatTag::LongRange)
-                && self
-                    .casino
-                    .as_ref()
-                    .is_some_and(|casino| casino.has_perk(PerkId::LongShotCannon))
-            {
-                if let Some(casino) = self.casino.as_mut() {
-                    casino.proc_simple(
-                        PerkId::LongShotCannon,
-                        minute,
-                        "💥 LONG-SHOT CANNON!",
-                        "Distance strike with extra finishing",
-                        CalloutIntensity::Normal,
-                    );
-                }
-            }
-            if tags.contains(&StatTag::LongRange)
-                && self
-                    .casino
-                    .as_ref()
-                    .is_some_and(|casino| casino.has_perk(PerkId::AimbotProtocol))
-            {
-                if let Some(casino) = self.casino.as_mut() {
-                    casino.proc_simple(
-                        PerkId::AimbotProtocol,
-                        minute,
-                        "🎯 AIMBOT PROTOCOL!",
-                        "Long shot grants x2 Combo",
-                        CalloutIntensity::Normal,
-                    );
-                    let gain = stats.long_shot_combo_mult.max(1);
-                    casino.gain_combo(gain, minute);
-                }
-            }
-            if self
-                .casino
-                .as_ref()
-                .is_some_and(|casino| casino.fever_active())
-            {
-                if let Some(casino) = self.casino.as_mut() {
-                    let combo = casino.live.combo_multiplier.max(1).min(8);
-                    let actual = casino.add_chips(15 * combo);
-                    if actual > 0 {
-                        casino.push_callout(
-                            minute,
-                            CalloutKind::JackpotChips,
-                            format!("💸 CASH RAIN +{actual}"),
-                            "Fever Time shot bonus",
-                            None,
-                            actual as i32,
-                            CalloutIntensity::Normal,
-                            false,
-                        );
-                    }
-                }
-            }
-            let crit_pending = self
-                .casino
-                .as_ref()
-                .is_some_and(|casino| casino.sixth_man_crit_pending);
-            let mut forced_crit = false;
-            if crit_pending {
-                forced_crit = true;
-                if result.outcome != ShotOutcome::Goal {
-                    let old = result.outcome;
-                    result.outcome = ShotOutcome::Goal;
-                    self.casino_convert_shot_outcome(side, old, ShotOutcome::Goal);
-                }
-                if let Some(casino) = self.casino.as_mut() {
-                    casino.sixth_man_crit_pending = false;
-                    casino.live.crit_goals += 1;
-                    casino.bump_proc(PerkId::SixthManOverdrive);
-                    let actual = casino.add_chips(100);
-                    casino.push_callout(
-                        minute,
-                        CalloutKind::CritGoal,
-                        "💥 CRITICAL STRIKE!",
-                        "Sixth-Man Overdrive detonates",
-                        Some(PerkId::SixthManOverdrive),
-                        actual as i32,
-                        CalloutIntensity::Jackpot,
-                        false,
-                    );
-                }
-            }
-            if result.outcome == ShotOutcome::Woodwork && stats.woodwork_goal_chance > 0.0 {
-                let chance = stats.woodwork_goal_chance.clamp(0.0, 1.0);
-                let success = if chance >= 1.0 {
-                    true
-                } else {
-                    self.rng.chance_f32(chance)
-                };
-                if success {
-                    let old = result.outcome;
-                    result.outcome = ShotOutcome::Goal;
-                    self.casino_convert_shot_outcome(side, old, ShotOutcome::Goal);
-                    let perk = if self
-                        .casino
-                        .as_ref()
-                        .is_some_and(|casino| casino.has_perk(PerkId::AimbotProtocol))
-                    {
-                        PerkId::AimbotProtocol
-                    } else {
-                        PerkId::GhostStriker
-                    };
-                    if let Some(casino) = self.casino.as_mut() {
-                        casino.live.woodwork_miracles += 1;
-                        casino.bump_proc(perk);
-                        let raw = if perk == PerkId::AimbotProtocol {
-                            120
-                        } else {
-                            60
-                        };
-                        let actual = casino.add_chips(raw);
-                        casino.push_callout(
-                            minute,
-                            CalloutKind::WoodworkMiracle,
-                            if perk == PerkId::AimbotProtocol {
-                                "🎯 AIMBOT PROTOCOL!"
-                            } else {
-                                "👻 WOODWORK MIRACLE!"
-                            },
-                            "The woodwork bounces it in!",
-                            Some(perk),
-                            actual as i32,
-                            if perk == PerkId::AimbotProtocol {
-                                CalloutIntensity::Jackpot
-                            } else {
-                                CalloutIntensity::Big
-                            },
-                            false,
-                        );
-                    }
-                }
-            }
+            let shooter = result.shooter;
+            let shooter_class = self.chaos_player_class(shooter);
+            let opponent_shaken = self.chaos_opponent_shaken();
+            let guillotine = self.chaos_has_bond(BloodBondKind::Guillotine);
+            let gallows_cross = self.chaos_has_bond(BloodBondKind::GallowsCross);
             if result.outcome != ShotOutcome::Goal
                 && (tags.contains(&StatTag::SetPiece) || tags.contains(&StatTag::Header))
-                && stats.header_nuke_chance > 0.0
-                && self.rng.chance_f32(stats.header_nuke_chance)
+                && self
+                    .chaos_active_class(user_side, PlayerClass::Juggernaut)
+                    .is_some()
+                && self.rng.chance_f32(0.16)
             {
                 let old = result.outcome;
                 result.outcome = ShotOutcome::Goal;
                 self.casino_convert_shot_outcome(side, old, ShotOutcome::Goal);
-                if let Some(casino) = self.casino.as_mut() {
-                    casino.bump_proc(PerkId::SiegeEngine);
-                    let actual = casino.add_chips(150);
-                    casino.push_callout(
-                        minute,
-                        CalloutKind::PerkProc,
-                        "🏰 HEADER NUKE!",
-                        "Siege Engine obliterates the keeper",
-                        Some(PerkId::SiegeEngine),
-                        actual as i32,
-                        CalloutIntensity::Jackpot,
-                        false,
-                    );
+            }
+            if let Some(class) = shooter_class {
+                match class {
+                    PlayerClass::Executioner if opponent_shaken => {
+                        if let Some(casino) = self.casino.as_mut() {
+                            casino.note_class_proc(
+                                minute,
+                                PlayerClass::Executioner,
+                                shooter,
+                                "⚔️ EXECUTIONER",
+                                "Fatigued defence is put to the blade",
+                                CalloutIntensity::Big,
+                            );
+                            if guillotine {
+                                casino.note_bond_proc(BloodBondKind::Guillotine, minute);
+                            }
+                        }
+                    }
+                    PlayerClass::Highwayman
+                        if counter_active || tags.contains(&StatTag::CounterAttack) =>
+                    {
+                        if let Some(casino) = self.casino.as_mut() {
+                            casino.note_class_proc(
+                                minute,
+                                PlayerClass::Highwayman,
+                                shooter,
+                                "🐎 HIGHWAYMAN",
+                                "Lethal counter bursts through",
+                                CalloutIntensity::Big,
+                            );
+                        }
+                    }
+                    PlayerClass::Juggernaut
+                        if tags.contains(&StatTag::SetPiece) || tags.contains(&StatTag::Header) =>
+                    {
+                        if let Some(casino) = self.casino.as_mut() {
+                            casino.note_class_proc(
+                                minute,
+                                PlayerClass::Juggernaut,
+                                shooter,
+                                "🦏 JUGGERNAUT",
+                                "Aerial dominance crushes the box",
+                                CalloutIntensity::Big,
+                            );
+                            if gallows_cross {
+                                casino.note_bond_proc(BloodBondKind::GallowsCross, minute);
+                            }
+                        }
+                    }
+                    PlayerClass::Marauder => {
+                        let wide = self
+                            .casino
+                            .as_ref()
+                            .and_then(|casino| casino.player(shooter))
+                            .is_some_and(|runtime| {
+                                matches!(
+                                    runtime.position,
+                                    Position::LeftWing
+                                        | Position::RightWing
+                                        | Position::AttackingMidfielder
+                                        | Position::LeftBack
+                                        | Position::RightBack
+                                )
+                            });
+                        if tags.contains(&StatTag::Header)
+                            || tags.contains(&StatTag::CounterAttack)
+                            || wide
+                        {
+                            if let Some(casino) = self.casino.as_mut() {
+                                casino.note_class_proc(
+                                    minute,
+                                    PlayerClass::Marauder,
+                                    shooter,
+                                    "🐺 MARAUDER",
+                                    "Overlapping transition bursts forward",
+                                    CalloutIntensity::Normal,
+                                );
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
-            if result.outcome == ShotOutcome::Goal
-                && !forced_crit
-                && stats.crit_goal_chance > 0.0
-                && self.rng.chance_f32(stats.crit_goal_chance)
-            {
-                if let Some(casino) = self.casino.as_mut() {
-                    casino.live.crit_goals += 1;
-                    casino.bump_proc(PerkId::LoadedDice);
-                    let combo = casino.live.combo_multiplier.max(1).min(8);
-                    let actual = casino.add_chips(60 * combo);
-                    casino.push_callout(
-                        minute,
-                        CalloutKind::CritGoal,
-                        "💥 CRITICAL GOAL!",
-                        "Loaded Dice explodes",
-                        Some(PerkId::LoadedDice),
-                        actual as i32,
-                        CalloutIntensity::Big,
-                        false,
-                    );
+            if let Some((pass_side, passer_id)) = self.assist_candidate {
+                if pass_side == user_side
+                    && self.chaos_player_class(passer_id) == Some(PlayerClass::Puppeteer)
+                {
+                    if let Some(casino) = self.casino.as_mut() {
+                        casino.note_class_proc(
+                            minute,
+                            PlayerClass::Puppeteer,
+                            passer_id,
+                            "🪆 PUPPETEER",
+                            "Key pass sharpens the shooter",
+                            CalloutIntensity::Normal,
+                        );
+                    }
                 }
             }
-        } else if result.outcome == ShotOutcome::Goal {
-            let prevent = (stats.lucky_save_chance + stats.save_rate_bonus).clamp(0.0, 0.85);
-            if prevent > 0.0 && self.rng.chance_f32(prevent) {
-                let old = result.outcome;
-                result.outcome = ShotOutcome::Saved;
-                self.casino_convert_shot_outcome(side, old, ShotOutcome::Saved);
-                let perk = if self
+            if result.outcome != ShotOutcome::Goal && tags.contains(&StatTag::BigChance) {
+                let choker = self
                     .casino
                     .as_ref()
-                    .is_some_and(|casino| casino.has_perk(PerkId::LoadedDice))
-                    && stats.lucky_save_chance > 0.0
-                {
-                    PerkId::LoadedDice
-                } else {
-                    PerkId::BrickWallGk
-                };
-                if let Some(casino) = self.casino.as_mut() {
-                    casino.bump_proc(perk);
-                    casino.push_callout(
-                        minute,
-                        CalloutKind::PerkProc,
-                        "🧤 LUCKY SAVE!",
-                        "Goal denied by a miracle save",
-                        Some(perk),
-                        0,
-                        CalloutIntensity::Big,
-                        false,
-                    );
+                    .and_then(|casino| casino.player(shooter))
+                    .is_some_and(|runtime| runtime.has_quirk(QuirkId::Choker));
+                let delta = if choker { 20 } else { 12 };
+                self.chaos_adjust_stress(shooter, delta, minute);
+            }
+        } else {
+            if let Some(sentinel_id) = self.chaos_active_class(user_side, PlayerClass::Sentinel) {
+                let wounded_adjacent = self.chaos_adjacent_wounded(sentinel_id);
+                let mut block_chance = if wounded_adjacent { 0.24 } else { 0.10 };
+                if self.chaos_has_bond(BloodBondKind::IronAbattoir) {
+                    block_chance *= 1.25;
+                }
+                if result.outcome == ShotOutcome::Goal && self.rng.chance_f32(block_chance) {
+                    let old = result.outcome;
+                    result.outcome = ShotOutcome::Saved;
+                    self.casino_convert_shot_outcome(side, old, ShotOutcome::Saved);
+                    if let Some(casino) = self.casino.as_mut() {
+                        casino.note_class_proc(
+                            minute,
+                            PlayerClass::Sentinel,
+                            sentinel_id,
+                            "🗿 SENTINEL",
+                            if wounded_adjacent {
+                                "Intercepts a lethal blow aimed at a Wounded ally"
+                            } else {
+                                "Blocks the shot with grim timing"
+                            },
+                            CalloutIntensity::Big,
+                        );
+                        casino.note_bond_proc(BloodBondKind::IronAbattoir, minute);
+                    }
+                } else if result.outcome != ShotOutcome::Goal && self.rng.chance_f32(0.25) {
+                    if let Some(casino) = self.casino.as_mut() {
+                        casino.note_class_proc(
+                            minute,
+                            PlayerClass::Sentinel,
+                            sentinel_id,
+                            "🗿 SENTINEL",
+                            "Closes the lane and blocks the attempt",
+                            CalloutIntensity::Normal,
+                        );
+                        casino.note_bond_proc(BloodBondKind::IronAbattoir, minute);
+                    }
+                }
+            }
+            if let Some(hex_id) = self.chaos_active_class(user_side, PlayerClass::HexKeeper) {
+                if result.outcome != ShotOutcome::Goal {
+                    if let Some(casino) = self.casino.as_mut() {
+                        casino.note_class_proc(
+                            minute,
+                            PlayerClass::HexKeeper,
+                            hex_id,
+                            "🧿 HEX-KEEPER",
+                            "Hexes the miss and feeds on the miss",
+                            CalloutIntensity::Normal,
+                        );
+                    }
                 }
             }
         }
     }
 
-    fn casino_handle_goal(&mut self, side: TeamSide, minute: u8, tags: &[StatTag]) -> u8 {
-        let (user_side, stats) = match self.casino.as_ref() {
-            Some(casino) => (casino.modifiers.user_side, casino.modifiers.stats),
-            None => return 1,
+    fn chaos_on_user_goal(&mut self, scorer: PlayerId, assist: Option<PlayerId>, minute: u8) {
+        let Some(user_side) = self.chaos_user_side() else {
+            return;
         };
-        if side != user_side {
-            self.casino_break_combo(minute);
-            return 1;
+        self.chaos_adjust_stress(scorer, -10, minute);
+        if let Some(assist) = assist {
+            if assist != scorer {
+                self.chaos_adjust_stress(assist, -6, minute);
+            }
         }
-        let mut score_add = 1u8;
-        let golden_touch = self
-            .casino
-            .as_ref()
-            .is_some_and(|casino| casino.has_perk(PerkId::GoldenTouch));
-        let combo_before = self
-            .casino
-            .as_ref()
-            .map_or(1, |casino| casino.live.combo_multiplier.max(1));
-        if let Some(casino) = self.casino.as_mut() {
-            if golden_touch {
-                casino.proc_simple(
-                    PerkId::GoldenTouch,
-                    minute,
-                    "👑 GOLDEN TOUCH!",
-                    "Instant Fever Time!",
-                    CalloutIntensity::Big,
-                );
-                casino.trigger_fever_special(
-                    minute,
-                    "Golden Touch ignites Fever Time!",
-                    CalloutIntensity::Jackpot,
-                );
-            }
-            if stats.goal_stamina_restore > 0.0 && casino.has_perk(PerkId::VampireFang) {
-                casino.proc_simple(
-                    PerkId::VampireFang,
-                    minute,
-                    "🧛 VAMPIRE FANG!",
-                    "Squad stamina restored",
-                    CalloutIntensity::Normal,
-                );
-            }
-            if casino.has_perk(PerkId::GlassCannon) {
-                casino.proc_simple(
-                    PerkId::GlassCannon,
-                    minute,
-                    "🔫 GLASS CANNON!",
-                    "Finishing overload strikes",
-                    CalloutIntensity::Normal,
-                );
-            }
-            if tags.contains(&StatTag::SetPiece)
-                && casino
-                    .modifiers
-                    .has_archetype(StarterArchetype::SetPieceBruisers)
-            {
-                let actual = casino.add_chips(100);
-                casino.push_callout(
-                    minute,
-                    CalloutKind::JackpotChips,
-                    format!("🏰 SET-PIECE BONUS +{actual}"),
-                    "Set-Piece Bruisers cash in",
-                    None,
-                    actual as i32,
-                    CalloutIntensity::Big,
-                    false,
-                );
-            }
-            let raw = 25 * combo_before.min(8);
-            let actual = casino.add_chips(raw);
-            if actual > 0 {
-                casino.push_callout(
-                    minute,
-                    CalloutKind::JackpotChips,
-                    format!("💰 GOAL PAYOUT +{actual}"),
-                    format!("Combo x{combo_before}"),
-                    None,
-                    actual as i32,
-                    if combo_before >= 8 {
-                        CalloutIntensity::Big
-                    } else {
-                        CalloutIntensity::Normal
-                    },
-                    false,
-                );
-            }
-            let long_bonus = if tags.contains(&StatTag::LongRange) {
-                stats.long_shot_combo_mult.max(1)
-            } else {
-                1
-            };
-            casino.gain_combo(4 * long_bonus, minute);
-        }
-        if golden_touch && stats.double_goal_chance > 0.0 {
-            let doubled = self.rng.chance_f32(stats.double_goal_chance);
-            if doubled {
-                score_add = 2;
+        let active = self.chaos_active_ids(user_side);
+        for id in active {
+            if id != scorer && Some(id) != assist {
                 if let Some(casino) = self.casino.as_mut() {
-                    casino.live.double_goals += 1;
-                    casino.bump_proc(PerkId::GoldenTouch);
-                    let combo = casino.live.combo_multiplier.max(1).min(8);
-                    let actual = casino.add_chips(120 * combo);
-                    casino.push_callout(
-                        minute,
-                        CalloutKind::DoubleGoal,
-                        "👑 DOUBLE GOAL!!",
-                        "Golden Touch counts it twice",
-                        Some(PerkId::GoldenTouch),
-                        actual as i32,
-                        CalloutIntensity::Jackpot,
-                        false,
-                    );
+                    casino.adjust_stress(id, -1);
                 }
             }
         }
-        if stats.goal_stamina_restore > 0.0 {
-            let restore = stats.goal_stamina_restore * 100.0;
-            let team = self.team_mut(user_side);
-            for index in team.lineup.clone() {
-                let player = &mut team.players[index];
-                if !player.sent_off {
-                    player.stamina = (player.stamina + restore).min(100.0);
-                }
-            }
-        }
-        score_add
     }
 
-    fn casino_on_shot_saved(&mut self, side: TeamSide, minute: u8) {
-        let Some(user_side) = self
-            .casino
-            .as_ref()
-            .map(|casino| casino.modifiers.user_side)
-        else {
+    fn chaos_on_conceded_goal(&mut self, minute: u8, keeper_id: PlayerId) {
+        let Some(user_side) = self.chaos_user_side() else {
+            return;
+        };
+        let active = self.chaos_active_ids(user_side);
+        for id in active {
+            let delta = if id == keeper_id { 14 } else { 10 };
+            self.chaos_adjust_stress(id, delta, minute);
+        }
+    }
+
+    fn chaos_on_shot_saved(&mut self, side: TeamSide, minute: u8, keeper_id: PlayerId) {
+        let Some(user_side) = self.chaos_user_side() else {
             return;
         };
         if side == user_side {
-            if let Some(casino) = self.casino.as_mut() {
-                casino.gain_combo(1, minute);
-            }
             return;
         }
-        let mut octopus_counter = false;
-        if let Some(casino) = self.casino.as_mut() {
-            let fortress = casino
-                .modifiers
-                .has_archetype(StarterArchetype::TheFortress);
-            if casino.has_perk(PerkId::BrickWallGk) {
-                casino.proc_simple(
-                    PerkId::BrickWallGk,
-                    minute,
-                    "🧱 BRICK WALL!",
-                    "Save rate boosted",
-                    CalloutIntensity::Normal,
-                );
-            }
-            if casino.has_perk(PerkId::TheOctopus) {
-                octopus_counter = true;
-                let bonus = casino.modifiers.stats.save_combo_bonus.max(2);
-                casino.proc_simple(
-                    PerkId::TheOctopus,
-                    minute,
-                    "🧤 THE OCTOPUS!",
-                    "Save adds Combo and launches a counter",
-                    CalloutIntensity::Big,
-                );
-                casino.gain_combo(bonus, minute);
-                if fortress {
-                    casino.gain_combo(2, minute);
-                }
-            } else if fortress {
-                casino.gain_combo(2, minute);
-            } else {
-                casino.gain_combo(1, minute);
-            }
-        }
-        if octopus_counter {
-            self.counter_side = Some(user_side);
-        }
-    }
-
-    fn casino_update_after_score(&mut self) {
-        let Some(casino) = self.casino.as_mut() else {
-            return;
-        };
-        let (user_goals, opponent_goals) = match casino.modifiers.user_side {
-            TeamSide::Home => (self.score.0, self.score.1),
-            TeamSide::Away => (self.score.1, self.score.0),
-        };
-        casino.live.update_deficit(user_goals, opponent_goals);
-    }
-
-    fn casino_on_user_pass_completed(&mut self, minute: u8) {
-        let mut jackpot = None;
-        let mut combo_gain = 1u32;
-        let short_passing = self
-            .casino
-            .as_ref()
-            .map(|casino| {
-                self.team(casino.modifiers.user_side).tactics.passing == PassingStyle::Short
-            })
-            .unwrap_or(false);
-        if let Some(casino) = self.casino.as_mut() {
-            let stats = casino.modifiers.stats;
-            combo_gain += stats.combo_per_pass_bonus;
-            if short_passing
-                && casino
-                    .modifiers
-                    .has_archetype(StarterArchetype::TikiTakaArchitects)
-            {
-                let scaled = combo_gain as f32 * 1.35;
-                let whole = scaled.floor() as u32;
-                let fraction = scaled - whole as f32;
-                let extra = if casino.pass_combo_fraction + fraction >= 0.999 {
-                    casino.pass_combo_fraction = casino.pass_combo_fraction + fraction - 1.0;
-                    1
-                } else {
-                    casino.pass_combo_fraction += fraction;
-                    0
-                };
-                combo_gain = (whole + extra).max(1);
-            }
-            if casino.has_perk(PerkId::TikiTakaEngine) {
-                casino.proc_simple(
-                    PerkId::TikiTakaEngine,
-                    minute,
-                    "🔄 TIKI-TAKA!",
-                    "Passing engine builds Combo",
-                    CalloutIntensity::Normal,
-                );
-            }
-            casino.live.passes_completed = casino.live.passes_completed.saturating_add(1);
-            if casino.has_perk(PerkId::TikiTakaJackpot) && stats.every_5_passes_chips > 0 {
-                if casino.live.passes_completed.is_multiple_of(5) {
-                    jackpot = Some(stats.every_5_passes_chips);
-                }
-            }
-            casino.gain_combo(combo_gain, minute);
-            if let Some(raw) = jackpot {
-                casino.bump_proc(PerkId::TikiTakaJackpot);
-                casino.jackpot_chips(
-                    minute,
-                    "🎰 TIKI-TAKA JACKPOT!",
-                    "Every 5 passes rains Chips",
-                    raw,
-                    Some(PerkId::TikiTakaJackpot),
-                    CalloutIntensity::Jackpot,
-                );
-            }
-        }
-    }
-
-    fn casino_on_user_dribble(&mut self, minute: u8, player_id: PlayerId) {
-        let attack_role = self
-            .casino
-            .as_ref()
-            .map(|casino| casino.modifiers.user_side)
-            .and_then(|user_side| {
-                self.team(user_side)
-                    .players
-                    .iter()
-                    .find(|player| player.id == player_id)
-                    .map(|player| {
-                        matches!(
-                            player.position.group(),
-                            PositionGroup::Attack | PositionGroup::Midfield
-                        )
-                    })
-            })
-            .unwrap_or(false);
-        if let Some(casino) = self.casino.as_mut() {
-            if casino.has_perk(PerkId::RocketBoots) && attack_role {
-                casino.proc_simple(
-                    PerkId::RocketBoots,
-                    minute,
-                    "🚀 ROCKET BOOTS!",
-                    "Pace boost burns past the defender",
-                    CalloutIntensity::Normal,
-                );
-            }
-            casino.gain_combo(2, minute);
-        }
-    }
-
-    fn casino_on_user_turnover(&mut self, minute: u8) {
-        if let Some(casino) = self.casino.as_mut() {
-            if casino.has_perk(PerkId::AnkleBreaker) {
-                casino.proc_simple(
-                    PerkId::AnkleBreaker,
-                    minute,
-                    "🦴 ANKLE BREAKER!",
-                    "Turnover won in the tackle",
-                    CalloutIntensity::Normal,
-                );
-            }
-            casino.gain_combo(1, minute);
-        }
-    }
-
-    fn casino_on_user_foul(&mut self, minute: u8) {
-        let mut buff_squad = false;
-        let mut user_side = TeamSide::Home;
-        if let Some(casino) = self.casino.as_mut() {
-            user_side = casino.modifiers.user_side;
-            let stats = casino.modifiers.stats;
-            if casino.has_perk(PerkId::TheEnforcer) {
-                if stats.foul_chip_bonus > 0 {
-                    casino.proc_with_chips(
-                        PerkId::TheEnforcer,
+        let keeper_class = self.chaos_player_class(keeper_id);
+        match keeper_class {
+            Some(PlayerClass::Ironclad) => {
+                if let Some(casino) = self.casino.as_mut() {
+                    casino.note_class_proc(
                         minute,
-                        "🟥 THE ENFORCER!",
-                        "Every foul pays Chips and buffs the squad",
-                        stats.foul_chip_bonus,
-                        CalloutIntensity::Jackpot,
+                        PlayerClass::Ironclad,
+                        keeper_id,
+                        "🛡️ IRONCLAD",
+                        "Save clears the backline's Stress",
+                        CalloutIntensity::Big,
+                    );
+                    casino.ironclad_until_minute = minute.saturating_add(10);
+                }
+                let defenders = self.chaos_active_defender_ids(user_side);
+                for id in defenders {
+                    if let Some(casino) = self.casino.as_mut() {
+                        casino.adjust_stress(id, -6);
+                    }
+                }
+            }
+            Some(PlayerClass::HexKeeper) => {
+                if let Some(casino) = self.casino.as_mut() {
+                    casino.note_class_proc(
+                        minute,
+                        PlayerClass::HexKeeper,
+                        keeper_id,
+                        "🧿 HEX-KEEPER",
+                        "The save rattles the shooter's nerves",
+                        CalloutIntensity::Normal,
                     );
                 }
-                if stats.enforcer_foul_buff && casino.enforcer_stacks < 3 {
-                    casino.enforcer_stacks += 1;
-                    buff_squad = true;
-                }
             }
+            _ => {}
         }
-        if buff_squad {
-            let team = self.team_mut(user_side);
-            for player in &mut team.players {
-                if !player.sent_off && player.position != Position::Goalkeeper {
-                    casino_bump_attr(&mut player.attributes.tackling, 1);
-                    casino_bump_attr(&mut player.attributes.strength, 1);
-                }
-            }
-            team.recompute_ratings();
-        }
+        self.chaos_adjust_stress(keeper_id, -5, minute);
     }
 
-    fn casino_break_combo(&mut self, minute: u8) {
-        if let Some(casino) = self.casino.as_mut() {
-            casino.break_combo(minute);
-        }
+    #[allow(dead_code)]
+    fn casino_handle_goal(&mut self, _side: TeamSide, _minute: u8, _tags: &[StatTag]) -> u8 {
+        1
     }
 
-    fn casino_tick_end_minute(&mut self, pressure_start: usize) {
-        let minute = self.minute;
-        let locked_in = self.casino.as_ref().is_some_and(|casino| {
-            let user_side = casino.modifiers.user_side;
-            self.events[pressure_start..].iter().any(|event| {
-                matches!(
-                    event,
-                    MatchEvent::PressureShift {
-                        ctx,
-                        state: PressureState::LockedIn,
-                        ..
-                    } if ctx.side == Some(user_side)
-                )
-            })
-        });
-        if let Some(casino) = self.casino.as_mut() {
-            if locked_in && casino.has_perk(PerkId::ClutchComposure) {
-                casino.proc_simple(
-                    PerkId::ClutchComposure,
+    #[allow(dead_code)]
+    fn casino_update_after_score(&mut self) {}
+
+    fn casino_on_user_pass_completed(&mut self, minute: u8, passer_id: PlayerId, key_pass: bool) {
+        let Some(user_side) = self.chaos_user_side() else {
+            return;
+        };
+        if let Some(flag_id) = self.chaos_active_class(user_side, PlayerClass::Flagellant) {
+            if let Some(casino) = self.casino.as_mut() {
+                casino.note_class_proc(
                     minute,
-                    "🧊 CLUTCH COMPOSURE!",
-                    "Locked In trigger boosted",
+                    PlayerClass::Flagellant,
+                    flag_id,
+                    "⛓️ FLAGELLANT",
+                    "Burns stamina to dominate the midfield",
                     CalloutIntensity::Normal,
                 );
             }
-            casino.tick_fever();
+        }
+        if key_pass && self.chaos_player_class(passer_id) == Some(PlayerClass::Puppeteer) {
+            if let Some(casino) = self.casino.as_mut() {
+                casino.note_class_proc(
+                    minute,
+                    PlayerClass::Puppeteer,
+                    passer_id,
+                    "🪆 PUPPETEER",
+                    "Threads a key pass",
+                    CalloutIntensity::Normal,
+                );
+            }
+        }
+    }
+
+    fn chaos_on_user_dribble(&mut self, minute: u8, player_id: PlayerId) {
+        if let Some(class) = self.chaos_player_class(player_id) {
+            if let Some(casino) = self.casino.as_mut() {
+                match class {
+                    PlayerClass::Highwayman => casino.note_class_proc(
+                        minute,
+                        class,
+                        player_id,
+                        "🐎 HIGHWAYMAN",
+                        "Lethal pace carries the ball forward",
+                        CalloutIntensity::Normal,
+                    ),
+                    PlayerClass::Marauder => casino.note_class_proc(
+                        minute,
+                        class,
+                        player_id,
+                        "🐺 MARAUDER",
+                        "Overlapping burst down the flank",
+                        CalloutIntensity::Normal,
+                    ),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn chaos_on_user_foul(&mut self, _minute: u8) {
+        // User fouls are handled through team foul multipliers and card Stress.
+    }
+
+    fn chaos_on_opponent_foul(&mut self, minute: u8) {
+        let Some(user_side) = self.chaos_user_side() else {
+            return;
+        };
+        if let Some(sab_id) = self.chaos_active_class(user_side, PlayerClass::Saboteur) {
+            let inquisition = self.chaos_has_bond(BloodBondKind::Inquisition);
+            if let Some(casino) = self.casino.as_mut() {
+                casino.note_class_proc(
+                    minute,
+                    PlayerClass::Saboteur,
+                    sab_id,
+                    "🗡️ SABOTEUR",
+                    "Baited a foul from the rattled rival",
+                    CalloutIntensity::Normal,
+                );
+                if inquisition {
+                    casino.note_bond_proc(BloodBondKind::Inquisition, minute);
+                }
+            }
+        }
+    }
+
+    fn chaos_on_tackle_won(&mut self, tackler_id: PlayerId, victim_id: PlayerId, minute: u8) {
+        let Some(user_side) = self.chaos_user_side() else {
+            return;
+        };
+        if self.chaos_player_class(tackler_id) != Some(PlayerClass::Butcher) {
+            return;
+        }
+        let iron_abattoir = self.chaos_has_bond(BloodBondKind::IronAbattoir);
+        if let Some(casino) = self.casino.as_mut() {
+            casino.note_class_proc(
+                minute,
+                PlayerClass::Butcher,
+                tackler_id,
+                "🪓 BUTCHER",
+                "Bone-crunching tackle shreds the target",
+                CalloutIntensity::Big,
+            );
+            if iron_abattoir {
+                casino.note_bond_proc(BloodBondKind::IronAbattoir, minute);
+            }
+        }
+        let damage = 5.0 + self.rng.next_f32() * 4.0 + if iron_abattoir { 3.0 } else { 0.0 };
+        let knock_chance = if iron_abattoir { 0.16 } else { 0.10 };
+        let knocked = self.rng.chance_f32(knock_chance);
+        let opponent_side = user_side.other();
+        let team = self.team_mut(opponent_side);
+        if let Some(victim) = team
+            .players
+            .iter_mut()
+            .find(|player| player.id == victim_id)
+        {
+            victim.stamina = (victim.stamina - damage).max(0.0);
+            if knocked && !victim.injured {
+                victim.injured = true;
+                victim.stamina = (victim.stamina - 5.0).max(0.0);
+            }
+        }
+    }
+
+    fn casino_tick_end_minute(&mut self, _pressure_start: usize) {
+        if self.casino.is_none() {
+            return;
+        }
+        let Some(user_side) = self.chaos_user_side() else {
+            return;
+        };
+        let minute = self.minute;
+        if minute % 3 == 0 {
+            let active: Vec<(PlayerId, f32)> = {
+                let team = self.team(user_side);
+                team.lineup
+                    .iter()
+                    .filter_map(|index| {
+                        let player = &team.players[*index];
+                        if player.sent_off {
+                            None
+                        } else {
+                            Some((player.id, player.stamina))
+                        }
+                    })
+                    .collect()
+            };
+            for (id, stamina) in active {
+                if stamina < 55.0 {
+                    let delta = if stamina < 35.0 { 7 } else { 4 };
+                    self.chaos_adjust_stress(id, delta, minute);
+                }
+            }
+        }
+        let exhausted: Vec<(PlayerId, f32)> = {
+            let team = self.team(user_side);
+            team.lineup
+                .iter()
+                .filter_map(|index| {
+                    let player = &team.players[*index];
+                    if player.sent_off || player.stamina >= 20.0 {
+                        None
+                    } else {
+                        Some((player.id, player.stamina))
+                    }
+                })
+                .collect()
+        };
+        for (id, stamina) in exhausted {
+            let chance = if stamina < 10.0 { 0.10 } else { 0.05 };
+            if self.rng.chance_f32(chance) {
+                let wound = self
+                    .casino
+                    .as_ref()
+                    .and_then(|casino| casino.player(id))
+                    .map(|player| player.wound)
+                    .unwrap_or(WoundState::Healthy);
+                match wound {
+                    WoundState::Wounded => self.chaos_claim_player(id, minute),
+                    WoundState::Battered => self.chaos_raise_wound(id, WoundState::Wounded, minute),
+                    WoundState::Healthy => self.chaos_raise_wound(id, WoundState::Battered, minute),
+                }
+                let team = self.team_mut(user_side);
+                if let Some(player) = team.players.iter_mut().find(|player| player.id == id) {
+                    player.stamina = (player.stamina - 4.0).max(0.0);
+                }
+            }
         }
     }
 
@@ -1956,13 +2332,6 @@ impl MatchCore {
             if big_game_active {
                 delta = scale_delta(delta, BIG_GAME_POSITIVE_MULTIPLIER);
             }
-            if let Some(casino) = &self.casino {
-                if casino.modifiers.user_side == side
-                    && casino.modifiers.stats.pressure_boost != 1.0
-                {
-                    delta = scale_delta(delta, casino.modifiers.stats.pressure_boost);
-                }
-            }
         }
         if delta == 0 {
             return;
@@ -2136,50 +2505,33 @@ impl MatchCore {
         let away_keeper = penalty_keeper(&self.away);
         let home_keeper_skill = keeper_penalty_skill(&self.home, home_keeper);
         let away_keeper_skill = keeper_penalty_skill(&self.away, away_keeper);
-        let chaos_overdrive = self
-            .casino
-            .as_ref()
-            .is_some_and(|casino| casino.modifiers.has_modifier(RunModifier::ChaosOverdrive));
-        let (mut home_penalty_bonus, mut away_penalty_bonus) = match &self.casino {
-            Some(casino) if casino.modifiers.stats.penalty_chaos_bonus > 0.0 => {
-                let bonus = casino.modifiers.stats.penalty_chaos_bonus;
-                match casino.modifiers.user_side {
-                    TeamSide::Home => (bonus, -bonus * 0.5),
-                    TeamSide::Away => (-bonus * 0.5, bonus),
-                }
-            }
-            _ => (0.0, 0.0),
-        };
-        if chaos_overdrive {
-            home_penalty_bonus += 0.04;
-            away_penalty_bonus += 0.04;
-        }
+        let chaos_overdrive = self.casino.as_ref().is_some_and(|casino| {
+            casino
+                .modifiers
+                .run_modifiers
+                .contains(&RunModifier::ChaosOverdrive)
+        });
         let build_detail = self.casino.is_some();
         let casino_user_side = self.casino.as_ref().map(|c| c.modifiers.user_side);
-        let has_octopus = self
-            .casino
-            .as_ref()
-            .is_some_and(|c| c.has_perk(PerkId::TheOctopus));
-        let has_brick_wall = self
-            .casino
-            .as_ref()
-            .is_some_and(|c| c.has_perk(PerkId::BrickWallGk));
-        let has_aimbot = self
-            .casino
-            .as_ref()
-            .is_some_and(|c| c.has_perk(PerkId::AimbotProtocol));
-        let has_golden_touch = self
-            .casino
-            .as_ref()
-            .is_some_and(|c| c.has_perk(PerkId::GoldenTouch));
-        let has_clutch = self
-            .casino
-            .as_ref()
-            .is_some_and(|c| c.has_perk(PerkId::ClutchComposure));
-        let has_ghost = self
-            .casino
-            .as_ref()
-            .is_some_and(|c| c.has_perk(PerkId::GhostStriker));
+        let mut home_penalty_bonus = 0.0f32;
+        let mut away_penalty_bonus = 0.0f32;
+        if chaos_overdrive {
+            home_penalty_bonus += 0.03;
+            away_penalty_bonus += 0.03;
+        }
+        let user_keeper_id = casino_user_side.map(|side| match side {
+            TeamSide::Home => home_keeper,
+            TeamSide::Away => away_keeper,
+        });
+        let has_hex_keeper = user_keeper_id
+            .is_some_and(|id| self.chaos_player_class(id) == Some(PlayerClass::HexKeeper));
+        if has_hex_keeper {
+            match casino_user_side {
+                Some(TeamSide::Home) => away_penalty_bonus -= 0.10,
+                Some(TeamSide::Away) => home_penalty_bonus -= 0.10,
+                None => {}
+            }
+        }
         let player_name = |team: &TeamRuntime, id: PlayerId| -> String {
             team.players
                 .iter()
@@ -2235,51 +2587,18 @@ impl MatchCore {
         };
         let perk_for = |kick_side: TeamSide,
                         outcome: PenaltyKickOutcome,
-                        sudden_death: bool|
+                        _sudden_death: bool|
          -> Option<String> {
             let user_side = casino_user_side?;
-            if kick_side == user_side {
+            if kick_side != user_side && has_hex_keeper {
                 match outcome {
-                    PenaltyKickOutcome::Goal => {
-                        if has_aimbot {
-                            Some("🎯 AIMBOT PROTOCOL!".to_string())
-                        } else if has_golden_touch {
-                            Some("👑 GOLDEN TOUCH!".to_string())
-                        } else if sudden_death && has_clutch {
-                            Some("👑 CLUTCH!".to_string())
-                        } else {
-                            None
-                        }
-                    }
-                    PenaltyKickOutcome::Woodwork if has_ghost => {
-                        Some("👻 GHOST STRIKER!".to_string())
-                    }
-                    _ => None,
-                }
-            } else {
-                match outcome {
-                    PenaltyKickOutcome::Saved => {
-                        if has_octopus {
-                            Some("🧤 THE OCTOPUS!".to_string())
-                        } else if has_brick_wall {
-                            Some("🧱 BRICK WALL GK!".to_string())
-                        } else if has_clutch {
-                            Some("👑 CLUTCH!".to_string())
-                        } else {
-                            None
-                        }
-                    }
-                    PenaltyKickOutcome::Woodwork | PenaltyKickOutcome::Missed => {
-                        if has_brick_wall {
-                            Some("🧱 BRICK WALL GK!".to_string())
-                        } else if has_octopus {
-                            Some("🧤 THE OCTOPUS!".to_string())
-                        } else {
-                            None
-                        }
-                    }
+                    PenaltyKickOutcome::Saved
+                    | PenaltyKickOutcome::Woodwork
+                    | PenaltyKickOutcome::Missed => Some("🧿 HEX-KEEPER!".to_string()),
                     PenaltyKickOutcome::Goal => None,
                 }
+            } else {
+                None
             }
         };
         for round in 0..5u8 {
@@ -2428,22 +2747,6 @@ impl MatchCore {
         } else {
             TeamSide::Away
         };
-        if (home_penalty_bonus != 0.0 || away_penalty_bonus != 0.0)
-            && self
-                .casino
-                .as_ref()
-                .is_some_and(|casino| casino.has_perk(PerkId::ChaosReferee))
-        {
-            if let Some(casino) = self.casino.as_mut() {
-                casino.proc_simple(
-                    PerkId::ChaosReferee,
-                    self.minute,
-                    "🟥 CHAOS REFEREE!",
-                    "Penalty chaos bends the shootout",
-                    CalloutIntensity::Big,
-                );
-            }
-        }
         let detail = if build_detail {
             Some(PenaltyShootoutDetail {
                 home_penalties: home_score,
@@ -2472,24 +2775,10 @@ impl MatchCore {
         if counter_active {
             self.counter_side = None;
         }
-        let pace_counter = counter_active
-            && self.casino.as_ref().is_some_and(|casino| {
-                casino
-                    .modifiers
-                    .has_archetype(StarterArchetype::PaceMerchants)
-                    && casino.modifiers.user_side == side
-            });
-        if let Some(casino) = self.casino.as_mut() {
-            casino.pace_counter_active = pace_counter;
-        }
-
         if progress >= 1 {
             let chance = self.shot_chance(side, progress, counter_active);
             if self.rng.chance_f32(chance) {
                 self.take_shot(side, progress, counter_active);
-                if let Some(casino) = self.casino.as_mut() {
-                    casino.pace_counter_active = false;
-                }
                 return;
             }
         }
@@ -2498,9 +2787,6 @@ impl MatchCore {
             self.take_dribble(side, progress, counter_active);
         } else {
             self.take_pass(side, progress, counter_active);
-        }
-        if let Some(casino) = self.casino.as_mut() {
-            casino.pace_counter_active = false;
         }
     }
 
@@ -2558,22 +2844,19 @@ impl MatchCore {
             self.apply_card(other, card, minute, zone);
         }
 
-        if let Some(user_side) = self
-            .casino
-            .as_ref()
-            .map(|casino| casino.modifiers.user_side)
-        {
+        if let Some(user_side) = self.chaos_user_side() {
             if side == user_side {
                 if result.completed {
-                    self.casino_on_user_pass_completed(minute);
-                } else if !result.foul {
-                    self.casino_break_combo(minute);
+                    let key_pass = result.tags.contains(&StatTag::KeyPass);
+                    self.casino_on_user_pass_completed(minute, result.from, key_pass);
+                } else if result.foul {
+                    self.chaos_on_opponent_foul(minute);
                 }
             } else if !result.completed {
                 if result.foul {
-                    self.casino_on_user_foul(minute);
-                } else {
-                    self.casino_on_user_turnover(minute);
+                    self.chaos_on_user_foul(minute);
+                } else if let Some(interceptor) = result.interceptor {
+                    self.chaos_on_tackle_won(interceptor, result.from, minute);
                 }
             }
         }
@@ -2652,22 +2935,18 @@ impl MatchCore {
             self.apply_card(other, card, minute, zone);
         }
 
-        if let Some(user_side) = self
-            .casino
-            .as_ref()
-            .map(|casino| casino.modifiers.user_side)
-        {
+        if let Some(user_side) = self.chaos_user_side() {
             if side == user_side {
                 if result.completed {
-                    self.casino_on_user_dribble(minute, result.player);
-                } else if !result.foul {
-                    self.casino_break_combo(minute);
+                    self.chaos_on_user_dribble(minute, result.player);
+                } else if result.foul {
+                    self.chaos_on_opponent_foul(minute);
                 }
             } else if !result.completed {
                 if result.foul {
-                    self.casino_on_user_foul(minute);
-                } else {
-                    self.casino_on_user_turnover(minute);
+                    self.chaos_on_user_foul(minute);
+                } else if let Some(tackler) = result.tackler {
+                    self.chaos_on_tackle_won(tackler, result.player, minute);
                 }
             }
         }
@@ -2757,12 +3036,11 @@ impl MatchCore {
         let ctx = EventContext::new(minute, zone, Some(side)).with_tags(result.tags.clone());
         match result.outcome {
             ShotOutcome::Goal => {
-                let score_add = self.casino_handle_goal(side, minute, &result.tags);
+                let score_add = 1u8;
                 self.score = match side {
                     TeamSide::Home => (self.score.0.saturating_add(score_add), self.score.1),
                     TeamSide::Away => (self.score.0, self.score.1.saturating_add(score_add)),
                 };
-                self.casino_update_after_score();
                 self.events.push(MatchEvent::ShotOnTarget {
                     ctx: ctx.clone(),
                     shooter: result.shooter,
@@ -2783,6 +3061,13 @@ impl MatchCore {
                     score: self.score,
                     xg: result.xg,
                 });
+                if let Some(user_side) = self.chaos_user_side() {
+                    if side == user_side {
+                        self.chaos_on_user_goal(result.shooter, assist, minute);
+                    } else {
+                        self.chaos_on_conceded_goal(minute, result.keeper);
+                    }
+                }
                 self.possession = other;
                 self.ball_zone = Zone::KICKOFF;
                 self.carrier = None;
@@ -2791,7 +3076,7 @@ impl MatchCore {
                 self.direct_focus = None;
             }
             ShotOutcome::Saved => {
-                self.casino_on_shot_saved(side, minute);
+                self.chaos_on_shot_saved(side, minute, result.keeper);
                 self.events.push(MatchEvent::ShotOnTarget {
                     ctx: ctx.clone(),
                     shooter: result.shooter,
@@ -2841,28 +3126,6 @@ impl MatchCore {
 
     fn apply_card(&mut self, side: TeamSide, card: CardDecision, minute: u8, zone: Zone) {
         let player_index = card.player_index;
-        if let Some(casino) = self.casino.as_mut() {
-            if casino.modifiers.user_side == side
-                && card.red
-                && casino.modifiers.stats.red_card_negations > 0
-                && !casino.bribed_ref_used
-            {
-                casino.bribed_ref_used = true;
-                casino.live.bribed_refs += 1;
-                casino.bump_proc(PerkId::TheEnforcer);
-                casino.push_callout(
-                    minute,
-                    CalloutKind::BribedRef,
-                    "🟥 REF BRIBED!",
-                    "First red card negated by The Enforcer",
-                    Some(PerkId::TheEnforcer),
-                    0,
-                    CalloutIntensity::Jackpot,
-                    false,
-                );
-                return;
-            }
-        }
         let carrier_is_carded = self.possession == side
             && self
                 .carrier
@@ -2910,46 +3173,27 @@ impl MatchCore {
                 reason,
             });
         }
-        if let Some(casino) = self.casino.as_mut() {
-            let user_side = casino.modifiers.user_side;
-            let stats = casino.modifiers.stats;
-            if side == user_side
-                && !card.red
-                && casino.has_perk(PerkId::CardShark)
-                && stats.yellow_chip_bonus > 0
-            {
-                casino.proc_with_chips(
-                    PerkId::CardShark,
-                    minute,
-                    "🟨 CARD SHARK!",
-                    "Yellow card pays Chips",
-                    stats.yellow_chip_bonus,
-                    CalloutIntensity::Big,
-                );
-            }
-            if casino.has_perk(PerkId::ChaosReferee) && stats.card_chip_bonus > 0 {
-                casino.proc_with_chips(
-                    PerkId::ChaosReferee,
-                    minute,
-                    "🟥 CHAOS REFEREE!",
-                    "Card chaos pays Chips",
-                    stats.card_chip_bonus,
-                    CalloutIntensity::Big,
-                );
-            }
-            if casino.modifiers.has_archetype(StarterArchetype::ChaosCult) {
-                let actual = casino.add_chips(120);
-                casino.gain_combo(2, minute);
-                casino.push_callout(
-                    minute,
-                    CalloutKind::PerkProc,
-                    format!("🟣 CARD OFFERING +{actual}"),
-                    "Chaos Cult profits from the card",
-                    None,
-                    actual as i32,
-                    CalloutIntensity::Big,
-                    false,
-                );
+        if let Some(user_side) = self.chaos_user_side() {
+            if side == user_side {
+                let delta = if card.red { 25 } else { 18 };
+                self.chaos_adjust_stress(player_id, delta, minute);
+            } else {
+                let inquisition = self.chaos_has_bond(BloodBondKind::Inquisition);
+                if let Some(sab_id) = self.chaos_active_class(user_side, PlayerClass::Saboteur) {
+                    if let Some(casino) = self.casino.as_mut() {
+                        casino.note_class_proc(
+                            minute,
+                            PlayerClass::Saboteur,
+                            sab_id,
+                            "🗡️ SABOTEUR",
+                            "Rival discipline collapses into a card",
+                            CalloutIntensity::Big,
+                        );
+                        if inquisition {
+                            casino.note_bond_proc(BloodBondKind::Inquisition, minute);
+                        }
+                    }
+                }
             }
         }
     }
@@ -3018,35 +3262,64 @@ impl MatchCore {
             player: severity.0,
             severity: severity.1,
         });
+        if self.casino.is_some() {
+            self.chaos_on_injury(side, severity.0, severity.1, minute);
+        }
     }
 
     fn drain_stamina(&mut self, side: TeamSide) {
         let possession = self.possession == side;
         let directive = self.directive;
-        let casino_drain = self.casino.as_ref().and_then(|casino| {
-            if casino.modifiers.user_side != side {
-                return None;
-            }
-            let mut multiplier = casino.modifiers.stats.stamina_drain_mult;
-            if casino.fever_active() || multiplier <= 0.0 {
-                multiplier = 0.0;
-            } else if self.team(side).tactics.pressing.is_high() {
-                multiplier *= casino.modifiers.stats.high_press_drain_mult;
-            }
-            Some(multiplier)
-        });
-        if let Some(multiplier) = casino_drain {
-            match side {
-                TeamSide::Home => {
-                    self.home
-                        .drain_stamina_casino(&mut self.rng, possession, directive, multiplier)
+        if let Some(user_side) = self.chaos_user_side() {
+            if side == user_side {
+                let multiplier = {
+                    let team = self.team(side);
+                    let mut sum = 0.0f32;
+                    let mut count = 0.0f32;
+                    for index in &team.lineup {
+                        let player = &team.players[*index];
+                        if player.sent_off {
+                            continue;
+                        }
+                        let mut personal = 1.0f32;
+                        if let Some(casino) = &self.casino {
+                            if let Some(runtime) = casino.player(player.id) {
+                                if let Some(trinket) = runtime.trinket {
+                                    personal *= trinket_effects(trinket).stamina_drain_mult;
+                                }
+                                if runtime.has_quirk(QuirkId::IronLungs) {
+                                    personal *= 0.80;
+                                }
+                                if runtime.has_quirk(QuirkId::FrailLungs) {
+                                    personal *= 1.25;
+                                }
+                            }
+                        }
+                        sum += personal;
+                        count += 1.0;
+                    }
+                    if count > 0.0 {
+                        (sum / count).clamp(0.6, 1.5)
+                    } else {
+                        1.0
+                    }
+                };
+                match side {
+                    TeamSide::Home => self.home.drain_stamina_casino(
+                        &mut self.rng,
+                        possession,
+                        directive,
+                        multiplier,
+                    ),
+                    TeamSide::Away => self.away.drain_stamina_casino(
+                        &mut self.rng,
+                        possession,
+                        directive,
+                        multiplier,
+                    ),
                 }
-                TeamSide::Away => {
-                    self.away
-                        .drain_stamina_casino(&mut self.rng, possession, directive, multiplier)
-                }
+                return;
             }
-            return;
         }
         match side {
             TeamSide::Home => self
@@ -3095,20 +3368,36 @@ impl MatchCore {
         .clamp(0.0, 0.90);
         if let Some(casino) = &self.casino {
             if side == casino.modifiers.user_side {
-                let stats = casino.modifiers.stats;
-                let mut multiplier = stats.shot_frequency_mult;
-                if progress <= 2 {
-                    multiplier *= stats.long_shot_frequency_mult;
+                let mut multiplier = 1.0f32;
+                let team = self.team(side);
+                let mut selfish_quirk = false;
+                let mut selfish_affliction = casino.selfish_active;
+                let mut highwayman = false;
+                for index in &team.lineup {
+                    let player = &team.players[*index];
+                    if player.sent_off {
+                        continue;
+                    }
+                    if let Some(runtime) = casino.player(player.id) {
+                        if runtime.has_quirk(QuirkId::Selfish) {
+                            selfish_quirk = true;
+                        }
+                        if runtime.affliction() == Some(AfflictionKind::Selfish) {
+                            selfish_affliction = true;
+                        }
+                        if runtime.class == Some(PlayerClass::Highwayman) {
+                            highwayman = true;
+                        }
+                    }
                 }
-                if casino.fever_active() {
-                    multiplier *= 1.12;
+                if selfish_quirk {
+                    multiplier *= 1.06;
                 }
-                if counter_active
-                    && casino
-                        .modifiers
-                        .has_archetype(StarterArchetype::PaceMerchants)
-                {
+                if selfish_affliction {
                     multiplier *= 1.15;
+                }
+                if counter_active && highwayman {
+                    multiplier *= 1.08;
                 }
                 return (chance * multiplier).clamp(0.0, 0.92);
             }
@@ -3133,11 +3422,7 @@ impl MatchCore {
         };
         let own_half = if progress == 0 { -0.06 } else { 0.0 };
         let chance = (base + pace_bonus + chaos + own_half).clamp(0.03, 0.38);
-        if let Some(casino) = &self.casino {
-            if side == casino.modifiers.user_side && casino.fever_active() {
-                return (chance + 0.07).clamp(0.03, 0.48);
-            }
-        }
+        let _ = side;
         chance
     }
 
@@ -3178,25 +3463,51 @@ impl MatchCore {
         if casino.modifiers.user_side != side {
             return None;
         }
-        let stats = casino.modifiers.stats;
+        let team = self.team(side);
         let mut multiplier = 1.0f32;
-        if side == TeamSide::Home && stats.home_advantage_mult != 1.0 {
-            multiplier *= stats.home_advantage_mult;
+        if casino.ironclad_until_minute >= self.minute {
+            multiplier *= 1.05;
         }
-        if casino.fever_active() {
-            multiplier *= 1.20;
+        for bond in &casino.modifiers.bonds {
+            match bond.kind {
+                BloodBondKind::SwornBrethren => multiplier *= 1.04,
+                BloodBondKind::Inquisition => multiplier *= 1.05,
+                BloodBondKind::IronAbattoir => multiplier *= 1.03,
+                BloodBondKind::GallowsCross => multiplier *= 1.02,
+                BloodBondKind::Guillotine => {}
+            }
         }
-        let (user_goals, opponent_goals) = match casino.modifiers.user_side {
-            TeamSide::Home => (self.score.0, self.score.1),
-            TeamSide::Away => (self.score.1, self.score.0),
-        };
-        if opponent_goals > user_goals && stats.underdog_surge > 0.0 {
-            multiplier *= 1.0 + stats.underdog_surge;
+        let mut field_marshal = false;
+        let mut flagellant = 1.0f32;
+        for index in &team.lineup {
+            let player = &team.players[*index];
+            if player.sent_off {
+                continue;
+            }
+            if let Some(runtime) = casino.player(player.id) {
+                if runtime.has_quirk(QuirkId::FieldMarshal) {
+                    field_marshal = true;
+                }
+                if runtime.class == Some(PlayerClass::Flagellant) {
+                    let bonus = if runtime.stress >= 50 { 1.10 } else { 1.06 };
+                    flagellant = flagellant.max(bonus);
+                }
+                if runtime.class == Some(PlayerClass::Sentinel) {
+                    multiplier *= 1.02;
+                }
+                if runtime.is_virtuous() {
+                    multiplier *= 1.03;
+                }
+                if runtime.affliction() == Some(AfflictionKind::Rattled) {
+                    multiplier *= 0.97;
+                }
+            }
         }
-        if self.minute >= 80 && stats.last_minute_xg_bonus > 0.0 {
-            multiplier *= 1.0 + stats.last_minute_xg_bonus * 0.5;
+        if field_marshal {
+            multiplier *= 1.03;
         }
-        Some(multiplier)
+        multiplier *= flagellant;
+        Some(multiplier.clamp(0.70, 1.35))
     }
 
     /// A deep, direct side that wins the ball from an aggressive high press
@@ -4055,6 +4366,8 @@ struct CasinoShotBias {
     set_piece_xg_mult: f32,
     force_big_chance: bool,
     chaos_overdrive: bool,
+    finishing_bonus: f32,
+    composure_bonus: f32,
 }
 
 struct ShotResult {
@@ -4095,8 +4408,12 @@ fn resolve_shot(
     );
     let shooter = &team.players[shooter_index];
     let shooter_id = shooter.id;
-    let finishing = shooter.effective_finishing();
-    let composure = shooter.effective_composure();
+    let finishing = (shooter.effective_finishing()
+        + casino_bias.map_or(0.0, |bias| bias.finishing_bonus))
+    .clamp(0.0, 1.5);
+    let composure = (shooter.effective_composure()
+        + casino_bias.map_or(0.0, |bias| bias.composure_bonus))
+    .clamp(0.0, 1.5);
     let strength = shooter.effective(shooter.attributes.strength);
     let pace = shooter.effective_pace();
 
@@ -4443,10 +4760,12 @@ struct RuntimePlayer {
     last_duel_win_minute: Option<u8>,
     duel_win_streak: u8,
     big_saves: u8,
-    /// Casino: fresh-legs xG boost from Bench Mob for a player who came on.
+    /// Casino: fresh-legs xG boost for a player who came on.
     casino_fresh_legs: f32,
     /// Casino: boss goalkeeper quality multiplier.
     casino_keeper_boost: f32,
+    /// Minutes completed on the pitch this match.
+    minutes_played: u8,
 }
 
 impl RuntimePlayer {
@@ -4478,6 +4797,7 @@ impl RuntimePlayer {
             big_saves: 0,
             casino_fresh_legs: 0.0,
             casino_keeper_boost: 0.0,
+            minutes_played: 0,
         }
     }
 
@@ -4814,98 +5134,120 @@ impl TeamRuntime {
     }
 }
 
-fn casino_add_all_attributes(attrs: &mut Attributes, bonus: i8) {
-    casino_bump_attr(&mut attrs.finishing, bonus);
-    casino_bump_attr(&mut attrs.passing, bonus);
-    casino_bump_attr(&mut attrs.dribbling, bonus);
-    casino_bump_attr(&mut attrs.tackling, bonus);
-    casino_bump_attr(&mut attrs.marking, bonus);
-    casino_bump_attr(&mut attrs.crossing, bonus);
-    casino_bump_attr(&mut attrs.goalkeeping, bonus);
-    casino_bump_attr(&mut attrs.decisions, bonus);
-    casino_bump_attr(&mut attrs.vision, bonus);
-    casino_bump_attr(&mut attrs.composure, bonus);
-    casino_bump_attr(&mut attrs.work_rate, bonus);
-    casino_bump_attr(&mut attrs.leadership, bonus);
-    casino_bump_attr(&mut attrs.pace, bonus);
-    casino_bump_attr(&mut attrs.stamina, bonus);
-    casino_bump_attr(&mut attrs.strength, bonus);
-}
-
-fn casino_bump_attr(value: &mut u8, delta: i8) {
-    if delta == 0 {
-        return;
-    }
-    *value = (i16::from(*value) + i16::from(delta)).clamp(1, 20) as u8;
-}
-
 fn apply_casino_prematch(home: &mut TeamRuntime, away: &mut TeamRuntime, runtime: &CasinoRuntime) {
     let modifiers = runtime.modifiers.clone();
-    let stats = modifiers.stats;
-    let u21_bonus = modifiers.u21_bonus;
-    let u21_ids = modifiers.u21_player_ids.clone();
+    let user_side = modifiers.user_side;
     let keeper_boost = modifiers.boss_keeper_boost;
-    let boss_breaker = modifiers.active_booster == Some(BoosterKind::BossBreaker);
-    let chaos_overdrive = modifiers.has_modifier(RunModifier::ChaosOverdrive);
+    let chaos_overdrive = modifiers
+        .run_modifiers
+        .contains(&RunModifier::ChaosOverdrive);
+
+    let user_has_saboteur = {
+        let user_team = match user_side {
+            TeamSide::Home => &*home,
+            TeamSide::Away => &*away,
+        };
+        user_team.lineup.iter().any(|index| {
+            let player = &user_team.players[*index];
+            modifiers
+                .players
+                .get(&player.id)
+                .is_some_and(|spec| spec.class == Some(PlayerClass::Saboteur))
+        })
+    };
+
     let apply_user = |team: &mut TeamRuntime| {
-        team.substitutions_allowed = SUBSTITUTIONS_ALLOWED.saturating_add(stats.sub_slots_bonus);
-        team.substitutions_left = team.substitutions_allowed;
-        team.casino_foul_multiplier *= stats.foul_multiplier;
-        team.casino_yellow_multiplier *= stats.yellow_multiplier;
+        team.substitutions_allowed = SUBSTITUTIONS_ALLOWED;
+        team.substitutions_left = SUBSTITUTIONS_ALLOWED;
         if chaos_overdrive {
-            team.casino_foul_multiplier *= 1.30;
-            team.casino_yellow_multiplier *= 1.60;
-            team.casino_direct_red_mult *= 2.5;
+            team.casino_foul_multiplier *= 1.25;
+            team.casino_yellow_multiplier *= 1.30;
+            team.casino_direct_red_mult *= 1.5;
         }
+        let active_ids: Vec<PlayerId> = team
+            .lineup
+            .iter()
+            .map(|index| team.players[*index].id)
+            .collect();
         for player in &mut team.players {
-            let position = player.position;
-            let is_gk = position == Position::Goalkeeper;
-            casino_bump_attr(&mut player.attributes.composure, stats.composure_bonus);
-            if is_gk {
-                casino_bump_attr(&mut player.attributes.goalkeeping, stats.goalkeeping_bonus);
-            } else {
-                casino_bump_attr(&mut player.attributes.finishing, stats.finishing_bonus);
-                casino_bump_attr(&mut player.attributes.tackling, stats.tackling_bonus);
-                casino_bump_attr(&mut player.attributes.passing, stats.passing_bonus);
-                casino_bump_attr(&mut player.attributes.vision, stats.vision_bonus);
-                casino_bump_attr(&mut player.attributes.crossing, stats.crossing_bonus);
-                casino_bump_attr(&mut player.attributes.strength, stats.strength_bonus);
-                if position.group() == PositionGroup::Attack
-                    || position == Position::AttackingMidfielder
-                    || position == Position::LeftWing
-                    || position == Position::RightWing
-                {
-                    casino_bump_attr(&mut player.attributes.pace, stats.pace_bonus);
+            let Some(spec) = modifiers.players.get(&player.id) else {
+                continue;
+            };
+            if let Some(trinket) = spec.trinket {
+                let effects = trinket_effects(trinket);
+                for (index, delta) in effects.attr_bonuses.iter().enumerate() {
+                    if *delta != 0 {
+                        bump_attribute(&mut player.attributes, index, i32::from(*delta));
+                    }
                 }
             }
-            if u21_bonus != 0 && u21_ids.contains(&player.id) {
-                casino_bump_attr(&mut player.attributes.finishing, u21_bonus);
-                casino_bump_attr(&mut player.attributes.passing, u21_bonus);
-                casino_bump_attr(&mut player.attributes.dribbling, u21_bonus);
-                casino_bump_attr(&mut player.attributes.tackling, u21_bonus);
-                casino_bump_attr(&mut player.attributes.marking, u21_bonus);
-                casino_bump_attr(&mut player.attributes.crossing, u21_bonus);
-                casino_bump_attr(&mut player.attributes.goalkeeping, u21_bonus);
-                casino_bump_attr(&mut player.attributes.decisions, u21_bonus);
-                casino_bump_attr(&mut player.attributes.vision, u21_bonus);
-                casino_bump_attr(&mut player.attributes.composure, u21_bonus);
-                casino_bump_attr(&mut player.attributes.work_rate, u21_bonus);
-                casino_bump_attr(&mut player.attributes.leadership, u21_bonus);
-                casino_bump_attr(&mut player.attributes.pace, u21_bonus);
-                casino_bump_attr(&mut player.attributes.stamina, u21_bonus);
-                casino_bump_attr(&mut player.attributes.strength, u21_bonus);
-            }
-            if boss_breaker {
-                casino_add_all_attributes(&mut player.attributes, 2);
+            if spec.veteran_stars > 0 {
+                // Veteran stars are baked into run attributes already; this is
+                // a harmless safety net for legacy payloads.
             }
         }
+        let mut foul_mult = 1.0f32;
+        let mut yellow_mult = 1.0f32;
+        let mut has_butcher = false;
+        let mut has_hot_head = false;
+        let mut has_reckless = false;
+        for id in &active_ids {
+            if let Some(spec) = modifiers.players.get(id) {
+                if spec.class == Some(PlayerClass::Butcher) {
+                    has_butcher = true;
+                }
+                if spec.quirks.contains(&QuirkId::HotHead) {
+                    has_hot_head = true;
+                }
+            }
+            if runtime
+                .player(*id)
+                .is_some_and(|player| player.affliction() == Some(AfflictionKind::Reckless))
+            {
+                has_reckless = true;
+            }
+        }
+        if has_butcher {
+            foul_mult *= 1.08;
+        }
+        if has_hot_head {
+            foul_mult *= 1.10;
+            yellow_mult *= 1.15;
+        }
+        if has_reckless {
+            foul_mult *= 1.30;
+            yellow_mult *= 1.20;
+        }
+        team.casino_foul_multiplier *= foul_mult;
+        team.casino_yellow_multiplier *= yellow_mult;
     };
+
     let apply_opponent = |team: &mut TeamRuntime| {
-        team.casino_yellow_multiplier *= stats.yellow_multiplier;
         if chaos_overdrive {
-            team.casino_foul_multiplier *= 1.30;
-            team.casino_yellow_multiplier *= 1.60;
-            team.casino_direct_red_mult *= 2.5;
+            team.casino_foul_multiplier *= 1.25;
+            team.casino_yellow_multiplier *= 1.30;
+            team.casino_direct_red_mult *= 1.5;
+        }
+        if user_has_saboteur {
+            team.casino_foul_multiplier *= 1.25;
+            team.casino_yellow_multiplier *= 1.25;
+            if let Some(star_index) = team
+                .players
+                .iter()
+                .enumerate()
+                .filter(|(_, player)| player.position != Position::Goalkeeper)
+                .max_by(|(_, first), (_, second)| {
+                    first
+                        .engine_quality()
+                        .partial_cmp(&second.engine_quality())
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .map(|(index, _)| index)
+            {
+                let star = &mut team.players[star_index];
+                bump_attribute(&mut star.attributes, 7, -2);
+                bump_attribute(&mut star.attributes, 9, -2);
+            }
         }
         if keeper_boost > 0.0 {
             for player in &mut team.players {
@@ -4913,7 +5255,7 @@ fn apply_casino_prematch(home: &mut TeamRuntime, away: &mut TeamRuntime, runtime
             }
         }
     };
-    match modifiers.user_side {
+    match user_side {
         TeamSide::Home => {
             apply_user(home);
             apply_opponent(away);
@@ -5903,6 +6245,7 @@ mod tests {
             big_saves: 0,
             casino_fresh_legs: 0.0,
             casino_keeper_boost: 0.0,
+            minutes_played: 0,
         }
     }
 

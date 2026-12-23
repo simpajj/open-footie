@@ -1,15 +1,14 @@
-//! Casino Mode: a standalone, hyper-replayable arcade game mode.
+//! Chaos Mode: a Darkest Dungeon-inspired, character-centric football roguelite.
 //!
-//! The module is isolated from `career.rs`. It builds synthetic squads and
-//! opponents, owns its run/shop/draft/challenge state, and feeds optional
-//! modifiers into the standard match engine.
+//! The module is isolated from `career.rs`. Standard Career Mode matches leave
+//! `MatchConfig::casino` as `None` and remain bit-for-bit untouched.
 
 pub mod archetypes;
 pub mod challenges;
 pub mod engine;
 pub mod modifiers;
 pub mod opponent;
-pub mod perks;
+pub mod rpg;
 pub mod run;
 pub mod soak;
 #[cfg(test)]
@@ -20,24 +19,23 @@ pub use archetypes::{
     StarterArchetype,
 };
 pub use challenges::{
-    all_challenges, challenge_def, challenge_progress, evaluate_challenges, mastery_challenge_for,
+    all_challenges, challenge_completed, challenge_def, challenge_progress, evaluate_challenges,
     ChallengeDef, ChallengeGroup, ChallengeId,
 };
 pub use engine::{
-    combo_tier_for_points, CalloutIntensity, CalloutKind, CasinoLiveState, CasinoMatchCallout,
+    ActiveBloodBond, CalloutIntensity, CalloutKind, CasinoLiveState, CasinoMatchCallout,
+    CasinoMatchModifiers, ChaosMatchPlayer, ChaosPlayerMatchUpdate, ChaosPlayerRuntime,
 };
-pub use modifiers::{BoosterKind, RunModifier};
+pub use modifiers::{BountyKind, RunModifier};
 pub use opponent::{build_opponent, BossKind, OpponentSetup};
-pub use perks::{
-    all_perks, evolution_for_base, evolution_partner, max_level, perk_def, perk_level_summary,
-    perk_stats, perk_unlocked, ready_evolutions, recipe_for_evolved, CasinoMatchModifiers,
-    EvolutionRecipe, PerkDef, PerkId, PerkRarity, PerkStats, EVOLUTION_RECIPES,
+pub use rpg::{
+    attribute_name, trinket_effects, trinket_price, AfflictionKind, BloodBondKind, PlayerClass,
+    QuirkId, ResolveState, TrinketEffects, TrinketId, TrinketRarity, VirtueKind, WoundState,
 };
 pub use run::{
-    abandon_run, attribute_name, auto_starters, draft_card, draft_rarity_multiplier,
-    perk_card_info, record_hall_of_fame, start_run, start_run_with_modifiers,
-    CasinoHallOfFameEntry, CasinoLifetimeStats, CasinoMatchSetup, CasinoMatchSummary, CasinoMeta,
-    CasinoPlayer, CasinoRun, DraftCard, FinishOutcome, MutationOutcome, MutationResult,
-    PackReplacementPreview, PackTier, PayoutBreakdown, PendingPack, PerkCardViewData, RunPhase,
-    StatClinicResult, TonicKind,
+    abandon_run, auto_starters, callout_intensity_label, callout_kind_code, compute_blood_bonds,
+    formation_slot_adjacency, record_hall_of_fame, start_run, start_run_with_modifiers,
+    BloodPactKind, BloodPactResult, CasinoHallOfFameEntry, CasinoLifetimeStats, CasinoMatchSetup,
+    CasinoMatchSummary, CasinoMeta, CasinoPlayer, CasinoRun, ChaosPlayerMeta, FallenPlayerRecord,
+    FinishOutcome, PayoutBreakdown, RunPhase, SurgeonTreatment, TavernRecruit, TrinketOffer,
 };

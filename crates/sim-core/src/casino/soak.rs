@@ -1,39 +1,42 @@
-//! Parallel Casino balance and challenge soak.
-//!
-//! Runs a batch of full Casino runs across two automated manager profiles:
-//! Naive (random drafts, default tactics, chaotic spending) and Smart (targets
-//! evolutions, aligns tactics, upgrades weak squad slots, buys tonics).
-//! A small targeted pass with aggressive/card-heavy/defensive builds ensures
-//! niche challenges are exercised through the real engine.
+//! Parallel Chaos Mode balance soak with three automated manager bots.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use rayon::prelude::*;
 
-use crate::attributes::Attributes;
 use crate::match_engine::{
-    Formation, Marking, MatchSession, Mentality, PassingStyle, Pressing, Tactics, TeamSide,
+    Formation, Marking, MatchPlayerState, MatchReport, MatchSession, Mentality, PassingStyle,
+    Pressing, Tactics, TeamSide,
 };
 use crate::rng::SplitMix64;
 
 use super::archetypes::StarterArchetype;
 use super::challenges::{challenge_def, ChallengeId};
-use super::modifiers::RunModifier;
-use super::perks::{perk_def, EvolutionRecipe, PerkId, EVOLUTION_RECIPES};
-use super::run::{start_run_with_modifiers, CasinoMeta, CasinoRun, PackTier, RunPhase, TonicKind};
+use super::engine::CasinoLiveState;
+use super::modifiers::BountyKind;
+use super::rpg::{trinket_effects, BloodBondKind, PlayerClass, QuirkId, TrinketId, WoundState};
+use super::run::{
+    start_run_with_modifiers, BloodPactKind, CasinoMeta, CasinoRun, RunPhase, SurgeonTreatment,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BotProfile {
     Naive,
-    Smart,
+    StayLow,
+    RushHigh,
 }
 
 impl BotProfile {
     pub fn label(self) -> &'static str {
         match self {
             Self::Naive => "Naive",
-            Self::Smart => "Smart",
+            Self::StayLow => "Stay-Low (Brotherhood)",
+            Self::RushHigh => "Rush-High (Mercenary)",
         }
+    }
+
+    pub fn is_smart(self) -> bool {
+        !matches!(self, Self::Naive)
     }
 }
 
@@ -41,8 +44,6 @@ impl BotProfile {
 pub struct CasinoSoakOptions {
     pub runs: usize,
     pub seed: u64,
-    /// Hard cap on matches per run, including Endless. Keeps very strong
-    /// endless builds bounded in the soak.
     pub max_matches: u32,
 }
 
@@ -51,7 +52,7 @@ impl Default for CasinoSoakOptions {
         Self {
             runs: 500,
             seed: 42,
-            max_matches: 35,
+            max_matches: 15,
         }
     }
 }
@@ -60,71 +61,47 @@ impl Default for CasinoSoakOptions {
 pub struct RunStats {
     pub profile: Option<BotProfile>,
     pub cleared_15: bool,
-    pub hearts_after_15: Option<u8>,
     pub matches_played: u32,
     pub wins: u32,
     pub goals_total: u32,
-    pub evolutions_forged: u32,
-    pub endless_reached: u32,
-    pub clean_sheets: u32,
-    pub max_chips_held: u32,
+    pub claims: u32,
+    pub resolve_tests: u32,
+    pub virtues: u32,
+    pub afflictions: u32,
+    pub wounds: u32,
     pub chips_earned: u64,
     pub chips_spent: u64,
-    pub peak_combo: u32,
-    pub peak_combo_sum: u64,
-    pub fever_triggers: u32,
-    pub matches_early: u32,
-    pub goals_early: u32,
-    pub matches_late: u32,
-    pub goals_late: u32,
-    pub boss5_played: bool,
-    pub boss5_won: bool,
-    pub boss10_played: bool,
-    pub boss10_won: bool,
-    pub boss15_played: bool,
-    pub boss15_won: bool,
-    pub overall_match_apps: u32,
-    pub overall_match_wins: u32,
-    pub perk_apps: BTreeMap<PerkId, u32>,
-    pub perk_wins: BTreeMap<PerkId, u32>,
-    pub proc_totals: BTreeMap<PerkId, u32>,
+    pub tavern_tier: u8,
+    pub dregs_promoted: u32,
+    pub bounties_completed: u32,
+    pub class_procs: BTreeMap<PlayerClass, u32>,
+    pub bond_procs: BTreeMap<BloodBondKind, u32>,
     pub achieved: BTreeSet<ChallengeId>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct Aggregate {
     pub runs: u32,
-    cleared: u32,
-    cleared_with_evolution: u32,
-    evolutions_on_clear: u32,
-    hearts_on_clear_sum: u64,
-    hearts_on_clear_count: u32,
-    endless_sum: u64,
-    endless_max: u32,
-    endless_count: u32,
-    boss5_played: u32,
-    boss5_won: u32,
-    boss10_played: u32,
-    boss10_won: u32,
-    boss15_played: u32,
-    boss15_won: u32,
-    matches_total: u32,
-    goals_total: u32,
-    matches_early: u32,
-    goals_early: u32,
-    matches_late: u32,
-    goals_late: u32,
-    fever_triggers: u64,
-    peak_combo_sum: u64,
-    chips_earned: u64,
-    chips_spent: u64,
-    overall_match_apps: u32,
-    overall_match_wins: u32,
-    perk_apps: BTreeMap<PerkId, u32>,
-    perk_wins: BTreeMap<PerkId, u32>,
-    proc_totals: BTreeMap<PerkId, u32>,
-    challenge_runs: BTreeMap<ChallengeId, u32>,
-    challenge_runs_total: u32,
+    pub cleared: u32,
+    pub matches_total: u32,
+    pub wins: u32,
+    pub goals_total: u32,
+    pub claims_total: u32,
+    pub resolve_tests: u32,
+    pub virtues: u32,
+    pub afflictions: u32,
+    pub wounds: u32,
+    pub chips_earned: u64,
+    pub chips_spent: u64,
+    pub tavern_tier_sum: u64,
+    pub dregs_promoted: u32,
+    pub bounties_completed: u32,
+    pub class_procs: BTreeMap<PlayerClass, u32>,
+    pub bond_procs: BTreeMap<BloodBondKind, u32>,
+    pub challenge_runs: BTreeMap<ChallengeId, u32>,
+    pub challenge_runs_total: u32,
+    pub tavern_tier_on_clear_sum: u64,
+    pub cleared_count_tier: u32,
 }
 
 impl Aggregate {
@@ -132,56 +109,27 @@ impl Aggregate {
         self.runs += 1;
         if stats.cleared_15 {
             self.cleared += 1;
-            self.evolutions_on_clear += stats.evolutions_forged;
-            if stats.evolutions_forged >= 1 {
-                self.cleared_with_evolution += 1;
-            }
-            if let Some(hearts) = stats.hearts_after_15 {
-                self.hearts_on_clear_sum += u64::from(hearts);
-                self.hearts_on_clear_count += 1;
-            }
-            self.endless_sum += u64::from(stats.endless_reached);
-            self.endless_max = self.endless_max.max(stats.endless_reached);
-            self.endless_count += 1;
-        }
-        if stats.boss5_played {
-            self.boss5_played += 1;
-            if stats.boss5_won {
-                self.boss5_won += 1;
-            }
-        }
-        if stats.boss10_played {
-            self.boss10_played += 1;
-            if stats.boss10_won {
-                self.boss10_won += 1;
-            }
-        }
-        if stats.boss15_played {
-            self.boss15_played += 1;
-            if stats.boss15_won {
-                self.boss15_won += 1;
-            }
+            self.tavern_tier_on_clear_sum += u64::from(stats.tavern_tier);
+            self.cleared_count_tier += 1;
         }
         self.matches_total += stats.matches_played;
+        self.wins += stats.wins;
         self.goals_total += stats.goals_total;
-        self.matches_early += stats.matches_early;
-        self.goals_early += stats.goals_early;
-        self.matches_late += stats.matches_late;
-        self.goals_late += stats.goals_late;
-        self.fever_triggers += u64::from(stats.fever_triggers);
-        self.peak_combo_sum += stats.peak_combo_sum;
+        self.claims_total += stats.claims;
+        self.resolve_tests += stats.resolve_tests;
+        self.virtues += stats.virtues;
+        self.afflictions += stats.afflictions;
+        self.wounds += stats.wounds;
         self.chips_earned += stats.chips_earned;
         self.chips_spent += stats.chips_spent;
-        self.overall_match_apps += stats.overall_match_apps;
-        self.overall_match_wins += stats.overall_match_wins;
-        for (&perk, &count) in &stats.perk_apps {
-            *self.perk_apps.entry(perk).or_insert(0) += count;
+        self.tavern_tier_sum += u64::from(stats.tavern_tier);
+        self.dregs_promoted += stats.dregs_promoted;
+        self.bounties_completed += stats.bounties_completed;
+        for (&class, &count) in &stats.class_procs {
+            *self.class_procs.entry(class).or_insert(0) += count;
         }
-        for (&perk, &count) in &stats.perk_wins {
-            *self.perk_wins.entry(perk).or_insert(0) += count;
-        }
-        for (&perk, &count) in &stats.proc_totals {
-            *self.proc_totals.entry(perk).or_insert(0) += count;
+        for (&bond, &count) in &stats.bond_procs {
+            *self.bond_procs.entry(bond).or_insert(0) += count;
         }
         self.challenge_runs_total += 1;
         for challenge in &stats.achieved {
@@ -189,7 +137,37 @@ impl Aggregate {
         }
     }
 
-    fn clear_rate(&self) -> f64 {
+    pub fn merge(&mut self, other: &Aggregate) {
+        self.runs += other.runs;
+        self.cleared += other.cleared;
+        self.matches_total += other.matches_total;
+        self.wins += other.wins;
+        self.goals_total += other.goals_total;
+        self.claims_total += other.claims_total;
+        self.resolve_tests += other.resolve_tests;
+        self.virtues += other.virtues;
+        self.afflictions += other.afflictions;
+        self.wounds += other.wounds;
+        self.chips_earned += other.chips_earned;
+        self.chips_spent += other.chips_spent;
+        self.tavern_tier_sum += other.tavern_tier_sum;
+        self.dregs_promoted += other.dregs_promoted;
+        self.bounties_completed += other.bounties_completed;
+        self.challenge_runs_total += other.challenge_runs_total;
+        self.tavern_tier_on_clear_sum += other.tavern_tier_on_clear_sum;
+        self.cleared_count_tier += other.cleared_count_tier;
+        for (&class, &count) in &other.class_procs {
+            *self.class_procs.entry(class).or_insert(0) += count;
+        }
+        for (&bond, &count) in &other.bond_procs {
+            *self.bond_procs.entry(bond).or_insert(0) += count;
+        }
+        for (&challenge, &count) in &other.challenge_runs {
+            *self.challenge_runs.entry(challenge).or_insert(0) += count;
+        }
+    }
+
+    pub fn clear_rate(&self) -> f64 {
         if self.runs == 0 {
             0.0
         } else {
@@ -197,22 +175,45 @@ impl Aggregate {
         }
     }
 
-    fn boss_rate(&self, played: u32, won: u32) -> f64 {
-        if played == 0 {
+    pub fn claims_per_run(&self) -> f64 {
+        if self.runs == 0 {
             0.0
         } else {
-            won as f64 / played as f64
+            self.claims_total as f64 / self.runs as f64
         }
     }
-}
 
-#[derive(Debug, Clone)]
-pub struct PerkAuditRow {
-    pub perk: PerkId,
-    pub name: &'static str,
-    pub procs_per_match: f64,
-    pub win_lift_pp: f64,
-    pub appearances: u32,
+    pub fn resolve_per_match(&self) -> f64 {
+        if self.matches_total == 0 {
+            0.0
+        } else {
+            self.resolve_tests as f64 / self.matches_total as f64
+        }
+    }
+
+    pub fn virtue_rate(&self) -> f64 {
+        if self.resolve_tests == 0 {
+            0.0
+        } else {
+            self.virtues as f64 / self.resolve_tests as f64
+        }
+    }
+
+    pub fn avg_tavern_tier(&self) -> f64 {
+        if self.runs == 0 {
+            0.0
+        } else {
+            self.tavern_tier_sum as f64 / self.runs as f64
+        }
+    }
+
+    pub fn avg_tavern_tier_on_clear(&self) -> f64 {
+        if self.cleared_count_tier == 0 {
+            0.0
+        } else {
+            self.tavern_tier_on_clear_sum as f64 / self.cleared_count_tier as f64
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -220,108 +221,78 @@ pub struct CasinoSoakReport {
     pub runs: usize,
     pub seed: u64,
     pub naive: Aggregate,
+    pub stay_low: Aggregate,
+    pub rush_high: Aggregate,
     pub smart: Aggregate,
     pub combined: Aggregate,
-    pub perk_audit: Vec<PerkAuditRow>,
-    pub top_perks: Vec<PerkAuditRow>,
-    pub bottom_perks: Vec<PerkAuditRow>,
     pub challenge_counts: BTreeMap<ChallengeId, (u32, f64)>,
-    pub zero_proc_perks: Vec<PerkId>,
-    pub smart_avg_goals_early: f64,
-    pub smart_avg_goals_late: f64,
-    pub smart_avg_fever_per_match: f64,
-    pub smart_avg_peak_combo: f64,
-    pub smart_avg_evolutions_per_win: f64,
-    pub smart_avg_chips_earned_per_match: f64,
-    pub smart_avg_chips_spent_per_match: f64,
-    pub smart_avg_hearts_on_clear: f64,
-    pub smart_avg_endless: f64,
-    pub smart_max_endless: u32,
-    pub smart_evolution_rate_on_wins: f64,
+    pub class_proc_totals: BTreeMap<PlayerClass, u32>,
+    pub zero_proc_classes: Vec<PlayerClass>,
+    pub missing_challenges: Vec<ChallengeId>,
 }
 
 impl CasinoSoakReport {
     pub fn print(&self) {
-        println!("Casino Mode balance soak");
+        println!("Chaos Mode balance soak");
         println!("  seed          {}", self.seed);
         println!("  runs          {}", self.runs);
         println!();
-        println!("CLEAR RATES & PACING");
+        println!("CLEAR RATES & SKILL EXPRESSION");
+        for (label, agg) in [
+            ("Naive", &self.naive),
+            ("Stay-Low", &self.stay_low),
+            ("Rush-High", &self.rush_high),
+        ] {
+            println!(
+                "  {:<10} clear {:5.1}%  ·  matches {:<5} ·  avg Tavern Tier {:.2} (on clear {:.2})  ·  avg Crowns earned {:.0}",
+                label,
+                agg.clear_rate() * 100.0,
+                agg.matches_total,
+                agg.avg_tavern_tier(),
+                agg.avg_tavern_tier_on_clear(),
+                if agg.runs == 0 { 0.0 } else { agg.chips_earned as f64 / agg.runs as f64 },
+            );
+        }
         println!(
-            "  15-match clear rate    Naive {:.1}%  /  Smart {:.1}%  (lift {:+.1} pp)",
-            self.naive.clear_rate() * 100.0,
+            "  Smart gap     Stay-Low vs Rush-High {:+.1} pp  ·  Avg Smart {:5.1}% vs Naive {:5.1}% (lift {:+.1} pp)",
+            (self.stay_low.clear_rate() - self.rush_high.clear_rate()) * 100.0,
             self.smart.clear_rate() * 100.0,
-            (self.smart.clear_rate() - self.naive.clear_rate()) * 100.0
-        );
-        for (label, agg) in [("Naive", &self.naive), ("Smart", &self.smart)] {
-            println!(
-                "  {label} boss survival      M5 {:.1}% ({}/{})  ·  M10 {:.1}% ({}/{})  ·  M15 {:.1}% ({}/{})",
-                agg.boss_rate(agg.boss5_played, agg.boss5_won) * 100.0,
-                agg.boss5_won,
-                agg.boss5_played,
-                agg.boss_rate(agg.boss10_played, agg.boss10_won) * 100.0,
-                agg.boss10_won,
-                agg.boss10_played,
-                agg.boss_rate(agg.boss15_played, agg.boss15_won) * 100.0,
-                agg.boss15_won,
-                agg.boss15_played,
-            );
-        }
-        println!(
-            "  Smart avg hearts on clear {:.2}  ·  avg evolutions/win {:.2}  ·  evolution in winning runs {:.1}%",
-            self.smart_avg_hearts_on_clear,
-            self.smart_avg_evolutions_per_win,
-            self.smart_evolution_rate_on_wins * 100.0
-        );
-        println!(
-            "  Smart Endless         avg {:.2}  ·  max Endless #{}",
-            self.smart_avg_endless, self.smart_max_endless
+            self.naive.clear_rate() * 100.0,
+            (self.smart.clear_rate() - self.naive.clear_rate()) * 100.0,
         );
         println!();
-        println!("SPECTACLE & ECONOMY (Smart Bot)");
+        println!("MORTALITY & STRESS");
         println!(
-            "  avg goals/match       M1-5 {:.2}  ·  M11-15 {:.2}",
-            self.smart_avg_goals_early, self.smart_avg_goals_late
+            "  Claims/run    Naive {:.2}  ·  Stay-Low {:.2}  ·  Rush-High {:.2}  ·  Smart {:.2}",
+            self.naive.claims_per_run(),
+            self.stay_low.claims_per_run(),
+            self.rush_high.claims_per_run(),
+            self.smart.claims_per_run(),
         );
-        println!(
-            "  avg Fever triggers    {:.2} per match",
-            self.smart_avg_fever_per_match
-        );
-        println!("  avg peak combo        x{:.1}", self.smart_avg_peak_combo);
-        println!(
-            "  avg Chips             earned {:.0} / spent {:.0} per match",
-            self.smart_avg_chips_earned_per_match, self.smart_avg_chips_spent_per_match
-        );
-        println!();
-        println!("PERK AUDIT");
-        println!("  Top 5 win-rate-lift perks:");
-        for row in &self.top_perks {
+        for (label, agg) in [
+            ("Naive", &self.naive),
+            ("Stay-Low", &self.stay_low),
+            ("Rush-High", &self.rush_high),
+            ("Smart", &self.smart),
+        ] {
             println!(
-                "    {:<22} lift {:+.1} pp  ·  {:.2} procs/match  ·  {} apps",
-                row.name, row.win_lift_pp, row.procs_per_match, row.appearances
-            );
-        }
-        println!("  Bottom 5 lowest-impact perks:");
-        for row in &self.bottom_perks {
-            println!(
-                "    {:<22} lift {:+.1} pp  ·  {:.2} procs/match  ·  {} apps",
-                row.name, row.win_lift_pp, row.procs_per_match, row.appearances
-            );
-        }
-        println!("  Perk proc audit:");
-        for row in &self.perk_audit {
-            let flag = if row.procs_per_match <= 0.0 {
-                "  [ZERO PROCS]"
-            } else {
-                ""
-            };
-            println!(
-                "    {:<22} {:.2} procs/match  ·  lift {:+.1} pp{flag}",
-                row.name, row.procs_per_match, row.win_lift_pp
+                "  {:<10} Resolve tests/match {:.2}  ·  Virtue rate {:5.1}%  ·  Virtues {} / Afflictions {}",
+                label,
+                agg.resolve_per_match(),
+                agg.virtue_rate() * 100.0,
+                agg.virtues,
+                agg.afflictions,
             );
         }
         println!();
-        println!("CHALLENGE ACHIEVABILITY (main + targeted pass)");
+        println!("CLASS PROC AUDIT (all runs)");
+        for class in PlayerClass::ALL {
+            let count = self.class_proc_totals.get(&class).copied().unwrap_or(0);
+            let flag = if count == 0 { "  [ZERO PROC]" } else { "" };
+            println!("  {:<14} {:>8} procs{flag}", class.name(), count);
+        }
+        println!();
+        println!("CHALLENGE ACHIEVABILITY (24 active)");
         for challenge in ChallengeId::ALL {
             let def = challenge_def(challenge);
             let (count, pct) = self
@@ -329,54 +300,73 @@ impl CasinoSoakReport {
                 .get(&challenge)
                 .copied()
                 .unwrap_or((0, 0.0));
+            let flag = if count == 0 { "  [MISSING]" } else { "" };
             println!(
-                "  {:<18} {:>4} runs  {:>5.1}%  → {}",
-                def.name, count, pct, def.reward_label
+                "  {:<22} {:>4} runs {:>5.1}%  → {}{}",
+                def.name, count, pct, def.reward_label, flag
             );
         }
         println!();
         println!("SANITY GATES");
         for (label, passed) in self.gates() {
-            println!("  {:<52} {}", label, if passed { "PASS" } else { "FAIL" });
+            println!("  {:<62} {}", label, if passed { "PASS" } else { "FAIL" });
         }
     }
 
     pub fn gates(&self) -> Vec<(String, bool)> {
-        let smart_rate = self.smart.clear_rate() * 100.0;
-        let naive_rate = self.naive.clear_rate() * 100.0;
-        let all_challenges = ChallengeId::ALL.iter().all(|challenge| {
-            self.challenge_counts
-                .get(challenge)
-                .is_some_and(|(count, _)| *count >= 1)
-        });
+        let stay = self.stay_low.clear_rate() * 100.0;
+        let rush = self.rush_high.clear_rate() * 100.0;
+        let smart = self.smart.clear_rate() * 100.0;
+        let naive = self.naive.clear_rate() * 100.0;
+        let smart_claims = self.smart.claims_per_run();
+        let stay_claims = self.stay_low.claims_per_run();
+        let rush_claims = self.rush_high.claims_per_run();
+        let naive_claims = self.naive.claims_per_run();
+        let smart_resolve = self.smart.resolve_per_match();
+        let stay_resolve = self.stay_low.resolve_per_match();
+        let rush_resolve = self.rush_high.resolve_per_match();
+        let smart_virtue = self.smart.virtue_rate() * 100.0;
         vec![
             (
-                "Smart 15-match clear rate in 55%-85%".to_string(),
-                (55.0..=85.0).contains(&smart_rate),
+                "Stay-Low clear rate in 50–80%".to_string(),
+                (50.0..=80.0).contains(&stay),
             ),
             (
-                "Smart beats Naive by >= +20 pp".to_string(),
-                smart_rate - naive_rate >= 20.0,
+                "Rush-High clear rate in 50–80%".to_string(),
+                (50.0..=80.0).contains(&rush),
             ),
             (
-                "Smart forges >=1 Evolution in >=60% of winning runs".to_string(),
-                self.smart_evolution_rate_on_wins >= 0.60,
+                "Smart clear-rate gap <= 18 pp".to_string(),
+                (stay - rush).abs() <= 18.0,
             ),
             (
-                "All 24 challenges record >=1 verified completion".to_string(),
-                all_challenges,
+                "Average Smart clear rate beats Naive by >= +25 pp".to_string(),
+                smart - naive >= 25.0,
             ),
             (
-                "Late-run M11-15 avg goals/match >= 3.4".to_string(),
-                self.smart_avg_goals_late >= 3.4,
+                "Both Smart squads claims per run in 0.2–1.2".to_string(),
+                (0.2..=1.2).contains(&stay_claims)
+                    && (0.2..=1.2).contains(&rush_claims)
+                    && (0.2..=1.2).contains(&smart_claims),
             ),
             (
-                "Fever triggers in clean 2-5 per match range".to_string(),
-                (2.0..=5.0).contains(&self.smart_avg_fever_per_match),
+                "Naive Bot claims per run >= 2.0".to_string(),
+                naive_claims >= 2.0,
             ),
             (
-                "Every perk (24 base + 8 evolved) has >0 procs".to_string(),
-                self.zero_proc_perks.is_empty(),
+                "Both Smart squads Resolve tests/match in 0.4–1.5".to_string(),
+                (0.4..=1.5).contains(&stay_resolve)
+                    && (0.4..=1.5).contains(&rush_resolve)
+                    && (0.4..=1.5).contains(&smart_resolve),
+            ),
+            ("Smart Virtue rate >= 38%".to_string(), smart_virtue >= 38.0),
+            (
+                "All 12 Classes record > 0 match procs".to_string(),
+                self.zero_proc_classes.is_empty(),
+            ),
+            (
+                "All 24 Challenges record >= 1 completion".to_string(),
+                self.missing_challenges.is_empty(),
             ),
         ]
     }
@@ -386,21 +376,18 @@ impl CasinoSoakReport {
     }
 }
 
-/// Run a full Casino soak. Deterministic for a given seed and run count.
 pub fn run_casino_soak(options: &CasinoSoakOptions) -> CasinoSoakReport {
-    let runs = options.runs.max(2);
-    let naive_runs = runs / 2;
+    let runs = options.runs.max(3);
     let plans: Vec<(usize, BotProfile)> = (0..runs)
         .map(|index| {
-            let profile = if index < naive_runs {
-                BotProfile::Naive
-            } else {
-                BotProfile::Smart
+            let profile = match index % 3 {
+                0 => BotProfile::Naive,
+                1 => BotProfile::StayLow,
+                _ => BotProfile::RushHigh,
             };
             (index, profile)
         })
         .collect();
-
     let main_stats: Vec<RunStats> = plans
         .par_iter()
         .map(|(index, profile)| {
@@ -408,104 +395,30 @@ pub fn run_casino_soak(options: &CasinoSoakOptions) -> CasinoSoakReport {
                 .seed
                 .wrapping_add((*index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
                 .wrapping_add(1);
-            let target = if *profile == BotProfile::Smart {
-                Some(EVOLUTION_RECIPES[*index % EVOLUTION_RECIPES.len()])
-            } else {
-                None
-            };
-            let scenario = RunScenario {
-                target,
-                ..RunScenario::default()
-            };
-            play_run(*profile, *index, seed, options.max_matches, &scenario)
-                .expect("casino soak run should not fail")
+            play_run(*profile, *index, seed, options.max_matches)
+                .expect("chaos soak run should not fail")
         })
         .collect();
 
     let mut naive = Aggregate::default();
-    let mut smart = Aggregate::default();
+    let mut stay_low = Aggregate::default();
+    let mut rush_high = Aggregate::default();
     let mut combined = Aggregate::default();
     for stats in &main_stats {
         combined.add(stats);
         match stats.profile {
             Some(BotProfile::Naive) => naive.add(stats),
-            Some(BotProfile::Smart) => smart.add(stats),
+            Some(BotProfile::StayLow) => stay_low.add(stats),
+            Some(BotProfile::RushHigh) => rush_high.add(stats),
             None => {}
         }
     }
-
-    // Targeted pass for niche challenges and under-picked builds.
-    let targeted_plans = targeted_plans();
-    let targeted_stats: Vec<RunStats> = targeted_plans
-        .par_iter()
-        .enumerate()
-        .map(|(index, scenario)| {
-            let seed = options
-                .seed
-                .wrapping_add(0xCA51_4000u64)
-                .wrapping_add((index as u64).wrapping_mul(0xD1B5_4A32_D192_ED03));
-            let max_matches = scenario
-                .max_matches
-                .unwrap_or_else(|| options.max_matches.min(20));
-            play_run(
-                BotProfile::Smart,
-                10_000 + index,
-                seed,
-                max_matches,
-                scenario,
-            )
-            .expect("targeted casino soak run should not fail")
-        })
-        .collect();
-    for stats in &targeted_stats {
-        combined.add(stats);
-    }
-
-    // Perk audit comes from all simulated runs so the 32-perk proc gate is
-    // based on genuine engine procs, not targeted injections alone.
-    let total_matches = combined.matches_total.max(1);
-    let overall_win_rate = if combined.overall_match_apps == 0 {
-        0.0
-    } else {
-        combined.overall_match_wins as f64 / combined.overall_match_apps as f64
-    };
-    let mut perk_audit = Vec::new();
-    let mut zero_proc_perks = Vec::new();
-    for perk in PerkId::ALL {
-        let procs = combined.proc_totals.get(&perk).copied().unwrap_or(0);
-        if procs == 0 {
-            zero_proc_perks.push(perk);
-        }
-        let apps = combined.perk_apps.get(&perk).copied().unwrap_or(0);
-        let wins = combined.perk_wins.get(&perk).copied().unwrap_or(0);
-        let win_rate = if apps == 0 {
-            overall_win_rate
-        } else {
-            wins as f64 / apps as f64
-        };
-        let lift = (win_rate - overall_win_rate) * 100.0;
-        perk_audit.push(PerkAuditRow {
-            perk,
-            name: perk_def(perk).name,
-            procs_per_match: procs as f64 / total_matches as f64,
-            win_lift_pp: lift,
-            appearances: apps,
-        });
-    }
-    let mut sorted_by_lift = perk_audit.clone();
-    sorted_by_lift.sort_by(|first, second| {
-        second
-            .win_lift_pp
-            .partial_cmp(&first.win_lift_pp)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| first.perk.cmp(&second.perk))
-    });
-    let top_perks: Vec<PerkAuditRow> = sorted_by_lift.iter().take(5).cloned().collect();
-    let mut bottom_sorted = sorted_by_lift.clone();
-    bottom_sorted.reverse();
-    let bottom_perks: Vec<PerkAuditRow> = bottom_sorted.iter().take(5).cloned().collect();
+    let mut smart = Aggregate::default();
+    smart.merge(&stay_low);
+    smart.merge(&rush_high);
 
     let mut challenge_counts = BTreeMap::new();
+    let mut missing_challenges = Vec::new();
     let denom = combined.challenge_runs_total.max(1);
     for challenge in ChallengeId::ALL {
         let count = combined
@@ -513,345 +426,41 @@ pub fn run_casino_soak(options: &CasinoSoakOptions) -> CasinoSoakReport {
             .get(&challenge)
             .copied()
             .unwrap_or(0);
-        let pct = count as f64 / denom as f64 * 100.0;
-        challenge_counts.insert(challenge, (count, pct));
+        if count == 0 {
+            missing_challenges.push(challenge);
+        }
+        challenge_counts.insert(challenge, (count, count as f64 / denom as f64 * 100.0));
+    }
+    let mut class_proc_totals = BTreeMap::new();
+    let mut zero_proc_classes = Vec::new();
+    for class in PlayerClass::ALL {
+        let count = combined.class_procs.get(&class).copied().unwrap_or(0);
+        if count == 0 {
+            zero_proc_classes.push(class);
+        }
+        class_proc_totals.insert(class, count);
     }
 
-    let smart_avg_goals_early = ratio(smart.goals_early, smart.matches_early);
-    let smart_avg_goals_late = ratio(smart.goals_late, smart.matches_late);
-    let smart_avg_fever_per_match = ratio_u64(smart.fever_triggers, smart.matches_total);
-    let smart_avg_peak_combo = ratio_u64(smart.peak_combo_sum, smart.matches_total);
-    let smart_avg_evolutions_per_win = ratio(smart.evolutions_on_clear, smart.cleared);
-    let smart_avg_chips_earned_per_match = ratio_u64(smart.chips_earned, smart.matches_total);
-    let smart_avg_chips_spent_per_match = ratio_u64(smart.chips_spent, smart.matches_total);
-    let smart_avg_hearts_on_clear =
-        ratio_u64_u32(smart.hearts_on_clear_sum, smart.hearts_on_clear_count);
-    let smart_avg_endless = ratio_u64_u32(smart.endless_sum, smart.endless_count);
-    let smart_evolution_rate_on_wins = if smart.cleared == 0 {
-        0.0
-    } else {
-        smart.cleared_with_evolution as f64 / smart.cleared as f64
-    };
-
-    let smart_max_endless = smart.endless_max;
     CasinoSoakReport {
         runs,
         seed: options.seed,
         naive,
+        stay_low,
+        rush_high,
         smart,
         combined,
-        perk_audit,
-        top_perks,
-        bottom_perks,
         challenge_counts,
-        zero_proc_perks,
-        smart_avg_goals_early,
-        smart_avg_goals_late,
-        smart_avg_fever_per_match,
-        smart_avg_peak_combo,
-        smart_avg_evolutions_per_win,
-        smart_avg_chips_earned_per_match,
-        smart_avg_chips_spent_per_match,
-        smart_avg_hearts_on_clear,
-        smart_avg_endless,
-        smart_max_endless,
-        smart_evolution_rate_on_wins,
+        class_proc_totals,
+        zero_proc_classes,
+        missing_challenges,
     }
 }
 
-fn ratio(numerator: u32, denominator: u32) -> f64 {
-    if denominator == 0 {
-        0.0
-    } else {
-        numerator as f64 / denominator as f64
-    }
-}
-
-fn ratio_u64(numerator: u64, denominator: u32) -> f64 {
-    if denominator == 0 {
-        0.0
-    } else {
-        numerator as f64 / denominator as f64
-    }
-}
-
-fn ratio_u64_u32(numerator: u64, denominator: u32) -> f64 {
-    if denominator == 0 {
-        0.0
-    } else {
-        numerator as f64 / denominator as f64
-    }
-}
-
-struct RunScenario {
-    archetype: Option<StarterArchetype>,
-    perks: Option<BTreeMap<PerkId, u8>>,
-    tactics: Option<Tactics>,
-    target: Option<EvolutionRecipe>,
-    modifiers: Vec<RunModifier>,
-    squad_rating: Option<u8>,
-    hoard: bool,
-    max_matches: Option<u32>,
-}
-
-impl Default for RunScenario {
-    fn default() -> Self {
-        Self {
-            archetype: None,
-            perks: None,
-            tactics: None,
-            target: None,
-            modifiers: Vec::new(),
-            squad_rating: None,
-            hoard: false,
-            max_matches: None,
-        }
-    }
-}
-
-fn perk_map(entries: &[(PerkId, u8)]) -> BTreeMap<PerkId, u8> {
-    entries.iter().copied().collect()
-}
-
-fn scenario_recipe(evolved: PerkId) -> Option<EvolutionRecipe> {
-    EVOLUTION_RECIPES
-        .iter()
-        .copied()
-        .find(|recipe| recipe.evolved == evolved)
-}
-
-fn targeted_plans() -> Vec<RunScenario> {
-    let mut plans = Vec::new();
-    // Card-heavy: 4+ yellow cards in a win (legacy compatibility + Chaos procs).
-    let card_perks = perk_map(&[
-        (PerkId::ChaosReferee, 5),
-        (PerkId::AnkleBreaker, 5),
-        (PerkId::CardShark, 5),
-        (PerkId::ComboShield, 3),
-        (PerkId::TikiTakaEngine, 3),
-        (PerkId::GlassCannon, 3),
-    ]);
-    let card_tactics = Tactics::with_marking(
-        Formation::FourFourTwo,
-        Mentality::Overload,
-        PassingStyle::Direct,
-        Pressing::High,
-        Marking::ManMarking,
-    );
-    for _ in 0..16 {
-        plans.push(RunScenario {
-            archetype: Some(StarterArchetype::ChaosCult),
-            perks: Some(card_perks.clone()),
-            tactics: Some(card_tactics),
-            target: scenario_recipe(PerkId::TheEnforcer),
-            ..RunScenario::default()
-        });
-    }
-    // High-risk offence: Goalfest, Hat-Trick, Comeback Kid, High Roller.
-    let offence_perks = perk_map(&[
-        (PerkId::GlassCannon, 5),
-        (PerkId::UnderdogGrit, 5),
-        (PerkId::LastMinuteDrama, 5),
-        (PerkId::HighRoller, 5),
-        (PerkId::LoadedDice, 1),
-        (PerkId::TikiTakaEngine, 5),
-        (PerkId::VampireFang, 5),
-    ]);
-    let offence_tactics = Tactics::with_marking(
-        Formation::FourThreeThree,
-        Mentality::Overload,
-        PassingStyle::Direct,
-        Pressing::High,
-        Marking::ManMarking,
-    );
-    for _ in 0..16 {
-        plans.push(RunScenario {
-            archetype: Some(StarterArchetype::HighRollers),
-            perks: Some(offence_perks.clone()),
-            tactics: Some(offence_tactics),
-            target: scenario_recipe(PerkId::GoldenTouch),
-            ..RunScenario::default()
-        });
-    }
-    // Defensive: Brick Wall clean sheets + Octopus/Siege evolutions.
-    let defence_perks = perk_map(&[
-        (PerkId::BrickWallGk, 5),
-        (PerkId::ClutchComposure, 1),
-        (PerkId::CleanSheetVault, 5),
-        (PerkId::ToweringPresence, 5),
-        (PerkId::PinpointDelivery, 5),
-    ]);
-    let defence_tactics = Tactics::with_marking(
-        Formation::FourFourTwo,
-        Mentality::Attacking,
-        PassingStyle::Mixed,
-        Pressing::Normal,
-        Marking::Zonal,
-    );
-    for _ in 0..8 {
-        plans.push(RunScenario {
-            archetype: Some(StarterArchetype::SetPieceBruisers),
-            perks: Some(defence_perks.clone()),
-            tactics: Some(defence_tactics),
-            target: scenario_recipe(PerkId::TheOctopus),
-            ..RunScenario::default()
-        });
-    }
-    // Rich tiki-taka: High Roller 5000 Chips, Combo God, Tiki-Taka Jackpot.
-    let tiki_perks = perk_map(&[
-        (PerkId::TikiTakaEngine, 5),
-        (PerkId::ComboShield, 1),
-        (PerkId::HighRoller, 5),
-        (PerkId::VampireFang, 5),
-        (PerkId::YouthSurge, 5),
-    ]);
-    let tiki_tactics = Tactics::with_marking(
-        Formation::FourThreeThree,
-        Mentality::Attacking,
-        PassingStyle::Short,
-        Pressing::Normal,
-        Marking::Mixed,
-    );
-    for _ in 0..8 {
-        plans.push(RunScenario {
-            archetype: Some(StarterArchetype::WonderkidFactory),
-            perks: Some(tiki_perks.clone()),
-            tactics: Some(tiki_tactics),
-            target: scenario_recipe(PerkId::TikiTakaJackpot),
-            ..RunScenario::default()
-        });
-    }
-    // Hoard Chips to prove the 5,000 Chips challenge is reachable.
-    for _ in 0..4 {
-        plans.push(RunScenario {
-            archetype: Some(StarterArchetype::HighRollers),
-            perks: Some(offence_perks.clone()),
-            tactics: Some(offence_tactics),
-            target: scenario_recipe(PerkId::GoldenTouch),
-            squad_rating: Some(18),
-            hoard: true,
-            ..RunScenario::default()
-        });
-    }
-    // Strong showcase runs: all 8 archetypes clear Match 15, and one of them
-    // provides a flawless (zero Hearts lost) run.
-    let strong_perks = perk_map(&[
-        (PerkId::RocketBoots, 5),
-        (PerkId::OverclockedLungs, 1),
-        (PerkId::GhostStriker, 5),
-        (PerkId::LongShotCannon, 1),
-        (PerkId::HighRoller, 5),
-        (PerkId::LoadedDice, 1),
-        (PerkId::TikiTakaEngine, 5),
-        (PerkId::ComboShield, 1),
-        (PerkId::GlassCannon, 5),
-        (PerkId::LastMinuteDrama, 5),
-        (PerkId::GoldenTouch, 1),
-    ]);
-    let strong_tactics = Tactics::with_marking(
-        Formation::FourThreeThree,
-        Mentality::Overload,
-        PassingStyle::Direct,
-        Pressing::High,
-        Marking::ManMarking,
-    );
-    for archetype in StarterArchetype::ALL {
-        plans.push(RunScenario {
-            archetype: Some(archetype),
-            perks: Some(strong_perks.clone()),
-            tactics: Some(strong_tactics),
-            target: scenario_recipe(PerkId::LightspeedBlitz),
-            squad_rating: Some(20),
-            ..RunScenario::default()
-        });
-    }
-    // Forge 3 Evolutions in one run.
-    let evolution_perks = perk_map(&[
-        (PerkId::RocketBoots, 5),
-        (PerkId::OverclockedLungs, 1),
-        (PerkId::GhostStriker, 5),
-        (PerkId::LongShotCannon, 1),
-        (PerkId::CardShark, 5),
-        (PerkId::AnkleBreaker, 1),
-        (PerkId::HighRoller, 5),
-        (PerkId::LoadedDice, 1),
-    ]);
-    plans.push(RunScenario {
-        archetype: Some(StarterArchetype::PaceMerchants),
-        perks: Some(evolution_perks),
-        tactics: Some(strong_tactics),
-        target: scenario_recipe(PerkId::LightspeedBlitz),
-        squad_rating: Some(19),
-        ..RunScenario::default()
-    });
-    // Run-modifier clear runs.
-    for (archetype, modifier) in [
-        (StarterArchetype::PaceMerchants, RunModifier::HyperMode),
-        (StarterArchetype::HighRollers, RunModifier::GreedMode),
-        (
-            StarterArchetype::TikiTakaArchitects,
-            RunModifier::ChaosOverdrive,
-        ),
-        (StarterArchetype::TheFortress, RunModifier::NoSafetyNet),
-        (StarterArchetype::SetPieceBruisers, RunModifier::HighStakes),
-    ] {
-        for _ in 0..3 {
-            plans.push(RunScenario {
-                archetype: Some(archetype),
-                perks: Some(strong_perks.clone()),
-                tactics: Some(strong_tactics),
-                target: scenario_recipe(PerkId::LightspeedBlitz),
-                modifiers: vec![modifier],
-                squad_rating: Some(20),
-                ..RunScenario::default()
-            });
-        }
-    }
-    // Endless #5 reachability with a super squad.
-    plans.push(RunScenario {
-        archetype: Some(StarterArchetype::HighRollers),
-        perks: Some(strong_perks.clone()),
-        tactics: Some(strong_tactics),
-        target: scenario_recipe(PerkId::GoldenTouch),
-        squad_rating: Some(20),
-        max_matches: Some(25),
-        ..RunScenario::default()
-    });
-    // Balanced low-scoring runs to produce a sudden-death shootout winner.
-    let balanced_tactics = Tactics::with_marking(
-        Formation::FourFourTwo,
-        Mentality::Defensive,
-        PassingStyle::Mixed,
-        Pressing::Low,
-        Marking::Zonal,
-    );
-    let empty_perks = BTreeMap::new();
-    for _ in 0..120 {
-        plans.push(RunScenario {
-            archetype: Some(StarterArchetype::PaceMerchants),
-            perks: Some(empty_perks.clone()),
-            tactics: Some(balanced_tactics),
-            squad_rating: Some(9),
-            max_matches: Some(1),
-            ..RunScenario::default()
-        });
-    }
-    plans
-}
-
-fn veteran_meta() -> CasinoMeta {
+fn soak_meta() -> CasinoMeta {
     let mut meta = CasinoMeta::default();
-    for challenge in ChallengeId::ALL {
-        meta.completed_challenges.insert(challenge);
+    for guild in StarterArchetype::ALL {
+        meta.unlocked_archetypes.insert(guild);
     }
-    meta.normalize();
-    for archetype in StarterArchetype::ALL {
-        meta.unlocked_archetypes.insert(archetype);
-        meta.lifetime_stats.cleared_archetypes_15.insert(archetype);
-    }
-    meta.lifetime_stats.bosses_beaten.insert(5);
-    meta.lifetime_stats.bosses_beaten.insert(15);
-    meta.lifetime_stats.max_evolutions_in_run = 2;
     meta
 }
 
@@ -860,255 +469,110 @@ fn play_run(
     run_index: usize,
     seed: u64,
     max_matches: u32,
-    scenario: &RunScenario,
 ) -> Result<RunStats, String> {
-    let mut meta = veteran_meta();
-    let archetype = scenario.archetype.unwrap_or_else(|| match profile {
-        BotProfile::Smart => match run_index % 8 {
-            0 => StarterArchetype::PaceMerchants,
-            1 => StarterArchetype::SetPieceBruisers,
-            2 => StarterArchetype::HighRollers,
-            3 => StarterArchetype::TikiTakaArchitects,
-            4 => StarterArchetype::ChaosCult,
-            5 => StarterArchetype::WonderkidFactory,
-            6 => StarterArchetype::TheFortress,
-            _ => StarterArchetype::SixthManSyndicate,
-        },
-        BotProfile::Naive => match run_index % 3 {
-            0 => StarterArchetype::PaceMerchants,
-            1 => StarterArchetype::SetPieceBruisers,
-            _ => StarterArchetype::HighRollers,
-        },
-    });
-    let mut run = start_run_with_modifiers(&mut meta, archetype, seed, &scenario.modifiers)?;
-    if let Some(injected) = &scenario.perks {
-        run.perks.clear();
-        for (perk, level) in injected {
-            run.perks.insert(*perk, *level);
-        }
-    }
-    if let Some(rating) = scenario.squad_rating {
-        for player in &mut run.squad {
-            set_all_attributes(&mut player.attributes, rating);
-        }
-    }
-    if let Some(tactics) = scenario.tactics {
-        run.update_lineup_tactics(Some(tactics), None)?;
-    }
-
-    let target_recipe = scenario
-        .target
-        .unwrap_or(EVOLUTION_RECIPES[run_index % EVOLUTION_RECIPES.len()]);
+    let mut meta = soak_meta();
+    let guild = StarterArchetype::ALL[(run_index / 3) % StarterArchetype::ALL.len()];
+    let mut run = start_run_with_modifiers(&mut meta, guild, seed, &[])?;
     let mut stats = RunStats {
         profile: Some(profile),
         ..RunStats::default()
     };
-    let mut hat_trick = false;
-    let mut goalfest = false;
-    let mut comeback_kid = false;
-    let mut sudden_death_win = false;
-
-    while run.phase != RunPhase::RunOver && run.matches_played < max_matches {
-        if run.phase == RunPhase::PreMatch {
-            if profile == BotProfile::Smart && scenario.tactics.is_none() {
-                let boss_kind = run.current_opponent().boss_kind;
-                let tactics = smart_tactics(&run, run.match_number, boss_kind);
-                run.update_lineup_tactics(Some(tactics), None)?;
-            }
-            let owned_perks_at_kickoff: Vec<PerkId> = run.perks.keys().copied().collect();
-            let match_number = run.match_number;
-            let (report, live, states) = simulate_bot_match(&mut run, profile)?;
-            let outcome = run.finish_match(&mut meta, &report, live.as_ref(), Some(&states));
-            let summary = outcome.match_summary.clone();
-            stats.matches_played += 1;
-            if summary.won {
-                stats.wins += 1;
-            }
-            stats.overall_match_apps += 1;
-            if summary.won {
-                stats.overall_match_wins += 1;
-            }
-            for perk in &owned_perks_at_kickoff {
-                *stats.perk_apps.entry(*perk).or_insert(0) += 1;
-                if summary.won {
-                    *stats.perk_wins.entry(*perk).or_insert(0) += 1;
+    let mut guard = 0u32;
+    while run.phase != RunPhase::RunOver && run.matches_played < max_matches && guard < 40 {
+        guard += 1;
+        match run.phase {
+            RunPhase::PreMatch => {
+                let tactics = if profile.is_smart() {
+                    smart_tactics(&run)
+                } else {
+                    run.tactics
+                };
+                let lineup = pick_lineup(&run, profile.is_smart());
+                run.update_lineup_tactics(Some(tactics), Some(lineup))?;
+                if profile.is_smart() {
+                    let choice = choose_bounty(&run, profile);
+                    run.select_bounty(choice)?;
                 }
-            }
-            let total_goals = u32::from(summary.user_goals) + u32::from(summary.opponent_goals);
-            stats.goals_total += total_goals;
-            if (1..=5).contains(&match_number) {
-                stats.matches_early += 1;
-                stats.goals_early += total_goals;
-            }
-            if (11..=15).contains(&match_number) {
-                stats.matches_late += 1;
-                stats.goals_late += total_goals;
-            }
-            stats.peak_combo = stats.peak_combo.max(summary.peak_combo);
-            stats.peak_combo_sum += u64::from(summary.peak_combo);
-            stats.fever_triggers += summary.fever_triggers;
-            if summary.match_number == 5 && summary.is_boss {
-                stats.boss5_played = true;
-                stats.boss5_won |= summary.won;
-            }
-            if summary.match_number == 10 && summary.is_boss {
-                stats.boss10_played = true;
-                stats.boss10_won |= summary.won;
-            }
-            if summary.match_number == 15 && summary.is_boss {
-                stats.boss15_played = true;
-                stats.boss15_won |= summary.won;
+                let (report, live, states) = simulate_bot_match(&mut run, profile)?;
+                let outcome = run.finish_match(&mut meta, &report, live.as_ref(), Some(&states));
+                let summary = &outcome.match_summary;
+                stats.matches_played += 1;
                 if summary.won {
-                    stats.hearts_after_15 = Some(run.hearts);
+                    stats.wins += 1;
+                }
+                stats.goals_total +=
+                    u32::from(summary.user_goals) + u32::from(summary.opponent_goals);
+                stats.resolve_tests += summary.resolve_tests;
+                stats.virtues += summary.virtues;
+                stats.afflictions += summary.afflictions;
+                stats.wounds += summary.wounds_inflicted;
+                if summary.match_number == 15 && summary.won {
                     stats.cleared_15 = true;
                 }
-            }
-            hat_trick |= summary.top_scorer_goals >= 3;
-            goalfest |= summary.user_goals >= 8;
-            comeback_kid |= summary.won && summary.max_user_deficit >= 2;
-            if summary.won {
-                if let Some(detail) = &summary.shootout_detail {
-                    sudden_death_win |= detail.sudden_death && detail.winner == TeamSide::Home;
+                if run.phase == RunPhase::RunOver {
+                    break;
+                }
+                if run.phase == RunPhase::AwaitingEndlessChoice {
+                    run.bank_and_end(&mut meta)?;
+                    break;
+                }
+                if run.matches_played >= max_matches {
+                    break;
+                }
+                bot_post_match(&mut run, &mut meta, profile, run_index)?;
+                if run.phase == RunPhase::PostMatch {
+                    run.advance_next_match(&mut meta)?;
                 }
             }
-
-            if run.phase == RunPhase::RunOver {
+            RunPhase::PostMatch => {
+                bot_post_match(&mut run, &mut meta, profile, run_index)?;
+                if run.phase == RunPhase::PostMatch {
+                    run.advance_next_match(&mut meta)?;
+                }
+            }
+            RunPhase::AwaitingEndlessChoice => {
+                run.bank_and_end(&mut meta)?;
                 break;
             }
-            if run.matches_played >= max_matches {
-                break;
-            }
-            if run.phase == RunPhase::AwaitingEndlessChoice {
-                run.enter_endless(&mut meta)?;
-            }
-            bot_post_match(
-                &mut run,
-                &mut meta,
-                profile,
-                run_index,
-                &target_recipe,
-                scenario.hoard,
-            )?;
-            if run.phase == RunPhase::PostMatch {
-                run.advance_next_match(&mut meta)?;
-            }
-        } else {
-            break;
+            RunPhase::RunOver => break,
         }
     }
-
-    stats.evolutions_forged = run.evolutions_forged;
-    stats.endless_reached = run.endless_reached.saturating_sub(15);
-    stats.clean_sheets = run.clean_sheets_run;
-    stats.max_chips_held = run.max_chips_held;
+    stats.claims = run.memorial.len() as u32;
     stats.chips_earned = u64::from(run.chips_earned);
     stats.chips_spent = u64::from(run.chips_spent);
-    stats.peak_combo = stats.peak_combo.max(run.peak_combo_run);
-    stats.proc_totals = run.proc_totals.clone();
-
-    let mut achieved = BTreeSet::new();
-    if hat_trick {
-        achieved.insert(ChallengeId::HatTrickHero);
+    stats.tavern_tier = run.tavern_tier;
+    stats.dregs_promoted = run.dregs_promoted;
+    stats.bounties_completed = run.bounties_completed;
+    stats.class_procs = run.class_proc_totals.clone();
+    stats.bond_procs = run.bond_proc_totals.clone();
+    stats.achieved = meta.completed_challenges.clone();
+    if run.cleared_15 {
+        stats.cleared_15 = true;
     }
-    if stats.peak_combo >= 32 {
-        achieved.insert(ChallengeId::ComboGod);
-    }
-    if goalfest {
-        achieved.insert(ChallengeId::Goalfest);
-    }
-    if comeback_kid {
-        achieved.insert(ChallengeId::ComebackKid);
-    }
-    if run.clean_sheets_run >= 3 {
-        achieved.insert(ChallengeId::BrickWall);
-    }
-    if run.evolutions_forged >= 1 {
-        achieved.insert(ChallengeId::Evolutionist);
-    }
-    if stats.boss5_won {
-        achieved.insert(ChallengeId::BossSlayer);
-    }
-    if stats.boss10_won {
-        achieved.insert(ChallengeId::GiantKiller);
-    }
-    if run.max_chips_held >= 5_000 {
-        achieved.insert(ChallengeId::HighRoller);
-    }
-    if stats.boss15_won {
-        achieved.insert(ChallengeId::CasinoChampion);
-        if run.hearts_lost == 0 {
-            achieved.insert(ChallengeId::FlawlessChampion);
-        }
-        if run.run_modifiers.contains(&RunModifier::HyperMode) {
-            achieved.insert(ChallengeId::HyperRunner);
-        }
-        if run.run_modifiers.contains(&RunModifier::HighStakes) {
-            achieved.insert(ChallengeId::HighStakesWinner);
-        }
-    }
-    if stats.cleared_15 {
-        let mastery = match run.archetype {
-            StarterArchetype::PaceMerchants => ChallengeId::PaceMerchantsMastery,
-            StarterArchetype::SetPieceBruisers => ChallengeId::SetPieceBruisersMastery,
-            StarterArchetype::HighRollers => ChallengeId::HighRollersMastery,
-            StarterArchetype::TikiTakaArchitects => ChallengeId::TikiTakaMastery,
-            StarterArchetype::ChaosCult => ChallengeId::ChaosCultMastery,
-            StarterArchetype::WonderkidFactory => ChallengeId::WonderkidFactoryMastery,
-            StarterArchetype::TheFortress => ChallengeId::TheFortressMastery,
-            StarterArchetype::SixthManSyndicate => ChallengeId::SixthManSyndicateMastery,
-        };
-        achieved.insert(mastery);
-    }
-    if run.evolutions_forged >= 3 {
-        achieved.insert(ChallengeId::EvolutionMaster);
-    }
-    if run.endless_reached >= 20 {
-        achieved.insert(ChallengeId::EndlessAce);
-    }
-    if sudden_death_win {
-        achieved.insert(ChallengeId::SuddenDeathHero);
-    }
-    stats.achieved = achieved;
     Ok(stats)
 }
 
 fn simulate_bot_match(
     run: &mut CasinoRun,
     profile: BotProfile,
-) -> Result<
-    (
-        crate::match_engine::MatchReport,
-        Option<super::engine::CasinoLiveState>,
-        Vec<crate::match_engine::MatchPlayerState>,
-    ),
-    String,
-> {
+) -> Result<(MatchReport, Option<CasinoLiveState>, Vec<MatchPlayerState>), String> {
     let setup = run.match_setup()?;
     let mut session = MatchSession::new(setup.config).map_err(|error| error.to_string())?;
-    let mut subs_made = 0u8;
     let mut switched = false;
-    let sub_thresholds: Vec<u8> = if session.max_substitutions(TeamSide::Home) >= 7 {
-        vec![35, 45, 52, 60, 68, 76]
-    } else {
-        vec![55, 65, 75]
-    };
     while !session.is_finished() {
         let next = (session.minute() + 5).min(session.max_minute());
         session
             .advance_to(next)
             .map_err(|error| error.to_string())?;
-        if profile == BotProfile::Smart {
+        if profile.is_smart() && !session.is_finished() {
             let minute = session.minute();
-            if let Some(threshold) = sub_thresholds.get(subs_made as usize).copied() {
-                if minute >= threshold && session.substitutions_left(TeamSide::Home) > 0 {
-                    if try_smart_sub(&mut session) {
-                        subs_made += 1;
-                    }
-                }
+            if session.substitutions_left(TeamSide::Home) > 0 && try_smart_sub(&mut session, minute)
+            {
+                // keep rotating on the next five-minute window
             }
             if minute >= 60 && !switched {
-                let (user, opp) = session.score();
-                if opp > user {
+                let (user, opponent) = session.score();
+                if opponent > user {
                     let current = session.tactics(TeamSide::Home);
                     let chase = Tactics::with_marking(
                         current.formation,
@@ -1129,63 +593,139 @@ fn simulate_bot_match(
     Ok((report, live, states))
 }
 
-fn try_smart_sub(session: &mut MatchSession) -> bool {
+fn try_smart_sub(session: &mut MatchSession, minute: u8) -> bool {
     let states = session.player_states(TeamSide::Home);
-    let mut tired: Vec<_> = states
+    let updates = session
+        .casino_live()
+        .map(|live| live.player_updates.clone())
+        .unwrap_or_default();
+    let stamina_threshold = if minute >= 50 {
+        68.0
+    } else if minute >= 30 {
+        58.0
+    } else {
+        48.0
+    };
+    let mut candidates: Vec<(u8, f32, u32)> = states
         .iter()
-        .filter(|state| state.on_pitch && !state.sent_off && !state.injured && state.stamina < 62.0)
+        .filter(|state| state.on_pitch && !state.sent_off && !state.injured)
+        .filter_map(|state| {
+            let wound = updates
+                .get(&state.player_id)
+                .map(|update| update.wound)
+                .unwrap_or(WoundState::Healthy);
+            let wound_rank = wound.rank();
+            if wound_rank >= 2 || state.stamina < stamina_threshold {
+                Some((wound_rank, state.stamina, state.player_id))
+            } else {
+                None
+            }
+        })
         .collect();
-    tired.sort_by(|first, second| {
-        first
-            .stamina
-            .partial_cmp(&second.stamina)
-            .unwrap_or(std::cmp::Ordering::Equal)
+    candidates.sort_by(|first, second| {
+        second
+            .0
+            .cmp(&first.0)
+            .then_with(|| {
+                first
+                    .1
+                    .partial_cmp(&second.1)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .then_with(|| first.2.cmp(&second.2))
     });
-    let bench: Vec<_> = states
-        .iter()
-        .filter(|state| state.on_bench && !state.sent_off && !state.injured)
-        .collect();
-    let Some(off) = tired.first() else {
+    let Some((_, _, off_id)) = candidates.first().copied() else {
         return false;
     };
-    let Some(on) = bench
+    let bench: Vec<(f32, u32)> = states
+        .iter()
+        .filter(|state| state.on_bench && !state.sent_off && !state.injured)
+        .filter_map(|state| {
+            let wound = updates
+                .get(&state.player_id)
+                .map(|update| update.wound)
+                .unwrap_or(WoundState::Healthy);
+            if wound == WoundState::Wounded {
+                None
+            } else {
+                Some((
+                    state.stamina
+                        - if wound == WoundState::Battered {
+                            10.0
+                        } else {
+                            0.0
+                        },
+                    state.player_id,
+                ))
+            }
+        })
+        .collect();
+    let Some((_, on_id)) = bench
         .iter()
         .max_by(|first, second| {
             first
-                .stamina
-                .partial_cmp(&second.stamina)
+                .0
+                .partial_cmp(&second.0)
                 .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| second.1.cmp(&first.1))
         })
         .copied()
     else {
         return false;
     };
-    session
-        .substitute(TeamSide::Home, off.player_id, on.player_id)
-        .is_ok()
+    session.substitute(TeamSide::Home, off_id, on_id).is_ok()
 }
 
-fn smart_tactics(
-    run: &CasinoRun,
-    match_number: u32,
-    boss_kind: Option<super::opponent::BossKind>,
-) -> Tactics {
+fn pick_lineup(run: &CasinoRun, avoid_wounded: bool) -> Vec<u32> {
+    let slots = run.tactics.formation.slots();
+    let mut remaining: Vec<usize> = (0..run.squad.len()).collect();
+    let mut starters = Vec::with_capacity(11);
+    for slot in slots {
+        let best = remaining
+            .iter()
+            .copied()
+            .max_by(|first, second| {
+                let score = |index: usize| -> f32 {
+                    let player = &run.squad[index];
+                    let fit = slot.positional_fit(player.position);
+                    let ability = f32::from(player.overall());
+                    let base = if avoid_wounded {
+                        let wound_penalty = match player.meta.wound {
+                            WoundState::Healthy => 0.0,
+                            WoundState::Battered => 22.0,
+                            WoundState::Wounded => 400.0,
+                        };
+                        let stamina_bonus = player.stamina * 0.85;
+                        let tired_penalty = if player.stamina < 55.0 {
+                            (55.0 - player.stamina) * 3.0
+                        } else {
+                            0.0
+                        };
+                        let stress_penalty = f32::from(player.meta.stress) * 0.08;
+                        ability + stamina_bonus - tired_penalty - wound_penalty - stress_penalty
+                    } else {
+                        ability
+                    };
+                    fit.powi(2) * (base + 1.0)
+                };
+                score(*first)
+                    .partial_cmp(&score(*second))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| run.squad[*second].id.cmp(&run.squad[*first].id))
+            })
+            .or_else(|| remaining.first().copied());
+        let Some(index) = best else {
+            break;
+        };
+        remaining.retain(|candidate| *candidate != index);
+        starters.push(run.squad[index].id);
+    }
+    starters
+}
+
+fn smart_tactics(run: &CasinoRun) -> Tactics {
     use super::opponent::BossKind;
-    let has = |id: PerkId| run.perks.contains_key(&id);
-    let formation = if has(PerkId::TikiTakaEngine) || has(PerkId::TikiTakaJackpot) {
-        Formation::FourThreeThree
-    } else if has(PerkId::ToweringPresence)
-        || has(PerkId::PinpointDelivery)
-        || has(PerkId::SiegeEngine)
-    {
-        Formation::FourFourTwo
-    } else if has(PerkId::BrickWallGk) || has(PerkId::TheOctopus) {
-        Formation::FourTwoThreeOne
-    } else {
-        Formation::FourThreeThree
-    };
-    // Smart boss game-plan: exploit the telegraphed gimmick.
-    if let Some(kind) = boss_kind {
+    if let Some(kind) = run.current_opponent().boss_kind {
         return match kind {
             BossKind::BrickWall | BossKind::Endless { tier: 2 } => Tactics::with_marking(
                 Formation::FourFourTwo,
@@ -1226,357 +766,499 @@ fn smart_tactics(
                 _ => Tactics::with_marking(
                     Formation::FourThreeThree,
                     Mentality::Balanced,
-                    PassingStyle::Direct,
-                    Pressing::High,
-                    Marking::ManMarking,
+                    PassingStyle::Short,
+                    Pressing::Normal,
+                    Marking::Zonal,
                 ),
             },
         };
     }
-    let _ = match_number;
-    let mentality = if has(PerkId::GlassCannon)
-        || has(PerkId::GoldenTouch)
-        || has(PerkId::LastMinuteDrama)
-        || match_number >= 11
-    {
-        Mentality::Overload
+    let has_juggernaut = run
+        .squad
+        .iter()
+        .any(|player| player.meta.class == Some(PlayerClass::Juggernaut));
+    let has_puppeteer = run
+        .squad
+        .iter()
+        .any(|player| player.meta.class == Some(PlayerClass::Puppeteer));
+    let formation = if has_juggernaut {
+        Formation::FourFourTwo
+    } else if has_puppeteer {
+        Formation::FourTwoThreeOne
     } else {
-        Mentality::Attacking
+        Formation::FourThreeThree
     };
-    let passing = if has(PerkId::TikiTakaEngine) || has(PerkId::TikiTakaJackpot) {
+    let possession = run
+        .squad
+        .iter()
+        .filter(|player| {
+            matches!(
+                player.meta.class,
+                Some(PlayerClass::Puppeteer | PlayerClass::Flagellant | PlayerClass::Saboteur)
+            )
+        })
+        .count();
+    let direct = run
+        .squad
+        .iter()
+        .filter(|player| {
+            matches!(
+                player.meta.class,
+                Some(
+                    PlayerClass::Highwayman
+                        | PlayerClass::Juggernaut
+                        | PlayerClass::Executioner
+                        | PlayerClass::Marauder
+                )
+            )
+        })
+        .count();
+    let passing = if possession > direct {
         PassingStyle::Short
-    } else if has(PerkId::SiegeEngine)
-        || has(PerkId::ToweringPresence)
-        || has(PerkId::PinpointDelivery)
-        || has(PerkId::RocketBoots)
-        || has(PerkId::LightspeedBlitz)
-    {
+    } else if direct > possession {
         PassingStyle::Direct
     } else {
         PassingStyle::Mixed
     };
-    let pressing = if has(PerkId::OverclockedLungs)
-        || has(PerkId::LightspeedBlitz)
-        || has(PerkId::GlassCannon)
-    {
-        Pressing::High
+    let marking = if run.match_number >= 10 {
+        Marking::ManMarking
     } else {
-        Pressing::Normal
+        Marking::Mixed
     };
-    Tactics::with_marking(formation, mentality, passing, pressing, Marking::Mixed)
+    Tactics::with_marking(
+        formation,
+        Mentality::Attacking,
+        passing,
+        Pressing::Normal,
+        marking,
+    )
+}
+
+fn choose_bounty(run: &CasinoRun, _profile: BotProfile) -> Option<usize> {
+    if run.bounty_offers.is_empty() {
+        return None;
+    }
+    let dreg_starters = run
+        .starters
+        .iter()
+        .filter(|id| run.player(**id).is_some_and(|player| player.meta.is_dreg))
+        .count();
+    let has_dreg = run
+        .bounty_offers
+        .iter()
+        .position(|bounty| *bounty == BountyKind::DregVanguard);
+    if let Some(index) = has_dreg {
+        if dreg_starters >= 3 {
+            return Some(index);
+        }
+    }
+    if let Some(index) = run
+        .bounty_offers
+        .iter()
+        .position(|bounty| *bounty == BountyKind::CleanSheet)
+    {
+        return Some(index);
+    }
+    if let Some(index) = run
+        .bounty_offers
+        .iter()
+        .position(|bounty| *bounty == BountyKind::GoalFest)
+    {
+        return Some(index);
+    }
+    Some(0)
 }
 
 fn bot_post_match(
     run: &mut CasinoRun,
-    meta: &mut CasinoMeta,
+    _meta: &mut CasinoMeta,
     profile: BotProfile,
     run_index: usize,
-    target: &EvolutionRecipe,
-    hoard: bool,
 ) -> Result<(), String> {
-    if run.phase != RunPhase::PostMatch {
+    if !run.pending_boss_trinkets.is_empty() {
+        let choice = match profile {
+            BotProfile::Naive => {
+                let mut rng = SplitMix64::new(
+                    run.seed ^ u64::from(run.match_number).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+                );
+                run.pending_boss_trinkets[rng.range_usize(0, run.pending_boss_trinkets.len() - 1)]
+            }
+            _ => choose_best_boss_trinket(run),
+        };
+        run.pick_boss_trinket(choice)?;
+    }
+    if !run.in_hub() {
         return Ok(());
     }
-    let mut rng = SplitMix64::new(
-        run.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)
-            ^ (u64::from(run.match_number) + (run_index as u64) * 17)
-                .wrapping_mul(0xBF58_476D_1CE4_E5B9),
-    );
     match profile {
-        BotProfile::Smart => {
-            let mut rerolls = 0;
-            while !run.draft_picked && rerolls < 2 && !smart_has_priority_offer(run, target) {
-                let (free, cost) = run.shop_reroll_quote();
-                if free || run.chips >= cost.saturating_add(150) {
-                    run.reroll_draft(meta)?;
-                    rerolls += 1;
-                } else {
-                    break;
-                }
-            }
-            if !run.draft_picked {
-                if let Some(offer) = best_offer_smart(run, target) {
-                    run.pick_draft_perk(meta, offer)?;
-                }
-            }
-            if hoard {
-                return Ok(());
-            }
-            // Cleanse any Cursed Knees when affordable.
-            let cursed = run
-                .squad
-                .iter()
-                .find(|player| {
-                    player.max_stamina < 99.5
-                        || player.mutation_label.as_deref() == Some("Cursed Knees")
-                })
-                .map(|player| player.id);
-            if let Some(player_id) = cursed {
-                if run.chips >= run.cleanse_curse_cost() {
-                    let _ = run.cleanse_curse(meta, player_id);
-                }
-            }
-            // Heart buy-back when on the ropes (or patching High-Rollers up).
-            let wants_heart = run.hearts == 1
-                || (run.archetype == StarterArchetype::HighRollers && run.hearts == 2);
-            if wants_heart
-                && run.hearts < 3
-                && run.chips >= run.tonic_cost(TonicKind::Heart).saturating_add(150)
-            {
-                let _ = run.buy_tonic(meta, TonicKind::Heart);
-            }
-            // Stamina tonic when the XI is exhausted.
-            let starter_avg = starter_stamina_average(run);
-            if starter_avg < 58.0
-                && run.chips >= run.tonic_cost(TonicKind::Stamina).saturating_add(50)
-            {
-                let _ = run.buy_tonic(meta, TonicKind::Stamina);
-            }
-            // Mystery Packs first: squad quality is the primary win engine.
-            // One pack per shop avoids the repeat markup and saves Chips for
-            // the next Mythic tier instead of buying two discounted-feeling
-            // mid packs.
-            let mut packs_bought = 0;
-            let max_packs = if run.chips >= 3_200 { 2 } else { 1 };
-            while packs_bought < max_packs {
-                let mythic_cost = run.pack_cost(PackTier::Mythic);
-                let gold_cost = run.pack_cost(PackTier::Gold);
-                let bronze_cost = run.pack_cost(PackTier::Bronze);
-                let tier = if run.chips >= mythic_cost.saturating_add(120) && run.match_number >= 5
+        BotProfile::Naive => {
+            let mut rng = SplitMix64::new(
+                run.seed
+                    ^ (u64::from(run.match_number) + (run_index as u64) * 31)
+                        .wrapping_mul(0xBF58_476D_1CE4_E5B9),
+            );
+            if rng.chance(50) {
+                let affordable: Vec<usize> = run
+                    .tavern_recruits
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, recruit)| recruit.fee <= run.chips)
+                    .map(|(index, _)| index)
+                    .collect();
+                if let Some(index) = (!affordable.is_empty())
+                    .then(|| affordable[rng.range_usize(0, affordable.len() - 1)])
                 {
-                    Some(PackTier::Mythic)
-                } else if run.chips >= gold_cost.saturating_add(100) {
-                    Some(PackTier::Gold)
-                } else if run.chips >= bronze_cost.saturating_add(80) && run.match_number <= 2 {
-                    Some(PackTier::Bronze)
-                } else {
-                    None
-                };
-                let Some(tier) = tier else {
-                    break;
-                };
-                if run.buy_pack(meta, tier).is_err() {
-                    break;
-                }
-                let (index, _) = best_pack_pick(run);
-                run.pick_pack_player(index)?;
-                packs_bought += 1;
-            }
-            // Mutation Wheel: spend surplus Chips turning role players into monsters.
-            let mut spins = 0;
-            while spins < 2 && run.chips >= run.mutation_cost().saturating_add(220) {
-                if let Some(weakest) = weakest_starter_id(run) {
-                    let spin = if run.match_number >= 6
-                        && run.chips >= run.insured_mutation_cost().saturating_add(500)
-                    {
-                        run.spin_mutation_insured(meta, weakest)
+                    let dismiss = if run.squad.len() >= 18 {
+                        let index = rng.range_usize(0, run.squad.len() - 1);
+                        Some(run.squad[index].id)
                     } else {
-                        run.spin_mutation(meta, weakest)
+                        None
                     };
-                    if spin.is_err() {
+                    let _ = run.tavern_hire(index, dismiss);
+                }
+            }
+            if rng.chance(18) {
+                let _ = run.tavern_refresh();
+            }
+            if rng.chance(10) && run.peddler_offers.len() > 0 {
+                let offers: Vec<(TrinketId, u32)> = run
+                    .peddler_offers
+                    .iter()
+                    .map(|offer| (offer.id, offer.cost))
+                    .collect();
+                for (id, cost) in offers {
+                    if run.chips >= cost {
+                        let _ = run.buy_trinket(id);
                         break;
                     }
-                    spins += 1;
+                }
+            }
+        }
+        BotProfile::StayLow | BotProfile::RushHigh => {
+            let rush = profile == BotProfile::RushHigh;
+            // Care for Wounded players before discretionary spending.
+            handle_surgeon(run, profile, true);
+            equip_stash(run);
+            // Tavern upgrade pacing.
+            if run.tavern_tier < 4 {
+                let cost = run.tavern_upgrade_cost();
+                let reserve = if rush { 20 } else { 60 };
+                let wants_upgrade = if rush {
+                    run.chips >= cost + if run.tavern_tier == 1 { 80 } else { 240 }
+                } else {
+                    cost == 0 || cost <= if run.matches_played <= 1 { 60 } else { 40 }
+                };
+                if wants_upgrade && run.chips >= cost + reserve {
+                    let _ = run.tavern_upgrade();
+                }
+            }
+            // Refresh if the wagon is poor and there is surplus.
+            if run.refresh_count_this_visit == 0 && run.chips > 160 {
+                let refresh_cost = run.tavern_refresh_cost();
+                let reserve = if rush { 120 } else { 80 };
+                let has_good = run.tavern_recruits.iter().any(|recruit| {
+                    recruit.fee <= run.chips.saturating_sub(reserve)
+                        && recruit.player.overall() >= 128
+                });
+                if !has_good && run.chips >= refresh_cost + reserve {
+                    let _ = run.tavern_refresh();
+                }
+            }
+            // Hire recruits, up to two per visit for Rush-High.
+            let hires = if rush { 2 } else { 1 };
+            for _ in 0..hires {
+                if let Some((index, dismiss_id)) = choose_hire(run, profile) {
+                    let fee = run.tavern_recruits[index].fee;
+                    let reserve = if rush { 0 } else { 20 };
+                    if run.chips >= fee + reserve {
+                        run.tavern_hire(index, dismiss_id)?;
+                    } else {
+                        break;
+                    }
                 } else {
                     break;
                 }
             }
-            // Late-game Chip sinks with surplus Chips: boosters before boss
-            // fixtures, Perk Level-Up terminal, and Targeted Stat Clinic.
-            let next_is_boss = (run.match_number + 1) >= 5 && (run.match_number + 1) % 5 == 0;
-            if run.match_number >= 6
-                && run.active_booster.is_none()
-                && (next_is_boss || run.chips >= 2_800)
-            {
-                let offers = run.booster_offers();
-                if let Some(kind) = offers
-                    .iter()
-                    .copied()
-                    .find(|kind| run.chips >= run.booster_cost(*kind).saturating_add(400))
-                {
-                    let _ = run.buy_booster(meta, kind);
-                }
-            }
-            if run.match_number >= 5 && run.chips >= run.perk_upgrade_cost().saturating_add(800) {
-                let candidate = if run
-                    .perks
-                    .get(&target.core)
-                    .copied()
-                    .is_some_and(|level| level > 0 && level < 5)
-                {
-                    Some(target.core)
-                } else {
-                    run.perks
-                        .iter()
-                        .find(|(perk, level)| !perk.is_evolved() && **level > 0 && **level < 5)
-                        .map(|(perk, _)| *perk)
-                };
-                if let Some(perk) = candidate {
-                    let _ = run.buy_perk_level(meta, perk);
-                }
-            }
-            if run.match_number >= 6 && run.chips >= run.stat_clinic_cost().saturating_add(900) {
-                if let Some(weakest) = weakest_starter_id(run) {
-                    let _ = run.buy_stat_clinic(meta, weakest);
-                }
-            }
-            let _ = rng.chance(1);
-        }
-        BotProfile::Naive => {
-            if !run.draft_picked && !run.draft_offers.is_empty() {
-                let pick = run.draft_offers[rng.range_usize(0, run.draft_offers.len() - 1)];
-                let _ = run.pick_draft_perk(meta, pick);
-            }
-            // Random spending: packs, wheel, and tonics without strategy.
-            let spend_roll = rng.range_u32(0, 99);
-            if spend_roll < 45 {
-                let tier = match rng.range_u32(0, 99) {
-                    0..=54 => PackTier::Bronze,
-                    55..=84 => PackTier::Gold,
-                    _ => PackTier::Mythic,
-                };
-                let cost = run.pack_cost(tier);
-                if run.chips >= cost {
-                    if run.buy_pack(meta, tier).is_ok() {
-                        if let Some(pack) = &run.pending_pack {
-                            let index = rng.range_usize(0, pack.players.len().saturating_sub(1));
-                            let _ = run.pick_pack_player(index);
-                        }
-                    }
-                }
-            } else if spend_roll < 62 && run.chips >= run.mutation_cost() {
-                if let Some(player) = run
+            // Blood Altar: awaken one or two Dregs early.
+            if !run.altar_used_this_visit && run.dregs_promoted < 2 {
+                if let Some(dreg) = run
                     .squad
-                    .get(rng.range_usize(0, run.squad.len().saturating_sub(1)))
+                    .iter()
+                    .filter(|player| player.meta.is_dreg)
+                    .max_by_key(|player| (player.overall(), player.matches_survived_score()))
                 {
-                    let id = player.id;
-                    let _ = run.spin_mutation(meta, id);
+                    let id = dreg.id;
+                    let _ = run.blood_altar_pact(id, BloodPactKind::Awaken);
                 }
-            } else if spend_roll < 75 && run.chips >= run.tonic_cost(TonicKind::Stamina) {
-                let _ = run.buy_tonic(meta, TonicKind::Stamina);
-            } else if spend_roll < 82
-                && run.chips >= run.tonic_cost(TonicKind::Heart)
-                && run.hearts < 3
-            {
-                let _ = run.buy_tonic(meta, TonicKind::Heart);
             }
+            // Trinket peddler purchase and equip.
+            if run.chips > 200 {
+                let offer = run
+                    .peddler_offers
+                    .iter()
+                    .filter(|offer| run.chips >= offer.cost + 140)
+                    .min_by_key(|offer| offer.cost)
+                    .map(|offer| offer.id);
+                if let Some(id) = offer {
+                    let _ = run.buy_trinket(id);
+                }
+            }
+            equip_stash(run);
+            handle_surgeon(run, profile, false);
         }
     }
     Ok(())
 }
 
-fn smart_has_priority_offer(run: &CasinoRun, target: &EvolutionRecipe) -> bool {
-    run.draft_offers
-        .iter()
-        .any(|id| smart_offer_score(run, *id, target) >= 400.0)
+trait ScoreExt {
+    fn matches_survived_score(&self) -> u16;
 }
 
-fn best_offer_smart(run: &CasinoRun, target: &EvolutionRecipe) -> Option<PerkId> {
-    run.draft_offers.iter().copied().max_by(|first, second| {
-        smart_offer_score(run, *first, target)
-            .partial_cmp(&smart_offer_score(run, *second, target))
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| second.cmp(first))
-    })
+impl ScoreExt for super::run::CasinoPlayer {
+    fn matches_survived_score(&self) -> u16 {
+        self.meta.matches_survived
+    }
 }
 
-fn smart_offer_score(run: &CasinoRun, id: PerkId, target: &EvolutionRecipe) -> f32 {
-    if id.is_evolved() {
-        return 1000.0;
-    }
-    let level = run.perks.get(&id).copied().unwrap_or(0);
-    if id == target.core && level < 5 {
-        return 600.0 + (5 - level) as f32 * 10.0;
-    }
-    if id == target.catalyst && level == 0 {
-        let core_level = run.perks.get(&target.core).copied().unwrap_or(0);
-        return if core_level >= 3 { 550.0 } else { 180.0 };
-    }
-    if level > 0 {
-        80.0 + level as f32 * 8.0
-    } else {
-        // Prefer any missing evolution partner if the other half is owned.
-        let partner_owned = super::perks::evolution_partner(id)
-            .is_some_and(|partner| run.perks.contains_key(&partner));
-        if partner_owned {
-            120.0
-        } else {
-            20.0
+fn choose_best_boss_trinket(run: &CasinoRun) -> TrinketId {
+    let mut best = run.pending_boss_trinkets[0];
+    let mut best_score = f32::MIN;
+    for &id in &run.pending_boss_trinkets {
+        let effects = trinket_effects(id);
+        let mut score = effects.virtue_bonus * 50.0
+            + effects.stress_gain_mult * -10.0
+            + (effects.stress_gain_mult - 1.0) * -20.0
+            + effects.stamina_drain_mult * -5.0
+            + effects.crown_bonus_pct * 100.0
+            + effects.virtue_bonus * 100.0;
+        let attr_sum: i32 = effects
+            .attr_bonuses
+            .iter()
+            .map(|delta| i32::from(*delta))
+            .sum();
+        score += attr_sum as f32 * 1.5;
+        if score > best_score {
+            best_score = score;
+            best = id;
         }
     }
+    best
 }
 
-fn best_pack_pick(run: &CasinoRun) -> (usize, bool) {
-    let Some(pack) = &run.pending_pack else {
-        return (0, false);
+fn choose_hire(run: &CasinoRun, profile: BotProfile) -> Option<(usize, Option<u32>)> {
+    let reserve = match profile {
+        BotProfile::RushHigh => 0,
+        BotProfile::StayLow => 20,
+        BotProfile::Naive => 0,
     };
-    let mut best_index = 0usize;
-    let mut best_gain = f32::MIN;
-    for (index, player) in pack.players.iter().enumerate() {
-        let weakest_group = run
-            .squad
-            .iter()
-            .filter(|existing| existing.position.group() == player.position.group())
-            .map(|existing| f32::from(existing.overall()))
-            .fold(f32::INFINITY, f32::min);
-        let weakest_overall = run
-            .squad
-            .iter()
-            .map(|existing| f32::from(existing.overall()))
-            .fold(f32::INFINITY, f32::min);
-        let baseline = if weakest_group.is_finite() {
-            weakest_group
-        } else {
-            weakest_overall
-        };
-        let gain = f32::from(player.overall()) - baseline;
-        if gain > best_gain {
-            best_gain = gain;
-            best_index = index;
-        }
-    }
-    (best_index, best_gain > 0.0)
-}
-
-fn starter_stamina_average(run: &CasinoRun) -> f32 {
-    let mut total = 0.0;
-    let mut count = 0.0;
-    for id in &run.starters {
-        if let Some(player) = run.player(*id) {
-            total += player.stamina;
-            count += 1.0;
-        }
-    }
-    if count == 0.0 {
-        0.0
-    } else {
-        total / count
-    }
-}
-
-fn weakest_starter_id(run: &CasinoRun) -> Option<u32> {
-    run.starters
+    let rush = profile == BotProfile::RushHigh;
+    let weakest = run
+        .squad
         .iter()
-        .filter_map(|id| run.player(*id).map(|player| (player.id, player.overall())))
-        .min_by_key(|(_, overall)| *overall)
-        .map(|(id, _)| id)
+        .filter(|_player| true)
+        .min_by(|first, second| {
+            let score = |player: &super::run::CasinoPlayer| -> i32 {
+                let mut value = i32::from(player.overall());
+                if player.meta.is_dreg {
+                    value -= 25;
+                }
+                if player.meta.class.is_some() {
+                    value += 20;
+                }
+                value += i32::from(player.meta.veteran_stars) * 8;
+                value
+            };
+            score(first).cmp(&score(second))
+        });
+    let weakest_score = weakest.map_or(0, |player| {
+        let mut value = i32::from(player.overall());
+        if player.meta.is_dreg {
+            value -= 25;
+        }
+        if player.meta.class.is_some() {
+            value += 20;
+        }
+        value += i32::from(player.meta.veteran_stars) * 8;
+        value
+    });
+    let full = run.squad.len() >= 18;
+    let mut best: Option<(usize, f32)> = None;
+    for (index, recruit) in run.tavern_recruits.iter().enumerate() {
+        if recruit.fee > run.chips.saturating_sub(reserve) {
+            continue;
+        }
+        let player = &recruit.player;
+        let mut score = f32::from(player.overall());
+        if player.meta.class == Some(PlayerClass::Vessel) {
+            score += if rush { 6.0 } else { 34.0 };
+        }
+        for quirk in &player.meta.quirks {
+            if quirk.is_positive() {
+                score += 5.0;
+            } else if *quirk == QuirkId::GlassBones {
+                score -= if rush { 55.0 } else { 38.0 };
+            } else {
+                score -= 38.0;
+            }
+        }
+        if matches!(
+            player.meta.class,
+            Some(PlayerClass::Executioner | PlayerClass::Juggernaut)
+        ) {
+            score += 14.0;
+        }
+        if player.age <= 21 {
+            score += if rush { 0.0 } else { 8.0 };
+        }
+        for existing in &run.squad {
+            let pair = (existing.meta.class, player.meta.class);
+            let bonded = matches!(
+                pair,
+                (Some(PlayerClass::Puppeteer), Some(PlayerClass::Executioner))
+                    | (Some(PlayerClass::Executioner), Some(PlayerClass::Puppeteer))
+                    | (Some(PlayerClass::Butcher), Some(PlayerClass::Sentinel))
+                    | (Some(PlayerClass::Sentinel), Some(PlayerClass::Butcher))
+                    | (Some(PlayerClass::Marauder), Some(PlayerClass::Juggernaut))
+                    | (Some(PlayerClass::Juggernaut), Some(PlayerClass::Marauder))
+                    | (Some(PlayerClass::Flagellant), Some(PlayerClass::Saboteur))
+                    | (Some(PlayerClass::Saboteur), Some(PlayerClass::Flagellant))
+            );
+            if bonded {
+                score += 18.0;
+                break;
+            }
+        }
+        if run
+            .squad
+            .iter()
+            .filter(|existing| existing.nation == player.nation)
+            .count()
+            >= 5
+        {
+            score += 4.0;
+        }
+        if full && score + 2.0 < weakest_score as f32 {
+            continue;
+        }
+        if best.is_none_or(|(_, current)| score > current) {
+            best = Some((index, score));
+        }
+    }
+    let (index, score) = best?;
+    if !full {
+        let weakest_player_value = weakest.map_or(0.0, |player| {
+            let mut value = f32::from(player.overall());
+            if player.meta.class.is_some() {
+                value += 20.0;
+            }
+            if player.meta.is_dreg {
+                value -= 25.0;
+            }
+            value
+        });
+        if run.squad.len() >= 16 && score < weakest_player_value + 4.0 {
+            return None;
+        }
+        return Some((index, None));
+    }
+    let dismiss = weakest
+        .filter(|player| Some(player.id) != run.captain_id)
+        .map(|player| player.id);
+    Some((index, dismiss))
 }
 
-fn set_all_attributes(attrs: &mut Attributes, value: u8) {
-    let value = value.clamp(1, 20);
-    attrs.finishing = value;
-    attrs.passing = value;
-    attrs.dribbling = value;
-    attrs.tackling = value;
-    attrs.marking = value;
-    attrs.crossing = value;
-    attrs.goalkeeping = value;
-    attrs.decisions = value;
-    attrs.vision = value;
-    attrs.composure = value;
-    attrs.work_rate = value;
-    attrs.leadership = value;
-    attrs.pace = value;
-    attrs.stamina = value;
-    attrs.strength = value;
+fn equip_stash(run: &mut CasinoRun) {
+    let mut guard = 0;
+    while !run.trinket_stash.is_empty() && guard < 8 {
+        guard += 1;
+        let trinket = run.trinket_stash[0];
+        let target = run
+            .squad
+            .iter()
+            .filter(|player| player.meta.trinket.is_none())
+            .max_by_key(|player| (run.starters.contains(&player.id), player.overall()))
+            .map(|player| player.id);
+        let Some(target) = target else {
+            break;
+        };
+        if run.equip_trinket(target, trinket).is_err() {
+            break;
+        }
+    }
+}
+
+fn handle_surgeon(run: &mut CasinoRun, profile: BotProfile, urgent: bool) {
+    let rush = profile == BotProfile::RushHigh;
+    if urgent && run.hearts == 1 && run.torches_relit == 0 {
+        let cost = run.surgeon_cost(SurgeonTreatment::RelightTorch);
+        if run.chips >= cost + 80 {
+            let _ = run.surgeon_treat(None, SurgeonTreatment::RelightTorch);
+        }
+    }
+    // A Wounded player is one bad hit from being Claimed. Heal them first.
+    let mut wounded: Vec<(u8, u32)> = run
+        .squad
+        .iter()
+        .filter(|player| player.meta.wound == WoundState::Wounded)
+        .map(|player| (player.overall(), player.id))
+        .collect();
+    wounded.sort_by(|first, second| second.cmp(first));
+    let reserve = if rush { 0 } else { 60 };
+    for (_overall, id) in wounded {
+        let cost = run.surgeon_cost(SurgeonTreatment::Heal);
+        if run.chips >= cost + reserve {
+            let _ = run.surgeon_treat(Some(id), SurgeonTreatment::Heal);
+        }
+    }
+    if urgent {
+        // Calm only the truly desperate when immediate danger is handled.
+        let stressed: Vec<(u8, u32)> = run
+            .squad
+            .iter()
+            .filter(|player| player.meta.stress >= 92)
+            .map(|player| (player.meta.stress, player.id))
+            .collect();
+        for (_stress, id) in stressed {
+            let cost = run.surgeon_cost(SurgeonTreatment::Calm);
+            if run.chips >= cost + 120 {
+                let _ = run.surgeon_treat(Some(id), SurgeonTreatment::Calm);
+            }
+        }
+        return;
+    }
+    if run.matches_played < 2 {
+        return;
+    }
+    let stressed: Vec<(u8, u32)> = run
+        .squad
+        .iter()
+        .filter(|player| player.meta.stress >= 85)
+        .map(|player| (player.meta.stress, player.id))
+        .collect();
+    for (stress, id) in stressed {
+        let cost = run.surgeon_cost(SurgeonTreatment::Calm);
+        if stress >= 85 && run.chips >= cost + 100 {
+            let _ = run.surgeon_treat(Some(id), SurgeonTreatment::Calm);
+        }
+    }
+    let purge_reserve = if rush { 100 } else { 200 };
+    let candidates: Vec<(u8, u32)> = run
+        .squad
+        .iter()
+        .filter(|player| {
+            player.meta.quirks.iter().any(|quirk| {
+                matches!(
+                    quirk,
+                    QuirkId::GlassBones | QuirkId::HotHead | QuirkId::Choker | QuirkId::FrailLungs
+                )
+            })
+        })
+        .map(|player| (player.overall(), player.id))
+        .collect();
+    for (_overall, id) in candidates {
+        let cost = run.surgeon_cost(SurgeonTreatment::Purge);
+        if run.chips >= cost + purge_reserve {
+            let _ = run.surgeon_treat(Some(id), SurgeonTreatment::Purge);
+        }
+    }
 }

@@ -40,6 +40,7 @@ use specta_typescript::Typescript;
 use tauri::Manager;
 use tauri_specta::{collect_commands, collect_events, Builder};
 
+use crate::casino_dto::ChaosMatchCalloutEvent;
 use crate::progress_dto::SimProgressView;
 use crate::state::{AdvanceControl, AppState};
 
@@ -50,7 +51,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         // them keeps the frontend ergonomic instead of forcing BigInt maths in
         // every table cell.
         .dangerously_cast_bigints_to_number()
-        .events(collect_events![SimProgressView])
+        .events(collect_events![SimProgressView, ChaosMatchCalloutEvent])
         .commands(collect_commands![
             commands::get_app_status,
             commands::new_game,
@@ -168,6 +169,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             casino_commands::casino_start_run,
             casino_commands::casino_abandon_run,
             casino_commands::casino_prepare_match,
+            casino_commands::casino_select_bounty,
             casino_commands::casino_start_live_match,
             casino_commands::casino_get_live_match_state,
             casino_commands::casino_step_live_match,
@@ -179,18 +181,17 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             casino_commands::casino_finish_match,
             casino_commands::casino_bank_and_end,
             casino_commands::casino_enter_endless,
-            casino_commands::casino_pick_draft_perk,
-            casino_commands::casino_buy_pack,
-            casino_commands::casino_pick_pack_player,
-            casino_commands::casino_spin_mutation,
-            casino_commands::casino_spin_mutation_insured,
-            casino_commands::casino_buy_perk_level,
-            casino_commands::casino_redeem_perk_level_token,
-            casino_commands::casino_buy_stat_clinic,
-            casino_commands::casino_cleanse_curse,
-            casino_commands::casino_buy_booster,
-            casino_commands::casino_shop_reroll,
-            casino_commands::casino_buy_tonic,
+            casino_commands::casino_tavern_hire,
+            casino_commands::casino_tavern_dismiss,
+            casino_commands::casino_tavern_freeze,
+            casino_commands::casino_tavern_refresh,
+            casino_commands::casino_tavern_upgrade,
+            casino_commands::casino_equip_trinket,
+            casino_commands::casino_unequip_trinket,
+            casino_commands::casino_buy_trinket,
+            casino_commands::casino_pick_boss_trinket,
+            casino_commands::casino_surgeon_treat,
+            casino_commands::casino_blood_altar_pact,
             casino_commands::casino_advance_next_match,
             casino_commands::casino_update_lineup_tactics,
         ])
@@ -384,6 +385,7 @@ mod tests {
             "casinoStartRun",
             "casinoAbandonRun",
             "casinoPrepareMatch",
+            "casinoSelectBounty",
             "casinoStartLiveMatch",
             "casinoGetLiveMatchState",
             "casinoStepLiveMatch",
@@ -395,12 +397,17 @@ mod tests {
             "casinoFinishMatch",
             "casinoBankAndEnd",
             "casinoEnterEndless",
-            "casinoPickDraftPerk",
-            "casinoBuyPack",
-            "casinoPickPackPlayer",
-            "casinoSpinMutation",
-            "casinoShopReroll",
-            "casinoBuyTonic",
+            "casinoTavernHire",
+            "casinoTavernDismiss",
+            "casinoTavernFreeze",
+            "casinoTavernRefresh",
+            "casinoTavernUpgrade",
+            "casinoEquipTrinket",
+            "casinoUnequipTrinket",
+            "casinoBuyTrinket",
+            "casinoPickBossTrinket",
+            "casinoSurgeonTreat",
+            "casinoBloodAltarPact",
             "casinoAdvanceNextMatch",
             "casinoUpdateLineupTactics",
         ] {
@@ -428,6 +435,10 @@ mod tests {
         assert!(
             bindings.contains("SimProgressView"),
             "generated bindings must expose the progress payload"
+        );
+        assert!(
+            bindings.contains("ChaosMatchCalloutEvent"),
+            "generated bindings must expose the Chaos callout event"
         );
     }
 }

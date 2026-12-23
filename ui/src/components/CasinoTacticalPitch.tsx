@@ -1,5 +1,4 @@
 import { cn } from "../lib/format";
-import { grimCopy } from "../casino/chaosTheme";
 
 export type FormationSlotLayout = {
   index: number;
@@ -84,7 +83,11 @@ export type TacticalPitchPlayer = {
   maxStamina?: number;
   naturalPosition: string;
   slotPosition: string;
-  mutationLabel?: string | null;
+  classIcon?: string | null;
+  classLabel?: string | null;
+  wound?: string | null;
+  stress?: number | null;
+  trinketIcon?: string | null;
   yellowCards?: number;
   sentOff?: boolean;
 };
@@ -116,8 +119,7 @@ export function CasinoTacticalPitch({
       <div className="arcade-pitch-formation arcade-display">{formation}</div>
       {slots.map((slot) => {
         const player = players.find((entry) => entry.slotIndex === slot.index) ?? null;
-        const outOfPosition =
-          player !== null && player.naturalPosition !== slot.code;
+        const outOfPosition = player !== null && player.naturalPosition !== slot.code;
         const crossGroup =
           outOfPosition &&
           positionGroupOf(player.naturalPosition) !== positionGroupOf(slot.code);
@@ -163,7 +165,6 @@ export function CasinoTacticalPitch({
                     "arcade-pitch-oop",
                     crossGroup ? "arcade-pitch-oop-red" : "arcade-pitch-oop-amber",
                   )}
-                  title={`Natural position: ${player.naturalPosition}`}
                 >
                   {crossGroup ? "OUT" : "OOP"}
                 </span>
@@ -178,19 +179,29 @@ export function CasinoTacticalPitch({
                     <span
                       className={cn(
                         "block h-full",
-                        staminaPct >= 65
-                          ? "bg-[#4C8074]"
-                          : staminaPct >= 40
-                            ? "bg-[#B8873D]"
-                            : "bg-[#C92A35]",
+                        player.wound === "wounded"
+                          ? "bg-[#C92A35]"
+                          : staminaPct >= 65
+                            ? "bg-[#4C8074]"
+                            : staminaPct >= 40
+                              ? "bg-[#B8873D]"
+                              : "bg-[#C92A35]",
                       )}
                       style={{ width: `${staminaPct}%` }}
                     />
                   </span>
                 </span>
-                <span className="mt-1 flex min-h-[16px] flex-wrap items-center justify-center gap-1">
-                  {player.mutationLabel ? (
-                    <span className="arcade-pitch-mutation">{grimCopy(player.mutationLabel)}</span>
+                <span className="mt-1 flex min-h-[16px] flex-wrap items-center justify-center gap-1 text-[10px]">
+                  {player.classIcon ? (
+                    <span title={player.classLabel ?? undefined}>{player.classIcon}</span>
+                  ) : null}
+                  {player.trinketIcon ? <span>{player.trinketIcon}</span> : null}
+                  {player.wound === "wounded" ? <span title="Death's Door">☠</span> : null}
+                  {player.wound === "battered" ? <span title="Battered">🩹</span> : null}
+                  {typeof player.stress === "number" && player.stress >= 50 ? (
+                    <span className={player.stress >= 80 ? "text-[#C92A35]" : "text-[#B8873D]"}>
+                      {player.stress}
+                    </span>
                   ) : null}
                   {(player.yellowCards ?? 0) > 0 ? (
                     <span className="inline-flex items-center gap-0.5">
@@ -203,7 +214,7 @@ export function CasinoTacticalPitch({
                     </span>
                   ) : null}
                   {player.sentOff ? (
-                    <span className="arcade-pitch-oop arcade-pitch-oop-red">SENT OFF</span>
+                    <span className="arcade-pitch-oop arcade-pitch-oop-red">OUT</span>
                   ) : null}
                 </span>
               </>

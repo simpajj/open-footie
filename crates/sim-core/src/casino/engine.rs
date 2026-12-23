@@ -1,33 +1,35 @@
-//! Live Casino match state carried inside `MatchSession`.
+//! Live Chaos Mode match state carried inside `MatchSession`.
 //!
-//! The standard match engine stays untouched when `MatchConfig::casino` is
-//! `None`. When it is `Some`, this runtime tracks combo, fever, live chips,
-//! callouts, and per-perk proc counts while the engine applies the numeric
-//! modifiers.
+//! Standard Career Mode matches keep `MatchConfig::casino = None` and never
+//! touch anything in this module. Chaos matches use per-player class, quirk,
+//! trinket, wound, and stress state alongside the localized Blood Bonds.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::modifiers::BoosterKind;
-use super::perks::{CasinoMatchModifiers, PerkId};
+use crate::attributes::Position;
+use crate::PlayerId;
 
-/// Fever Time lasts ten match minutes.
-pub const FEVER_DURATION_MINUTES: u8 = 10;
-/// Combo-triggered Fever cannot restart until seven match minutes after expiry.
-pub const FEVER_COOLDOWN_MINUTES: u8 = 7;
+use super::archetypes::{archetype_def, StarterArchetype};
+use super::modifiers::{BountyKind, RunModifier};
+use super::opponent::BossKind;
+use super::rpg::{
+    trinket_effects, AfflictionKind, BloodBondKind, PlayerClass, QuirkId, ResolveState, TrinketId,
+    VirtueKind, WoundState,
+};
+use crate::match_engine::TeamSide;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CalloutKind {
-    CritGoal,
-    DoubleGoal,
-    WoodworkMiracle,
-    BribedRef,
-    FeverTriggered,
-    JackpotChips,
-    PerkProc,
-    ComboMilestone,
+    ClassProc,
+    ResolveVirtue,
+    ResolveAffliction,
+    Wound,
+    Claimed,
+    BloodBond,
+    MatchNote,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,7 +37,7 @@ pub enum CalloutKind {
 pub enum CalloutIntensity {
     Normal,
     Big,
-    Jackpot,
+    Grim,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -45,173 +47,220 @@ pub struct CasinoMatchCallout {
     pub kind: CalloutKind,
     pub title: String,
     pub subtitle: String,
-    pub perk_id: Option<PerkId>,
-    pub chips_delta: i32,
+    pub player_id: Option<PlayerId>,
+    pub player_name: Option<String>,
+    pub class: Option<PlayerClass>,
+    pub bond: Option<BloodBondKind>,
+    pub stress_delta: i32,
     pub intensity: CalloutIntensity,
 }
 
-/// Public snapshot of the casino systems inside a live match.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChaosPlayerMatchUpdate {
+    pub stress: u8,
+    pub resolve_state: Option<ResolveState>,
+    pub wound: WoundState,
+    pub claimed: bool,
+    pub appeared: bool,
+    pub knocks: u8,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CasinoLiveState {
-    pub combo_points: u32,
-    pub combo_multiplier: u32,
-    pub peak_combo_multiplier: u32,
-    pub fever_minutes_left: u8,
-    pub fever_triggers: u32,
-    pub chips_earned: u32,
     pub callouts: Vec<CasinoMatchCallout>,
-    pub proc_counts: BTreeMap<PerkId, u32>,
-    pub passes_completed: u32,
-    pub max_user_deficit: u8,
-    pub double_goals: u8,
-    pub woodwork_miracles: u8,
-    pub bribed_refs: u8,
-    pub crit_goals: u8,
-    pub jackpots: u32,
+    pub class_procs: BTreeMap<PlayerClass, u32>,
+    pub bond_procs: BTreeMap<BloodBondKind, u32>,
+    pub resolve_tests: u32,
+    pub virtues: u32,
+    pub afflictions: u32,
+    pub claims: u32,
+    pub wounds_inflicted: u32,
+    pub player_updates: BTreeMap<PlayerId, ChaosPlayerMatchUpdate>,
 }
 
 impl CasinoLiveState {
     fn new() -> Self {
         Self {
-            combo_points: 0,
-            combo_multiplier: 1,
-            peak_combo_multiplier: 1,
-            fever_minutes_left: 0,
-            fever_triggers: 0,
-            chips_earned: 0,
             callouts: Vec::new(),
-            proc_counts: BTreeMap::new(),
-            passes_completed: 0,
-            max_user_deficit: 0,
-            double_goals: 0,
-            woodwork_miracles: 0,
-            bribed_refs: 0,
-            crit_goals: 0,
-            jackpots: 0,
+            class_procs: BTreeMap::new(),
+            bond_procs: BTreeMap::new(),
+            resolve_tests: 0,
+            virtues: 0,
+            afflictions: 0,
+            claims: 0,
+            wounds_inflicted: 0,
+            player_updates: BTreeMap::new(),
         }
     }
 }
 
-impl CasinoLiveState {
-    pub fn update_deficit(&mut self, user_goals: u8, opponent_goals: u8) {
-        if opponent_goals > user_goals {
-            let deficit = opponent_goals - user_goals;
-            if deficit > self.max_user_deficit {
-                self.max_user_deficit = deficit;
-            }
+/// Per-player setup handed to the match engine for one Chaos fixture.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChaosMatchPlayer {
+    pub id: PlayerId,
+    pub name: String,
+    pub position: Position,
+    pub class: Option<PlayerClass>,
+    pub quirks: Vec<QuirkId>,
+    pub trinket: Option<TrinketId>,
+    pub stress: u8,
+    pub resolve_state: Option<ResolveState>,
+    pub wound: WoundState,
+    pub veteran_stars: u8,
+    pub is_dreg: bool,
+    pub nation: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActiveBloodBond {
+    pub kind: BloodBondKind,
+    pub player_ids: Vec<PlayerId>,
+    pub slot_indices: Vec<usize>,
+}
+
+/// Chaos-mode match configuration. Standard Career Mode keeps `None`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CasinoMatchModifiers {
+    pub user_side: TeamSide,
+    pub match_number: u32,
+    pub boss_kind: Option<BossKind>,
+    pub boss_gimmick: Option<String>,
+    pub boss_start_goal_advantage: u8,
+    pub boss_keeper_boost: f32,
+    pub boss_counter_bonus: f32,
+    pub archetype: Option<StarterArchetype>,
+    pub run_modifiers: BTreeSet<RunModifier>,
+    pub chosen_bounty: Option<BountyKind>,
+    pub captain_id: Option<PlayerId>,
+    pub players: BTreeMap<PlayerId, ChaosMatchPlayer>,
+    pub bonds: Vec<ActiveBloodBond>,
+    pub adjacency: BTreeMap<PlayerId, Vec<PlayerId>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChaosPlayerRuntime {
+    pub id: PlayerId,
+    pub name: String,
+    pub position: Position,
+    pub class: Option<PlayerClass>,
+    pub quirks: Vec<QuirkId>,
+    pub trinket: Option<TrinketId>,
+    pub stress: u8,
+    pub resolve_state: Option<ResolveState>,
+    pub wound: WoundState,
+    pub veteran_stars: u8,
+    pub is_dreg: bool,
+    pub claimed: bool,
+    pub resolve_tested: bool,
+    pub appeared: bool,
+    pub knocks: u8,
+    pub virtued_this_match: bool,
+}
+
+impl ChaosPlayerRuntime {
+    pub fn has_quirk(&self, quirk: QuirkId) -> bool {
+        self.quirks.contains(&quirk)
+    }
+
+    pub fn is_virtuous(&self) -> bool {
+        matches!(self.resolve_state, Some(ResolveState::Virtuous(_)))
+    }
+
+    pub fn affliction(&self) -> Option<AfflictionKind> {
+        match self.resolve_state {
+            Some(ResolveState::Afflicted(kind)) => Some(kind),
+            _ => None,
         }
     }
 }
 
-/// Internal casino state owned by `MatchCore`.
+/// Internal Chaos state owned by `MatchCore`.
 #[derive(Debug, Clone)]
 pub(crate) struct CasinoRuntime {
     pub modifiers: CasinoMatchModifiers,
     pub live: CasinoLiveState,
-    combo_shield_used: [u8; 2],
-    pub bribed_ref_used: bool,
-    pub sixth_man_crit_pending: bool,
-    pub enforcer_stacks: u8,
-    pub underdog_proc_done: bool,
-    pub last_minute_proc_done: bool,
-    pub twelfth_man_proc_done: bool,
-    pub booster_overdrive_done: bool,
-    pub pace_counter_active: bool,
-    pub pass_combo_fraction: f32,
-    fever_cooldown_minutes: u8,
-    last_callout_minute: BTreeMap<PerkId, u8>,
-    last_proc_minute: BTreeMap<PerkId, u8>,
-}
-
-/// Combo tier thresholds: x2 at 3, x4 at 6, x8 at 12, x16 at 24, x32 at 48.
-pub fn combo_tier_for_points(points: u32) -> u32 {
-    if points >= 48 {
-        32
-    } else if points >= 24 {
-        16
-    } else if points >= 12 {
-        8
-    } else if points >= 6 {
-        4
-    } else if points >= 3 {
-        2
-    } else {
-        1
-    }
+    pub players: BTreeMap<PlayerId, ChaosPlayerRuntime>,
+    pub ironclad_until_minute: u8,
+    pub selfish_active: bool,
+    pub reckless_active: bool,
+    last_class_callout: BTreeMap<(PlayerId, PlayerClass), u8>,
+    last_bond_callout: BTreeMap<BloodBondKind, u8>,
 }
 
 impl CasinoRuntime {
     pub fn new(modifiers: CasinoMatchModifiers) -> Self {
+        let mut players = BTreeMap::new();
         let mut live = CasinoLiveState::new();
-        if modifiers.active_booster == Some(BoosterKind::HotStart) {
-            live.combo_points = 6;
-            live.combo_multiplier = 4;
-            live.peak_combo_multiplier = 4;
+        for (id, setup) in &modifiers.players {
+            let runtime = ChaosPlayerRuntime {
+                id: *id,
+                name: setup.name.clone(),
+                position: setup.position,
+                class: setup.class,
+                quirks: setup.quirks.clone(),
+                trinket: setup.trinket,
+                stress: setup.stress.min(100),
+                resolve_state: setup.resolve_state,
+                wound: setup.wound,
+                veteran_stars: setup.veteran_stars,
+                is_dreg: setup.is_dreg,
+                claimed: false,
+                resolve_tested: false,
+                appeared: false,
+                knocks: 0,
+                virtued_this_match: false,
+            };
+            live.player_updates.insert(
+                *id,
+                ChaosPlayerMatchUpdate {
+                    stress: runtime.stress,
+                    resolve_state: runtime.resolve_state,
+                    wound: runtime.wound,
+                    claimed: false,
+                    appeared: false,
+                    knocks: 0,
+                },
+            );
+            players.insert(*id, runtime);
         }
         Self {
             modifiers,
             live,
-            combo_shield_used: [0, 0],
-            bribed_ref_used: false,
-            sixth_man_crit_pending: false,
-            enforcer_stacks: 0,
-            underdog_proc_done: false,
-            last_minute_proc_done: false,
-            twelfth_man_proc_done: false,
-            booster_overdrive_done: false,
-            pace_counter_active: false,
-            pass_combo_fraction: 0.0,
-            fever_cooldown_minutes: 0,
-            last_callout_minute: BTreeMap::new(),
-            last_proc_minute: BTreeMap::new(),
+            players,
+            ironclad_until_minute: 0,
+            selfish_active: false,
+            reckless_active: false,
+            last_class_callout: BTreeMap::new(),
+            last_bond_callout: BTreeMap::new(),
         }
-    }
-
-    pub fn has_perk(&self, id: PerkId) -> bool {
-        self.modifiers.has_active(id)
-    }
-
-    pub fn fever_active(&self) -> bool {
-        self.live.fever_minutes_left > 0
     }
 
     #[allow(dead_code)]
-    pub fn fever_cooldown_minutes(&self) -> u8 {
-        self.fever_cooldown_minutes
+    pub fn user_side(&self) -> TeamSide {
+        self.modifiers.user_side
     }
 
-    pub fn can_trigger_fever(&self) -> bool {
-        !self.fever_active() && self.fever_cooldown_minutes == 0
+    pub fn player(&self, id: PlayerId) -> Option<&ChaosPlayerRuntime> {
+        self.players.get(&id)
     }
 
-    pub fn tick_fever(&mut self) {
-        if self.live.fever_minutes_left > 0 {
-            self.live.fever_minutes_left -= 1;
-            if self.live.fever_minutes_left == 0 {
-                self.fever_cooldown_minutes = FEVER_COOLDOWN_MINUTES;
-            }
-        } else if self.fever_cooldown_minutes > 0 {
-            self.fever_cooldown_minutes -= 1;
-        }
+    pub fn player_mut(&mut self, id: PlayerId) -> Option<&mut ChaosPlayerRuntime> {
+        self.players.get_mut(&id)
     }
 
-    pub fn bump_proc(&mut self, perk: PerkId) {
-        *self.live.proc_counts.entry(perk).or_insert(0) += 1;
-    }
-
-    /// Add raw chips, applying High Roller's payout multiplier. Returns the
-    /// actual chips credited to the live tally.
-    pub fn add_chips(&mut self, raw: u32) -> u32 {
-        if raw == 0 {
-            return 0;
-        }
-        let multiplier = self.modifiers.stats.chip_multiplier.max(1.0);
-        let actual = (raw as f32 * multiplier).round() as u32;
-        self.live.chips_earned = self.live.chips_earned.saturating_add(actual);
-        if self.has_perk(PerkId::HighRoller) {
-            self.bump_proc(PerkId::HighRoller);
-        }
-        actual
+    pub fn sync_update(&mut self, id: PlayerId) {
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        let update = ChaosPlayerMatchUpdate {
+            stress: player.stress,
+            resolve_state: player.resolve_state,
+            wound: player.wound,
+            claimed: player.claimed,
+            appeared: player.appeared,
+            knocks: player.knocks,
+        };
+        self.live.player_updates.insert(id, update);
     }
 
     pub fn push_callout(
@@ -220,275 +269,335 @@ impl CasinoRuntime {
         kind: CalloutKind,
         title: impl Into<String>,
         subtitle: impl Into<String>,
-        perk_id: Option<PerkId>,
-        chips_delta: i32,
+        player_id: Option<PlayerId>,
+        class: Option<PlayerClass>,
+        bond: Option<BloodBondKind>,
+        stress_delta: i32,
         intensity: CalloutIntensity,
-        throttle: bool,
     ) {
-        if throttle {
-            if let Some(perk) = perk_id {
-                if self.last_callout_minute.get(&perk).copied() == Some(minute) {
-                    return;
-                }
-                self.last_callout_minute.insert(perk, minute);
-            }
-        }
         let id = self.live.callouts.len() as u32 + 1;
-        if kind == CalloutKind::JackpotChips {
-            self.live.jackpots += 1;
-        }
+        let player_name = player_id.and_then(|id| self.players.get(&id).map(|p| p.name.clone()));
         self.live.callouts.push(CasinoMatchCallout {
             id,
             minute,
             kind,
             title: title.into(),
             subtitle: subtitle.into(),
-            perk_id,
-            chips_delta,
+            player_id,
+            player_name,
+            class,
+            bond,
+            stress_delta,
             intensity,
         });
     }
 
-    /// Record a perk proc. Normal callouts are throttled to one per perk per
-    /// minute so the live feed stays readable; Big/Jackpot always fire.
-    pub fn proc_simple(
+    pub fn note_class_proc(
         &mut self,
-        perk: PerkId,
-        minute: u8,
+        minutes: u8,
+        class: PlayerClass,
+        player_id: PlayerId,
         title: impl Into<String>,
         subtitle: impl Into<String>,
         intensity: CalloutIntensity,
     ) {
-        self.bump_proc(perk);
-        let throttle = intensity == CalloutIntensity::Normal;
-        if throttle {
-            if self.last_proc_minute.get(&perk).copied() == Some(minute) {
-                return;
-            }
-            self.last_proc_minute.insert(perk, minute);
-        }
-        self.push_callout(
-            minute,
-            CalloutKind::PerkProc,
-            title,
-            subtitle,
-            Some(perk),
-            0,
-            intensity,
-            false,
-        );
-    }
-
-    /// Record a proc that pays chips and emits a callout showing the boosted
-    /// amount. Returns the actual Chips credited.
-    pub fn proc_with_chips(
-        &mut self,
-        perk: PerkId,
-        minute: u8,
-        title: impl Into<String>,
-        subtitle: impl Into<String>,
-        raw_chips: u32,
-        intensity: CalloutIntensity,
-    ) -> u32 {
-        self.bump_proc(perk);
-        let actual = self.add_chips(raw_chips);
-        self.push_callout(
-            minute,
-            CalloutKind::PerkProc,
-            title,
-            subtitle,
-            Some(perk),
-            actual as i32,
-            intensity,
-            false,
-        );
-        actual
-    }
-
-    /// Non-perk chip jackpot callout (pass jackpot, fever cash rain, combo
-    /// goal chips). Returns the actual Chips credited.
-    pub fn jackpot_chips(
-        &mut self,
-        minute: u8,
-        title: impl Into<String>,
-        subtitle: impl Into<String>,
-        raw_chips: u32,
-        perk_id: Option<PerkId>,
-        intensity: CalloutIntensity,
-    ) -> u32 {
-        let actual = self.add_chips(raw_chips);
-        let throttle = intensity == CalloutIntensity::Normal;
-        self.push_callout(
-            minute,
-            CalloutKind::JackpotChips,
-            title,
-            subtitle,
-            perk_id,
-            actual as i32,
-            intensity,
-            throttle,
-        );
-        actual
-    }
-
-    pub fn gain_combo(&mut self, raw_points: u32, minute: u8) {
-        if raw_points == 0 {
+        *self.live.class_procs.entry(class).or_insert(0) += 1;
+        if self.last_class_callout.get(&(player_id, class)).copied() == Some(minutes) {
             return;
         }
-        let bonus_mult = if minute >= 80 && self.modifiers.stats.last_minute_combo_mult > 1 {
-            self.modifiers.stats.last_minute_combo_mult
-        } else {
-            1
-        };
-        let run_mult = self.modifiers.combo_gain_multiplier();
-        let pace_mult = if self.pace_counter_active { 1.25 } else { 1.0 };
-        let scaled = ((raw_points as f32) * run_mult.max(1.0) * pace_mult).round() as u32;
-        let points = scaled.max(1).saturating_mul(bonus_mult);
-        let old_tier = self.live.combo_multiplier;
-        self.live.combo_points = self.live.combo_points.saturating_add(points);
-        if self.modifiers.stats.combo_floor_x4 && self.live.combo_points < 6 {
-            self.live.combo_points = 6;
-        }
-        let mut new_tier = combo_tier_for_points(self.live.combo_points);
-        if self.modifiers.stats.combo_floor_x4 {
-            new_tier = new_tier.max(4);
-        }
-        self.live.combo_multiplier = new_tier;
-        if new_tier > self.live.peak_combo_multiplier {
-            self.live.peak_combo_multiplier = new_tier;
-        }
-        if new_tier > old_tier {
-            let intensity = if new_tier >= 16 {
-                CalloutIntensity::Jackpot
-            } else if new_tier >= 8 {
-                CalloutIntensity::Big
-            } else {
-                CalloutIntensity::Normal
-            };
-            self.push_callout(
-                minute,
-                CalloutKind::ComboMilestone,
-                format!("COMBO x{new_tier}!"),
-                format!("Peak multiplier x{}", self.live.peak_combo_multiplier),
-                None,
-                0,
-                intensity,
-                false,
-            );
-            if new_tier >= 4 {
-                let _ = self.trigger_fever(
-                    minute,
-                    format!("Combo x{new_tier} ignites the arena!"),
-                    if new_tier >= 16 {
-                        CalloutIntensity::Jackpot
-                    } else {
-                        CalloutIntensity::Big
-                    },
-                );
-            }
-        }
-    }
-
-    pub fn break_combo(&mut self, minute: u8) {
-        let half = usize::from(minute > 45);
-        let blocks = self.modifiers.stats.combo_shield_blocks;
-        if blocks > 0 && self.combo_shield_used[half] < blocks {
-            self.combo_shield_used[half] += 1;
-            self.proc_simple(
-                PerkId::ComboShield,
-                minute,
-                "🛡️ COMBO SHIELD!",
-                "Combo break blocked",
-                CalloutIntensity::Big,
-            );
-            return;
-        }
-        let floor = if self.modifiers.stats.combo_floor_x4 {
-            6
-        } else {
-            0
-        };
-        self.live.combo_points = floor;
-        self.live.combo_multiplier = if self.modifiers.stats.combo_floor_x4 {
-            4
-        } else {
-            1
-        };
-    }
-
-    fn start_fever(&mut self, minute: u8, reason: impl Into<String>, intensity: CalloutIntensity) {
-        self.live.fever_minutes_left = FEVER_DURATION_MINUTES;
-        self.live.fever_triggers += 1;
-        self.fever_cooldown_minutes = 0;
+        self.last_class_callout.insert((player_id, class), minutes);
         self.push_callout(
-            minute,
-            CalloutKind::FeverTriggered,
-            format!("🔥 FEVER TIME x{}!", self.live.combo_multiplier.max(4)),
-            reason,
+            minutes,
+            CalloutKind::ClassProc,
+            title,
+            subtitle,
+            Some(player_id),
+            Some(class),
             None,
             0,
             intensity,
-            false,
         );
     }
 
-    /// Five-minute mini-Fever surge triggered by Sixth-Man Syndicate subs.
-    pub fn trigger_mini_fever(&mut self, minute: u8, reason: impl Into<String>) {
-        let was_active = self.fever_active();
-        self.live.fever_minutes_left = self.live.fever_minutes_left.max(5);
-        self.fever_cooldown_minutes = 0;
-        if !was_active {
-            self.live.fever_triggers += 1;
+    pub fn note_bond_proc(&mut self, kind: BloodBondKind, minute: u8) {
+        *self.live.bond_procs.entry(kind).or_insert(0) += 1;
+        if self.last_bond_callout.get(&kind).copied() == Some(minute) {
+            return;
         }
+        self.last_bond_callout.insert(kind, minute);
+    }
+
+    pub fn note_bond_callout(
+        &mut self,
+        kind: BloodBondKind,
+        minute: u8,
+        title: impl Into<String>,
+        subtitle: impl Into<String>,
+        player_ids: Option<Vec<PlayerId>>,
+    ) {
+        *self.live.bond_procs.entry(kind).or_insert(0) += 1;
+        if self.last_bond_callout.get(&kind).copied() == Some(minute) {
+            return;
+        }
+        self.last_bond_callout.insert(kind, minute);
+        let player_id = player_ids.as_ref().and_then(|ids| ids.first().copied());
         self.push_callout(
             minute,
-            CalloutKind::FeverTriggered,
-            format!("🔥 MINI-FEVER x{}!", self.live.combo_multiplier.max(4)),
-            reason,
+            CalloutKind::BloodBond,
+            title,
+            subtitle,
+            player_id,
             None,
+            Some(kind),
             0,
             CalloutIntensity::Big,
-            false,
         );
     }
 
-    /// Combo-driven Fever trigger. Blocked while Fever is active or cooling down.
-    pub fn trigger_fever(
+    pub fn stress_gain_multiplier(&self, player_id: PlayerId) -> f32 {
+        let Some(player) = self.players.get(&player_id) else {
+            return 1.0;
+        };
+        let mut mult = 1.0f32;
+        if let Some(trinket) = player.trinket {
+            mult *= trinket_effects(trinket).stress_gain_mult;
+        }
+        if player.has_quirk(QuirkId::Stoic) {
+            mult *= 0.75;
+        }
+        if let Some(archetype) = self.modifiers.archetype {
+            mult *= archetype_def(archetype).stress_gain_mult;
+        }
+        for modifier in &self.modifiers.run_modifiers {
+            mult *= modifier.stress_gain_multiplier();
+        }
+        for bond in &self.modifiers.bonds {
+            if bond.kind == BloodBondKind::SwornBrethren && bond.player_ids.contains(&player_id) {
+                mult *= 0.90;
+            }
+        }
+        mult.clamp(0.35, 2.5)
+    }
+
+    /// Adjust a player's Stress, respecting gain modifiers and clamping at 0..=100.
+    pub fn adjust_stress(&mut self, player_id: PlayerId, raw_delta: i32) -> i32 {
+        let Some(player) = self.players.get(&player_id) else {
+            return 0;
+        };
+        if player.claimed {
+            return 0;
+        }
+        let delta = if raw_delta > 0 {
+            let mult = self.stress_gain_multiplier(player_id);
+            ((raw_delta as f32) * mult).round() as i32
+        } else {
+            raw_delta
+        };
+        if delta == 0 {
+            return 0;
+        }
+        let player = self.players.get_mut(&player_id).expect("checked above");
+        let before = i32::from(player.stress);
+        let after = (before + delta).clamp(0, 100);
+        player.stress = after as u8;
+        let actual = after - before;
+        self.sync_update(player_id);
+        actual
+    }
+
+    #[allow(dead_code)]
+    pub fn bump_stress_with_callout(
         &mut self,
+        player_id: PlayerId,
+        raw_delta: i32,
         minute: u8,
-        reason: impl Into<String>,
-        intensity: CalloutIntensity,
-    ) -> bool {
-        if !self.can_trigger_fever() {
+    ) -> i32 {
+        let actual = self.adjust_stress(player_id, raw_delta);
+        if actual >= 5 {
+            let name = self
+                .players
+                .get(&player_id)
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| "Player".to_string());
+            self.push_callout(
+                minute,
+                CalloutKind::MatchNote,
+                format!("Stress +{actual}"),
+                format!("{name} strains under the abyss"),
+                Some(player_id),
+                None,
+                None,
+                actual,
+                CalloutIntensity::Normal,
+            );
+        }
+        actual
+    }
+
+    pub fn set_wound(&mut self, player_id: PlayerId, wound: WoundState) -> bool {
+        let Some(player) = self.players.get_mut(&player_id) else {
+            return false;
+        };
+        if player.claimed {
             return false;
         }
-        self.start_fever(minute, reason, intensity);
+        if wound.rank() <= player.wound.rank() {
+            return false;
+        }
+        player.wound = wound;
+        self.sync_update(player_id);
         true
     }
 
-    /// Explicit Golden Touch proc: bypasses cooldown, refreshes an active Fever
-    /// without double-counting the burst, and starts Fever outside cooldown.
-    pub fn trigger_fever_special(
-        &mut self,
-        minute: u8,
-        reason: impl Into<String>,
-        intensity: CalloutIntensity,
-    ) {
-        if self.fever_active() {
-            self.live.fever_minutes_left = FEVER_DURATION_MINUTES;
-            self.fever_cooldown_minutes = 0;
-            self.push_callout(
-                minute,
-                CalloutKind::FeverTriggered,
-                format!("🔥 FEVER TIME x{}!", self.live.combo_multiplier.max(4)),
-                reason,
-                None,
-                0,
-                intensity,
-                false,
-            );
-        } else {
-            self.start_fever(minute, reason, intensity);
+    pub fn knock_this_match(&mut self, player_id: PlayerId) {
+        if let Some(player) = self.players.get_mut(&player_id) {
+            player.knocks = player.knocks.saturating_add(1);
+            self.sync_update(player_id);
         }
+    }
+
+    pub fn claim_player(&mut self, player_id: PlayerId) -> bool {
+        let Some(player) = self.players.get_mut(&player_id) else {
+            return false;
+        };
+        if player.claimed {
+            return false;
+        }
+        player.claimed = true;
+        player.wound = WoundState::Wounded;
+        self.live.claims += 1;
+        self.sync_update(player_id);
+        true
+    }
+
+    pub fn move_wound_up(&mut self, player_id: PlayerId) -> Option<WoundState> {
+        let current = self.players.get(&player_id)?.wound;
+        let next = match current {
+            WoundState::Healthy => WoundState::Battered,
+            WoundState::Battered => WoundState::Wounded,
+            WoundState::Wounded => WoundState::Wounded,
+        };
+        if next != current {
+            self.live.wounds_inflicted += 1;
+            self.set_wound(player_id, next);
+            Some(next)
+        } else {
+            None
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn set_resolve(&mut self, player_id: PlayerId, state: ResolveState) {
+        if let Some(player) = self.players.get_mut(&player_id) {
+            player.resolve_state = Some(state);
+            if state.is_virtuous() {
+                player.virtued_this_match = true;
+            }
+        }
+        self.sync_update(player_id);
+    }
+
+    pub fn note_vessel(&mut self, player_id: PlayerId, minute: u8) {
+        self.note_class_proc(
+            minute,
+            PlayerClass::Vessel,
+            player_id,
+            "🩸 VESSEL TAKES THE PITCH",
+            "Fragile prodigy hungers to grow",
+            CalloutIntensity::Normal,
+        );
+    }
+
+    pub fn note_virtue(&mut self, player_id: PlayerId, kind: VirtueKind, minute: u8) {
+        self.live.resolve_tests += 1;
+        self.live.virtues += 1;
+        let name = self
+            .players
+            .get(&player_id)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| "Player".to_string());
+        self.push_callout(
+            minute,
+            CalloutKind::ResolveVirtue,
+            format!("✦ VIRTUE · {}", kind.name().to_uppercase()),
+            format!("{name} refuses to break: {}", kind.description()),
+            Some(player_id),
+            None,
+            None,
+            0,
+            CalloutIntensity::Big,
+        );
+    }
+
+    pub fn note_affliction(&mut self, player_id: PlayerId, kind: AfflictionKind, minute: u8) {
+        self.live.resolve_tests += 1;
+        self.live.afflictions += 1;
+        let name = self
+            .players
+            .get(&player_id)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| "Player".to_string());
+        self.push_callout(
+            minute,
+            CalloutKind::ResolveAffliction,
+            format!("✖ AFFLICTION · {}", kind.name().to_uppercase()),
+            format!("{name} cracks: {}", kind.description()),
+            Some(player_id),
+            None,
+            None,
+            0,
+            CalloutIntensity::Grim,
+        );
+    }
+
+    pub fn note_claimed(&mut self, player_id: PlayerId, minute: u8) {
+        let name = self
+            .players
+            .get(&player_id)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| "Player".to_string());
+        self.push_callout(
+            minute,
+            CalloutKind::Claimed,
+            "☠ CLAIMED BY THE PITCH",
+            format!("{name} will not walk off this field"),
+            Some(player_id),
+            None,
+            None,
+            0,
+            CalloutIntensity::Grim,
+        );
+    }
+
+    pub fn note_wound(&mut self, player_id: PlayerId, wound: WoundState, minute: u8) {
+        let name = self
+            .players
+            .get(&player_id)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| "Player".to_string());
+        let (title, subtitle, intensity) = match wound {
+            WoundState::Battered => (
+                format!("🩹 BATTERED · {name}"),
+                "A rough knock leaves its mark".to_string(),
+                CalloutIntensity::Normal,
+            ),
+            WoundState::Wounded => (
+                format!("💀 DEATH'S DOOR · {name}"),
+                "Wounded — one more severe hit will claim them".to_string(),
+                CalloutIntensity::Grim,
+            ),
+            WoundState::Healthy => return,
+        };
+        self.push_callout(
+            minute,
+            CalloutKind::Wound,
+            title,
+            subtitle,
+            Some(player_id),
+            None,
+            None,
+            0,
+            intensity,
+        );
     }
 }

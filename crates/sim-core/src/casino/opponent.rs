@@ -194,7 +194,7 @@ pub fn build_opponent_with_bonus(seed: u64, match_number: u32, rating_bonus: f32
     let mut gk_all_20 = false;
 
     let normal_rating = if match_number <= 15 {
-        8.5 + 0.34 * (match_number.saturating_sub(1) as f32)
+        6.72 + 0.18 * (match_number.saturating_sub(1) as f32)
     } else {
         13.26 + 0.45 * (match_number.saturating_sub(15) as f32)
     };
@@ -213,8 +213,8 @@ pub fn build_opponent_with_bonus(seed: u64, match_number: u32, rating_bonus: f32
                     Pressing::Low,
                     Marking::Zonal,
                 );
-                rating = 11.2;
-                keeper_boost = 0.25;
+                rating = 8.2;
+                keeper_boost = 0.18;
                 gk_all_20 = true;
             }
             BossKind::SpeedDemons => {
@@ -226,9 +226,9 @@ pub fn build_opponent_with_bonus(seed: u64, match_number: u32, rating_bonus: f32
                     Pressing::High,
                     Marking::ManMarking,
                 );
-                rating = 12.6;
+                rating = 8.6;
                 pace_override = Some(20);
-                counter_bonus = 0.12;
+                counter_bonus = 0.08;
             }
             BossKind::Galacticos => {
                 formation = Formation::FourTwoThreeOne;
@@ -239,8 +239,8 @@ pub fn build_opponent_with_bonus(seed: u64, match_number: u32, rating_bonus: f32
                     Pressing::High,
                     Marking::ManMarking,
                 );
-                rating = 14.0;
-                min_all_attr = Some(18);
+                rating = 9.2;
+                min_all_attr = Some(12);
                 start_goal_advantage = 1;
             }
             BossKind::Endless { tier } => {

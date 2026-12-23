@@ -59,9 +59,16 @@ impl Database {
         let Some(payload) = payload else {
             return Ok(None);
         };
-        let run: CasinoRun = serde_json::from_str(&payload)
-            .map_err(|error| DbError::CorruptCasino(error.to_string()))?;
-        Ok(Some(run))
+        match serde_json::from_str::<CasinoRun>(&payload) {
+            Ok(run) => Ok(Some(run)),
+            Err(_) => {
+                // Incompatible legacy active run: clear only the active run and
+                // preserve the meta profile (Hall of Fame, challenges, unlocks).
+                self.connection()
+                    .execute("DELETE FROM casino_active_run WHERE id = 1", [])?;
+                Ok(None)
+            }
+        }
     }
 
     /// Persist the active Casino run. Upserts the single active-run row.
@@ -90,14 +97,16 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sim_core::casino::{evaluate_challenges, start_run, ChallengeId, PerkId, StarterArchetype};
+    use sim_core::casino::{
+        evaluate_challenges, start_run, ChallengeId, PlayerClass, StarterArchetype, TrinketId,
+    };
 
     #[test]
     fn casino_meta_and_active_run_round_trip() {
         let mut database = Database::open_in_memory().expect("database");
         let mut meta = CasinoMeta::default();
-        assert_eq!(meta.discovered_perks.len(), 0);
-        meta.discovered_perks.insert(PerkId::RocketBoots);
+        meta.discovered_classes.insert(PlayerClass::Butcher);
+        meta.discovered_trinkets.insert(TrinketId::LuckyBoots);
         meta.lifetime_stats.match_wins = 2;
         meta.lifetime_stats.bosses_beaten.insert(5);
         evaluate_challenges(&mut meta, None);
@@ -105,10 +114,13 @@ mod tests {
         database.save_casino_meta(&meta).expect("save meta");
         let loaded = database.load_casino_meta().expect("load meta");
         assert_eq!(loaded.completed_challenges, meta.completed_challenges);
-        assert_eq!(loaded.discovered_perks, meta.discovered_perks);
-        assert!(loaded.archetype_available(StarterArchetype::ChaosCult));
+        assert_eq!(loaded.discovered_classes, meta.discovered_classes);
+        assert_eq!(loaded.discovered_trinkets, meta.discovered_trinkets);
+        assert!(loaded
+            .unlocked_archetypes
+            .contains(&StarterArchetype::BloodCult));
 
-        let mut run = start_run(&mut meta, StarterArchetype::PaceMerchants, 42).expect("run");
+        let mut run = start_run(&mut meta, StarterArchetype::PenalLegion, 42).expect("run");
         run.chips = 777;
         database.save_casino_run(&run).expect("save run");
         let loaded_run = database
@@ -118,14 +130,44 @@ mod tests {
         assert_eq!(loaded_run.chips, 777);
         assert_eq!(loaded_run.match_number, 1);
         assert_eq!(loaded_run.starters, run.starters);
-        assert_eq!(loaded_run.squad.len(), 18);
+        assert_eq!(loaded_run.squad.len(), 15);
 
         database.clear_casino_run().expect("clear run");
         assert!(database.load_casino_run().expect("query").is_none());
     }
 
     #[test]
-    fn corrupt_casino_payload_is_rejected() {
+    fn incompatible_legacy_run_is_cleared_without_touching_meta() {
+        let mut database = Database::open_in_memory().expect("database");
+        let mut meta = CasinoMeta::default();
+        meta.lifetime_stats.match_wins = 9;
+        meta.completed_challenges.insert(ChallengeId::FirstBlood);
+        database.save_casino_meta(&meta).expect("save meta");
+        database
+            .connection()
+            .execute(
+                "INSERT INTO casino_active_run (id, run_json) VALUES (1, '{\"legacy\":true}')",
+                [],
+            )
+            .expect("insert legacy run");
+        let loaded_run = database.load_casino_run().expect("graceful clear");
+        assert!(loaded_run.is_none());
+        let count: i64 = database
+            .connection()
+            .query_row("SELECT COUNT(*) FROM casino_active_run", [], |row| {
+                row.get(0)
+            })
+            .expect("count");
+        assert_eq!(count, 0);
+        let loaded_meta = database.load_casino_meta().expect("meta preserved");
+        assert_eq!(loaded_meta.lifetime_stats.match_wins, 9);
+        assert!(loaded_meta
+            .completed_challenges
+            .contains(&ChallengeId::FirstBlood));
+    }
+
+    #[test]
+    fn corrupt_casino_meta_is_rejected() {
         let mut database = Database::open_in_memory().expect("database");
         database
             .connection()
@@ -136,17 +178,6 @@ mod tests {
             .expect("insert");
         assert!(matches!(
             database.load_casino_meta(),
-            Err(DbError::CorruptCasino(_))
-        ));
-        database
-            .connection()
-            .execute(
-                "INSERT INTO casino_active_run (id, run_json) VALUES (1, '{}')",
-                [],
-            )
-            .expect("insert");
-        assert!(matches!(
-            database.load_casino_run(),
             Err(DbError::CorruptCasino(_))
         ));
     }
