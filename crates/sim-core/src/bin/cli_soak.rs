@@ -34,8 +34,6 @@ fn run() -> Result<(), String> {
     let mut league_id = 1u32;
     let mut seasons: Option<u8> = None;
     let mut calibrate_identity = false;
-    let mut casino = false;
-    let mut casino_runs = 500usize;
     let mut args = std::env::args().skip(1);
 
     while let Some(arg) = args.next() {
@@ -65,18 +63,6 @@ fn run() -> Result<(), String> {
             "--calibrate-identity" => {
                 calibrate_identity = true;
             }
-            "--casino" => {
-                casino = true;
-            }
-            "--runs" => {
-                let value = args.next().ok_or("--runs needs a value")?;
-                casino_runs = value
-                    .parse()
-                    .map_err(|_| format!("invalid run count: {value}"))?;
-                if casino_runs == 0 {
-                    return Err("--runs must be at least 1".to_string());
-                }
-            }
             "--help" | "-h" => {
                 print_help();
                 return Ok(());
@@ -87,21 +73,6 @@ fn run() -> Result<(), String> {
 
     if calibrate_identity {
         return run_identity_calibration(seed);
-    }
-
-    if casino {
-        let report =
-            sim_core::casino::soak::run_casino_soak(&sim_core::casino::soak::CasinoSoakOptions {
-                runs: casino_runs,
-                seed,
-                ..sim_core::casino::soak::CasinoSoakOptions::default()
-            });
-        report.print();
-        if report.passes_gates() {
-            println!("casino soak: OK");
-            return Ok(());
-        }
-        return Err("casino soak sanity gates failed".to_string());
     }
 
     if let Some(seasons) = seasons {

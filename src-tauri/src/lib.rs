@@ -6,8 +6,6 @@
 pub mod advance;
 pub mod analytics_dto;
 pub mod career_dto;
-pub mod casino_commands;
-pub mod casino_dto;
 pub mod commands;
 pub mod dynamism_dto;
 pub mod editor;
@@ -40,7 +38,6 @@ use specta_typescript::Typescript;
 use tauri::Manager;
 use tauri_specta::{collect_commands, collect_events, Builder};
 
-use crate::casino_dto::ChaosMatchCalloutEvent;
 use crate::progress_dto::SimProgressView;
 use crate::state::{AdvanceControl, AppState};
 
@@ -51,7 +48,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         // them keeps the frontend ergonomic instead of forcing BigInt maths in
         // every table cell.
         .dangerously_cast_bigints_to_number()
-        .events(collect_events![SimProgressView, ChaosMatchCalloutEvent])
+        .events(collect_events![SimProgressView])
         .commands(collect_commands![
             commands::get_app_status,
             commands::new_game,
@@ -165,35 +162,6 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             world_pack_commands::inspect_world_pack,
             world_pack_commands::new_game_from_world_pack,
             world_pack_commands::export_current_world_pack,
-            casino_commands::casino_get_hub,
-            casino_commands::casino_start_run,
-            casino_commands::casino_abandon_run,
-            casino_commands::casino_prepare_match,
-            casino_commands::casino_select_bounty,
-            casino_commands::casino_start_live_match,
-            casino_commands::casino_get_live_match_state,
-            casino_commands::casino_step_live_match,
-            casino_commands::casino_pause_live_match,
-            casino_commands::casino_resume_live_match,
-            casino_commands::casino_set_live_tactics,
-            casino_commands::casino_substitute_live,
-            casino_commands::casino_instant_result_live_match,
-            casino_commands::casino_finish_match,
-            casino_commands::casino_bank_and_end,
-            casino_commands::casino_enter_endless,
-            casino_commands::casino_tavern_hire,
-            casino_commands::casino_tavern_dismiss,
-            casino_commands::casino_tavern_freeze,
-            casino_commands::casino_tavern_refresh,
-            casino_commands::casino_tavern_upgrade,
-            casino_commands::casino_equip_trinket,
-            casino_commands::casino_unequip_trinket,
-            casino_commands::casino_buy_trinket,
-            casino_commands::casino_pick_boss_trinket,
-            casino_commands::casino_surgeon_treat,
-            casino_commands::casino_blood_altar_pact,
-            casino_commands::casino_advance_next_match,
-            casino_commands::casino_update_lineup_tactics,
         ])
 }
 
@@ -381,35 +349,6 @@ mod tests {
             "inspectWorldPack",
             "newGameFromWorldPack",
             "exportCurrentWorldPack",
-            "casinoGetHub",
-            "casinoStartRun",
-            "casinoAbandonRun",
-            "casinoPrepareMatch",
-            "casinoSelectBounty",
-            "casinoStartLiveMatch",
-            "casinoGetLiveMatchState",
-            "casinoStepLiveMatch",
-            "casinoPauseLiveMatch",
-            "casinoResumeLiveMatch",
-            "casinoSetLiveTactics",
-            "casinoSubstituteLive",
-            "casinoInstantResultLiveMatch",
-            "casinoFinishMatch",
-            "casinoBankAndEnd",
-            "casinoEnterEndless",
-            "casinoTavernHire",
-            "casinoTavernDismiss",
-            "casinoTavernFreeze",
-            "casinoTavernRefresh",
-            "casinoTavernUpgrade",
-            "casinoEquipTrinket",
-            "casinoUnequipTrinket",
-            "casinoBuyTrinket",
-            "casinoPickBossTrinket",
-            "casinoSurgeonTreat",
-            "casinoBloodAltarPact",
-            "casinoAdvanceNextMatch",
-            "casinoUpdateLineupTactics",
         ] {
             assert!(
                 bindings.contains(command),
@@ -435,10 +374,6 @@ mod tests {
         assert!(
             bindings.contains("SimProgressView"),
             "generated bindings must expose the progress payload"
-        );
-        assert!(
-            bindings.contains("ChaosMatchCalloutEvent"),
-            "generated bindings must expose the Chaos callout event"
         );
     }
 }

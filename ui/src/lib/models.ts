@@ -100,38 +100,6 @@ import type {
   WorldPackIssueView_Serialize,
   WorldSearchResultView,
   WorldPackPreviewView_Serialize,
-  CasinoHubView_Serialize,
-  CasinoRunView_Serialize,
-  CasinoLiveView_Serialize,
-  ChaosMatchCalloutView_Serialize,
-  ChaosMatchCalloutEvent_Serialize,
-  CasinoPlayerView_Serialize,
-  CasinoChallengeView,
-  CasinoChallengeUnlockView,
-  CasinoArchetypeView_Serialize,
-  CasinoHallOfFameView,
-  CasinoLifetimeStatsView,
-  CasinoPayoutView,
-  CasinoMatchSummaryView_Serialize,
-  CasinoOpponentView_Serialize,
-  CasinoRunSummaryView_Serialize,
-  CasinoRunModifierView,
-  CasinoPenaltyKickView_Serialize,
-  CasinoShootoutView_Serialize,
-  CasinoClassView,
-  CasinoQuirkView,
-  CasinoTrinketView,
-  CasinoTrinketOfferView,
-  CasinoRecruitView_Serialize,
-  CasinoBloodBondView,
-  CasinoBountyView_Serialize,
-  CasinoFallenView_Serialize,
-  CasinoCompendiumView,
-  CasinoCompendiumClassView,
-  CasinoCompendiumTrinketView,
-  CasinoCompendiumQuirkView,
-  CasinoClassProcView,
-  CasinoBondProcView,
 } from "../bindings";
 
 export type AppStatus = AppStatus_Serialize;
@@ -239,39 +207,6 @@ export type SaveSummary = SaveSummaryView;
 export type DeleteSaveResult = DeleteSaveResultView;
 export type WorldPackIssue = WorldPackIssueView_Serialize;
 export type WorldPackPreview = WorldPackPreviewView_Serialize;
-
-export type CasinoHubView = CasinoHubView_Serialize;
-export type CasinoRunView = CasinoRunView_Serialize;
-export type CasinoLiveView = CasinoLiveView_Serialize;
-export type CasinoCallout = ChaosMatchCalloutView_Serialize;
-export type ChaosCalloutEvent = ChaosMatchCalloutEvent_Serialize;
-export type CasinoPlayer = CasinoPlayerView_Serialize;
-export type CasinoChallenge = CasinoChallengeView;
-export type CasinoChallengeUnlock = CasinoChallengeUnlockView;
-export type CasinoArchetype = CasinoArchetypeView_Serialize;
-export type CasinoHallOfFameEntry = CasinoHallOfFameView;
-export type CasinoLifetimeStats = CasinoLifetimeStatsView;
-export type CasinoPayout = CasinoPayoutView;
-export type CasinoMatchSummary = CasinoMatchSummaryView_Serialize;
-export type CasinoOpponent = CasinoOpponentView_Serialize;
-export type CasinoRunSummary = CasinoRunSummaryView_Serialize;
-export type CasinoRunModifier = CasinoRunModifierView;
-export type CasinoPenaltyKick = CasinoPenaltyKickView_Serialize;
-export type CasinoShootout = CasinoShootoutView_Serialize;
-export type CasinoClass = CasinoClassView;
-export type CasinoQuirk = CasinoQuirkView;
-export type CasinoTrinket = CasinoTrinketView;
-export type CasinoTrinketOffer = CasinoTrinketOfferView;
-export type CasinoRecruit = CasinoRecruitView_Serialize;
-export type CasinoBloodBond = CasinoBloodBondView;
-export type CasinoBounty = CasinoBountyView_Serialize;
-export type CasinoFallen = CasinoFallenView_Serialize;
-export type CasinoCompendium = CasinoCompendiumView;
-export type CasinoCompendiumClass = CasinoCompendiumClassView;
-export type CasinoCompendiumTrinket = CasinoCompendiumTrinketView;
-export type CasinoCompendiumQuirk = CasinoCompendiumQuirkView;
-export type CasinoClassProc = CasinoClassProcView;
-export type CasinoBondProc = CasinoBondProcView;
 
 export type BadgeShape = BadgeShapeView;
 export type BadgePattern = BadgePatternView;

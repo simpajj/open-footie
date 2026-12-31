@@ -321,7 +321,7 @@ export function commentaryFor(
             : event.tags.includes("set_piece")
               ? pick(seed, [
                   `From the set piece, ${actor} pounces! GOAL!`,
-                  `The delivery causes chaos and ${actor} forces it home!`,
+                  `The delivery sows confusion and ${actor} forces it home!`,
                 ])
               : event.tags.includes("big_chance")
                 ? pick(seed, [

@@ -21,7 +21,6 @@ pub mod analytics;
 pub mod attributes;
 pub mod board_chapter;
 pub mod career;
-pub mod casino;
 pub mod charter;
 pub mod club_memory;
 pub mod cup;
@@ -168,10 +167,10 @@ pub use match_engine::{
     simulate_match_with_auto_subs, CardReason, Commentary, EventContext, Formation, FormationLine,
     FormationSlot, InjurySeverity, Marking, MatchConfig, MatchError, MatchEvent, MatchPlayer,
     MatchPlayerState, MatchReport, MatchSession, MatchStats, MatchTeam, Mentality, PassingStyle,
-    PenaltyKickEvent, PenaltyKickOutcome, PenaltyShootoutDetail, PitchProblem, PitchProblemKind,
-    PitchProblemSeverity, PositionalGoalShare, Pressing, PressureState, PressureTrigger, Score,
-    ScorerTally, SeasonSoakReport, ShootoutKick, ShootoutResult, ShotRoleShare, StatTag,
-    TacticalMatrixReport, Tactics, TeamMatchStats, TeamSide, Zone, LENGTH_ZONES, WIDTH_LANES,
+    PitchProblem, PitchProblemKind, PitchProblemSeverity, PositionalGoalShare, Pressing,
+    PressureState, PressureTrigger, Score, ScorerTally, SeasonSoakReport, ShootoutKick,
+    ShootoutResult, ShotRoleShare, StatTag, TacticalMatrixReport, Tactics, TeamMatchStats,
+    TeamSide, Zone, LENGTH_ZONES, WIDTH_LANES,
 };
 pub use operations::{
     assistant_morale_bonus, assistant_recovery_bonus, best_scout_for_club, default_club_facilities,

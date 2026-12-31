@@ -45,17 +45,9 @@ const TEST_CUES: Array<{ cue: SfxTestCue; label: string }> = [
   { cue: "woodwork", label: "Woodwork" },
   { cue: "card", label: "Card" },
   { cue: "whistle", label: "Whistle" },
-  { cue: "combo", label: "Combo x8" },
-  { cue: "fever", label: "Fever" },
 ];
 
-export function SfxControls({
-  variant = "career",
-  className,
-}: {
-  variant?: "career" | "casino";
-  className?: string;
-}) {
+export function SfxControls({ className }: { className?: string }) {
   const settings = useSyncExternalStore(
     subscribeSfx,
     getSfxSettings,
@@ -63,7 +55,6 @@ export function SfxControls({
   );
   const muted = settings.muted;
   const volume = settings.volume;
-  const casino = variant === "casino";
   const [testOpen, setTestOpen] = useState(false);
   const [popoverPos, setPopoverPos] = useState<{ top: number; right: number } | null>(
     null,
@@ -124,14 +115,7 @@ export function SfxControls({
         aria-label={muted ? "Unmute sound effects" : "Mute sound effects"}
         aria-pressed={muted}
         title={muted ? "Unmute SFX" : "Mute SFX"}
-        className={cn(
-          casino
-            ? cn(
-                "arcade-btn flex h-8 w-8 items-center justify-center p-0",
-                muted ? "arcade-btn-dark" : "arcade-btn-cyan",
-              )
-            : "flex h-8 w-8 shrink-0 items-center justify-center rounded border border-line bg-ink-850 text-muted transition-colors hover:border-mint/40 hover:text-mint",
-        )}
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-line bg-ink-850 text-muted transition-colors hover:border-mint/40 hover:text-mint"
       >
         <SpeakerIcon muted={muted} />
       </button>
@@ -145,10 +129,7 @@ export function SfxControls({
         aria-label="Sound effects volume"
         title="SFX volume"
         className={cn(
-          "cursor-pointer",
-          casino
-            ? "w-16 accent-[#DBA74E]"
-            : "w-14 accent-[var(--color-mint)]",
+          "w-14 cursor-pointer accent-[var(--color-mint)]",
           muted && "opacity-50",
         )}
       />
@@ -159,13 +140,9 @@ export function SfxControls({
         aria-expanded={testOpen}
         aria-haspopup="dialog"
         title="Test sound effects"
-        className={cn(
-          casino
-            ? "arcade-btn arcade-btn-dark h-8 shrink-0 px-2 text-[11px]"
-            : "flex h-8 shrink-0 items-center rounded border border-line bg-ink-850 px-2 text-[12px] text-muted transition-colors hover:border-mint/40 hover:text-mint",
-        )}
+        className="flex h-8 shrink-0 items-center rounded border border-line bg-ink-850 px-2 text-[12px] text-muted transition-colors hover:border-mint/40 hover:text-mint"
       >
-        {casino ? "Test tones" : "🔊 Test"}
+        🔊 Test
       </button>
       {testOpen && popoverPos && typeof document !== "undefined"
         ? createPortal(
@@ -179,30 +156,15 @@ export function SfxControls({
                 right: popoverPos.right,
                 zIndex: 120,
               }}
-              className={cn(
-                "w-[236px] rounded-md border p-2 shadow-2xl",
-                casino
-                  ? "border-[#2D2930] bg-[#121114] text-[#E6DFCE] shadow-[0_6px_0_rgba(0,0,0,0.92)]"
-                  : "border-line bg-ink-900 text-paper",
-              )}
+              className="w-[236px] rounded-md border border-line bg-ink-900 p-2 text-paper shadow-2xl"
             >
-              <div
-                className={cn(
-                  "mb-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.1em]",
-                  casino ? "text-[#7C8D99]" : "text-faint",
-                )}
-              >
-                <span>{casino ? "Test sounds" : "🔊 Test sounds"}</span>
+              <div className="mb-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.1em] text-faint">
+                <span>🔊 Test sounds</span>
                 <button
                   type="button"
                   onClick={() => setTestOpen(false)}
                   aria-label="Close sound test"
-                  className={cn(
-                    "h-5 w-5 rounded text-[14px] leading-none",
-                    casino
-                      ? "text-[#A0988A] hover:bg-[#1E1B21] hover:text-[#E6DFCE]"
-                      : "text-muted hover:bg-ink-800 hover:text-paper",
-                  )}
+                  className="h-5 w-5 rounded text-[14px] leading-none text-muted hover:bg-ink-800 hover:text-paper"
                 >
                   ×
                 </button>
@@ -212,22 +174,10 @@ export function SfxControls({
                   <button
                     key={entry.cue}
                     type="button"
-                    onClick={() =>
-                      playTestCue(entry.cue, casino ? "casino" : "career")
-                    }
-                    className={cn(
-                      casino
-                        ? "h-8 rounded border border-[#2D2930] bg-[#1A181D] px-2 text-[11px] font-black uppercase tracking-[0.04em] text-[#E6DFCE] shadow-[0_2px_0_#000] transition-colors hover:border-[#B8873D]/60 hover:bg-[#242128] hover:text-[#DBA74E]"
-                        : "h-8 rounded border border-line bg-ink-850 px-2 text-[12px] text-paper transition-colors hover:border-mint/40 hover:text-mint",
-                    )}
+                    onClick={() => playTestCue(entry.cue)}
+                    className="h-8 rounded border border-line bg-ink-850 px-2 text-[12px] text-paper transition-colors hover:border-mint/40 hover:text-mint"
                   >
-                    {casino
-                      ? entry.cue === "combo"
-                        ? "Anvil Clink"
-                        : entry.cue === "fever"
-                          ? "Blood Moon"
-                          : entry.label
-                      : entry.label}
+                    {entry.label}
                   </button>
                 ))}
               </div>

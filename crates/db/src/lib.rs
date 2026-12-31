@@ -11,7 +11,6 @@ use std::time::Duration;
 
 use rusqlite::{params, Connection};
 
-mod casino_store;
 mod game_store;
 mod live_store;
 mod world_store;
@@ -251,9 +250,6 @@ pub enum DbError {
 
     #[error("corrupt live match data: {0}")]
     CorruptLiveMatch(String),
-
-    #[error("corrupt casino data: {0}")]
-    CorruptCasino(String),
 }
 
 /// A migrated SQLite database ready for repository use.
@@ -441,8 +437,6 @@ mod tests {
         assert!(table_exists(&database, "nation_coefficients"));
         assert!(table_exists(&database, "nation_dynamics"));
         assert!(table_exists(&database, "club_charters"));
-        assert!(table_exists(&database, "casino_meta"));
-        assert!(table_exists(&database, "casino_active_run"));
 
         let history: i64 = database
             .connection()

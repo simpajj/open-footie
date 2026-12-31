@@ -382,7 +382,7 @@ export function LiveMatchScreen({
           (highest, event) => Math.max(highest, event.id),
           lastId,
         );
-        sfx.playMatchEvents("career", fresh, live.userSide);
+        sfx.playMatchEvents(fresh, live.userSide);
       }
     }
     const atHalfTime =
@@ -1193,7 +1193,7 @@ function ControlBar({
         onChange={(value) => onMode(value as CommentaryMode)}
       />
       <div className="ml-auto flex items-center gap-2">
-        <SfxControls variant="career" />
+        <SfxControls />
         <button
           type="button"
           onClick={onSimulate}

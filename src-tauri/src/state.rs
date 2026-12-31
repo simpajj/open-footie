@@ -3,7 +3,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::hover_dto::{ClubPreviewView, PlayerPreviewView};
 use db::Database;
-use sim_core::casino::{CasinoMatchSetup, CasinoMeta, CasinoRun};
 use sim_core::{Game, LiveMatchSetup, MatchSession};
 
 /// Cooperative control shared by the Continue worker and the Stop button.
@@ -70,14 +69,6 @@ pub struct LiveMatchState {
     pub persist_tactics: bool,
 }
 
-/// The active Casino live match, kept separate from Career Mode's live state.
-pub struct CasinoLiveMatch {
-    pub casino_setup: CasinoMatchSetup,
-    pub live_setup: LiveMatchSetup,
-    pub session: MatchSession,
-    pub paused: bool,
-}
-
 /// Bounded hover-card cache keyed by a cheap game-state stamp.
 ///
 /// The stamp changes whenever the calendar, injuries, transfers, or loans move,
@@ -131,16 +122,11 @@ pub struct AppState {
     pub save_name: Option<String>,
     pub auto_save_enabled: bool,
     pub live_match: Option<LiveMatchState>,
-    pub casino_meta: CasinoMeta,
-    pub casino_run: Option<CasinoRun>,
-    pub casino_live: Option<CasinoLiveMatch>,
     pub preview_cache: PreviewCache,
 }
 
 impl AppState {
     pub fn new(game: Game, database: Database) -> Self {
-        let casino_meta = database.load_casino_meta().unwrap_or_default();
-        let casino_run = database.load_casino_run().unwrap_or(None);
         Self {
             game,
             database,
@@ -148,9 +134,6 @@ impl AppState {
             save_name: None,
             auto_save_enabled: true,
             live_match: None,
-            casino_meta,
-            casino_run,
-            casino_live: None,
             preview_cache: PreviewCache::default(),
         }
     }

@@ -29,7 +29,6 @@ import { useRouteHistory, type Route } from "./lib/history";
 import type {
   AdvanceReport,
   AppStatus,
-  CasinoRunView,
   Club,
   Fixture,
   InboxItem,
@@ -51,12 +50,6 @@ import {
   saveAlertDismissals,
   saveShortlist,
 } from "./lib/preferences";
-import { cacheCasinoRunView } from "./lib/casinoStore";
-import { MODE_TAGLINE, MODE_TITLE } from "./casino/chaosTheme";
-import { CasinoHubScreen } from "./screens/CasinoHubScreen";
-import { CasinoLiveScreen } from "./screens/CasinoLiveScreen";
-import { CasinoPostMatchScreen } from "./screens/CasinoPostMatchScreen";
-import { CasinoPreMatchScreen } from "./screens/CasinoPreMatchScreen";
 import { ClubOperationsScreen } from "./screens/ClubOperationsScreen";
 import { ClubScreen } from "./screens/ClubScreen";
 import { FixturesScreen } from "./screens/FixturesScreen";
@@ -654,8 +647,7 @@ export default function App() {
         route.kind !== "pre_match" &&
         route.kind !== "new_game" &&
         route.kind !== "title" &&
-        (route.kind !== "inbox" || unread === 0) &&
-        !route.kind.startsWith("casino_")
+        (route.kind !== "inbox" || unread === 0)
       ) {
         event.preventDefault();
         onContinue();
@@ -754,122 +746,6 @@ export default function App() {
     );
   }
 
-  const inCasinoRoute =
-    route.kind === "casino_hub" ||
-    route.kind === "casino_pre_match" ||
-    route.kind === "casino_live" ||
-    route.kind === "casino_post_match";
-
-  const openCasinoView = (view: CasinoRunView) => {
-    if (
-      view.phase === "post_match" ||
-      view.phase === "awaiting_endless_choice" ||
-      view.runOver
-    ) {
-      cacheCasinoRunView(view);
-      push({ kind: "casino_post_match" });
-    } else {
-      cacheCasinoRunView(null);
-      push({ kind: "casino_pre_match" });
-    }
-  };
-
-  if (inCasinoRoute) {
-    return (
-      <div className="chaos-grim chaos-shell flex h-dvh flex-col overflow-hidden text-paper">
-        <header className="arcade-topbar flex h-[58px] shrink-0 items-center gap-2 border-b-2 border-[#2D2930] bg-[#0B0A0C] px-3 shadow-[0_4px_0_rgba(0,0,0,0.92)]">
-          <button
-            type="button"
-            onClick={back}
-            disabled={!canBack}
-            className="arcade-btn arcade-btn-dark flex h-9 w-9 items-center justify-center text-paper disabled:opacity-30"
-            title="Back"
-            aria-label="Back"
-          >
-            <ArrowLeftIcon size={14} />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              cacheCasinoRunView(null);
-              push({ kind: "casino_hub" });
-            }}
-            className="flex items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-ink-850"
-          >
-            <span className="chaos-sigil flex h-9 w-9 items-center justify-center rounded border border-[#B8873D]/55 bg-[#0F0E11] text-[19px] text-[#C92A35] shadow-[0_2px_0_rgba(0,0,0,0.9)]">
-              ☠
-            </span>
-            <span>
-              <span className="arcade-display chaos-serif block text-[15px] font-black leading-tight text-[#DBA74E]">
-                {MODE_TITLE}
-              </span>
-              <span className="arcade-display block text-[11px] tracking-[0.18em] text-[#7C8D99]">
-                {MODE_TAGLINE}
-              </span>
-            </span>
-          </button>
-          <div className="ml-auto flex items-center gap-2">
-            {route.kind !== "casino_hub" ? (
-              <button
-                type="button"
-                onClick={() => {
-                  cacheCasinoRunView(null);
-                  push({ kind: "casino_hub" });
-                }}
-                className="arcade-btn arcade-btn-cyan h-9 px-3 text-[12px]"
-              >
-                Chaos Hub
-              </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={() => reset({ kind: "title" })}
-              className="arcade-btn arcade-btn-dark h-9 px-3 text-[12px]"
-            >
-              ← Back to Title
-            </button>
-          </div>
-        </header>
-        <main className="min-h-0 min-w-0 flex-1 overflow-hidden">
-          {route.kind === "casino_hub" ? (
-            <CasinoHubScreen onOpenRun={openCasinoView} />
-          ) : null}
-          {route.kind === "casino_pre_match" ? (
-            <CasinoPreMatchScreen
-              onBackToHub={() => push({ kind: "casino_hub" })}
-              onGoLive={() => push({ kind: "casino_live" })}
-              onFinished={(view) => {
-                cacheCasinoRunView(view);
-                replace({ kind: "casino_post_match" });
-              }}
-            />
-          ) : null}
-          {route.kind === "casino_live" ? (
-            <CasinoLiveScreen
-              onBackToHub={() => push({ kind: "casino_hub" })}
-              onFinished={(view) => {
-                cacheCasinoRunView(view);
-                replace({ kind: "casino_post_match" });
-              }}
-            />
-          ) : null}
-          {route.kind === "casino_post_match" ? (
-            <CasinoPostMatchScreen
-              onBackToHub={() => {
-                cacheCasinoRunView(null);
-                reset({ kind: "casino_hub" });
-              }}
-              onNextMatch={() => {
-                cacheCasinoRunView(null);
-                replace({ kind: "casino_pre_match" });
-              }}
-            />
-          ) : null}
-        </main>
-      </div>
-    );
-  }
-
   if (route.kind === "new_game") {
     return (
       <div className="flex h-dvh flex-col overflow-hidden bg-ink-950 p-4 lg:p-6">
@@ -906,7 +782,6 @@ export default function App() {
           onLoad={(saveId) => void loadCareer(saveId)}
           onDeleteSave={deleteSave}
           onImportWorldPack={() => push({ kind: "new_game", mode: "pack" })}
-          onCasino={() => push({ kind: "casino_hub" })}
           activeCareer={
             careerActive && engine
               ? {

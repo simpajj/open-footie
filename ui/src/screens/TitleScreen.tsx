@@ -1,21 +1,10 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
-import { commands } from "../bindings";
 import { cn, formatDate } from "../lib/format";
-import type { CasinoRunSummary, DeleteSaveResult, SaveSummary } from "../lib/models";
+import type { DeleteSaveResult, SaveSummary } from "../lib/models";
 import { ArrowRightIcon, FolderIcon, ShieldIcon } from "../components/icons";
 import { ClubBadge } from "../components/ClubBadge";
 import { EmptyState, LoadingBlock } from "../components/ui";
-import {
-  MODE_TAGLINE,
-  MODE_TITLE,
-  chaosGlyph,
-  grimCopy,
-  shortMatchLabel,
-  torchesPhrase,
-  torchesRemainingLabel,
-} from "../casino/chaosTheme";
-import { ChaosPortrait } from "../casino/ChaosPortrait";
 
 type ActiveCareer = {
   clubName: string;
@@ -31,7 +20,6 @@ export function TitleScreen({
   onLoad,
   onDeleteSave,
   onImportWorldPack,
-  onCasino,
   activeCareer,
   onResumeActive,
 }: {
@@ -42,7 +30,6 @@ export function TitleScreen({
   onLoad: (saveId: number) => void;
   onDeleteSave: (saveId: number) => Promise<DeleteSaveResult>;
   onImportWorldPack: () => void;
-  onCasino: () => void;
   activeCareer: ActiveCareer | null;
   onResumeActive: () => void;
 }) {
@@ -51,7 +38,6 @@ export function TitleScreen({
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [casinoRun, setCasinoRun] = useState<CasinoRunSummary | null>(null);
   const latest = saves[0] ?? null;
   const careerBadge = activeCareer ? "In progress" : latest ? "Resume ready" : null;
   const careerSubtitle = activeCareer
@@ -69,21 +55,6 @@ export function TitleScreen({
       onNewCareer();
     }
   };
-
-  useEffect(() => {
-    let cancelled = false;
-    void commands
-      .casinoGetHub()
-      .then((hub) => {
-        if (!cancelled) {
-          setCasinoRun(hub.activeRun && hub.activeRun.phase !== "run_over" ? hub.activeRun : null);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const removeSave = async (save: SaveSummary) => {
     if (deletingId !== null) return;
@@ -164,46 +135,6 @@ export function TitleScreen({
                 <ArrowRightIcon
                   size={15}
                   className="shrink-0 text-emerald-300/70 transition-colors group-hover:text-emerald-300"
-                />
-              </button>
-              <button
-                type="button"
-                onClick={onCasino}
-                disabled={loading}
-                className="casino-launch-btn chaos-grim group relative flex w-full items-center gap-3 overflow-hidden px-3 py-3 text-left disabled:opacity-50"
-              >
-                <span className="chaos-title-portrait relative block h-[46px] w-[40px] shrink-0 overflow-hidden border-2 border-[#B8873D]/70 bg-[#070709] shadow-[0_2px_0_rgba(0,0,0,0.92)]">
-                  <ChaosPortrait
-                    subject={{
-                      id: 1,
-                      name: "The Condemned",
-                      nation: "Abyss",
-                      age: 31,
-                      classId: "executioner",
-                      className: "Executioner",
-                      isDreg: false,
-                    }}
-                    className="h-full w-full"
-                  />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="arcade-display chaos-serif flex flex-wrap items-center gap-2 text-[14px] font-black text-[#DBA74E]">
-                    {MODE_TITLE}
-                    {casinoRun ? (
-                      <span className="chaos-title-run-badge">
-                        {shortMatchLabel(casinoRun.matchLabel)} · {torchesRemainingLabel(casinoRun.hearts)}
-                      </span>
-                    ) : null}
-                  </span>
-                  <span className="mt-0.5 block text-[12px] leading-snug text-[#A0988A]">
-                    {casinoRun
-                      ? `${chaosGlyph(casinoRun.archetypeIcon)} ${grimCopy(casinoRun.archetypeName)} · ${torchesPhrase(casinoRun.hearts)} · ${casinoRun.chips.toLocaleString()} Crowns${casinoRun.phase === "post_match" ? " · The Tavern open" : ""}`
-                      : `${MODE_TAGLINE} · 12 Cursed Classes · 24 Relics · Endless Descent`}
-                  </span>
-                </span>
-                <ArrowRightIcon
-                  size={15}
-                  className="shrink-0 text-[#B8873D] transition-colors group-hover:text-[#DBA74E]"
                 />
               </button>
               <MenuButton
