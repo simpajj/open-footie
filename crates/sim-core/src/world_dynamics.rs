@@ -418,7 +418,7 @@ impl Game {
         self.world_event_history.iter().rev().find(|record| {
             record.kind.is_economic_weather()
                 && record.season <= season
-                && season <= record.season + ECONOMIC_WEATHER_DURATION_SEASONS - 1
+                && season < record.season + ECONOMIC_WEATHER_DURATION_SEASONS
         })
     }
 

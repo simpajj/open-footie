@@ -1,40 +1,78 @@
 # OpenFootie
 
-A CM 01/02-inspired football management game. Phase 7 adds the multi-season hook:
-a snappy transfer market with one-screen contract terms, AI squad building,
-transfer lists and free agents, lightweight scouting ranges, promotion and
-relegation, end-of-season awards, player development, annual youth intakes, and
-a dedicated transfer/economy soak report. Phase 6's live matchday remains in
-place: pause/play and speed controls, full or key-highlight commentary, a
-club-coloured goal banner, a 5x3 pitch-zone indicator, live possession/shots/fouls
-and player ratings with stamina, plus paused or half-time tactical changes and
-five substitutions. Every finished live match is archived to SQLite alongside
-the career save.
+OpenFootie is an open-source, CM 01/02-inspired football management game for the
+desktop. A pure Rust simulation core powers a fast, dense Tauri v2 + React shell
+with SQLite saves, a fictional procedural world, and a snappy keyboard-first
+interface.
+
+## Features
+
+- **Procedural world:** three fictional nations (Albion, Esperia, Frostmark),
+  six leagues, 120 clubs, a complete double round robin, generated squads,
+  staff, facilities, and youth academies.
+- **Match engine:** 90 one-minute ticks on a 5 × 3 pitch-zone grid with
+  formations, mentality, passing, pressing, marking, fatigue, injuries, cards,
+  and structured match events separated from commentary.
+- **Live matchday:** pause/play, speed controls, live stats and player ratings,
+  tactical changes and substitutions, or an instant result.
+- **Career loop:** day-by-day Continue, transfers, loans, clauses,
+  pre-contracts, scouting, wishlist briefs, board chapters, club finances,
+  domestic and continental cups, awards, storylines, club museum, season
+  recaps, and dynamic world events.
+- **Editor and Ironman:** optional in-game editor validated and persisted in
+  Rust; Ironman saves permanently disable it.
+- **World packs:** versioned five-file JSON world packs with validation,
+  inspection, import, and export.
+- **Fast UI:** dense sortable tables, virtualised player search, command
+  palette, and keyboard navigation (`Spacebar` to Continue, `Alt+Left` /
+  `Alt+Right` for history).
 
 ## Architecture
 
 ```
 .
-├── crates/sim-core     Pure Rust simulation. No Tauri, no SQLite. Headless by design.
-│   ├── src/world.rs          Nations, leagues, clubs, players, fixtures, JSON packs
-│   ├── src/generator.rs      Three-nation / 120-club procedural world generator
-│   ├── src/schedule.rs       Seeded Berger round robin, H/A alternation, verifier
-│   ├── src/match_engine/     Zone-and-tick match simulation, tactics, events
-│   ├── src/career.rs         Day-by-day calendar, Continue stops, transfers, rollover
-│   ├── src/market.rs         Values, contract demands, economy report snapshots
-│   ├── src/stats.rs          League tables, player season stats, 1.0–10.0 ratings
-│   ├── src/inbox.rs          Short news items with clickable entity ids
-│   └── src/bin/cli-soak.rs   `cli-soak` parallel season and career soak
-├── crates/db           Bundled SQLite (rusqlite), migrations, world save/load
-│   ├── src/game_store.rs     Instant career save slots + monthly auto-save
-│   └── src/bin/cli_worldgen.rs   Generate and save a complete world
-├── src-tauri           Thin Tauri v2 command layer + tauri-specta binding export
-│   ├── src/commands.rs       Career, live matchday, squad, tactics, editor commands
-│   ├── src/career_dto.rs     UI DTOs, value estimates, forms, match reports
-│   └── src/live_dto.rs       Live event/player/stat snapshots for the ticker
-└── ui                  Vite + React + TypeScript + Tailwind + TanStack Virtual
-    └── src/screens/          Inbox, squad, profile, tactics, table, fixtures,
-                              search, finances, club, match report, live match
+├── crates/sim-core        Pure Rust simulation. No Tauri, no SQLite. Headless by design.
+│   ├── src/world.rs         Nations, leagues, clubs, players, fixtures, JSON packs
+│   ├── src/generator.rs     Three-nation / 120-club procedural world generator
+│   ├── src/schedule.rs      Seeded Berger round robin, H/A alternation, verifier
+│   ├── src/match_engine/    Zone-and-tick match simulation, tactics, events, commentary
+│   ├── src/career.rs        Day-by-day calendar, Continue stops, transfers, rollover
+│   ├── src/market.rs        Values, contract terms, loans, clauses, economy snapshots
+│   ├── src/finance.rs       Ledgers, sponsors, ticket pricing, prize money
+│   ├── src/cup.rs           Domestic and continental cup scheduling and results
+│   ├── src/stats.rs         League tables, player stats, ratings, leaders
+│   ├── src/scouting.rs      Scouting assignments, ranges, reports, wishlist briefs
+│   ├── src/storyline.rs     Generational storylines, icons, club museum, job offers
+│   ├── src/identity.rs      Club identity, style maps, tactical presets
+│   ├── src/board_chapter.rs Charters, board chapters, nation dynamics
+│   ├── src/world_events.rs  Living-world managers, takeovers, and events
+│   ├── src/operations.rs    Staff, facilities, academy, club operations
+│   ├── src/personality.rs   Traits, captains, synergy, tactical contagion
+│   ├── src/analytics.rs     Club and league analytics
+│   ├── src/editor.rs        Validated in-game editor primitives
+│   ├── src/inbox.rs         Short clickable news items
+│   └── src/bin/cli_soak.rs  `cli-soak` parallel season and career soak
+├── crates/db              Bundled SQLite (rusqlite), migrations, save storage, world packs
+│   ├── src/game_store.rs    Instant career saves, monthly auto-save, deletion
+│   ├── src/world_store.rs   World persistence and SQLite schema helpers
+│   ├── src/live_store.rs    Live match report archive
+│   ├── src/world_pack/      Five-file JSON world-pack read/write/validate
+│   ├── migrations/          Forward-only schema migrations
+│   └── src/bin/cli_worldgen.rs  Generate and save a complete world
+├── src-tauri              Thin Tauri v2 command layer + tauri-specta binding export
+│   ├── src/commands.rs      Career, live matchday, squad, tactics, transfer commands
+│   ├── src/world_pack_commands.rs  Inspect, start, and export world packs
+│   ├── src/editor.rs        Editor commands and validation
+│   ├── src/advance.rs       Background multi-day Continue streaming
+│   ├── src/*_dto.rs         Typed UI DTOs and view models
+│   └── src/lib.rs           Tauri setup, IPC registration, binding export
+└── ui                     Vite + React + TypeScript + Tailwind + TanStack Table/Virtual
+    ├── src/screens/         Title, New Game, Inbox, Squad, Player, Tactics, League,
+    │                        Fixtures, Pre-Match, Live Match, Search, Finances,
+    │                        Club Operations, Analytics, Scouting, Staff, Menu
+    ├── src/components/      Badges, kits, charts, command palette, modals
+    ├── src/lib/             Formatting, models, commentary, history, preferences
+    └── src/audio/sfx.ts     Crowd samples and synthesised match cues
 ```
 
 Data flow:
@@ -51,13 +89,13 @@ React component
 ### Strict separation
 
 - `sim-core` has no Tauri or SQLite dependencies. It can be soaked in CI,
-  parallelised with `rayon`, or embedded in a server. `serde` covers the versioned
-  world-pack format and the serialisable match-event stream, so community data
-  can be imported and match highlights can cross a network boundary without
-  changing engine code.
-- `db` owns the bundled SQLite build and all schema state. Migration versions are
-  forward-only, applied inside a transaction, and recorded in `schema_history`.
-  `PRAGMA user_version` is the fast version lookup.
+  parallelised with `rayon`, or embedded in a server. `serde` covers the
+  versioned world-pack format and the serialisable match-event stream, so
+  community data can be imported and match highlights can cross a network
+  boundary without changing engine code.
+- `db` owns the bundled SQLite build and all schema state. Migration versions
+  are forward-only, applied inside a transaction, and recorded in
+  `schema_history`. `PRAGMA user_version` is the fast version lookup.
 - `src-tauri` is glue only: app paths, state setup, IPC commands, and TS export.
 - `ui` never hand-writes IPC types. `tauri-specta` generates
   `ui/src/bindings.ts` from the Rust structs and command signatures.
@@ -66,14 +104,14 @@ React component
 
 - Rust 1.95+
 - Node.js 22+ and npm
-- The platform prerequisites for Tauri v2
-- The Tauri CLI (needed for `cargo tauri`):
+- The [Tauri v2 platform prerequisites](https://v2.tauri.app/start/prerequisites/)
+- Optional: the Tauri CLI (needed for `cargo tauri` commands):
 
 ```bash
 cargo install tauri-cli --version "^2" --locked
 ```
 
-Alternatively use the npm CLI already installed in `ui/`:
+The npm CLI already installed in `ui/` can be used instead:
 
 ```bash
 ./ui/node_modules/.bin/tauri dev
@@ -82,9 +120,11 @@ Alternatively use the npm CLI already installed in `ui/`:
 Run Tauri commands from the repository root so the CLI can resolve `ui/` as the
 frontend directory.
 
-## Run
+## Getting started
 
 ```bash
+git clone https://github.com/simpajj/open-footie.git
+cd open-footie
 npm --prefix ui install
 cargo tauri dev
 ```
@@ -95,9 +135,23 @@ On first run, SQLite is created at the platform app-data path:
 - Windows: `%APPDATA%\work.openfootie.desktop\openfootie.sqlite3`
 - Linux: `~/.local/share/work.openfootie.desktop/openfootie.sqlite3`
 
-The first launch generates a desktop career with 120 clubs, 10,040 real players,
-and a complete fixture list. The default headless world stays at 2,680 players so
-soaks and CLI world generation remain compact.
+The first launch generates a desktop career with 120 fictional clubs, a deep
+generated scouting pool, and a complete fixture list. The desktop shell adds
+extra unattached players to the base generator world, so the search screen is
+large while club squads, fixtures, and match results remain seed-compatible.
+
+## Releases
+
+Prebuilt macOS Apple Silicon artifacts (`.dmg` and `.app.tar.gz`) are published
+on [GitHub Releases](https://github.com/simpajj/open-footie/releases). Builds are
+currently unsigned. If macOS blocks the app or reports it as damaged, copy it to
+`/Applications` and clear the quarantine attribute:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/OpenFootie.app
+```
+
+See [PACKAGING.md](PACKAGING.md) for the release process and signing notes.
 
 ## Desktop UI
 
@@ -108,8 +162,8 @@ The shell is deliberately dense and keyboard-first:
   background worker that streams a live date and stage into an understated
   Processing overlay with a cooperative **Stop** button.
 - **Sidebar:** Inbox, Squad, Tactics, League Table, Fixtures, Transfers/Search,
-  Club Finances, and Game Menu. The Editor badge appears only on saves that allow
-  in-game edits.
+  Club Finances, Club Operations, Scouting, Staff, and Game Menu. The Editor
+  badge appears only on saves that allow in-game edits.
 - **History:** every player, club, and match name is a link. `Alt+Left` and
   `Alt+Right` walk the navigation stack instantly.
 - **Squad:** sortable/filterable register with position badges, condition bars,
@@ -120,10 +174,9 @@ The shell is deliberately dense and keyboard-first:
   contract data, and a persistent shortlist toggle.
 - **Tactics:** vertical pitch with click-to-swap or drag-and-drop slots, a bench
   list, formation and instruction selectors, and Auto Pick XI.
-- **League and fixtures:** form pills, promotion/relegation markers, division
-  switching, and clickable match reports.
-- **Search:** a `@tanstack/react-virtual` table over 10,040 players, filtered by
-  name, position, age, value, current ability, and attribute minimums.
+- **Search:** a `@tanstack/react-virtual` table over the generated player pool,
+  filtered by name, position, age, value, current ability, and attribute
+  minimums.
 - **Editor:** a pencil icon on Player, Club, and League screens opens a focused
   God Mode drawer. Player edits cover bio, contract, all visible attributes,
   hidden CA/PA, consistency, injury proneness, morale, form, and condition, with
@@ -149,26 +202,26 @@ The shell is deliberately dense and keyboard-first:
   covers My Team, Opposition, and live tactics; substitutions can be made at any
   minute (the clock pauses automatically) with up to five changes per side.
 
-The desktop scouting pool is generated with the same seeded club and fixture RNG.
-Only the extra unattached players differ, so the match soak remains identical.
-
 ## Generate a world
 
-The generator produces three fictional nations (Albion, Esperia, Norrland), two
-20-team divisions per nation, and a 38-matchday double round robin with
-seeded fixture-order shuffling and at most two consecutive home or away games
-per club. It seeds
-teenage wonderkids with high potential, aging cult-hero strikers, clinical
-poachers, and bargain free agents.
+The generator produces three fictional nations (Albion, Esperia, Frostmark), two
+20-team divisions per nation, and a 38-matchday double round robin with seeded
+fixture-order shuffling and at most two consecutive home or away games per
+club. It seeds teenage wonderkids with high potential, aging cult-hero strikers,
+clinical poachers, and bargain free agents.
 
 ```bash
-# 120 clubs, 2,680 players, 2,280 fixtures in a self-contained SQLite save
-# (the desktop shell uses a deeper 10,040-player scouting pool)
+# 120 clubs, 6 leagues, 3,635 players (40 free agents), 2,280 fixtures
+# in a self-contained SQLite save.
 cargo run -p db --bin cli-worldgen -- --seed 42 --out openfootie-world.db
 
-# Also export the same world as a community world pack
+# Also export the same world as a legacy single-file JSON world:
 cargo run -p db --bin cli-worldgen -- --seed 42 --out openfootie-world.db \
   --json openfootie-world.json
+
+# Or export the five-file versioned world pack:
+cargo run -p db --bin cli-worldgen -- --seed 42 --out openfootie-world.db \
+  --pack openfootie-world-pack
 ```
 
 The end-to-end generation and save is budgeted at under one second. A test in
@@ -184,9 +237,10 @@ integer ids. SQLite stores the compact position codes (`ST`, `DC`, ...) instead.
 `World::validate()` checks ids, references, scales, squad-number collisions, and
 `potential >= current_ability` before an import reaches the engine.
 
-This is deliberately mechanical: real-world community databases can be mapped
-into `Nation`, `League`, `Club`, `Player`, and `Fixture` without touching
-`sim-core` logic.
+This is deliberately mechanical: community databases can be mapped into
+`Nation`, `League`, `Club`, `Player`, and `Fixture` without touching `sim-core`
+logic. See [docs/WORLD_PACK_SCHEMA.md](docs/WORLD_PACK_SCHEMA.md) for the
+five-file pack format.
 
 ### World schema
 
@@ -199,14 +253,18 @@ proneness, so scouting queries stay pure SQL.
 ## Verify
 
 ```bash
-# Rust unit tests across all three crates (includes migration + status tests)
+# Formatting and lint checks
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+
+# Rust unit and integration tests across all three crates
 cargo test --workspace
+
+# Verify the generated TypeScript bindings are current
+cargo test -p openfootie export_bindings_is_current
 
 # TypeScript check + production frontend build
 npm --prefix ui run build
-
-# Regenerate the typed frontend bindings after changing a command or DTO
-cargo test -p openfootie export_bindings_is_current
 
 # Headless match-engine season soak (no UI, no database)
 cargo run -p sim-core --bin cli-soak -- --seed 42 --league 1
@@ -214,7 +272,7 @@ cargo run -p sim-core --bin cli-soak -- --seed 42 --league 1
 # Five full seasons through the real Continue calendar
 cargo run --release -p sim-core --bin cli-soak -- --seasons 5
 
-# Generate a fresh world and save it (prints the elapsed milliseconds)
+# Generate a fresh world and save it (prints elapsed milliseconds)
 cargo run -p db --bin cli-worldgen -- --seed 42 --out /tmp/world.db
 ```
 
@@ -237,36 +295,31 @@ upset a favourite around 15–20% of the time when it is at home.
   high-strength target men.
 - **Pressing:** Low, Normal, High. High pressing wins the ball more often, draws
   more fouls, and drains stamina along a non-linear curve.
-- **Counterplay:** Attacking/Overload + High Press squeezes the ball in zones 3–5.
-  Defensive/Balanced + Direct gets a counter window after winning it back, with a
-  Pace/Vision check and an extra zone-skipping chance.
+- **Marking:** zonal or man-marking assignments with visible trade-offs.
+- **Counterplay:** Attacking/Overload + High Press squeezes the ball in zones
+  3–5. Defensive/Balanced + Direct gets a counter window after winning it back,
+  with a Pace/Vision check and an extra zone-skipping chance.
 
 ### Fatigue and substitutions
 
-Stamina barely matters down to 65%. The legs start to go between 65% and 55%, and
-Pace, Decisions, Marking, and Composure fall off a cliff below 55%. A fresh
+Stamina barely matters down to 65%. The legs start to go between 65% and 55%,
+and Pace, Decisions, Marking, and Composure fall off a cliff below 55%. A fresh
 substitute around minute 60–70 therefore gets a visible burst of quality against
 a tired starter rather than a cosmetic stat bump.
-
-### Shot selection by role
-
-Shot-takers are selected by zone and role. In a typical season the split lands
-near `ST 43% / WG-AM 29% / CM 19% / DEF 9%`; defender shots are tagged as set
-pieces. This keeps striker scoring believable instead of letting one forward
-hoover up every chance.
 
 ### Structured events, not strings
 
 The simulation returns a `Vec<MatchEvent>` with `KickOff`, `HighlightStart`,
 `Pass`, `Dribble`, `ShotOnTarget`, `ShotOffTarget`, `Save`, `Goal`, `Woodwork`,
-`YellowCard`, `RedCard`, `Injury`, `Substitution`, and `FullTime` variants. Every
-event carries a minute, pitch zone, team side, actor IDs, and machine-readable
-stat tags such as `KeyPass`, `CounterAttack`, `SetPiece`, `BigChance`, and
-`Foul`. No English commentary is generated inside the simulation maths.
+`YellowCard`, `RedCard`, `Injury`, `Substitution`, and `FullTime` variants.
+Every event carries a minute, pitch zone, team side, actor IDs, and
+machine-readable stat tags such as `KeyPass`, `CounterAttack`, `SetPiece`,
+`BigChance`, and `Foul`. No English commentary is generated inside the
+simulation maths.
 
-`Commentary` is a separate presentation layer: give it the two team sheets and it
-turns the event stream into readable lines. The same event stream can therefore
-drive a text ticker, a 2D view, a stats database, or a translated UI.
+`Commentary` is a separate presentation layer: give it the two team sheets and
+it turns the event stream into readable lines. The same event stream can
+therefore drive a text ticker, a 2D view, a stats database, or a translated UI.
 
 ### Live matches
 
@@ -292,22 +345,6 @@ runs all 380 matches through `rayon`, and aggregates goals, results, cards, the
 top scorers, the table spread, positional goal and shot shares, and a controlled
 tactical duel. On a modern machine the 380-match simulation is well under the
 200 ms budget; the CLI prints the measured time.
-
-```
-OpenFootie match-engine season soak
-  seed          42
-  league        Albion Premier Division (id 1)
-  season        38 matchdays, 380 matches
-  avg goals     2.68 per game (1017 total)
-  result        home 44.7% / draw 24.7% / away 30.5%
-  top scorer    Charlie Clarke (Kingsbury City) — 25 goals
-  league table  1st 76 pts / 20th 28 pts (spread 48)
-  goal share    FW 65.0% / MID 29.1% / DEF 5.9%
-  shot share    ST 43.6% / WG-AM 28.8% / CM 18.8% / DEF 8.8%
-  tactics       Def+Direct 40.0% / draw 22.7% / Overload+HP 37.3% (competitive)
-  red cards     0.058 per game (22 total)
-  elapsed       13.3 ms
-```
 
 ## Career loop
 
@@ -371,35 +408,13 @@ database runs all pending migrations automatically. A database whose
 `user_version` is newer than the compiled migration list is rejected rather than
 silently downgraded.
 
-## Phase 7 scope
+## Contributing
 
-Implemented: everything from phases 1–6, plus the multi-season hook:
-- User bids and free-agent approaches resolve in one contract screen: fee,
-  wage, contract length, and squad role. AI clubs answer in one or two days.
-- AI clubs audit squad gaps, list surplus players, replace aging starters, bid
-  within cash and reputation limits, and sign free agents.
-- Transfer lists and an always-available free-agent pool.
-- Lightweight scouting ranges outside the user's league, revealed by a
-  three-to-seven-day brief.
-- Off-season rollover with promotion/relegation, Golden Boot, Player of the
-  Season, Manager of the Season, development toward potential, physical decline
-  for 31+, annual youth intakes, and rare generational wonderkids.
-- Age-pipeline tuning: regens arrive at 18–19 with low starting ability and high
-  potential, outfield players retire from 31–36, keepers linger to 34–38, and
-  unsigned veterans retire sooner. Prime-age squads stay near half the world.
-- Economy tuning: tier-based broadcast floors, progressive operating costs,
-  board dividends above large cash reserves, and AI transfer budgets that keep a
-  payroll reserve. Tier 1 cash is capped in practice, Tier 2 debt is rare, and
-  elite fees stay healthy.
-- Positional value premiums and upward-move premiums keep headline deals varied
-  while Tier 1 clubs poach prime Tier 2 talent. AI clubs actively release or
-  transfer-list surplus bodies at the 28-player soft cap.
-- Regen names use middle initials and double-barrelled surnames instead of
-  numeric suffixes.
-- `cli-soak --seasons N` prints a per-season transfer/economy row, an aggregate
-  report, headline deals, awards, per-season match-engine calibration, and a
-  Phase 7 sanity check.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, checks, and pull request
+guidance. Please report security issues privately according to
+[SECURITY.md](SECURITY.md).
 
-Deliberately deferred: AI manager personalities, staff/scouting networks,
-loans, and a full 2D match engine. The pitch indicator is a zone view over the
-existing tick engine, not a ball-physics simulation.
+## License
+
+OpenFootie is licensed under the [MIT License](LICENSE). Dependency and asset
+notices are summarized in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

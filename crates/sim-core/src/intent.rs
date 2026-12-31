@@ -527,7 +527,7 @@ mod tests {
         {
             winger.fitness = 61;
         }
-        let intents = analyze_enemy_intent(&club, &xi, &tactics);
+        let intents = analyze_enemy_intent(club, &xi, &tactics);
         let found = titles(&intents);
         assert!(found.contains(&"Exhausted Flank"), "badges: {intents:?}");
         assert!(
@@ -573,7 +573,7 @@ mod tests {
         // same seed still advance identically after it runs.
         let mut first = game.clone();
         let mut second = game.clone();
-        let _ = analyze_enemy_intent(&club, &xi, &tactics);
+        let _ = analyze_enemy_intent(club, &xi, &tactics);
         let a = first.advance_day().expect("first advance");
         let b = second.advance_day().expect("second advance");
         assert_eq!(a.to, b.to);

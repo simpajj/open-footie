@@ -154,6 +154,7 @@ fn preset_count(counts: &BTreeMap<IdentityPreset, u32>, preset: IdentityPreset) 
     counts.get(&preset).copied().unwrap_or(0)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn shift_club(
     game: &mut Game,
     club_id: ClubId,
@@ -575,7 +576,7 @@ impl Game {
 
                 let forced_counter = copycat_done == 0 && remaining_budget > 0;
                 let counter_wanted = if forced_counter {
-                    remaining_budget.min(2).max(1)
+                    remaining_budget.clamp(1, 2)
                 } else {
                     remaining_budget.min(2)
                 };

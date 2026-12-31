@@ -10,7 +10,7 @@
 - **Inspiration:** Combine `openfootmanager` (Rust + Tauri + React/TS + SQLite + event-driven text commentary) and `open-football` (pure Rust headless simulation core, multi-core `rayon` parallelism, decoupled world data).
 - **Strict Separation:**
   - `crates/sim-core`: Pure Rust simulation logic (match engine, AI, progression, scheduling). ZERO Tauri or SQLite dependencies. Must be runnable headlessly in CLI tests.
-  - `crates/db`: SQLite persistence (`rusqlite` or `sqlx`), schema migrations, save/load, and JSON/CSV world-pack import/export.
-  - `src-tauri`: Thin Tauri v2 command layer bridging `sim-core` + `db` to the frontend. Use `tauri-specta` (or `ts-rs`) so Rust types auto-generate TypeScript bindings.
+  - `crates/db`: SQLite persistence (`rusqlite` or `sqlx`), schema migrations, save/load, and the versioned five-file JSON world-pack import/export.
+  - `src-tauri`: Thin Tauri v2 command layer bridging `sim-core` + `db` to the frontend. Uses `tauri-specta` so Rust types auto-generate TypeScript bindings.
   - `ui`: React + TypeScript + Tailwind CSS + TanStack Table & TanStack Virtual for high-speed data grids.
-- **Testing Rule:** Every phase must leave `cargo test` green and the Tauri dev build compiling cleanly.
+- **Testing Rule:** Keep `cargo test` green and the Tauri dev build compiling cleanly on every change.

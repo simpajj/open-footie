@@ -586,7 +586,7 @@ fn optimal_assignment(scores: &[Vec<f32>]) -> Option<Vec<usize>> {
             assignment[p[j] - 1] = j - 1;
         }
     }
-    if assignment.iter().any(|column| *column == usize::MAX) {
+    if assignment.contains(&usize::MAX) {
         return None;
     }
     Some(assignment)

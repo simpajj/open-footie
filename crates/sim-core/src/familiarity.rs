@@ -217,7 +217,7 @@ pub fn retraining_estimated_weeks(
     if gain <= 0.0 {
         return 0;
     }
-    let remaining = (100.0 - f32::from(player.retraining_progress.max(0))).max(0.0);
+    let remaining = (100.0 - f32::from(player.retraining_progress)).max(0.0);
     if remaining <= 0.0 {
         return 0;
     }

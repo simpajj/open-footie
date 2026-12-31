@@ -493,7 +493,7 @@ pub fn rate_match(
         } else {
             report.home_goals
         };
-        line.conceded = conceded.min(255) as u8;
+        line.conceded = conceded;
         let team = if is_home { home_team } else { away_team };
         let position = team.player(line.player_id).map(|player| player.position);
         if matches!(

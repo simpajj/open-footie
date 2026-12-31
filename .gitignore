@@ -3,6 +3,17 @@
 *.rs.bk
 *.pdb
 
+# Environment files
+.env*
+!.env.example
+
+# Signing material
+*.pem
+*.p12
+*.key
+*.cer
+*.mobileprovision
+
 # Node / Vite
 node_modules/
 ui/dist/

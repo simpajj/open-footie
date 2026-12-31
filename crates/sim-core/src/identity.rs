@@ -673,20 +673,15 @@ impl IdentityTag {
 }
 
 /// Structured verdict comparing tactical intent with match execution.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IdentityVerdict {
+    #[default]
     ExecutedToPlan,
     RightIntentOffDay,
     TacticalMismatch,
     OutperformedIntent,
     Legacy,
-}
-
-impl Default for IdentityVerdict {
-    fn default() -> Self {
-        Self::ExecutedToPlan
-    }
 }
 
 impl IdentityVerdict {
@@ -881,13 +876,13 @@ pub fn seed_ai_identity(
         reputation_primary
     };
     let squad_ethos = if reputation >= 17 {
-        if ((club_id as usize) + formation_code_index(formation)) % 5 == 0 {
+        if ((club_id as usize) + formation_code_index(formation)).is_multiple_of(5) {
             SquadEthos::BalancedCore
         } else {
             SquadEthos::WinNow
         }
     } else if reputation <= 8 {
-        if ((club_id as usize) + formation_code_index(formation)) % 4 == 0 {
+        if ((club_id as usize) + formation_code_index(formation)).is_multiple_of(4) {
             SquadEthos::BalancedCore
         } else {
             SquadEthos::YouthFirst
@@ -1390,6 +1385,7 @@ fn build_tags(actual: TacticalAxes, target: TacticalAxes) -> Vec<IdentityTag> {
 }
 
 /// Build a single-match pulse from tactics, statistics, and XI usage.
+#[allow(clippy::too_many_arguments)]
 pub fn build_match_identity_pulse(
     club_id: ClubId,
     identity: &ClubIdentity,
@@ -2450,44 +2446,46 @@ mod tests {
     use std::collections::HashSet;
 
     fn sample_stats(tactics: Tactics) -> TeamMatchStats {
-        let mut stats = TeamMatchStats::default();
-        stats.shots = match tactics.mentality {
+        let mut shots = match tactics.mentality {
             Mentality::Defensive => 10,
             Mentality::Balanced => 11,
             Mentality::Attacking => 13,
             Mentality::Overload => 15,
         };
         if tactics.passing == PassingStyle::Direct {
-            stats.shots += 1;
+            shots += 1;
         }
-        stats.shots_on_target = stats.shots / 2;
-        stats.xg = match tactics.mentality {
-            Mentality::Defensive => 1.1,
-            Mentality::Balanced => 1.3,
-            Mentality::Attacking => 1.6,
-            Mentality::Overload => 1.8,
-        };
-        stats.fouls = match tactics.pressing {
-            Pressing::Low => 2,
-            Pressing::Normal => 3,
-            Pressing::High => 5,
-        };
-        stats.tackles_won = match tactics.pressing {
-            Pressing::Low => 6,
-            Pressing::Normal => 7,
-            Pressing::High => 8,
-        };
-        stats.interceptions = match tactics.pressing {
-            Pressing::Low => 6,
-            Pressing::Normal => 8,
-            Pressing::High => 11,
-        };
-        stats.dribbles = match tactics.passing {
-            PassingStyle::Short => 14,
-            PassingStyle::Mixed => 16,
-            PassingStyle::Direct => 16,
-        };
-        stats
+        TeamMatchStats {
+            shots,
+            shots_on_target: shots / 2,
+            xg: match tactics.mentality {
+                Mentality::Defensive => 1.1,
+                Mentality::Balanced => 1.3,
+                Mentality::Attacking => 1.6,
+                Mentality::Overload => 1.8,
+            },
+            fouls: match tactics.pressing {
+                Pressing::Low => 2,
+                Pressing::Normal => 3,
+                Pressing::High => 5,
+            },
+            tackles_won: match tactics.pressing {
+                Pressing::Low => 6,
+                Pressing::Normal => 7,
+                Pressing::High => 8,
+            },
+            interceptions: match tactics.pressing {
+                Pressing::Low => 6,
+                Pressing::Normal => 8,
+                Pressing::High => 11,
+            },
+            dribbles: match tactics.passing {
+                PassingStyle::Short => 14,
+                PassingStyle::Mixed => 16,
+                PassingStyle::Direct => 16,
+            },
+            ..TeamMatchStats::default()
+        }
     }
 
     fn possession_for(tactics: Tactics) -> f32 {
@@ -2855,14 +2853,16 @@ mod tests {
 
     #[test]
     fn outcome_possession_uses_the_engine_band() {
-        let mut stats = TeamMatchStats::default();
-        stats.shots = 20;
-        stats.shots_on_target = 9;
-        stats.xg = 2.4;
-        stats.dribbles = 16;
-        stats.fouls = 4;
-        stats.tackles_won = 8;
-        stats.interceptions = 10;
+        let stats = TeamMatchStats {
+            shots: 20,
+            shots_on_target: 9,
+            xg: 2.4,
+            dribbles: 16,
+            fouls: 4,
+            tackles_won: 8,
+            interceptions: 10,
+            ..TeamMatchStats::default()
+        };
         let axes = measure_outcome_axes(&stats, 41.0);
         assert!(
             axes.possession >= 30,

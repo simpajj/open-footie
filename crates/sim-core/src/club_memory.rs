@@ -309,6 +309,7 @@ impl ClubRecords {
     }
 
     /// Update the record transfer paid by this club.
+    #[allow(clippy::too_many_arguments)]
     pub fn record_transfer_paid(
         &mut self,
         club_id: ClubId,
@@ -355,6 +356,7 @@ impl ClubRecords {
     }
 
     /// Update the record transfer received by this club.
+    #[allow(clippy::too_many_arguments)]
     pub fn record_transfer_received(
         &mut self,
         club_id: ClubId,
@@ -1093,10 +1095,10 @@ fn ordinal_label(value: u16) -> String {
 }
 
 /// Convenience wrapper used by the DTO layer.
-pub fn season_rows_for_club<'a>(
-    rows: &'a [crate::stats::PlayerCareerSeason],
+pub fn season_rows_for_club(
+    rows: &[crate::stats::PlayerCareerSeason],
     club_id: ClubId,
-) -> impl Iterator<Item = &'a crate::stats::PlayerCareerSeason> {
+) -> impl Iterator<Item = &crate::stats::PlayerCareerSeason> {
     rows.iter().filter(move |row| row.club_id == Some(club_id))
 }
 
@@ -1332,11 +1334,11 @@ mod tests {
         derby_fixture.away_club_id = rivalry.club_b;
         derby_fixture.matchday = 1;
         let stakes = match_stakes(&game, &derby_fixture);
-        assert!(stakes.iter().any(|stake| match (rivalry.kind, stake.kind) {
-            (RivalryKind::Derby, MatchStakeKind::Derby) => true,
-            (RivalryKind::Rivalry, MatchStakeKind::Rivalry) => true,
-            _ => false,
-        }));
+        assert!(stakes.iter().any(|stake| matches!(
+            (rivalry.kind, stake.kind),
+            (RivalryKind::Derby, MatchStakeKind::Derby)
+                | (RivalryKind::Rivalry, MatchStakeKind::Rivalry)
+        )));
 
         let tier_one_club = game
             .world

@@ -452,8 +452,12 @@ cargo run -p db --bin cli-worldgen -- --seed 42 --out world.db --pack world-pack
 
 Tauri commands (generated bindings in `ui/src/bindings.ts`):
 
-- `exportWorldPack({ dbPath, outDir })` → `WorldPackExportView`
-- `importWorldPack({ packDir, dbPath, allowAutofill })` → `WorldPackImportView`
+- `inspectWorldPack({ packDir, allowAutofill })` → `WorldPackPreviewView`
+- `newGameFromWorldPack({ packDir, managerName, managerNationality?, clubId, allowAutofill, editorEnabled })` → `GameView`
+- `exportCurrentWorldPack({ outDir })` → `WorldPackExportView`
 
-Both return counts and identifiers for display. Import does not alter the
-running career; it writes a separate database that can be opened later.
+`inspectWorldPack` validates a pack and returns every structured issue plus the
+club selector without changing the running career. `newGameFromWorldPack`
+imports the pack into an isolated scratch database, lifts its world into a fresh
+career, and removes the scratch database. `exportCurrentWorldPack` writes the
+active in-memory world to the five-file pack directory.

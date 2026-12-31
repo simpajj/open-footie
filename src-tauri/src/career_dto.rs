@@ -1514,7 +1514,7 @@ pub fn player_profile(game: &Game, player_id: u32) -> Result<PlayerProfileView, 
             transfer_fee: row.transfer_fee,
         })
         .collect();
-    history.sort_by(|first, second| second.season_start_year.cmp(&first.season_start_year));
+    history.sort_by_key(|first| std::cmp::Reverse(first.season_start_year));
     let honors: Vec<PlayerCareerHonorView> = game
         .player_honors_for(player_id)
         .iter()
@@ -2319,14 +2319,8 @@ fn club_records_view(game: &Game, records: &sim_core::ClubRecords) -> ClubRecord
                 counterparty_club_name: record.counterparty_club_name.clone(),
             }
         }),
-        biggest_win: records
-            .biggest_win
-            .as_ref()
-            .map(|record| club_match_record_view(record)),
-        heaviest_defeat: records
-            .heaviest_defeat
-            .as_ref()
-            .map(|record| club_match_record_view(record)),
+        biggest_win: records.biggest_win.as_ref().map(club_match_record_view),
+        heaviest_defeat: records.heaviest_defeat.as_ref().map(club_match_record_view),
         highest_league_finish: records.highest_league_finish.as_ref().map(|record| {
             ClubLeagueFinishView {
                 tier: record.tier,

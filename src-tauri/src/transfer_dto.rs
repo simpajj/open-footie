@@ -748,7 +748,7 @@ fn scout_focus_views(game: &Game) -> Vec<ScoutFocusView> {
 
 fn scouting_report_views(game: &Game) -> Vec<ScoutingReportView> {
     let mut reports: Vec<_> = game.scouting_reports.iter().collect();
-    reports.sort_by(|first, second| second.id.cmp(&first.id));
+    reports.sort_by_key(|first| std::cmp::Reverse(first.id));
     reports
         .into_iter()
         .filter_map(|report| {

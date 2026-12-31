@@ -157,8 +157,6 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             editor::bulk_edit_squad,
             editor::editor_sync_club_attributes_to_ca,
             editor::preview_scaled_attributes,
-            commands::export_world_pack,
-            commands::import_world_pack,
             world_pack_commands::inspect_world_pack,
             world_pack_commands::new_game_from_world_pack,
             world_pack_commands::export_current_world_pack,
@@ -344,8 +342,6 @@ mod tests {
             "updateFacilityLevels",
             "updateStaff",
             "bulkEditSquad",
-            "exportWorldPack",
-            "importWorldPack",
             "inspectWorldPack",
             "newGameFromWorldPack",
             "exportCurrentWorldPack",
@@ -355,6 +351,14 @@ mod tests {
                 "generated bindings must expose {command}"
             );
         }
+        assert!(
+            !bindings.contains("exportWorldPack"),
+            "removed arbitrary-path export command must not be exposed"
+        );
+        assert!(
+            !bindings.contains("importWorldPack"),
+            "removed arbitrary-path import command must not be exposed"
+        );
         assert!(
             bindings.contains("appVersion"),
             "generated bindings must use camelCase fields"

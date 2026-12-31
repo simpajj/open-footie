@@ -993,10 +993,8 @@ impl MatchCore {
                 delta = scale_delta(delta, HOT_HEAD_NEGATIVE_MULTIPLIER);
             }
             delta = scale_delta(delta, leader_dampen);
-        } else if delta > 0 {
-            if big_game_active {
-                delta = scale_delta(delta, BIG_GAME_POSITIVE_MULTIPLIER);
-            }
+        } else if delta > 0 && big_game_active {
+            delta = scale_delta(delta, BIG_GAME_POSITIVE_MULTIPLIER);
         }
         if delta == 0 {
             return;
@@ -4224,11 +4222,10 @@ mod tests {
                 .expect("session");
         session.advance_to(1).expect("minute one");
 
-        for index in 0..5 {
+        for (index, player_on) in bench.iter().take(5).enumerate() {
             let player_off = home.starters[index + 5];
-            let player_on = bench[index];
             session
-                .substitute(TeamSide::Home, player_off, player_on)
+                .substitute(TeamSide::Home, player_off, *player_on)
                 .expect("five substitutions are allowed");
         }
         assert_eq!(session.substitutions_left(TeamSide::Home), 0);

@@ -201,7 +201,7 @@ pub fn seed_world_charters(world: &mut World) {
 
     // Target 8 clubs for the standard three-nation world; smaller custom packs
     // still get a sensible 2 per nation where possible.
-    let target_total = world.clubs.len().min(8).max(1);
+    let target_total = world.clubs.len().clamp(1, 8);
     let mut per_nation: Vec<usize> = vec![0; nation_ids.len()];
     let base = (target_total / nation_ids.len()).max(1);
     for slot in per_nation.iter_mut() {

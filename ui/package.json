@@ -2,6 +2,15 @@
   "name": "openfootie-ui",
   "private": true,
   "version": "0.1.0",
+  "description": "Desktop UI for OpenFootie, a CM 01/02-inspired football management game.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/simpajj/open-footie.git"
+  },
+  "engines": {
+    "node": ">=22"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",

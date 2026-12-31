@@ -47,11 +47,14 @@ xattr -dr com.apple.quarantine /Applications/OpenFootie.app
 
 ### Adding Windows, Linux, or Developer ID signing later
 
-- **Windows / Linux:** add a job matrix entry for `windows-latest` and
-  `ubuntu-22.04` (installing the Tauri Linux system packages), build each
-  platform's bundles with `./ui/node_modules/.bin/tauri build`, and extend the
-  checksum and release file lists to include those artifacts. Keep artifact
-  globs platform-specific so each job only uploads its own output.
+- **Windows / Linux:** `src-tauri/tauri.conf.json` currently pins bundle targets
+  to `["app", "dmg"]` for macOS. Add the platform targets (for example `nsis`,
+  `msi`, `deb`, `rpm`, `appimage`) or pass `--bundles`, then add a job matrix
+  entry for `windows-latest` and `ubuntu-22.04` (installing the Tauri Linux
+  system packages), build each platform's bundles with
+  `./ui/node_modules/.bin/tauri build`, and extend the checksum and release file
+  lists to include those artifacts. Keep artifact globs platform-specific so
+  each job only uploads its own output.
 - **Apple Developer ID signing and notarization:** add repository secrets for
   `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`,
   `APPLE_ID`, `APPLE_PASSWORD`, and `APPLE_TEAM_ID`, pass them to the build step,

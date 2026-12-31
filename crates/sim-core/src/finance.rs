@@ -847,7 +847,7 @@ pub fn league_position_prize(
     places_from_bottom.saturating_mul(unit)
 }
 
-pub fn cup_prize_for_round(domestic: bool, tier: u8, round_index: u8) -> i64 {
+pub fn cup_prize_for_round(domestic: bool, _tier: u8, round_index: u8) -> i64 {
     if domestic {
         match round_index {
             0 => 25_000,
@@ -865,7 +865,6 @@ pub fn cup_prize_for_round(domestic: bool, tier: u8, round_index: u8) -> i64 {
             _ => 2_000_000,
         }
     }
-    .max(i64::from(tier) * 0) // keep the signature explicit for future tier scaling
 }
 
 /// Projected sponsor bonus based on this season's contract and achievement.

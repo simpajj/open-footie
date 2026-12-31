@@ -324,7 +324,10 @@ fn default_scouting_level_value() -> u8 {
 /// Deterministic starting network size scaled to club reputation. Top clubs
 /// begin with a broader network; smaller clubs must build one.
 pub fn default_scouting_level(reputation: u8) -> u8 {
-    ((reputation.clamp(1, 20) + 3) / 4).clamp(1, MAX_SCOUTING_LEVEL)
+    reputation
+        .clamp(1, 20)
+        .div_ceil(4)
+        .clamp(1, MAX_SCOUTING_LEVEL)
 }
 
 /// Scout slots unlocked by each Scouting Network level: 2, 3, 4, 5, 6.
@@ -505,11 +508,11 @@ pub fn youth_development_factor(youth_level: u8, head_of_youth_rating: u8) -> f6
 /// Assistant managers add a couple of fitness points per week and push morale
 /// and form gently toward a healthy baseline.
 pub fn assistant_recovery_bonus(rating: u8) -> u8 {
-    (rating.clamp(0, 20) / 4).max(0)
+    rating.clamp(0, 20) / 4
 }
 
 pub fn assistant_morale_bonus(rating: u8) -> u8 {
-    (rating.clamp(0, 20) / 5).max(0)
+    rating.clamp(0, 20) / 5
 }
 
 /// Stadium running cost alone. A 50,000-seat ground costs a visible but modest

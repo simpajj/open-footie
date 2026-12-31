@@ -357,9 +357,7 @@ impl Game {
     // ----- Load backfill and cleanup ---------------------------------------
 
     pub(crate) fn ensure_storyline_data(&mut self) {
-        if self.user_managed_clubs.is_empty() {
-            self.user_managed_clubs.push(self.user_club_id);
-        } else if !self.user_managed_clubs.contains(&self.user_club_id) {
+        if !self.user_managed_clubs.contains(&self.user_club_id) {
             self.user_managed_clubs.push(self.user_club_id);
         }
         let valid_clubs: HashSet<ClubId> = self.world.clubs.iter().map(|club| club.id).collect();

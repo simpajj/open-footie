@@ -718,7 +718,7 @@ fn print_phase7_checks(summaries: &[SeasonSummary], reports: &[SeasonEconomyRepo
         ),
         (
             "Age distribution",
-            f64::from(latest.age_22_to_29_percent),
+            latest.age_22_to_29_percent,
             age_ok,
             "all three buckets",
         ),

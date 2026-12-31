@@ -417,9 +417,7 @@ impl TransferInterestModel {
                 penalty *= 0.75;
             }
             score -= penalty;
-            if prime && !fringe && !mercenary && penalty >= 40.0 {
-                tier_block = Some(format!("Wants Tier {} football", seller_tier));
-            } else if prime && !fringe && mercenary && self.buyer_tier > 1 && penalty >= 40.0 {
+            if prime && !fringe && penalty >= 40.0 && (!mercenary || self.buyer_tier > 1) {
                 tier_block = Some(format!("Wants Tier {} football", seller_tier));
             }
         } else if self.buyer_tier < seller_tier {

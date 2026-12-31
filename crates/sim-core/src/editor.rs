@@ -473,20 +473,17 @@ impl Game {
             }
         }
 
-        let squad_number = request
-            .to_club_id
-            .map(|club_id| {
-                request.squad_number.or_else(|| {
-                    (1..=99u8).find(|number| {
-                        !self.world.players.iter().any(|candidate| {
-                            candidate.id != request.player_id
-                                && candidate.club_id == Some(club_id)
-                                && candidate.squad_number == Some(*number)
-                        })
+        let squad_number = request.to_club_id.and_then(|club_id| {
+            request.squad_number.or_else(|| {
+                (1..=99u8).find(|number| {
+                    !self.world.players.iter().any(|candidate| {
+                        candidate.id != request.player_id
+                            && candidate.club_id == Some(club_id)
+                            && candidate.squad_number == Some(*number)
                     })
                 })
             })
-            .flatten();
+        });
 
         if let (Some(club_id), Some(number)) = (request.to_club_id, squad_number) {
             if self.world.players.iter().any(|candidate| {

@@ -685,7 +685,9 @@ fn archetype_round_robin(season_seed: u64) -> Result<Vec<ArchetypeTally>, MatchE
         .collect())
 }
 
-fn factorial_marginals(season_seed: u64) -> Result<([f64; 3], [f64; 3], [f64; 4]), MatchError> {
+type FactorialMarginals = ([f64; 3], [f64; 3], [f64; 4]);
+
+fn factorial_marginals(season_seed: u64) -> Result<FactorialMarginals, MatchError> {
     // Full 144-combination factorial round robin on equal-rated squads, one
     // home and one away fixture per pairing. This catches flat bonuses on any
     // individual instruction axis rather than only one mental baseline.

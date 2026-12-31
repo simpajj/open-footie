@@ -531,7 +531,8 @@ pub fn pack_club_options(pack: &WorldPackFiles) -> Vec<ClubOptionView> {
         ))
     }));
 
-    let mut top_by_club: HashMap<&str, Vec<(u8, u32, String, String, String)>> = HashMap::new();
+    type TopClubEntry = (u8, u32, String, String, String);
+    let mut top_by_club: HashMap<&str, Vec<TopClubEntry>> = HashMap::new();
     for (index, player) in pack.players.iter().enumerate() {
         let Some(club_id) = player.club_id.as_deref() else {
             continue;

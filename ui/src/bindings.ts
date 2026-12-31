@@ -251,18 +251,6 @@ export const commands = {
 	 * types without persisting anything.
 	 */
 	previewScaledAttributes: (request: ScaledAttributesRequest, options?: InvokeOptions) => __TAURI_INVOKE<AttributeView>("preview_scaled_attributes", { request }, options),
-	/**
-	 * Export a world (or the latest career save) from `db_path` to a five-file
-	 * JSON pack directory.
-	 */
-	exportWorldPack: (request: ExportWorldPackRequest, options?: InvokeOptions) => __TAURI_INVOKE<WorldPackExportView>("export_world_pack", { request }, options),
-	/**
-	 * Validate a world pack and import it into a fresh SQLite database.
-	 * 
-	 * The command never touches the running career. It writes the requested file
-	 * so the caller can open it as a new world or carry on with the current game.
-	 */
-	importWorldPack: (request: ImportWorldPackRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<WorldPackImportView>("import_world_pack", { request }, options),
 	/** Inspect a world pack without importing it. */
 	inspectWorldPack: (request: InspectWorldPackRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<WorldPackPreviewView_Serialize>("inspect_world_pack", { request }, options),
 	/** Start a new career from a validated world pack. */
@@ -1814,13 +1802,6 @@ export type ExportCurrentWorldPackRequest = {
 	outDir: string,
 };
 
-export type ExportWorldPackRequest = {
-	/**  SQLite save database to read. A world or the latest career save is used. */
-	dbPath: string,
-	/**  Directory that receives the five JSON files. */
-	outDir: string,
-};
-
 export type FacilityCardView = FacilityCardView_Serialize | FacilityCardView_Deserialize;
 
 export type FacilityCardView_Deserialize = {
@@ -2277,26 +2258,6 @@ export type IdentityPulseTagView = {
 };
 
 export type IdentityVerdictView = "executed_to_plan" | "right_intent_off_day" | "tactical_mismatch" | "outperformed_intent" | "legacy";
-
-export type ImportWorldPackRequest = ImportWorldPackRequest_Serialize | ImportWorldPackRequest_Deserialize;
-
-export type ImportWorldPackRequest_Deserialize = {
-	/**  Directory containing manifest.json plus the four entity files. */
-	packDir: string,
-	/**  Fresh SQLite file to create. Any existing database is replaced. */
-	dbPath: string,
-	/**  Generate deterministic youth players for short squads instead of failing. */
-	allowAutofill?: boolean,
-};
-
-export type ImportWorldPackRequest_Serialize = {
-	/**  Directory containing manifest.json plus the four entity files. */
-	packDir: string,
-	/**  Fresh SQLite file to create. Any existing database is replaced. */
-	dbPath: string,
-	/**  Generate deterministic youth players for short squads instead of failing. */
-	allowAutofill: boolean,
-};
 
 export type InboxEntityView = InboxEntityView_Serialize | InboxEntityView_Deserialize;
 
@@ -5067,24 +5028,6 @@ export type WorldPackExportView = {
 	leagues: number,
 	clubs: number,
 	players: number,
-};
-
-export type WorldPackImportView = {
-	dbPath: string,
-	schemaVersion: number,
-	packId: string,
-	worldName: string,
-	seed: number,
-	seasonStartYear: number,
-	startDate: string,
-	nations: number,
-	leagues: number,
-	clubs: number,
-	players: number,
-	freeAgents: number,
-	autofilledPlayers: number,
-	fixtures: number,
-	worldId: number,
 };
 
 export type WorldPackIssueView = WorldPackIssueView_Serialize | WorldPackIssueView_Deserialize;

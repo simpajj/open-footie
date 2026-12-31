@@ -510,7 +510,7 @@ impl World {
     }
 
     /// All rivalry edges involving one club.
-    pub fn rivalries_of<'a>(&'a self, club_id: ClubId) -> impl Iterator<Item = &'a ClubRivalry> {
+    pub fn rivalries_of(&self, club_id: ClubId) -> impl Iterator<Item = &ClubRivalry> {
         self.rivalries
             .iter()
             .filter(move |rivalry| rivalry.club_a == club_id || rivalry.club_b == club_id)

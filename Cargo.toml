@@ -8,7 +8,7 @@ edition = "2021"
 rust-version = "1.95"
 license = "MIT"
 authors = ["OpenFootie contributors"]
-repository = "https://github.com/openfootie/openfootie"
+repository = "https://github.com/simpajj/open-footie"
 
 [workspace.dependencies]
 serde = { version = "1.0", features = ["derive"] }

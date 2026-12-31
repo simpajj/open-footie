@@ -1174,10 +1174,11 @@ impl Game {
                             );
                         }
                     }
-                } else if !self.finance.sponsor_contracts.contains_key(&club.id) {
+                } else {
                     self.finance
                         .sponsor_contracts
-                        .insert(club.id, SponsorContract::auto_for_ai(club, season));
+                        .entry(club.id)
+                        .or_insert_with(|| SponsorContract::auto_for_ai(club, season));
                 }
             }
         }
@@ -4139,6 +4140,7 @@ impl Game {
     }
 
     /// Extended one-screen bid with compact sell-on and release-clause fields.
+    #[allow(clippy::too_many_arguments)]
     pub fn submit_transfer_bid_with_options(
         &mut self,
         player_id: PlayerId,
@@ -7979,9 +7981,7 @@ impl Game {
         report: &mut DayReport,
         recently_moved: &HashSet<PlayerId>,
     ) -> Option<PlayerId> {
-        let Some(club) = self.world.club(club_id).cloned() else {
-            return None;
-        };
+        let club = self.world.club(club_id).cloned()?;
         let shape = SquadShape::from_world(&self.world, club_id);
         // At the 24-man working size a club may still upgrade by selling a
         // surplus body, but it must not inhale the free-agent pool indefinitely.
@@ -8289,9 +8289,7 @@ impl Game {
                 trigger_release_clause,
             });
         }
-        let Some(target) = best else {
-            return None;
-        };
+        let target = best?;
         if target.seller_id == Some(self.user_club_id) {
             if target.trigger_release_clause {
                 let player_name = self.player_name(target.player_id);
@@ -8631,7 +8629,7 @@ impl Game {
                     if self
                         .senior_player_wage_bill(borrower_id)
                         .saturating_add(borrower_share)
-                        <= u32::from(borrower_club.wage_budget) * 95 / 100
+                        <= borrower_club.wage_budget * 95 / 100
                     {
                         chosen_share = Some(share);
                         break;
@@ -8757,7 +8755,7 @@ impl Game {
                 if self
                     .senior_player_wage_bill(borrower_id)
                     .saturating_add(borrower_share)
-                    <= u32::from(borrower_club.wage_budget) * 95 / 100
+                    <= borrower_club.wage_budget * 95 / 100
                 {
                     chosen_share = Some(share);
                     break;
@@ -9429,8 +9427,8 @@ impl Game {
     /// it only records appearances, goals, clean sheets, and a rating so youth
     /// form can feed development and the Academy tab.
     fn simulate_academy_week(&mut self) {
-        let mut fixtures: Vec<(ClubId, ClubId, Vec<PlayerId>, f64, Vec<PlayerId>, f64)> =
-            Vec::new();
+        type AcademyFixture = (ClubId, ClubId, Vec<PlayerId>, f64, Vec<PlayerId>, f64);
+        let mut fixtures: Vec<AcademyFixture> = Vec::new();
         for league in &self.world.leagues {
             let mut clubs: Vec<ClubId> = self
                 .world
@@ -11737,7 +11735,7 @@ impl Game {
                     .club(club_id)
                     .map_or((0, 0), |club| (club.wage_budget, club.reputation))
             };
-            resources.sort_by(|first, second| weight(*second).cmp(&weight(*first)));
+            resources.sort_by_key(|club_id| std::cmp::Reverse(weight(*club_id)));
             for row in &table.rows {
                 let expected = resources
                     .iter()
@@ -11878,12 +11876,10 @@ impl Game {
                 _ => 0,
             };
             let cup = match contract.kind {
-                crate::finance::SponsorDealKind::Performance => {
-                    if self.club_reached_cup_quarter_final(club.id) {
-                        contract.cup_bonus
-                    } else {
-                        0
-                    }
+                crate::finance::SponsorDealKind::Performance
+                    if self.club_reached_cup_quarter_final(club.id) =>
+                {
+                    contract.cup_bonus
                 }
                 _ => 0,
             };
@@ -11974,9 +11970,9 @@ impl Game {
                     money(user_bonus.total())
                 ));
             } else {
-                body.push(format!(
-                    "League prize is paid into the club ledger under Prize Money."
-                ));
+                body.push(
+                    "League prize is paid into the club ledger under Prize Money.".to_string(),
+                );
             }
             self.push_inbox(
                 report,
@@ -12381,7 +12377,7 @@ impl Game {
             }
             squad.sort_by_key(|player| {
                 (
-                    release_bucket(&player),
+                    release_bucket(player),
                     player.hidden.current_ability,
                     player.hidden.potential,
                     std::cmp::Reverse(player.age),
@@ -12594,15 +12590,13 @@ impl Game {
                     && promoted < 2
                     && !goalkeeper_blocked
                     && (best_prospect || elite_prospect)
-                {
-                    if self
+                    && self
                         .move_academy_player_for(club_id, player.id, true)
                         .is_ok()
-                    {
-                        senior_count += 1;
-                        promoted += 1;
-                        continue;
-                    }
+                {
+                    senior_count += 1;
+                    promoted += 1;
+                    continue;
                 }
                 let _ = self.move_academy_player_for(club_id, player.id, false);
             }
@@ -17227,10 +17221,7 @@ mod tests {
             game.world.player(player_id).and_then(|p| p.club_id),
             Some(user_club)
         );
-        assert_eq!(
-            game.world.club(parent_club).expect("seller").balance > 0,
-            true
-        );
+        assert!(game.world.club(parent_club).expect("seller").balance > 0);
 
         // Sell-on clause: user is beneficiary, then the player is sold on.
         let (sold_player_id, seller_club) = game

@@ -331,6 +331,7 @@ fn record_event(game: &mut Game, season: u16, kind: WorldEventKind, club_id: Clu
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn notify_event(
     game: &mut Game,
     report: &mut DayReport,

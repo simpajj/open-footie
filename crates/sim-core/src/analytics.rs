@@ -763,10 +763,7 @@ pub fn build_club_analytics(game: &Game, club_id: ClubId) -> Result<ClubAnalytic
             .iter()
             .filter(|player| player.tier == IdentityFitTier::Neutral)
             .count() as u16;
-        let mut specs: Vec<_> = identity_fit_profile(&identity, group)
-            .iter()
-            .copied()
-            .collect();
+        let mut specs: Vec<_> = identity_fit_profile(&identity, group).to_vec();
         specs.sort_by(|first, second| {
             second
                 .weight

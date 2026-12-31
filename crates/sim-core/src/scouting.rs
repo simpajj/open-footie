@@ -838,7 +838,7 @@ mod tests {
             nationality_id: nation,
             age: 45,
             role: StaffRole::Scout,
-            rating: (judging_ability + judging_potential + 1) / 2,
+            rating: (judging_ability + judging_potential).div_ceil(2),
             wage_weekly: 2_000,
             contract_expiry: GameDate::new(2028, 6, 30).expect("date"),
             club_id: Some(1),

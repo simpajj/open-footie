@@ -297,8 +297,8 @@ impl SquadShape {
             }
         }
         if shape.size > 0 {
-            shape.average_ability = (ability_sum / shape.size) as u16;
-            shape.average_age = (age_sum / shape.size) as u16;
+            shape.average_ability = ability_sum.checked_div(shape.size).unwrap_or(0) as u16;
+            shape.average_age = age_sum.checked_div(shape.size).unwrap_or(0) as u16;
         }
         shape
     }

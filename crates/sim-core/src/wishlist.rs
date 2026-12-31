@@ -56,7 +56,7 @@ pub struct WishlistBrief {
 }
 
 /// Input used to create a wishlist brief; an empty label is auto-generated.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct WishlistBriefDraft {
     #[serde(default)]
     pub label: Option<String>,
@@ -80,24 +80,6 @@ pub struct WishlistBriefDraft {
     pub max_value: Option<i64>,
     #[serde(default)]
     pub realistic_only: bool,
-}
-
-impl Default for WishlistBriefDraft {
-    fn default() -> Self {
-        Self {
-            label: None,
-            position: None,
-            position_group: None,
-            max_age: None,
-            min_pace: None,
-            min_passing: None,
-            min_finishing: None,
-            min_tackling: None,
-            min_goalkeeping: None,
-            max_value: None,
-            realistic_only: false,
-        }
-    }
 }
 
 impl WishlistBrief {

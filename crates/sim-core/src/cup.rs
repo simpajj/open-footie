@@ -125,34 +125,6 @@ impl CupState {
     pub fn continental(&self) -> Option<&ContinentalCup> {
         self.continental.as_ref()
     }
-
-    pub fn reached_quarter_final(&self, club_id: ClubId) -> bool {
-        for cup in &self.domestic {
-            for round in &cup.rounds {
-                if matches!(
-                    round.stage,
-                    CupStage::QuarterFinal | CupStage::SemiFinal | CupStage::Final
-                ) && round_contains_club_placeholder(round, club_id)
-                {
-                    // Placeholder until we can inspect fixtures; the game-aware
-                    // helper below does the real check through fixture winners.
-                    return true;
-                }
-            }
-        }
-        self.continental.as_ref().is_some_and(|cup| {
-            cup.knockout.iter().any(|round| {
-                matches!(
-                    round.stage,
-                    CupStage::QuarterFinal | CupStage::SemiFinal | CupStage::Final
-                ) && round_contains_club_placeholder(round, club_id)
-            })
-        })
-    }
-}
-
-fn round_contains_club_placeholder(_round: &CupRound, _club_id: ClubId) -> bool {
-    false
 }
 
 /// A continental group table row.
@@ -276,7 +248,7 @@ pub fn domestic_cup_name(nation_name: &str) -> String {
     match nation_name {
         "Albion" => "Albion Cup".to_string(),
         "Esperia" => "Copa de Esperia".to_string(),
-        "Norrland" => "Norrlandscupen".to_string(),
+        "Frostmark" => "Frostmarkscupen".to_string(),
         other => format!("{other} Cup"),
     }
 }
@@ -372,6 +344,7 @@ fn next_fixture_id(game: &Game) -> FixtureId {
         .saturating_add(1)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn create_fixture(
     fixtures: &mut Vec<Fixture>,
     next_id: &mut FixtureId,
@@ -402,10 +375,12 @@ fn create_fixture(
     id
 }
 
-fn pair_clubs(clubs: &mut Vec<ClubId>, seed: u64) -> Vec<(ClubId, ClubId)> {
+fn pair_clubs(clubs: &mut [ClubId], seed: u64) -> Vec<(ClubId, ClubId)> {
     shuffle(clubs, seed);
     clubs
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| (pair[0], pair[1]))
         .collect()
 }
@@ -457,14 +432,16 @@ fn orient_cup_pair(
 
 fn pair_clubs_for_cup(
     game: &Game,
-    clubs: &mut Vec<ClubId>,
+    clubs: &mut [ClubId],
     cup_id: u32,
     season_start_year: u16,
     seed: u64,
 ) -> Vec<(ClubId, ClubId)> {
     shuffle(clubs, seed);
     clubs
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .enumerate()
         .map(|(index, pair)| {
             orient_cup_pair(
@@ -1308,10 +1285,11 @@ pub fn progress_after_day(game: &mut Game, report: &mut DayReport) {
                 if settle_domestic_round(game, &mut cup, round_index, report) {
                     changed = true;
                 }
-                if cup.rounds[round_index].completed && round_index + 1 < cup.rounds.len() {
-                    if draw_domestic_round(game, &mut cup, round_index + 1) {
-                        changed = true;
-                    }
+                if cup.rounds[round_index].completed
+                    && round_index + 1 < cup.rounds.len()
+                    && draw_domestic_round(game, &mut cup, round_index + 1)
+                {
+                    changed = true;
                 }
             }
             if !changed {
@@ -1367,10 +1345,9 @@ pub fn progress_after_day(game: &mut Game, report: &mut DayReport) {
                 }
                 if continental.knockout[round_index].completed
                     && round_index + 1 < continental.knockout.len()
+                    && draw_continental_knockout(game, &mut continental, round_index + 1, None)
                 {
-                    if draw_continental_knockout(game, &mut continental, round_index + 1, None) {
-                        changed = true;
-                    }
+                    changed = true;
                 }
             }
             if !changed {
@@ -1429,7 +1406,7 @@ mod tests {
         let names: Vec<&str> = game.cups.domestic.iter().map(|c| c.name.as_str()).collect();
         assert!(names.contains(&"Albion Cup"));
         assert!(names.contains(&"Copa de Esperia"));
-        assert!(names.contains(&"Norrlandscupen"));
+        assert!(names.contains(&"Frostmarkscupen"));
         for cup in &game.cups.domestic {
             assert_eq!(cup.entrants.len(), 40);
             assert_eq!(cup.rounds.len(), 6);
@@ -1678,7 +1655,7 @@ mod tests {
         let cup_id = game.cups.domestic[0].id;
         let prelim_ids = game.cups.domestic[0].rounds[0].fixture_ids.clone();
         for (index, fixture_id) in prelim_ids.iter().enumerate() {
-            set_result(&mut game, *fixture_id, 2, 0 + (index % 2) as u8);
+            set_result(&mut game, *fixture_id, 2, (index % 2) as u8);
             if index % 2 == 1 {
                 // Ensure a decisive score even on the odd pattern.
                 set_result(&mut game, *fixture_id, 2, 0);

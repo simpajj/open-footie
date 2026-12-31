@@ -608,8 +608,9 @@ fn seed_world_support_with_legacy_names(
             let base = 5 + reputation / 3;
             let judging_ability = (base + rng.range_i32(-2, 3) as i16).clamp(1, 20) as u8;
             let judging_potential = (base + 1 + rng.range_i32(-2, 3) as i16).clamp(1, 20) as u8;
-            let rating =
-                ((u16::from(judging_ability) + u16::from(judging_potential) + 1) / 2).max(1) as u8;
+            let rating = (u16::from(judging_ability) + u16::from(judging_potential))
+                .div_ceil(2)
+                .max(1) as u8;
             let wage =
                 120 + u32::from(rating) * u32::from(rating) * 10 + u32::from(club.reputation) * 8;
             let age = rng.range_u8(32, 60);
@@ -716,8 +717,9 @@ fn seed_world_support_with_legacy_names(
         let region_specialty = nation_ids[(index + 1) % nation_ids.len()];
         let judging_ability = rng.range_u8(5, 18);
         let judging_potential = rng.range_u8(5, 18);
-        let rating =
-            ((u16::from(judging_ability) + u16::from(judging_potential) + 1) / 2).max(1) as u8;
+        let rating = (u16::from(judging_ability) + u16::from(judging_potential))
+            .div_ceil(2)
+            .max(1) as u8;
         let wage = 120 + u32::from(rating) * u32::from(rating) * 10;
         let age = rng.range_u8(30, 62);
         let id = next_staff_id(world);
@@ -921,7 +923,7 @@ fn staff_name_for_nation(
         }
     }
     let name = staff_name(world.seed ^ new_used.len() as u64);
-    let name = if new_used.insert(name.clone()) {
+    if new_used.insert(name.clone()) {
         name
     } else {
         let mut candidate = name;
@@ -930,8 +932,7 @@ fn staff_name_for_nation(
         }
         new_used.insert(candidate.clone());
         candidate
-    };
-    name
+    }
 }
 
 fn next_staff_id(world: &World) -> u32 {
@@ -2275,7 +2276,7 @@ const ESPERIA_PATTERN_QUOTAS: &[(ClubPattern, usize)] = &[
     (ClubPattern::Suffix("CF"), 2),
 ];
 
-const NORRLAND_PATTERN_QUOTAS: &[(ClubPattern, usize)] = &[
+const FROSTMARK_PATTERN_QUOTAS: &[(ClubPattern, usize)] = &[
     (ClubPattern::Prefix("IFK"), 5),
     (ClubPattern::Prefix("GIF"), 3),
     (ClubPattern::Suffix("FF"), 4),
@@ -2299,7 +2300,7 @@ const ESPERIA_STADIUM_PATTERNS: [StadiumPattern; 3] = [
     StadiumPattern::Prefix("Campo de "),
 ];
 
-const NORRLAND_STADIUM_PATTERNS: [StadiumPattern; 4] = [
+const FROSTMARK_STADIUM_PATTERNS: [StadiumPattern; 4] = [
     StadiumPattern::Suffix(" Arena"),
     StadiumPattern::Suffix(" IP"),
     StadiumPattern::Suffix("vallen"),
@@ -2310,10 +2311,10 @@ fn league_name(blueprint: &NationBlueprint, tier: u8) -> String {
     match (blueprint.code, tier) {
         ("ALB", 1) => "Albion Premier Division".to_string(),
         ("ALB", _) => "Albion First Division".to_string(),
-        ("ESP", 1) => "Primera División".to_string(),
-        ("ESP", _) => "Segunda División".to_string(),
-        ("NOR", 1) => "Norrlandsligan".to_string(),
-        ("NOR", _) => "Superettan".to_string(),
+        ("ESP", 1) => "Liga Esperiana".to_string(),
+        ("ESP", _) => "Segunda Esperiana".to_string(),
+        ("NOR", 1) => "Frostmarksligan".to_string(),
+        ("NOR", _) => "Frostmarkserien".to_string(),
         (_, 1) => format!("{} Premier Division", blueprint.name),
         _ => format!("{} First Division", blueprint.name),
     }
@@ -2508,13 +2509,13 @@ fn build_esperia_identities(
     identities
 }
 
-fn build_norrland_identities(
+fn build_frostmark_identities(
     blueprint: &NationBlueprint,
     rng: &mut SplitMix64,
 ) -> Vec<ClubIdentity> {
     let mut identities = Vec::with_capacity(CLUBS_PER_DIVISION * DIVISIONS_PER_NATION);
     let mut used_stems: HashSet<&'static str> = HashSet::new();
-    let mut deck = pattern_deck(NORRLAND_PATTERN_QUOTAS);
+    let mut deck = pattern_deck(FROSTMARK_PATTERN_QUOTAS);
     shuffle(&mut deck, rng);
     identities.extend(shared_patterned_identities(
         blueprint.towns,
@@ -2548,12 +2549,12 @@ fn build_nation_club_identities(
 ) -> Vec<ClubIdentity> {
     let mut identities = match blueprint.code {
         "ESP" => build_esperia_identities(blueprint, rng),
-        "NOR" => build_norrland_identities(blueprint, rng),
+        "NOR" => build_frostmark_identities(blueprint, rng),
         _ => build_albion_identities(blueprint, rng),
     };
     let stadium_patterns: &[StadiumPattern] = match blueprint.code {
         "ESP" => &ESPERIA_STADIUM_PATTERNS,
-        "NOR" => &NORRLAND_STADIUM_PATTERNS,
+        "NOR" => &FROSTMARK_STADIUM_PATTERNS,
         _ => &ALBION_STADIUM_PATTERNS,
     };
     let mut next_pattern = 0usize;
@@ -3443,90 +3444,90 @@ const NATION_BLUEPRINTS: [NationBlueprint; NATIONS] = [
         ],
     },
     NationBlueprint {
-        name: "Norrland",
+        name: "Frostmark",
         code: "NOR",
         reputation: 14,
         double_surname_percent: 3,
         towns: &[
-            "Bjornstad",
-            "Coldhaven",
-            "Dalvik",
-            "Eidsberg",
-            "Fjordhavn",
-            "Grimstad",
-            "Halden",
-            "Isfjord",
-            "Kaldvik",
-            "Lillsund",
-            "Marstrand",
-            "Nordvik",
-            "Osterdal",
-            "Raukstad",
-            "Sandvik",
-            "Skagen",
-            "Storholm",
-            "Tromsdal",
-            "Vastervik",
-            "Yttervik",
-            "Alvhem",
-            "Backen",
-            "Dalsby",
-            "Ekenas",
-            "Forsvik",
-            "Gullbrand",
-            "Halsing",
-            "Ingatorp",
-            "Jarnbo",
-            "Kallvik",
-            "Ljungby",
-            "Mellby",
-            "Norrby",
-            "Ockelbo",
-            "Rimbo",
-            "Solvik",
-            "Tallberg",
-            "Ulvsby",
-            "Vreta",
-            "Vindeln",
-            "Alskog",
-            "Barseback",
+            "Bjornhem",
+            "Coldvik",
+            "Dimmervik",
+            "Eldsdal",
+            "Fjallhamn",
+            "Frostby",
+            "Glasberg",
+            "Grimsholm",
+            "Havskarr",
+            "Ismark",
+            "Kallhagen",
+            "Koldal",
+            "Lillvik",
+            "Nordhem",
+            "Osterfjall",
+            "Raukdal",
+            "Silvervik",
+            "Skymning",
+            "Stenhamn",
+            "Stormdal",
+            "Tornhem",
+            "Vintervik",
+            "Ytterdal",
+            "Alvmark",
+            "Backadal",
+            "Dalsmark",
+            "Ekenvik",
+            "Forshem",
+            "Gullvik",
+            "Halshem",
+            "Ingadal",
+            "Jarnhem",
+            "Kallberg",
+            "Ljungmark",
+            "Mellhem",
+            "Norrhem",
+            "Ockeldal",
+            "Rimdal",
+            "Solmark",
+            "Tallhem",
+            "Ulvsdal",
+            "Vretlund",
         ],
         districts: &[
-            "Hammarby",
-            "Djurgarden",
-            "Sodermalm",
-            "Vasastan",
-            "Kungsholmen",
-            "Ostermalm",
-            "Sundbyberg",
-            "Bromma",
-            "Enskede",
-            "Farsta",
-            "Solna",
-            "Nacka",
-            "Taby",
-            "Aspudden",
-            "Bagarmossen",
+            "Aspholm",
+            "Bjorkhagen",
+            "Dimmertorp",
+            "Eldsmark",
+            "Fjallhem",
+            "Glaslunda",
+            "Havslund",
+            "Isviken",
+            "Kalllunda",
+            "Lindlunda",
+            "Morkdalen",
+            "Nordvind",
+            "Silverhem",
+            "Tornvik",
+            "Vinterhamn",
         ],
         heritage: &[
             HeritageName {
-                club: "Sirius",
-                stadium: "Sirius Arena",
+                club: "Frostvik",
+                stadium: "Frostvik Arena",
                 family: HeritageFamily::Standalone,
             },
             HeritageName {
-                club: "Elfsborg",
-                stadium: "Elfsborg Arena",
+                club: "Vargfjall",
+                stadium: "Vargfjall Arena",
                 family: HeritageFamily::Standalone,
             },
             HeritageName {
-                club: "Mjallby",
-                stadium: "Mjallbyvallen",
+                club: "Silverdal",
+                stadium: "Silverdalsvallen",
                 family: HeritageFamily::Standalone,
             },
             HeritageName {
-                club: "Hacken",
-                stadium: "Hackenvallen",
+                club: "Stormvind",
+                stadium: "Stormvind Arena",
                 family: HeritageFamily::Standalone,
             },
             HeritageName {
@@ -4351,10 +4352,10 @@ mod tests {
         for name in [
             "Albion Premier Division",
             "Albion First Division",
-            "Primera División",
-            "Segunda División",
-            "Norrlandsligan",
-            "Superettan",
+            "Liga Esperiana",
+            "Segunda Esperiana",
+            "Frostmarksligan",
+            "Frostmarkserien",
         ] {
             assert!(league_names.contains(name), "missing league {name}");
         }
@@ -4369,11 +4370,11 @@ mod tests {
             .iter()
             .find(|nation| nation.code == "ESP")
             .expect("Esperia");
-        let norrland = world
+        let frostmark = world
             .nations
             .iter()
             .find(|nation| nation.code == "NOR")
-            .expect("Norrland");
+            .expect("Frostmark");
 
         let albion_clubs: Vec<_> = world
             .clubs
@@ -4406,21 +4407,21 @@ mod tests {
             .iter()
             .any(|club| club.stadium.name.starts_with("Estadio de ")));
 
-        let norrland_clubs: Vec<_> = world
+        let frostmark_clubs: Vec<_> = world
             .clubs
             .iter()
-            .filter(|club| club.nation_id == norrland.id)
+            .filter(|club| club.nation_id == frostmark.id)
             .collect();
-        assert!(norrland_clubs
+        assert!(frostmark_clubs
             .iter()
             .any(|club| club.name.starts_with("IFK ")));
-        assert!(norrland_clubs
+        assert!(frostmark_clubs
             .iter()
             .any(|club| club.name.ends_with(" BoIS")));
-        assert!(norrland_clubs
+        assert!(frostmark_clubs
             .iter()
             .any(|club| club.stadium.name.ends_with(" Arena")));
-        assert!(norrland_clubs
+        assert!(frostmark_clubs
             .iter()
             .any(|club| club.stadium.name.ends_with("vallen")));
     }
@@ -4694,38 +4695,38 @@ mod tests {
             "Esperia has {esperia_shared} shared town stems"
         );
 
-        let norrland = world
+        let frostmark = world
             .nations
             .iter()
             .find(|nation| nation.code == "NOR")
-            .expect("Norrland");
-        let norrland_blueprint =
-            blueprint_for_nation(&world, norrland.id).expect("Norrland blueprint");
-        let norrland_clubs = nation_clubs(&world, norrland.id);
-        assert_eq!(norrland_clubs.len(), 40);
-        let norrland_standalone = norrland_clubs
+            .expect("Frostmark");
+        let frostmark_blueprint =
+            blueprint_for_nation(&world, frostmark.id).expect("Frostmark blueprint");
+        let frostmark_clubs = nation_clubs(&world, frostmark.id);
+        assert_eq!(frostmark_clubs.len(), 40);
+        let frostmark_standalone = frostmark_clubs
             .iter()
             .filter(|club| {
-                norrland_blueprint.districts.contains(&club.name.as_str())
-                    || is_heritage_name(norrland_blueprint, &club.name)
+                frostmark_blueprint.districts.contains(&club.name.as_str())
+                    || is_heritage_name(frostmark_blueprint, &club.name)
             })
             .count();
         assert!(
-            norrland_standalone * 100 >= norrland_clubs.len() * 35,
-            "Norrland only has {norrland_standalone} standalone names"
+            frostmark_standalone * 100 >= frostmark_clubs.len() * 35,
+            "Frostmark only has {frostmark_standalone} standalone names"
         );
-        let norrland_forms = norrland_clubs
+        let frostmark_forms = frostmark_clubs
             .iter()
             .filter(|club| is_swedish_club_form(&club.name))
             .count();
         assert!(
-            norrland_forms * 100 >= norrland_clubs.len() * 60,
-            "Norrland only has {norrland_forms} Swedish club-form names"
+            frostmark_forms * 100 >= frostmark_clubs.len() * 60,
+            "Frostmark only has {frostmark_forms} Swedish club-form names"
         );
-        let norrland_shared = shared_town_stem_count(&world, norrland_blueprint, norrland.id);
+        let frostmark_shared = shared_town_stem_count(&world, frostmark_blueprint, frostmark.id);
         assert!(
-            (2..=4).contains(&norrland_shared),
-            "Norrland has {norrland_shared} shared town stems"
+            (2..=4).contains(&frostmark_shared),
+            "Frostmark has {frostmark_shared} shared town stems"
         );
     }
 
@@ -5076,6 +5077,54 @@ mod tests {
                     rate < 0.06,
                     "{} double-barrelled rate was {rate:.3}",
                     blueprint.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn generated_world_uses_only_fictional_names() {
+        let world = generate_world(&WorldGenConfig {
+            seed: 42,
+            ..WorldGenConfig::default()
+        });
+        let banned = [
+            "Norrland",
+            "Superettan",
+            "Primera División",
+            "Segunda División",
+            "Djurgarden",
+            "Hammarby",
+            "Elfsborg",
+            "Mjallby",
+            "Hacken",
+            "Sirius",
+            "Bromma",
+            "Kungsholmen",
+            "Sundbyberg",
+            "Sodermalm",
+            "Vasastan",
+            "Ostermalm",
+            "Solna",
+            "Nacka",
+            "Taby",
+            "Enskede",
+            "Farsta",
+            "Aspudden",
+            "Bagarmossen",
+        ];
+        let display_names = world
+            .nations
+            .iter()
+            .map(|nation| nation.name.as_str())
+            .chain(world.leagues.iter().map(|league| league.name.as_str()))
+            .chain(world.clubs.iter().map(|club| club.name.as_str()))
+            .chain(world.clubs.iter().map(|club| club.stadium.name.as_str()));
+        for name in display_names {
+            for banned_name in banned {
+                assert!(
+                    !name.contains(banned_name),
+                    "generated name {name} contains real-world name {banned_name}"
                 );
             }
         }

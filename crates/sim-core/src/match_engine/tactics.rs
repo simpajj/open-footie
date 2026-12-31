@@ -429,18 +429,15 @@ impl Pressing {
 }
 
 /// How the defensive unit tracks opponents off the ball.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Marking {
     Zonal,
+    #[default]
     Mixed,
     ManMarking,
-}
-
-impl Default for Marking {
-    fn default() -> Self {
-        Self::Mixed
-    }
 }
 
 impl Marking {

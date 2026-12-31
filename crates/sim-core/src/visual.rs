@@ -13,9 +13,10 @@ use crate::rng::SplitMix64;
 use crate::world::{Club, ClubColors, ClubId, Color, World};
 
 /// Outline of a club badge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BadgeShape {
+    #[default]
     Heater,
     ModernCrest,
     Roundel,
@@ -64,16 +65,11 @@ impl BadgeShape {
     }
 }
 
-impl Default for BadgeShape {
-    fn default() -> Self {
-        Self::Heater
-    }
-}
-
 /// Fill style inside a club badge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BadgePattern {
+    #[default]
     Solid,
     Halves,
     VerticalStripes,
@@ -127,16 +123,11 @@ impl BadgePattern {
     }
 }
 
-impl Default for BadgePattern {
-    fn default() -> Self {
-        Self::Solid
-    }
-}
-
 /// Centre emblem drawn over a badge pattern.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BadgeMotif {
+    #[default]
     Monogram,
     Star,
     Crown,
@@ -215,16 +206,11 @@ impl BadgeMotif {
     }
 }
 
-impl Default for BadgeMotif {
-    fn default() -> Self {
-        Self::Monogram
-    }
-}
-
 /// Pattern printed on a football shirt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KitPattern {
+    #[default]
     Solid,
     Stripes,
     Hoops,
@@ -275,12 +261,6 @@ impl KitPattern {
             Self::Halves => "Halves",
             Self::ContrastSleeves => "Contrast Sleeves",
         }
-    }
-}
-
-impl Default for KitPattern {
-    fn default() -> Self {
-        Self::Solid
     }
 }
 
@@ -530,9 +510,7 @@ fn badge_text_for_name(name: &str) -> Option<String> {
         if is_generic_club_word(word) {
             continue;
         }
-        if best.map_or(true, |current| {
-            word.chars().count() > current.chars().count()
-        }) {
+        if best.is_none_or(|current| word.chars().count() > current.chars().count()) {
             best = Some(word);
         }
     }
