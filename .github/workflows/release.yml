@@ -1,0 +1,266 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Tag to release (e.g. v0.1.0). Leave empty for a build-only dry run."
+        required: false
+        type: string
+      prerelease:
+        description: "Publish the GitHub Release as a prerelease"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  TARGET: aarch64-apple-darwin
+
+jobs:
+  build-macos:
+    name: Build macOS (Apple Silicon)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          # Workspace MSRV: Cargo.toml rust-version = "1.95" (README requires 1.95+).
+          toolchain: "1.95.0"
+          targets: aarch64-apple-darwin
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Install frontend dependencies
+        run: npm --prefix ui ci
+
+      - name: Resolve release metadata
+        id: release
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag_name }}
+        run: |
+          set -euo pipefail
+          TAG=""
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+            if [ -z "$TAG" ] && [ "$REF_TYPE" = "tag" ]; then
+              TAG="$REF_NAME"
+            fi
+          else
+            TAG="$REF_NAME"
+          fi
+
+          if [ -n "$TAG" ]; then
+            if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+.][0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Release tag '$TAG' must be a semver tag like v0.1.0."
+              exit 1
+            fi
+            VERSION="${TAG#v}"
+          else
+            VERSION="$(node -p "require('./ui/package.json').version")"
+            echo "No release tag supplied; running a build-only dry run for v${VERSION}."
+          fi
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "is_release=$([ -n "$TAG" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Verify version consistency
+        if: steps.release.outputs.tag != ''
+        env:
+          TAG_NAME: ${{ steps.release.outputs.tag }}
+          TAG_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          node - <<'NODE'
+          const fs = require('fs');
+
+          const tagName = process.env.TAG_NAME;
+          const tagVersion = process.env.TAG_VERSION;
+
+          function readJsonVersion(path) {
+            return JSON.parse(fs.readFileSync(path, 'utf8')).version;
+          }
+
+          function readTomlTable(text, table) {
+            const values = {};
+            let current = null;
+            for (const rawLine of text.split(/\r?\n/)) {
+              const line = rawLine.replace(/#.*$/, '').trim();
+              if (!line) continue;
+              const header = line.match(/^\[([^\]]+)\]$/);
+              if (header) {
+                current = header[1].trim();
+                continue;
+              }
+              if (current !== table) continue;
+              const assignment = line.match(/^([A-Za-z0-9_.-]+)\s*=\s*(.+)$/);
+              if (assignment) values[assignment[1]] = assignment[2].trim();
+            }
+            return values;
+          }
+
+          function unquote(value) {
+            return value.replace(/^["']|["']$/g, '');
+          }
+
+          function readCargoVersion() {
+            const manifest = fs.readFileSync('src-tauri/Cargo.toml', 'utf8');
+            const pkg = readTomlTable(manifest, 'package');
+            if (pkg['version.workspace'] === 'true') {
+              const workspace = fs.readFileSync('Cargo.toml', 'utf8');
+              const workspacePkg = readTomlTable(workspace, 'workspace.package');
+              if (!workspacePkg.version) {
+                throw new Error('Cargo.toml [workspace.package] is missing version');
+              }
+              return {
+                version: unquote(workspacePkg.version),
+                source: 'src-tauri/Cargo.toml (inherits Cargo.toml [workspace.package])',
+              };
+            }
+            if (!pkg.version) {
+              throw new Error('src-tauri/Cargo.toml [package] is missing version');
+            }
+            return { version: unquote(pkg.version), source: 'src-tauri/Cargo.toml' };
+          }
+
+          const cargo = readCargoVersion();
+          const checks = [
+            ['ui/package.json', readJsonVersion('ui/package.json')],
+            ['src-tauri/tauri.conf.json', readJsonVersion('src-tauri/tauri.conf.json')],
+            [cargo.source, cargo.version],
+          ];
+
+          console.log(`Tag: ${tagName} (version ${tagVersion})`);
+          for (const [file, version] of checks) {
+            console.log(`  ${file}: ${version}`);
+          }
+
+          const mismatches = checks.filter(([, version]) => version !== tagVersion);
+          if (mismatches.length > 0) {
+            for (const [file, version] of mismatches) {
+              console.error(
+                `::error::Version mismatch for ${tagName}: ${file} has ${version}, expected ${tagVersion}`,
+              );
+            }
+            process.exit(1);
+          }
+          console.log(`All version files match ${tagName}.`);
+          NODE
+
+      - name: Verify generated TypeScript bindings
+        run: cargo test -p openfootie export_bindings_is_current
+
+      - name: Build macOS app and DMG
+        run: |
+          set -euo pipefail
+          rm -rf "target/${TARGET}/release/bundle"
+          ./ui/node_modules/.bin/tauri build \
+            --target "$TARGET" \
+            --bundles app,dmg \
+            --no-sign \
+            --ci
+
+      - name: Stage artifacts and generate checksums
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="target/${TARGET}/release/bundle"
+          APP_DIR="${BUNDLE_DIR}/macos/OpenFootie.app"
+          if [ ! -d "$APP_DIR" ]; then
+            echo "::error::Expected app bundle at ${APP_DIR}"
+            find target -maxdepth 6 -type d -name '*.app' -print || true
+            exit 1
+          fi
+
+          DMG_FILE="$(find "${BUNDLE_DIR}/dmg" -maxdepth 1 -type f -name "OpenFootie_${VERSION}_*.dmg" | sed -n '1p')"
+          if [ -z "$DMG_FILE" ]; then
+            echo "::error::Expected an OpenFootie_${VERSION}_*.dmg under ${BUNDLE_DIR}/dmg"
+            find target -maxdepth 6 -type f -name '*.dmg' -print || true
+            exit 1
+          fi
+
+          mkdir -p release-assets
+          cp "$DMG_FILE" release-assets/
+          APP_ARCHIVE="release-assets/OpenFootie_${VERSION}_${TARGET}.app.tar.gz"
+          ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "$APP_ARCHIVE"
+
+          (
+            cd release-assets
+            shasum -a 256 *.dmg *.app.tar.gz | LC_ALL=C sort -k 2 > SHA256SUMS.txt
+          )
+
+          echo "Release assets:"
+          ls -lh release-assets
+          cat release-assets/SHA256SUMS.txt
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: openfootie-macos-${{ steps.release.outputs.version }}
+          path: release-assets/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: steps.release.outputs.is_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release.outputs.tag }}
+          name: "OpenFootie ${{ steps.release.outputs.tag }}"
+          prerelease: ${{ inputs.prerelease == true }}
+          generate_release_notes: true
+          files: |
+            release-assets/*.dmg
+            release-assets/*.app.tar.gz
+            release-assets/SHA256SUMS.txt
+          fail_on_unmatched_files: true
+          # GitHub ignores `body` when `generate_release_notes` is true, so the
+          # macOS Gatekeeper note is appended in the next step.
+
+      - name: Add macOS Gatekeeper note to release body
+        if: steps.release.outputs.is_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          BODY="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
+          if printf '%s' "$BODY" | grep -q 'xattr -dr com.apple.quarantine /Applications/OpenFootie.app'; then
+            echo "Gatekeeper note already present; skipping."
+            exit 0
+          fi
+          {
+            printf '%s\n\n' "$BODY"
+            cat <<'EOF'
+          ### macOS (Apple Silicon) installation
+
+          OpenFootie is currently unsigned. If macOS blocks the app or reports it as damaged, copy it to `/Applications` and clear the quarantine attribute:
+
+          ```bash
+          xattr -dr com.apple.quarantine /Applications/OpenFootie.app
+          ```
+          EOF
+          } > "$RUNNER_TEMP/release-body.md"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/release-body.md"
