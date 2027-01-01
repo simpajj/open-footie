@@ -2355,10 +2355,7 @@ pub(crate) fn legacy_ai_identity_fit_tier(
     let (ethos_rank, _) = ethos_age_assessment(club_identity.squad_ethos, player.age);
     if strong_count >= 2 && close_count >= 3 && ethos_rank >= 1 {
         IdentityFitTier::StrongFit
-    } else if (close_count >= 2 && ethos_rank >= 1)
-        || (strong_count >= 2 && close_count >= 3)
-        || close_count >= 3
-    {
+    } else if close_count >= 3 || (close_count >= 2 && ethos_rank >= 1) {
         IdentityFitTier::GoodFit
     } else {
         IdentityFitTier::Neutral

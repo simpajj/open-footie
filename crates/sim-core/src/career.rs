@@ -13461,7 +13461,7 @@ impl Game {
                 .staff
                 .iter()
                 .find(|member| member.id == *scout_id);
-            if !scout.is_some_and(|member| member.role == StaffRole::Scout) {
+            if scout.is_none_or(|member| member.role != StaffRole::Scout) {
                 return Err(CareerError::InvalidState(format!(
                     "scouting assignment references non-scout staff {scout_id}"
                 )));
