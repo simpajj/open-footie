@@ -14626,6 +14626,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow full-season simulation; runs in the nightly workflow"]
     fn season_rollover_creates_next_seasons_fixtures() {
         let mut game = game();
         game.advance_days(365).expect("one full year");
@@ -14644,6 +14645,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow full-season simulation; runs in the nightly workflow"]
     fn five_seasons_produce_healthy_tables_and_ratings() {
         let mut game = game();
         let mut checked_seasons = 0;
@@ -15519,6 +15521,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow full-season simulation; runs in the nightly workflow"]
     fn season_rollover_awards_promotes_and_reports_economy() {
         let mut game = game();
         let before: HashMap<ClubId, LeagueId> = game

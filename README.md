@@ -260,6 +260,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 # Rust unit and integration tests across all three crates
 cargo test --workspace
 
+# Slow full-season/soak tests (also run nightly in CI)
+cargo test -p sim-core --lib -- --ignored
+
 # Verify the generated TypeScript bindings are current
 cargo test -p openfootie export_bindings_is_current
 

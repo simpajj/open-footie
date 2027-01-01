@@ -946,6 +946,7 @@ mod tests {
     use crate::{generate_world, WorldGenConfig};
 
     #[test]
+    #[ignore = "slow season soak; runs in the nightly workflow"]
     fn a_league_soaks_to_a_full_380_match_season() {
         let world = generate_world(&WorldGenConfig {
             seed: 42,

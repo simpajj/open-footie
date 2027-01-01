@@ -1128,6 +1128,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow matchday simulation; runs in the nightly workflow"]
     fn league_identity_column_matches_the_club_style_profile() {
         let mut game = crate::Game::new(crate::NewGameConfig::default()).expect("game");
         for _ in 0..20 {

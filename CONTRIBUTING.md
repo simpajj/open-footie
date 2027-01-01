@@ -51,6 +51,10 @@ cargo test -p openfootie export_bindings_is_current
 `cargo test --workspace` and CI run this check too. Do not edit
 `ui/src/bindings.ts` by hand.
 
+Slow full-season and soak tests are marked `#[ignore]` so they do not slow down
+every push. They run nightly in `.github/workflows/nightly.yml`; run them locally
+with `cargo test -p sim-core --lib -- --ignored`.
+
 ## Pull requests
 
 - Keep changes focused and include tests for simulation or persistence changes.
