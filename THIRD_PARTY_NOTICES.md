@@ -75,6 +75,10 @@ CSS tooling through Lightning CSS and Tailwind):
 ## Audio samples
 
 The crowd audio files under `ui/public/sfx/` are **excluded from the project's
-MIT license** until their source and license are documented in
-`ui/public/sfx/README.txt`. Replace them with original, CC0, or appropriately
-licensed recordings before distributing release builds.
+MIT license** and remain under their respective licenses. These clips were
+trimmed/encoded to MP3 for in-game playback.
+
+- `crowd-goal.mp3` — Author: `D.jones`, Source: `https://freesound.org/people/D.jones/sounds/528799/`, License: CC0 1.0 Universal (`https://creativecommons.org/publicdomain/zero/1.0/`)
+- `crowd-ooh.mp3` — Author: `Quistard`, Source: `https://freesound.org/people/Quistard/sounds/237684/`, License: Creative Commons Attribution 3.0 / CC BY 3.0 (`https://creativecommons.org/licenses/by/3.0/`)
+- `crowd-cheer.mp3` — Author: `Dan_AudioFile`, Source: `https://freesound.org/people/Dan_AudioFile/sounds/654085/`, License: Creative Commons Attribution 4.0 / CC BY 4.0 (`https://creativecommons.org/licenses/by/4.0/`)
+
