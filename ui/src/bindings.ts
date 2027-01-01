@@ -257,6 +257,43 @@ export const commands = {
 	newGameFromWorldPack: (request: NewGameFromWorldPackRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<GameView_Serialize>("new_game_from_world_pack", { request }, options),
 	/** Export the active in-memory world to a five-file pack directory. */
 	exportCurrentWorldPack: (request: ExportCurrentWorldPackRequest, options?: InvokeOptions) => __TAURI_INVOKE<WorldPackExportView>("export_current_world_pack", { request }, options),
+	/**
+	 * Create a fresh Draft Royale lobby in the setup phase: 5 active tribes, 3
+	 * banned tribes, and 3 manager hero choices.
+	 */
+	startRoyaleLobby: (seed: number | null, options?: InvokeOptions) => __TAURI_INVOKE<RoyaleSetupView>("start_royale_lobby", { seed }, options),
+	/** Pick one of the three offered managers and start Round 1. */
+	selectRoyaleManager: (choiceIndex: number, options?: InvokeOptions) => __TAURI_INVOKE<RoyaleLobbyView_Serialize>("select_royale_manager", { choiceIndex }, options),
+	/** Current Draft Royale state, if a run has been started. */
+	getRoyaleLobby: (options?: InvokeOptions) => __TAURI_INVOKE<RoyaleLobbyView_Serialize | null>("get_royale_lobby", undefined, options),
+	/**
+	 * Buy one shop offer. Omit target slots to auto-place into the bench or the
+	 * best weak slot; providing a starter slot directly replaces that player.
+	 */
+	buyRoyaleCard: (request: RoyaleBuyRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<RoyaleLobbyView_Serialize>("buy_royale_card", { request }, options),
+	/** Sell/release an owned non-Dreg card back to the shared pool. */
+	sellRoyaleCard: (cardId: number, options?: InvokeOptions) => __TAURI_INVOKE<RoyaleLobbyView_Serialize>("sell_royale_card", { cardId }, options),
+	/** Refresh the transfer window (1 Coin; free first refresh for Wheel-Dealer). */
+	refreshRoyaleShop: (options?: InvokeOptions) => __TAURI_INVOKE<RoyaleLobbyView_Serialize>("refresh_royale_shop", undefined, options),
+	/** Freeze or unfreeze the transfer window (0 Coins). */
+	toggleRoyaleFreeze: (options?: InvokeOptions) => __TAURI_INVOKE<RoyaleLobbyView_Serialize>("toggle_royale_freeze", undefined, options),
+	/** Upgrade the Scouting Network by one tier using the decayed cost. */
+	upgradeRoyaleScout: (options?: InvokeOptions) => __TAURI_INVOKE<RoyaleLobbyView_Serialize>("upgrade_royale_scout", undefined, options),
+	/** Claim one choice from the pending Discover picker. */
+	claimRoyaleDiscover: (choiceIndex: number, options?: InvokeOptions) => __TAURI_INVOKE<RoyaleLobbyView_Serialize>("claim_royale_discover", { choiceIndex }, options),
+	/** Move or swap a player between Starting-XI slots and bench slots. */
+	moveRoyaleCard: (request: RoyaleMoveRequest, options?: InvokeOptions) => __TAURI_INVOKE<RoyaleLobbyView_Serialize>("move_royale_card", { request }, options),
+	/** Change formation (`4-4-2`, `4-3-3`, `3-5-2`, `4-2-3-1`) and auto-fit the XI. */
+	setRoyaleFormation: (formation: string, options?: InvokeOptions) => __TAURI_INVOKE<RoyaleLobbyView_Serialize>("set_royale_formation", { formation }, options),
+	/** Trigger the active manager hero power (optional target card). */
+	triggerRoyaleHeroPower: (cardId: number | null, options?: InvokeOptions) => __TAURI_INVOKE<RoyaleLobbyView_Serialize>("trigger_royale_hero_power", { cardId }, options),
+	/**
+	 * Lock in the transfer phase, simulate every matchday pairing, apply damage
+	 * and eliminations, and return the highlight reel plus the next-round state.
+	 */
+	startRoyaleMatchday: (options?: InvokeOptions) => __TAURI_INVOKE<RoyaleMatchdayView_Serialize>("start_royale_matchday", undefined, options),
+	/** Abandon the current Draft Royale run. */
+	abandonRoyaleLobby: (options?: InvokeOptions) => __TAURI_INVOKE<null>("abandon_royale_lobby", undefined, options),
 };
 
 /** Events */
@@ -4090,6 +4127,450 @@ export type RecruitmentPriorityView = {
 export type RejectAllOffersRequest = {
 	playerId: number,
 	rejectAllOffers: boolean,
+};
+
+export type RoyaleAttributeView = {
+	label: string,
+	value: number,
+};
+
+export type RoyaleBuyRequest = RoyaleBuyRequest_Serialize | RoyaleBuyRequest_Deserialize;
+
+export type RoyaleBuyRequest_Deserialize = {
+	offerIndex: number,
+	/**  Optional starter slot to replace directly; otherwise auto-places. */
+	starterSlot?: number | null,
+	benchSlot?: number | null,
+};
+
+export type RoyaleBuyRequest_Serialize = {
+	offerIndex: number,
+	/**  Optional starter slot to replace directly; otherwise auto-places. */
+	starterSlot: number | null,
+	benchSlot: number | null,
+};
+
+export type RoyaleCardView = RoyaleCardView_Serialize | RoyaleCardView_Deserialize;
+
+export type RoyaleCardView_Deserialize = {
+	/**  Instance id for owned cards; 0 for shop offers and Discover choices. */
+	id: number,
+	defId: string,
+	name: string,
+	nationality: string,
+	tribe?: string | null,
+	tribeName?: string | null,
+	tier: number,
+	position: string,
+	positionLabel: string,
+	secondaryPositions: string[],
+	age: number,
+	inForm: boolean,
+	overall: number,
+	keyAttributes: RoyaleAttributeView[],
+	traitTag: string,
+	passive: string,
+	passiveInForm: string,
+	sellValue: number,
+	isDreg: boolean,
+	growthLevel: number,
+	/**  Normal copies of this exact card currently owned (used for 2/3 Triple glow). */
+	ownedCopies: number,
+	tripleProgress: number,
+};
+
+export type RoyaleCardView_Serialize = {
+	/**  Instance id for owned cards; 0 for shop offers and Discover choices. */
+	id: number,
+	defId: string,
+	name: string,
+	nationality: string,
+	tribe: string | null,
+	tribeName: string | null,
+	tier: number,
+	position: string,
+	positionLabel: string,
+	secondaryPositions: string[],
+	age: number,
+	inForm: boolean,
+	overall: number,
+	keyAttributes: RoyaleAttributeView[],
+	traitTag: string,
+	passive: string,
+	passiveInForm: string,
+	sellValue: number,
+	isDreg: boolean,
+	growthLevel: number,
+	/**  Normal copies of this exact card currently owned (used for 2/3 Triple glow). */
+	ownedCopies: number,
+	tripleProgress: number,
+};
+
+export type RoyaleDiscoverView = RoyaleDiscoverView_Serialize | RoyaleDiscoverView_Deserialize;
+
+export type RoyaleDiscoverView_Deserialize = {
+	id: number,
+	source: string,
+	tier: number,
+	choices: RoyaleCardView_Deserialize[],
+};
+
+export type RoyaleDiscoverView_Serialize = {
+	id: number,
+	source: string,
+	tier: number,
+	choices: RoyaleCardView_Serialize[],
+};
+
+export type RoyaleEliminatedView = {
+	managerId: number,
+	name: string,
+	isHuman: boolean,
+	placement: number,
+};
+
+export type RoyaleHeroView = {
+	id: string,
+	name: string,
+	epithet: string,
+	kind: string,
+	cost: number,
+	description: string,
+};
+
+export type RoyaleHighlightView = RoyaleHighlightView_Serialize | RoyaleHighlightView_Deserialize;
+
+export type RoyaleHighlightView_Deserialize = {
+	minute: number,
+	kind: string,
+	side?: string | null,
+	playerName?: string | null,
+	detail: string,
+	homeScore: number,
+	awayScore: number,
+	durationMs: number,
+};
+
+export type RoyaleHighlightView_Serialize = {
+	minute: number,
+	kind: string,
+	side: string | null,
+	playerName: string | null,
+	detail: string,
+	homeScore: number,
+	awayScore: number,
+	durationMs: number,
+};
+
+export type RoyaleHumanView = RoyaleHumanView_Serialize | RoyaleHumanView_Deserialize;
+
+export type RoyaleHumanView_Deserialize = {
+	id: number,
+	name: string,
+	hero: RoyaleHeroView,
+	hp: number,
+	maxHp: number,
+	coins: number,
+	coinCap: number,
+	scoutTier: number,
+	upgradeCost: number,
+	canUpgrade: boolean,
+	heroPowerUsed: boolean,
+	canTriggerHeroPower: boolean,
+	hoarderArmed: boolean,
+	formation: string,
+	alive: boolean,
+	placement?: number | null,
+	wins: number,
+	losses: number,
+	draws: number,
+	sellReward: number,
+};
+
+export type RoyaleHumanView_Serialize = {
+	id: number,
+	name: string,
+	hero: RoyaleHeroView,
+	hp: number,
+	maxHp: number,
+	coins: number,
+	coinCap: number,
+	scoutTier: number,
+	upgradeCost: number,
+	canUpgrade: boolean,
+	heroPowerUsed: boolean,
+	canTriggerHeroPower: boolean,
+	hoarderArmed: boolean,
+	formation: string,
+	alive: boolean,
+	placement: number | null,
+	wins: number,
+	losses: number,
+	draws: number,
+	sellReward: number,
+};
+
+export type RoyaleLobbyView = RoyaleLobbyView_Serialize | RoyaleLobbyView_Deserialize;
+
+export type RoyaleLobbyView_Deserialize = {
+	gameTitle: string,
+	seed: number,
+	status: string,
+	round: number,
+	maxRounds: number,
+	activeTribes: RoyaleTribeView[],
+	bannedTribes: RoyaleTribeView[],
+	human: RoyaleHumanView_Deserialize,
+	shop: RoyaleShopOfferView_Deserialize[],
+	shopFrozen: boolean,
+	shopSize: number,
+	refreshCost: number,
+	canRefresh: boolean,
+	canStartMatchday: boolean,
+	formations: string[],
+	starters: RoyaleSlotView_Deserialize[],
+	bench: RoyaleSlotView_Deserialize[],
+	synergies: RoyaleSynergyView_Deserialize[],
+	standings: RoyaleStandingView_Deserialize[],
+	discover?: RoyaleDiscoverView_Deserialize | null,
+	pendingDiscoverCount: number,
+	notice?: string | null,
+	winnerId?: number | null,
+	humanPlacement?: number | null,
+};
+
+export type RoyaleLobbyView_Serialize = {
+	gameTitle: string,
+	seed: number,
+	status: string,
+	round: number,
+	maxRounds: number,
+	activeTribes: RoyaleTribeView[],
+	bannedTribes: RoyaleTribeView[],
+	human: RoyaleHumanView_Serialize,
+	shop: RoyaleShopOfferView_Serialize[],
+	shopFrozen: boolean,
+	shopSize: number,
+	refreshCost: number,
+	canRefresh: boolean,
+	canStartMatchday: boolean,
+	formations: string[],
+	starters: RoyaleSlotView_Serialize[],
+	bench: RoyaleSlotView_Serialize[],
+	synergies: RoyaleSynergyView_Serialize[],
+	standings: RoyaleStandingView_Serialize[],
+	discover: RoyaleDiscoverView_Serialize | null,
+	pendingDiscoverCount: number,
+	notice: string | null,
+	winnerId: number | null,
+	humanPlacement: number | null,
+};
+
+export type RoyaleMatchView = RoyaleMatchView_Serialize | RoyaleMatchView_Deserialize;
+
+export type RoyaleMatchView_Deserialize = {
+	homeManagerId?: number | null,
+	awayManagerId?: number | null,
+	homeName: string,
+	awayName: string,
+	homeIsHuman: boolean,
+	awayIsHuman: boolean,
+	homeTier: number,
+	awayTier: number,
+	homeDominantTribe?: string | null,
+	awayDominantTribe?: string | null,
+	homeGoals: number,
+	awayGoals: number,
+	homeDamage: number,
+	awayDamage: number,
+	highlights: RoyaleHighlightView_Deserialize[],
+};
+
+export type RoyaleMatchView_Serialize = {
+	homeManagerId: number | null,
+	awayManagerId: number | null,
+	homeName: string,
+	awayName: string,
+	homeIsHuman: boolean,
+	awayIsHuman: boolean,
+	homeTier: number,
+	awayTier: number,
+	homeDominantTribe: string | null,
+	awayDominantTribe: string | null,
+	homeGoals: number,
+	awayGoals: number,
+	homeDamage: number,
+	awayDamage: number,
+	highlights: RoyaleHighlightView_Serialize[],
+};
+
+export type RoyaleMatchdayView = RoyaleMatchdayView_Serialize | RoyaleMatchdayView_Deserialize;
+
+export type RoyaleMatchdayView_Deserialize = {
+	gameTitle: string,
+	lobby: RoyaleLobbyView_Deserialize,
+	result: RoyaleRoundResultView_Deserialize,
+};
+
+export type RoyaleMatchdayView_Serialize = {
+	gameTitle: string,
+	lobby: RoyaleLobbyView_Serialize,
+	result: RoyaleRoundResultView_Serialize,
+};
+
+export type RoyaleMoveRequest = {
+	fromBench: boolean,
+	fromIndex: number,
+	toBench: boolean,
+	toIndex: number,
+};
+
+export type RoyaleRoundResultView = RoyaleRoundResultView_Serialize | RoyaleRoundResultView_Deserialize;
+
+export type RoyaleRoundResultView_Deserialize = {
+	round: number,
+	humanHpBefore: number,
+	humanHpAfter: number,
+	humanPlacement?: number | null,
+	humanEliminated: boolean,
+	runFinished: boolean,
+	humanDamageDealt: number,
+	humanDamageTaken: number,
+	humanMatchIndex?: number | null,
+	matches: RoyaleMatchView_Deserialize[],
+	eliminated: RoyaleEliminatedView[],
+};
+
+export type RoyaleRoundResultView_Serialize = {
+	round: number,
+	humanHpBefore: number,
+	humanHpAfter: number,
+	humanPlacement: number | null,
+	humanEliminated: boolean,
+	runFinished: boolean,
+	humanDamageDealt: number,
+	humanDamageTaken: number,
+	humanMatchIndex: number | null,
+	matches: RoyaleMatchView_Serialize[],
+	eliminated: RoyaleEliminatedView[],
+};
+
+export type RoyaleSetupView = {
+	gameTitle: string,
+	seed: number,
+	activeTribes: RoyaleTribeView[],
+	bannedTribes: RoyaleTribeView[],
+	heroChoices: RoyaleHeroView[],
+};
+
+export type RoyaleShopOfferView = RoyaleShopOfferView_Serialize | RoyaleShopOfferView_Deserialize;
+
+export type RoyaleShopOfferView_Deserialize = {
+	offerIndex: number,
+	card: RoyaleCardView_Deserialize,
+};
+
+export type RoyaleShopOfferView_Serialize = {
+	offerIndex: number,
+	card: RoyaleCardView_Serialize,
+};
+
+export type RoyaleSlotView = RoyaleSlotView_Serialize | RoyaleSlotView_Deserialize;
+
+export type RoyaleSlotView_Deserialize = {
+	index: number,
+	slotPosition: string,
+	slotLabel: string,
+	line: string,
+	lane: number,
+	card?: RoyaleCardView_Deserialize | null,
+};
+
+export type RoyaleSlotView_Serialize = {
+	index: number,
+	slotPosition: string,
+	slotLabel: string,
+	line: string,
+	lane: number,
+	card: RoyaleCardView_Serialize | null,
+};
+
+export type RoyaleStandingView = RoyaleStandingView_Serialize | RoyaleStandingView_Deserialize;
+
+export type RoyaleStandingView_Deserialize = {
+	managerId: number,
+	name: string,
+	isHuman: boolean,
+	heroName: string,
+	hp: number,
+	maxHp: number,
+	scoutTier: number,
+	alive: boolean,
+	placement?: number | null,
+	wins: number,
+	losses: number,
+	draws: number,
+	dominantTribe?: string | null,
+	lastOpponentName?: string | null,
+	lastOpponentDominantTribe?: string | null,
+	lastResult?: string | null,
+	lastOpponentWasGhost: boolean,
+};
+
+export type RoyaleStandingView_Serialize = {
+	managerId: number,
+	name: string,
+	isHuman: boolean,
+	heroName: string,
+	hp: number,
+	maxHp: number,
+	scoutTier: number,
+	alive: boolean,
+	placement: number | null,
+	wins: number,
+	losses: number,
+	draws: number,
+	dominantTribe: string | null,
+	lastOpponentName: string | null,
+	lastOpponentDominantTribe: string | null,
+	lastResult: string | null,
+	lastOpponentWasGhost: boolean,
+};
+
+export type RoyaleSynergyView = RoyaleSynergyView_Serialize | RoyaleSynergyView_Deserialize;
+
+export type RoyaleSynergyView_Deserialize = {
+	tribe: string,
+	name: string,
+	count: number,
+	level: number,
+	thresholds: RoyaleThresholdView[],
+	nextThreshold?: number | null,
+	activeBonus?: string | null,
+};
+
+export type RoyaleSynergyView_Serialize = {
+	tribe: string,
+	name: string,
+	count: number,
+	level: number,
+	thresholds: RoyaleThresholdView[],
+	nextThreshold: number | null,
+	activeBonus: string | null,
+};
+
+export type RoyaleThresholdView = {
+	threshold: number,
+	label: string,
+	description: string,
+	active: boolean,
+};
+
+export type RoyaleTribeView = {
+	id: string,
+	name: string,
+	tagline: string,
+	thresholds: RoyaleThresholdView[],
 };
 
 export type SaveSummaryView = {

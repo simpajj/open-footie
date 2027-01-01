@@ -2,9 +2,10 @@ import { useState } from "react";
 
 import { cn, formatDate } from "../lib/format";
 import type { DeleteSaveResult, SaveSummary } from "../lib/models";
-import { ArrowRightIcon, FolderIcon, ShieldIcon } from "../components/icons";
+import { ArrowRightIcon, FolderIcon, ShieldIcon, StarIcon } from "../components/icons";
 import { ClubBadge } from "../components/ClubBadge";
 import { EmptyState, LoadingBlock } from "../components/ui";
+import { ROYALE_TITLE } from "../royale/constants";
 
 type ActiveCareer = {
   clubName: string;
@@ -22,6 +23,7 @@ export function TitleScreen({
   onImportWorldPack,
   activeCareer,
   onResumeActive,
+  onDraftRoyale,
 }: {
   saves: SaveSummary[];
   loading: boolean;
@@ -32,6 +34,7 @@ export function TitleScreen({
   onImportWorldPack: () => void;
   activeCareer: ActiveCareer | null;
   onResumeActive: () => void;
+  onDraftRoyale: () => void;
 }) {
   const [showLoad, setShowLoad] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
@@ -251,6 +254,34 @@ export function TitleScreen({
                 )}
               </div>
             ) : null}
+          </div>
+
+          <div className="mt-3 rounded-xl border border-amber-400/30 bg-gradient-to-b from-amber-400/[0.08] to-ink-900 p-2">
+            <button
+              type="button"
+              onClick={onDraftRoyale}
+              disabled={loading}
+              className="group flex w-full items-center gap-3 rounded-lg border border-amber-400/30 bg-ink-925/80 px-3 py-3 text-left transition-colors hover:border-amber-300/55 hover:bg-amber-400/[0.08] disabled:opacity-60"
+            >
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-amber-300/45 bg-amber-300/10 text-amber-200">
+                <StarIcon size={18} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-2 text-[14px] font-semibold text-paper">
+                  {ROYALE_TITLE}
+                  <span className="rounded border border-amber-300/50 bg-amber-300/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.08em] text-amber-100">
+                    11v11 Auto-Battler
+                  </span>
+                </span>
+                <span className="mt-0.5 block truncate text-[12px] leading-snug text-muted">
+                  8 managers · 8 tactical tribes · 3/1/1/0 economy · last manager standing
+                </span>
+              </span>
+              <ArrowRightIcon
+                size={15}
+                className="shrink-0 text-amber-300/70 transition-colors group-hover:text-amber-200"
+              />
+            </button>
           </div>
         </div>
       </main>

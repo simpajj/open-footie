@@ -65,6 +65,7 @@ import { SearchScreen } from "./screens/SearchScreen";
 import { SquadScreen } from "./screens/SquadScreen";
 import { StaffScreen } from "./screens/StaffScreen";
 import { TitleScreen } from "./screens/TitleScreen";
+import { RoyaleApp } from "./royale/RoyaleApp";
 
 const TAURI_AVAILABLE =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -166,6 +167,7 @@ export default function App() {
   });
 
   const [careerActive, setCareerActive] = useState(false);
+  const [royaleActive, setRoyaleActive] = useState(false);
   const [status, setStatus] = useState<AppStatus | null>(null);
   const [squad, setSquad] = useState<Squad | null>(null);
   const [tactics, setTactics] = useState<Tactics | null>(null);
@@ -616,6 +618,7 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (royaleActive) return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         if (!careerActive || advancing) return;
         event.preventDefault();
@@ -655,7 +658,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [advancing, back, forward, careerActive, paletteOpen, route.kind, onContinue, unread]);
+  }, [advancing, back, forward, careerActive, paletteOpen, royaleActive, route.kind, onContinue, unread]);
 
   const toggleShortlist = (playerId: number) => {
     setShortlist((current) => {
@@ -730,6 +733,10 @@ export default function App() {
     }
   };
 
+  if (royaleActive) {
+    return <RoyaleApp onExit={() => setRoyaleActive(false)} />;
+  }
+
   if (!TAURI_AVAILABLE) {
     return (
       <div className="flex h-dvh items-center justify-center bg-ink-950 p-6">
@@ -782,6 +789,7 @@ export default function App() {
           onLoad={(saveId) => void loadCareer(saveId)}
           onDeleteSave={deleteSave}
           onImportWorldPack={() => push({ kind: "new_game", mode: "pack" })}
+          onDraftRoyale={() => setRoyaleActive(true)}
           activeCareer={
             careerActive && engine
               ? {

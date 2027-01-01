@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::hover_dto::{ClubPreviewView, PlayerPreviewView};
 use db::Database;
+use sim_core::royale::Lobby;
 use sim_core::{Game, LiveMatchSetup, MatchSession};
 
 /// Cooperative control shared by the Continue worker and the Stop button.
@@ -123,6 +124,8 @@ pub struct AppState {
     pub auto_save_enabled: bool,
     pub live_match: Option<LiveMatchState>,
     pub preview_cache: PreviewCache,
+    /// Standalone Draft Royale run, if one is active. Career state is untouched.
+    pub royale: Option<Lobby>,
 }
 
 impl AppState {
@@ -135,6 +138,7 @@ impl AppState {
             auto_save_enabled: true,
             live_match: None,
             preview_cache: PreviewCache::default(),
+            royale: None,
         }
     }
 }

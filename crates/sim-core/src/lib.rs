@@ -39,6 +39,7 @@ pub mod match_engine;
 pub mod operations;
 pub mod personality;
 mod rng;
+pub mod royale;
 pub mod schedule;
 pub mod scouting;
 pub mod search;
