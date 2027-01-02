@@ -1899,9 +1899,7 @@ impl Lobby {
         let hp = self.managers[manager_idx].hp;
         let should_upgrade = tier < 6
             && coins >= upgrade_cost
-            && (coins >= upgrade_cost + BUY_COST
-                || (round >= 5 && coins >= upgrade_cost)
-                || hp <= 15);
+            && (hp <= 15 || round >= 5 || coins >= upgrade_cost + BUY_COST);
         if should_upgrade {
             let _ = self.upgrade_scout_tier_for(manager_idx);
         }

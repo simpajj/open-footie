@@ -325,19 +325,17 @@ pub fn highlight_reel(
                 keeper,
                 shooter,
                 ..
-            } => {
-                if selected_saves.contains(&index) {
-                    highlights.push(HighlightEvent {
-                        minute: ctx.minute,
-                        kind: HighlightKind::Save,
-                        side: ctx.side,
-                        player_name: Some(name_of(*keeper)),
-                        detail: format!("Big save denying {}", name_of(*shooter)),
-                        home_score: running_home,
-                        away_score: running_away,
-                        duration_ms: 0,
-                    });
-                }
+            } if selected_saves.contains(&index) => {
+                highlights.push(HighlightEvent {
+                    minute: ctx.minute,
+                    kind: HighlightKind::Save,
+                    side: ctx.side,
+                    player_name: Some(name_of(*keeper)),
+                    detail: format!("Big save denying {}", name_of(*shooter)),
+                    home_score: running_home,
+                    away_score: running_away,
+                    duration_ms: 0,
+                });
             }
             MatchEvent::YellowCard {
                 ctx,
