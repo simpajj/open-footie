@@ -19,6 +19,8 @@ pub mod native;
 pub mod operations_dto;
 pub mod preview;
 pub mod progress_dto;
+pub mod royale_commands;
+pub mod royale_dto;
 pub mod startup;
 pub mod state;
 pub mod stats_dto;
@@ -160,6 +162,20 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             world_pack_commands::inspect_world_pack,
             world_pack_commands::new_game_from_world_pack,
             world_pack_commands::export_current_world_pack,
+            royale_commands::start_royale_lobby,
+            royale_commands::select_royale_manager,
+            royale_commands::get_royale_lobby,
+            royale_commands::buy_royale_card,
+            royale_commands::sell_royale_card,
+            royale_commands::refresh_royale_shop,
+            royale_commands::toggle_royale_freeze,
+            royale_commands::upgrade_royale_scout,
+            royale_commands::claim_royale_discover,
+            royale_commands::move_royale_card,
+            royale_commands::set_royale_formation,
+            royale_commands::trigger_royale_hero_power,
+            royale_commands::start_royale_matchday,
+            royale_commands::abandon_royale_lobby,
         ])
 }
 
@@ -243,6 +259,18 @@ mod tests {
             std::fs::read_to_string(bindings_path()).expect("bindings file should exist");
         for command in [
             "getAppStatus",
+            "startRoyaleLobby",
+            "selectRoyaleManager",
+            "buyRoyaleCard",
+            "sellRoyaleCard",
+            "refreshRoyaleShop",
+            "toggleRoyaleFreeze",
+            "upgradeRoyaleScout",
+            "claimRoyaleDiscover",
+            "moveRoyaleCard",
+            "setRoyaleFormation",
+            "triggerRoyaleHeroPower",
+            "startRoyaleMatchday",
             "newGame",
             "loadGame",
             "saveGame",
@@ -378,6 +406,10 @@ mod tests {
         assert!(
             bindings.contains("SimProgressView"),
             "generated bindings must expose the progress payload"
+        );
+        assert!(
+            bindings.contains("RoyaleLobbyView"),
+            "generated bindings must expose Draft Royale views"
         );
     }
 }
