@@ -47,6 +47,9 @@ interface.
   recaps, and dynamic world events.
 - **In-game editor & Ironman mode** — an optional God Mode editor validated and
   persisted in Rust, while Ironman saves permanently disable it.
+- **Draft Royale auto-battler** — a standalone 11v11 draft-and-battle mode with
+  hero powers, eight tactical tribes, In-Form card fusion, a shared card pool,
+  and a 3/1/1/0 transfer economy against seven rival managers.
 - **World packs** — versioned five-file JSON world packs with validation,
   inspection, import, and export.
 - **Dense, keyboard-first UI** — sortable tables, virtualised player search, a

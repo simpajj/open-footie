@@ -274,7 +274,7 @@ fn flat_economy_and_scout_upgrade_cost_decay() {
         assert_eq!(manager.scout_tier, 1);
         // Base cost T1->T2 is 5.
         assert_eq!(manager.effective_upgrade_cost(), TIER_UPGRADE_BASE_COSTS[1]);
-        assert_eq!(manager.shop_frozen, false);
+        assert!(!manager.shop_frozen);
     }
     // Refresh costs 1 coin (unless Wheel-Dealer; pick a seed/hero that isn't).
     if lobby.managers[human_idx].hero != HeroId::WheelDealer {

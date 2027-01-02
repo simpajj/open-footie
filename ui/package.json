@@ -1,7 +1,7 @@
 {
   "name": "openfootie-ui",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Desktop UI for OpenFootie, a CM 01/02-inspired football management game.",
   "license": "MIT",
   "repository": {

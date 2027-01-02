@@ -167,6 +167,7 @@ impl CardDef {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 const fn a(
     finishing: u8,
     passing: u8,

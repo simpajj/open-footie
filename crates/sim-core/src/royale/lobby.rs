@@ -1542,7 +1542,7 @@ impl Lobby {
 
         let mut matches = Vec::with_capacity(match_specs.len());
         let mut human_match_index = None;
-        let mut damages: Vec<(Option<usize>, Option<usize>, i32, i32, TeamSideResult)> = Vec::new();
+        let mut damages: Vec<MatchDamage> = Vec::new();
 
         for (
             home_participant,
@@ -1957,10 +1957,9 @@ impl Lobby {
         // 4. Freeze an unaffordable shop if it has a triple or strong tribe offer.
         if self.managers[manager_idx].coins < BUY_COST
             && !self.managers[manager_idx].shop.is_empty()
+            && self.ai_shop_has_freeze_worthy_offer(manager_idx)
         {
-            if self.ai_shop_has_freeze_worthy_offer(manager_idx) {
-                self.managers[manager_idx].shop_frozen = true;
-            }
+            self.managers[manager_idx].shop_frozen = true;
         }
         self.ai_drain_discovers(manager_idx);
     }
@@ -2269,6 +2268,8 @@ enum TeamSideResult {
     AwayWin,
     Draw,
 }
+
+type MatchDamage = (Option<usize>, Option<usize>, i32, i32, TeamSideResult);
 
 #[derive(Debug, Clone, Copy)]
 enum Participant {

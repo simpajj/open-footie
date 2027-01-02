@@ -685,9 +685,9 @@ fn run_lobby(lobby_seed: u64, lobby_index: u64, acc: &mut Accumulator) -> Result
             acc.manager_rounds += 1;
         }
 
-        for idx in 0..manager_count {
+        for (idx, snapshot) in latest_snapshots.iter_mut().enumerate() {
             if lobby.managers[idx].alive {
-                latest_snapshots[idx] = Some(snapshot_manager(&lobby.managers[idx]));
+                *snapshot = Some(snapshot_manager(&lobby.managers[idx]));
             }
         }
 
