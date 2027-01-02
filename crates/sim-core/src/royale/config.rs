@@ -63,7 +63,7 @@ pub const fn round_income(round: u32) -> u32 {
 /// Base cost to upgrade from Scout Tier `current_tier` to `current_tier + 1`.
 /// Index 1..=5 corresponds to T1->T2 .. T5->T6. Starts at base, decays by 1
 /// each round (min 0), and resets to the new tier's base on upgrade.
-pub const TIER_UPGRADE_BASE_COSTS: [u32; 6] = [0, 5, 7, 8, 10, 12];
+pub const TIER_UPGRADE_BASE_COSTS: [u32; 6] = [0, 5, 8, 10, 12, 14];
 pub const UPGRADE_COST_DECAY_PER_ROUND: u32 = 1;
 /// Boardroom Fixer passive discount on Scout Tier upgrades.
 pub const BOARDROOM_FIXER_DISCOUNT: u32 = 1;

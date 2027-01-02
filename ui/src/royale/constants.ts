@@ -1,32 +1,22 @@
+import {
+  TRIBE_THEMES,
+  tribeCodeFromName,
+  tribeTheme,
+  type TribeTheme,
+} from "./tribeThemes";
+
 /** Display string for the standalone auto-battler mode. Rename here + sim-core GAME_TITLE. */
 export const ROYALE_TITLE = "Draft Royale";
 
-export type TribeStyle = {
-  color: string;
-  short: string;
-  label: string;
-};
+export { TRIBE_THEMES, tribeCodeFromName, tribeTheme };
+export type { TribeTheme };
+export type TribeStyle = TribeTheme;
 
-export const TRIBE_STYLES: Record<string, TribeStyle> = {
-  gegenpress: { color: "#14b8a6", short: "GEG", label: "Gegenpress" },
-  tiki_taka: { color: "#38bdf8", short: "TIK", label: "Tiki-Taka" },
-  counter_punchers: { color: "#f59e0b", short: "CNT", label: "Counter-Punchers" },
-  set_piece_giants: { color: "#f97316", short: "SPG", label: "Set-Piece Giants" },
-  shithousers: { color: "#ef4444", short: "SHIT", label: "Shithousers" },
-  wonderkids: { color: "#a78bfa", short: "WON", label: "Wonderkids" },
-  catenaccio: { color: "#94a3b8", short: "CAT", label: "Catenaccio" },
-  wing_play: { color: "#06b6d4", short: "WNG", label: "Wing Play" },
-};
+/** Backwards-compatible theme lookup used by Draft Royale UI components. */
+export const TRIBE_STYLES = TRIBE_THEMES;
 
 export function tribeStyle(code: string | null | undefined): TribeStyle {
-  if (!code) return { color: "#64748b", short: "NEU", label: "Neutral" };
-  return (
-    TRIBE_STYLES[code] ?? {
-      color: "#64748b",
-      short: code.slice(0, 3).toUpperCase(),
-      label: code,
-    }
-  );
+  return tribeTheme(code);
 }
 
 export type PitchPoint = { left: number; bottom: number };
@@ -110,13 +100,4 @@ export function ordinal(value: number): string {
 export function withAlpha(hex: string, alpha: string): string {
   // Accepts #RRGGBB and appends an alpha suffix.
   return /^#[0-9a-fA-F]{6}$/.test(hex) ? `${hex}${alpha}` : hex;
-}
-
-const TRIBE_NAME_TO_CODE: Record<string, string> = Object.fromEntries(
-  Object.entries(TRIBE_STYLES).map(([code, style]) => [style.label, code]),
-);
-
-export function tribeCodeFromName(name: string | null | undefined): string | null {
-  if (!name) return null;
-  return TRIBE_NAME_TO_CODE[name] ?? null;
 }

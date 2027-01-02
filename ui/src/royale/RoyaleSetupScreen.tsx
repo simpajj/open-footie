@@ -46,11 +46,7 @@ function TribeCard({
         <div className="mt-2 border-t border-line-soft pt-2">
           <ThresholdRow thresholds={tribe.thresholds} compact />
         </div>
-      ) : (
-        <p className="mt-1.5 text-[10px] text-faint">
-          Click to inspect 2 / 4 / 6 synergy thresholds
-        </p>
-      )}
+      ) : null}
     </div>
   );
 }

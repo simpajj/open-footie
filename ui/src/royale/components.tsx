@@ -8,6 +8,7 @@ import type {
 } from "../bindings";
 import { cn } from "../lib/format";
 import { tribeStyle, withAlpha } from "./constants";
+import { TribeIcon } from "./tribeVisuals";
 
 const TIER_STYLES: Record<number, string> = {
   1: "border-slate-500/50 bg-slate-500/15 text-slate-200",
@@ -32,8 +33,8 @@ export function TribePill({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded border font-semibold uppercase tracking-[0.06em]",
-        size === "xs" ? "px-1.5 py-0.5 text-[10px]" : "px-1.5 py-0.5 text-[10px]",
+        "inline-flex items-center gap-1 rounded border font-semibold uppercase leading-none tracking-[0.06em]",
+        size === "xs" ? "px-1 py-0.5 text-[10px]" : "px-1.5 py-0.5 text-[10px]",
       )}
       style={{
         color: style.color,
@@ -42,10 +43,7 @@ export function TribePill({
       }}
       title={name ?? style.label}
     >
-      <span
-        className="h-1.5 w-1.5 rounded-full"
-        style={{ backgroundColor: style.color }}
-      />
+      <TribeIcon code={code} size={14} />
       {label}
     </span>
   );

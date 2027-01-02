@@ -11,6 +11,7 @@ import { commands } from "../bindings";
 import { cn } from "../lib/format";
 import { HpBar, TribePill } from "./components";
 import { ordinal, pitchPosition, tribeStyle, withAlpha } from "./constants";
+import { KitShirt, TribeIcon } from "./tribeVisuals";
 
 type SlotRef = { bench: boolean; index: number };
 
@@ -296,53 +297,6 @@ function BoltIcon({ className }: { className?: string }) {
   );
 }
 
-function KitShirt({
-  primary,
-  trim,
-  className,
-}: {
-  primary: string;
-  trim: string;
-  className?: string;
-}) {
-  return (
-    <svg
-      viewBox="0 0 64 64"
-      className={cn("shrink-0", className)}
-      aria-hidden="true"
-    >
-      <path
-        d="M21 9 9 17 4 31l12 5 2-8v28h28V28l2 8 12-5-5-14-12-8c-4 7-18 7-22 0Z"
-        fill={primary}
-        stroke="rgba(255,255,255,0.9)"
-        strokeWidth="2.2"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M24 10.5 32 22l8-11.5"
-        fill="none"
-        stroke={trim}
-        strokeWidth="3"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M32 22v33"
-        stroke={trim}
-        strokeOpacity="0.7"
-        strokeWidth="2.5"
-      />
-      <path
-        d="m11 18 7 3M53 18l-7 3"
-        stroke={trim}
-        strokeWidth="2"
-        strokeOpacity="0.75"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Top bar standings strip
 // ---------------------------------------------------------------------------
@@ -480,6 +434,22 @@ function OfferCard({
           )})`,
         }}
       />
+      <span
+        className="pointer-events-none absolute inset-0"
+        style={style.pattern}
+      />
+      <span
+        className="pointer-events-none absolute inset-y-0 left-0 w-[2px]"
+        style={{
+          background: `linear-gradient(180deg, ${accent}, transparent 85%)`,
+        }}
+      />
+      <span
+        className="pointer-events-none absolute right-1.5 top-1.5 opacity-[0.14]"
+        style={{ color: style.color }}
+      >
+        <TribeIcon code={card.tribe} size={32} />
+      </span>
       {ornate ? (
         <>
           <span className="pointer-events-none absolute -right-8 -top-8 h-24 w-24 rounded-full bg-amber-300/20 blur-2xl" />
@@ -503,6 +473,7 @@ function OfferCard({
           }}
         >
           <KitShirt
+            tribe={card.tribe}
             primary={accent}
             trim={
               card.inForm ? "#fde68a" : nationalityTrim(card.nationality)
@@ -624,7 +595,7 @@ function PitchNode({
         }}
         className={cn(
           "flex h-8 items-center justify-center rounded-full border border-dashed border-white/25 bg-ink-950/50 px-2 text-[9px] font-bold uppercase text-slate-400",
-          selected && "border-amber-300 ring-2 ring-amber-300/60",
+          selected && "border-cyan-400 ring-2 ring-cyan-400/60",
           dragTarget && "border-emerald-300 ring-2 ring-emerald-300/50",
         )}
       >
@@ -663,7 +634,7 @@ function PitchNode({
         title={cardTooltip(card)}
         className={cn(
           "group flex cursor-pointer items-center gap-1.5 rounded-full border border-dashed border-white/20 bg-ink-950/45 px-2.5 py-1.5 opacity-85 shadow-inner backdrop-blur-[1px] transition-all hover:opacity-100",
-          selected && "opacity-100 ring-2 ring-amber-300/65",
+          selected && "border-cyan-400 opacity-100 ring-2 ring-cyan-400/60",
           dragTarget && "opacity-100 ring-2 ring-emerald-300/65",
         )}
       >
@@ -702,8 +673,12 @@ function PitchNode({
           "relative flex h-9 w-9 items-center justify-center rounded-full border-2 bg-ink-950 shadow-lg transition-shadow",
           card.inForm
             ? "border-amber-200 shadow-[0_0_18px_rgba(251,191,36,0.5)] ring-4 ring-amber-300/35"
-            : "border-white/90",
-          selected && "ring-4 ring-amber-300/70",
+            : selected
+              ? "border-cyan-400 ring-2 ring-cyan-400/60"
+              : "border-white/90",
+          selected &&
+            card.inForm &&
+            "outline outline-2 outline-cyan-400/80 outline-offset-2",
           dragTarget && "ring-4 ring-emerald-300/65",
         )}
         style={{
@@ -713,10 +688,15 @@ function PitchNode({
           )}, ${withAlpha(accent, "55")})`,
         }}
       >
+        <span
+          className="pointer-events-none absolute inset-0 rounded-full"
+          style={style.pattern}
+        />
         <KitShirt
+          tribe={card.tribe}
           primary={accent}
           trim={card.inForm ? "#fde68a" : nationalityTrim(card.nationality)}
-          className="h-6 w-6 drop-shadow-[0_2px_3px_rgba(0,0,0,0.6)]"
+          className="relative h-6 w-6 drop-shadow-[0_2px_3px_rgba(0,0,0,0.6)]"
         />
         <span className="absolute -bottom-1 -right-1.5 inline-flex h-4 min-w-[18px] items-center justify-center rounded-md border border-white/45 bg-ink-950 px-1 text-[9px] font-black leading-none tabnum text-white shadow">
           {card.overall}
@@ -725,7 +705,11 @@ function PitchNode({
       <div
         className={cn(
           "mt-0.5 flex max-w-[104px] items-center gap-1 rounded-md border bg-ink-950/95 px-1.5 py-0.5 shadow-lg",
-          card.inForm ? "border-amber-300/75" : "border-white/20",
+          selected
+            ? "border-cyan-400 ring-2 ring-cyan-400/60"
+            : card.inForm
+              ? "border-amber-300/75"
+              : "border-white/20",
         )}
       >
         <span
@@ -810,9 +794,11 @@ function SynergyStrip({
             }
           >
             <span
-              className="h-2.5 w-2.5 shrink-0 rounded-full"
-              style={{ backgroundColor: active ? style.color : "#94a3b8" }}
-            />
+              className="shrink-0"
+              style={{ color: active ? style.color : "#94a3b8" }}
+            >
+              <TribeIcon code={synergy.tribe} size={14} />
+            </span>
             <span
               className={cn(
                 "whitespace-nowrap text-[12px] font-semibold uppercase leading-none tracking-[0.02em] xl:text-[13px]",
@@ -881,7 +867,8 @@ function BenchSlot({
         }}
         className={cn(
           "flex h-[50px] min-w-0 max-w-[190px] flex-1 cursor-pointer items-center justify-center rounded-lg border border-dashed border-white/15 bg-white/[0.02] text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] transition-colors hover:border-white/25 hover:text-white",
-          selected && "border-amber-300/80 bg-amber-300/10 text-amber-100",
+          selected &&
+            "border-cyan-400 bg-cyan-400/10 text-cyan-100 ring-2 ring-cyan-400/60",
           dragTarget && "border-emerald-300/75 bg-emerald-400/10",
         )}
       >
@@ -921,14 +908,14 @@ function BenchSlot({
         dreg
           ? "border-dashed border-slate-500/50 bg-ink-950/35 opacity-60"
           : "bg-ink-900/90 shadow-[0_4px_10px_rgba(0,0,0,0.3)] hover:-translate-y-0.5",
-        selected && "border-amber-300 ring-2 ring-amber-300/50",
+        selected && "border-cyan-400 ring-2 ring-cyan-400/60",
         dragTarget && "border-emerald-300 ring-2 ring-emerald-300/45",
       )}
       style={
         !dreg
           ? {
               borderColor: selected
-                ? "#fcd34d"
+                ? "#22d3ee"
                 : card.inForm
                   ? "#fbbf24"
                   : withAlpha(accent, "aa"),
@@ -1066,7 +1053,7 @@ function DiscoverModal({
                       : "Click to select this Discover pick."
                   }
                   className={cn(
-                    selected && "ring-2 ring-amber-300/80",
+                    selected && "ring-2 ring-cyan-400/70",
                   )}
                 />
               </div>
@@ -1512,7 +1499,7 @@ export function RoyaleTransferScreen({
                 type="button"
                 onClick={clearSelection}
                 title="Clear selected target"
-                className="flex h-6 items-center gap-1 rounded-full border border-amber-300/60 bg-amber-300/10 px-2.5 text-[9px] font-bold uppercase tracking-[0.06em] text-amber-100 hover:bg-amber-300/20"
+                className="flex h-6 items-center gap-1 rounded-full border border-cyan-400/60 bg-cyan-400/10 px-2.5 text-[9px] font-bold uppercase tracking-[0.06em] text-cyan-100 hover:bg-cyan-400/20"
               >
                 TARGET {selectedShortLabel} ✕
               </button>

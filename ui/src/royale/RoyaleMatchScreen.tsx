@@ -364,16 +364,6 @@ export function RoyaleMatchScreen({
         </div>
         <div className="space-y-3">
           <OtherMatches matchday={matchday} humanMatch={humanMatch} />
-          <div className="rounded-xl border border-line bg-ink-900/55 p-3 text-[10px] leading-relaxed text-faint">
-            <p className="font-semibold uppercase tracking-[0.12em] text-muted">
-              Matchday rules
-            </p>
-            <p className="mt-1.5">
-              Loser takes winner Scout Tier + goal difference damage. Draws deal
-              0. Reduced to 0 HP = eliminated and all drafted cards return to
-              the shared pool.
-            </p>
-          </div>
         </div>
       </div>
     </div>
