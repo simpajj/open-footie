@@ -11,13 +11,13 @@ use crate::rng::SplitMix64;
 
 use super::cards::{card_def, CardInstance};
 use super::config::{
-    key_attr_ids, match_damage, round_income, AttrId, HeroId, Tribe, ACTIVE_TRIBE_COUNT,
+    key_attr_ids, match_damage_for_round, round_income, AttrId, HeroId, Tribe, ACTIVE_TRIBE_COUNT,
     BOARDROOM_FIXER_DISCOUNT, BUY_COST, COIN_CAP, DISCOVER_CHOICE_COUNT, DISCOVER_TIER_OFFSET,
     FIRST_ROUND_COINS, FREEZE_COST, GAFFER_HEALTH_BONUS, HERO_CHOICE_COUNT, HOARDER_SELL_REWARD,
     IN_FORM_COPY_COUNT, MAX_LOBBY_ROUNDS, REFRESH_COST, SELL_REWARD, STARTING_HEALTH,
-    STARTING_XI_SIZE, TALENT_SPOTTER_DISCOVER_CHOICE_COUNT, TIER_SHOP_SIZES,
-    TIER_UPGRADE_BASE_COSTS, UPGRADE_COST_DECAY_PER_ROUND, WONDERKID_GROWTH_PER_ROUND,
-    WONDERKID_MAX_GROWTH_ROUNDS, YOUTH_GURU_BONUS,
+    STARTING_XI_SIZE, TACTICIAN_ATTRIBUTE_BONUS, TALENT_SPOTTER_DISCOVER_CHOICE_COUNT,
+    TIER_SHOP_SIZES, TIER_UPGRADE_BASE_COSTS, UPGRADE_COST_DECAY_PER_ROUND,
+    WONDERKID_GROWTH_PER_ROUND, WONDERKID_MAX_GROWTH_ROUNDS, YOUTH_GURU_BONUS,
 };
 use super::hero::{hero_def, roll_hero_choices, HeroPowerKind};
 use super::match_sim::{
@@ -260,6 +260,9 @@ pub struct Lobby {
     /// designated human) until one manager remains.
     pub auto_human: bool,
     pub observe_all: bool,
+    /// Internal draft-turn hook: when false, the soak harness drives every
+    /// manager's transfer phase itself instead of the built-in AI.
+    pub(crate) auto_ai: bool,
 }
 
 impl Lobby {
@@ -301,6 +304,7 @@ impl Lobby {
             last_round_result: None,
             auto_human: false,
             observe_all: false,
+            auto_ai: true,
         }
     }
 
@@ -365,7 +369,7 @@ impl Lobby {
             for idx in 0..self.managers.len() {
                 self.ai_take_turn(idx);
             }
-        } else {
+        } else if self.auto_ai {
             for idx in 0..self.managers.len() {
                 if self.managers[idx].is_human {
                     continue;
@@ -535,7 +539,7 @@ impl Lobby {
     // Transfer actions (shared by human & AI)
     // ---------------------------------------------------------------------
 
-    fn refresh_shop_for(&mut self, manager_idx: usize) -> Result<(), String> {
+    pub(crate) fn refresh_shop_for(&mut self, manager_idx: usize) -> Result<(), String> {
         let (cost, tier, size) = {
             let manager = self
                 .managers
@@ -570,7 +574,7 @@ impl Lobby {
         Ok(())
     }
 
-    fn buy_card_for(
+    pub(crate) fn buy_card_for(
         &mut self,
         manager_idx: usize,
         offer_index: usize,
@@ -607,7 +611,7 @@ impl Lobby {
         Ok(())
     }
 
-    fn sell_card_for(&mut self, manager_idx: usize, card_id: u32) -> Result<(), String> {
+    pub(crate) fn sell_card_for(&mut self, manager_idx: usize, card_id: u32) -> Result<(), String> {
         let (location, is_human) = {
             let manager = self
                 .managers
@@ -753,7 +757,7 @@ impl Lobby {
         Ok(())
     }
 
-    fn upgrade_scout_tier_for(&mut self, manager_idx: usize) -> Result<(), String> {
+    pub(crate) fn upgrade_scout_tier_for(&mut self, manager_idx: usize) -> Result<(), String> {
         let manager = self
             .managers
             .get(manager_idx)
@@ -782,7 +786,7 @@ impl Lobby {
         Ok(())
     }
 
-    fn trigger_hero_power_for(
+    pub(crate) fn trigger_hero_power_for(
         &mut self,
         manager_idx: usize,
         target_card_id: Option<u32>,
@@ -879,7 +883,9 @@ impl Lobby {
                 }
             }
             HeroId::Tactician => {
-                // Choose target: explicit valid target or lowest-quality normal owned card.
+                // Choose target: explicit valid target, or the weakest drafted
+                // starter (falling back to the weakest bench card) so auto-target
+                // actually improves the matchday XI.
                 let target_id = match target_card_id {
                     Some(id) => {
                         let card = self.managers[manager_idx]
@@ -894,13 +900,28 @@ impl Lobby {
                         }
                         id
                     }
-                    None => self.managers[manager_idx]
-                        .cards
-                        .values()
-                        .filter(|card| !card.is_dreg() && !card.in_form)
-                        .min_by_key(|card| (card.overall(), card.tier(), card.id))
-                        .map(|card| card.id)
-                        .ok_or_else(|| "no drafted player available to swap".to_string())?,
+                    None => {
+                        let manager = &self.managers[manager_idx];
+                        let starter_target = manager
+                            .starters
+                            .iter()
+                            .filter_map(|id| manager.cards.get(id))
+                            .filter(|card| !card.is_dreg() && !card.in_form)
+                            .min_by_key(|card| (card.overall(), card.tier(), card.id))
+                            .map(|card| card.id);
+                        starter_target
+                            .or_else(|| {
+                                manager
+                                    .bench
+                                    .iter()
+                                    .flatten()
+                                    .filter_map(|id| manager.cards.get(id))
+                                    .filter(|card| !card.is_dreg() && !card.in_form)
+                                    .min_by_key(|card| (card.overall(), card.tier(), card.id))
+                                    .map(|card| card.id)
+                            })
+                            .ok_or_else(|| "no drafted player available to swap".to_string())?
+                    }
                 };
                 let (old_tier, old_location, old_pos, old_def, old_copies) = {
                     let manager = &self.managers[manager_idx];
@@ -915,8 +936,9 @@ impl Lobby {
                         copies_for_card(card),
                     )
                 };
-                let _ = old_pos;
-                let Some(new_def_id) = self.pool.take_random_of_tier(old_tier, &mut self.rng)
+                let Some(new_def_id) =
+                    self.pool
+                        .take_random_of_tier_and_position(old_tier, old_pos, &mut self.rng)
                 else {
                     return Err(format!(
                         "no Tier {old_tier} players left in the shared pool"
@@ -925,7 +947,12 @@ impl Lobby {
                 let new_definition =
                     card_def(&new_def_id).ok_or_else(|| "unknown replacement card".to_string())?;
                 let new_id = self.alloc_instance_id();
-                let new_card = CardInstance::new(new_id, new_definition);
+                let mut new_card = CardInstance::new(new_id, new_definition);
+                for attr in AttrId::ALL {
+                    new_card.permanent_bonus[attr.index()] = new_card.permanent_bonus[attr.index()]
+                        .saturating_add(TACTICIAN_ATTRIBUTE_BONUS);
+                }
+                new_card.recompute();
                 // Remove old card and return its copies; place replacement in the same slot.
                 self.managers[manager_idx].cards.remove(&target_id);
                 self.pool.return_copies(&old_def, old_copies);
@@ -964,7 +991,7 @@ impl Lobby {
         Ok(())
     }
 
-    fn claim_discover_for(
+    pub(crate) fn claim_discover_for(
         &mut self,
         manager_idx: usize,
         choice_index: usize,
@@ -1348,14 +1375,16 @@ impl Lobby {
         self.roll_shops_for_new_round()?;
 
         // AI drafts for the new round (or everyone in headless observe mode).
-        for idx in 0..self.managers.len() {
-            if !self.managers[idx].alive {
-                continue;
+        if self.auto_ai {
+            for idx in 0..self.managers.len() {
+                if !self.managers[idx].alive {
+                    continue;
+                }
+                if self.managers[idx].is_human && !self.auto_human {
+                    continue;
+                }
+                self.ai_take_turn(idx);
             }
-            if self.managers[idx].is_human && !self.auto_human {
-                continue;
-            }
-            self.ai_take_turn(idx);
         }
         Ok(())
     }
@@ -1412,7 +1441,7 @@ impl Lobby {
         self.run_matchday_internal()
     }
 
-    fn run_matchday_internal(&mut self) -> Result<RoundResult, String> {
+    pub(crate) fn run_matchday_internal(&mut self) -> Result<RoundResult, String> {
         if self.status != LobbyStatus::Transfer {
             return Err("there is no matchday to play".to_string());
         }
@@ -1547,19 +1576,29 @@ impl Lobby {
             let (mut home_damage, mut away_damage) = (0, 0);
             match result_kind {
                 TeamSideResult::HomeWin => {
-                    let nominal = match_damage(home_tier, goal_diff, false);
+                    let nominal = match_damage_for_round(home_tier, goal_diff, false, round);
                     if matches!(away_participant, Participant::Manager(_)) {
                         away_damage = nominal;
                     }
                     // Ghosts never take damage.
                 }
                 TeamSideResult::AwayWin => {
-                    let nominal = match_damage(away_tier, goal_diff, false);
+                    let nominal = match_damage_for_round(away_tier, goal_diff, false, round);
                     if matches!(home_participant, Participant::Manager(_)) {
                         home_damage = nominal;
                     }
                 }
-                TeamSideResult::Draw => {}
+                TeamSideResult::Draw => {
+                    let chip = match_damage_for_round(0, 0, true, round);
+                    if chip > 0 {
+                        if matches!(home_participant, Participant::Manager(_)) {
+                            home_damage = chip;
+                        }
+                        if matches!(away_participant, Participant::Manager(_)) {
+                            away_damage = chip;
+                        }
+                    }
+                }
             }
 
             let human_involved = home_id.is_some_and(|id| Some(id) == self.human_id)
@@ -2193,7 +2232,7 @@ fn copies_for_card(card: &CardInstance) -> u32 {
     }
 }
 
-fn slot_fit(slot_position: Position, card: &CardInstance) -> f32 {
+pub(crate) fn slot_fit(slot_position: Position, card: &CardInstance) -> f32 {
     // `positional_fit` only depends on the slot's position, so borrow the
     // geometry helper through a temporary synthetic slot lookup.
     let fits = |candidate: Position| -> f32 {
@@ -2211,7 +2250,7 @@ fn slot_fit(slot_position: Position, card: &CardInstance) -> f32 {
         .fold(natural, f32::max)
 }
 
-fn card_quality(card: &CardInstance) -> f32 {
+pub(crate) fn card_quality(card: &CardInstance) -> f32 {
     f32::from(card.overall()) + if card.in_form { 4.0 } else { 0.0 }
 }
 

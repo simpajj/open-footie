@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::attributes::Position;
 use crate::rng::SplitMix64;
 
 use super::cards::{card_def, card_in_active_pool, CARD_POOL};
@@ -182,6 +183,38 @@ impl SharedPool {
             chosen.push(def_id);
         }
         chosen
+    }
+
+    /// Draw and take a random card of exactly `tier` matching `position` for
+    /// Tactician; falls back to any same-tier card when that position is
+    /// exhausted.
+    pub(crate) fn take_random_of_tier_and_position(
+        &mut self,
+        tier: u8,
+        position: Position,
+        rng: &mut SplitMix64,
+    ) -> Option<String> {
+        let requested = tier.clamp(1, 6);
+        let mut candidates: Vec<(String, u32)> = Vec::new();
+        for definition in CARD_POOL.iter() {
+            if !card_in_active_pool(definition, &self.active_tribes) {
+                continue;
+            }
+            if definition.tier != requested || definition.position != position {
+                continue;
+            }
+            let remaining = self.remaining(definition.id);
+            if remaining == 0 {
+                continue;
+            }
+            candidates.push((definition.id.to_string(), remaining));
+        }
+        if let Some(def_id) = Self::weighted_pick(&candidates, rng) {
+            if self.take(&def_id, 1) {
+                return Some(def_id);
+            }
+        }
+        self.take_random_of_tier(tier, rng)
     }
 
     /// Draw and immediately take a random card of exactly `tier` for the

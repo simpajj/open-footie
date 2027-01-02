@@ -63,7 +63,7 @@ pub const fn round_income(round: u32) -> u32 {
 /// Base cost to upgrade from Scout Tier `current_tier` to `current_tier + 1`.
 /// Index 1..=5 corresponds to T1->T2 .. T5->T6. Starts at base, decays by 1
 /// each round (min 0), and resets to the new tier's base on upgrade.
-pub const TIER_UPGRADE_BASE_COSTS: [u32; 6] = [0, 5, 7, 8, 9, 11];
+pub const TIER_UPGRADE_BASE_COSTS: [u32; 6] = [0, 5, 7, 8, 10, 12];
 pub const UPGRADE_COST_DECAY_PER_ROUND: u32 = 1;
 /// Boardroom Fixer passive discount on Scout Tier upgrades.
 pub const BOARDROOM_FIXER_DISCOUNT: u32 = 1;
@@ -110,6 +110,9 @@ pub const WONDERKID_GROWTH_PER_ROUND: u8 = 1;
 pub const WONDERKID_MAX_GROWTH_ROUNDS: u8 = 12;
 /// Youth Guru hero power bonus to one random key attribute.
 pub const YOUTH_GURU_BONUS: u8 = 2;
+/// Tactician hero power flat +1 boost applied to every attribute of the
+/// swapped-in player (capped at 20).
+pub const TACTICIAN_ATTRIBUTE_BONUS: u8 = 1;
 
 /// Active hero powers are usable once per round.
 pub const HERO_POWER_USES_PER_ROUND: u8 = 1;
@@ -127,6 +130,38 @@ pub fn match_damage(winner_scout_tier: u8, goal_difference: u8, draw: bool) -> i
         return 0;
     }
     i32::from(winner_scout_tier) + i32::from(goal_difference)
+}
+
+/// Round from which decisive wins start carrying a Sudden-Death damage bonus.
+pub const SUDDEN_DEATH_START_ROUND: u32 = 11;
+/// Round from which stalemate draws chip both managers for 1 damage.
+pub const STALEMATE_CHIP_START_ROUND: u32 = 15;
+/// Extra damage per round past Round 10 on decisive wins: `round - 10`.
+pub fn sudden_death_bonus(round: u32) -> i32 {
+    if round >= SUDDEN_DEATH_START_ROUND {
+        (round - (SUDDEN_DEATH_START_ROUND - 1)) as i32
+    } else {
+        0
+    }
+}
+
+/// Full round-aware match damage. R1–10 use the classic formula with draws at
+/// zero; from Round 11 decisive wins add `round - 10` bonus damage, and from
+/// Round 15 stalemate draws chip both managers for 1 damage to end stalemates.
+pub fn match_damage_for_round(
+    winner_scout_tier: u8,
+    goal_difference: u8,
+    draw: bool,
+    round: u32,
+) -> i32 {
+    if draw {
+        return if round >= STALEMATE_CHIP_START_ROUND {
+            1
+        } else {
+            0
+        };
+    }
+    match_damage(winner_scout_tier, goal_difference, false) + sudden_death_bonus(round)
 }
 
 /// Big-save highlight filter (only saves above this xG make the reel).

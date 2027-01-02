@@ -47,8 +47,8 @@ pub const HERO_DEFS: [HeroDef; 8] = [
         name: "Scout Master",
         epithet: "Eyes everywhere",
         kind: HeroPowerKind::Active,
-        cost: 2,
-        description: "2 Coins: Discover a player from your current Scout Tier.",
+        cost: 3,
+        description: "3 Coins: Discover a player from your current Scout Tier.",
     },
     HeroDef {
         id: HeroId::Gaffer,
@@ -63,9 +63,9 @@ pub const HERO_DEFS: [HeroDef; 8] = [
         name: "Tactician",
         epithet: "Tinkerer",
         kind: HeroPowerKind::Active,
-        cost: 2,
+        cost: 1,
         description:
-            "2 Coins: swap one of your players for a random player of the same Scout Tier.",
+            "1 Coin: swap one of your players for a random same-Tier player with +1 to all attributes.",
     },
     HeroDef {
         id: HeroId::Hoarder,

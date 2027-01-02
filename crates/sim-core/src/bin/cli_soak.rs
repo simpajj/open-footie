@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::process::ExitCode;
 use std::time::Instant;
 
+use sim_core::royale::{run_royale_soak, RoyaleSoakReport};
 use sim_core::{
     generate_world, measure_intent_axes, measure_outcome_axes, season_soak, simulate_match, Game,
     IdentityPreset, MatchConfig, MatchTeam, Mentality, NewGameConfig, PassingStyle, Player,
@@ -34,6 +35,8 @@ fn run() -> Result<(), String> {
     let mut league_id = 1u32;
     let mut seasons: Option<u8> = None;
     let mut calibrate_identity = false;
+    let mut royale = false;
+    let mut royale_runs: Option<usize> = None;
     let mut args = std::env::args().skip(1);
 
     while let Some(arg) = args.next() {
@@ -63,12 +66,32 @@ fn run() -> Result<(), String> {
             "--calibrate-identity" => {
                 calibrate_identity = true;
             }
+            "--royale" => {
+                royale = true;
+            }
+            "--runs" => {
+                let value = args.next().ok_or("--runs needs a value")?;
+                let parsed: usize = value
+                    .parse()
+                    .map_err(|_| format!("invalid run count: {value}"))?;
+                if parsed == 0 {
+                    return Err("--runs must be at least 1".to_string());
+                }
+                royale_runs = Some(parsed);
+            }
             "--help" | "-h" => {
                 print_help();
                 return Ok(());
             }
             other => return Err(format!("unknown argument: {other}")),
         }
+    }
+
+    if royale {
+        return run_royale_mode(seed, royale_runs.unwrap_or(100));
+    }
+    if royale_runs.is_some() {
+        return Err("--runs requires --royale".to_string());
     }
 
     if calibrate_identity {
@@ -169,6 +192,21 @@ fn run() -> Result<(), String> {
     println!("soak: OK");
 
     Ok(())
+}
+
+fn run_royale_mode(seed: u64, runs: usize) -> Result<(), String> {
+    let report: RoyaleSoakReport = run_royale_soak(runs, seed)?;
+    print!("{}", report.render());
+    if report.all_passed() {
+        println!("soak: OK");
+        Ok(())
+    } else {
+        println!("soak: FAILED ({} sanity gate(s))", report.failed_gates());
+        Err(format!(
+            "{} Draft Royale sanity gate(s) failed",
+            report.failed_gates()
+        ))
+    }
 }
 
 fn run_multi_season(seed: u64, seasons: u8) -> Result<(), String> {
@@ -1432,11 +1470,13 @@ fn run_identity_calibration(seed: u64) -> Result<(), String> {
 }
 
 fn print_help() {
-    println!("Usage: cli-soak [--seed N] [--league ID] [--seasons N] [--calibrate-identity]");
+    println!("Usage: cli-soak [--seed N] [--league ID] [--seasons N] [--calibrate-identity] [--royale [--runs N]]");
     println!();
-    println!("  --seed N      Deterministic season seed (default: 42)");
+    println!("  --seed N      Deterministic season/lobby seed (default: 42)");
     println!("  --league ID   League to soak in single-season mode (default: 1)");
     println!("  --seasons N   Run an N-season headless career soak instead");
     println!("  --calibrate-identity  Print the tactical axis calibration diagnostic");
+    println!("  --royale      Run the Draft Royale balance soak harness");
+    println!("  --runs N      Number of Draft Royale lobbies to simulate (default: 100)");
     println!("  -h, --help    Print this help");
 }

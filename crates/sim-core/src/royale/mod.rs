@@ -11,6 +11,8 @@ pub mod hero;
 pub mod lobby;
 pub mod match_sim;
 pub mod pool;
+pub mod soak;
+
 #[cfg(test)]
 mod tests;
 
@@ -29,3 +31,4 @@ pub use lobby::{
 };
 pub use match_sim::{dominant_tribe, starter_tribe_counts, HighlightEvent, HighlightKind};
 pub use pool::SharedPool;
+pub use soak::{run_royale_soak, BotProfile, GateResult, RoyaleSoakReport};

@@ -516,9 +516,9 @@ fn hero_powers_match_their_descriptions() {
     lobby.managers[idx].upgrade_cost = 5;
     assert_eq!(lobby.managers[idx].effective_upgrade_cost(), 4);
 
-    // Scout Master: paid Discover from current Scout Tier.
+    // Scout Master: 3-Coin Discover from current Scout Tier.
     lobby.managers[idx].hero = HeroId::ScoutMaster;
-    lobby.managers[idx].coins = 2;
+    lobby.managers[idx].coins = 3;
     lobby.managers[idx].hero_power_used_this_round = false;
     lobby.managers[idx].pending_discovers.clear();
     lobby.trigger_hero_power(None).expect("scout master");
@@ -548,7 +548,7 @@ fn hero_powers_match_their_descriptions() {
         .find(|card| !card.is_dreg() && card.tier() == 1 && !card.in_form)
         .map(|card| card.id)
         .expect("drafted tier 1 card");
-    lobby.managers[idx].coins = 2;
+    lobby.managers[idx].coins = 1;
     lobby.managers[idx].hero_power_used_this_round = false;
     lobby
         .trigger_hero_power(Some(old_id))
@@ -576,4 +576,17 @@ fn hero_powers_match_their_descriptions() {
     lobby.sell_card(sell_id).expect("hoarder sale");
     assert_eq!(lobby.managers[idx].coins, 2);
     assert!(!lobby.managers[idx].hoarder_armed);
+}
+
+#[test]
+fn sudden_death_damage_escalates_from_round_11() {
+    use super::config::{match_damage_for_round, sudden_death_bonus};
+    assert_eq!(sudden_death_bonus(10), 0);
+    assert_eq!(sudden_death_bonus(11), 1);
+    assert_eq!(sudden_death_bonus(15), 5);
+    assert_eq!(match_damage_for_round(3, 2, false, 10), 5);
+    assert_eq!(match_damage_for_round(3, 2, false, 11), 6);
+    assert_eq!(match_damage_for_round(6, 1, false, 14), 11);
+    assert_eq!(match_damage_for_round(6, 1, true, 14), 0);
+    assert_eq!(match_damage_for_round(6, 1, true, 15), 1);
 }
